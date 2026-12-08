@@ -108,6 +108,7 @@ pub(super) fn run_target(
         && dispatched.outcome.success
         && let Some(correction) = report_correction(ctx, &dispatched_input)
     {
+        ctx.ensure_run_not_terminal()?;
         let mut corrected_input = dispatched_input.clone();
         if let Some(object) = corrected_input.as_object_mut() {
             object.insert("report_correction".to_string(), Value::String(correction));
@@ -129,23 +130,30 @@ pub(super) fn run_target(
     if !dispatched.reviewer
         && matches!(dispatched_spec, ActivityV2Spec::AgentLoop(_))
         && is_implementer_step(step, t)
-        && let Some(correction) = correct_implementer_contract(
+    {
+        ctx.ensure_run_not_terminal()?;
+        if let Some(correction) = correct_implementer_contract(
             step,
             t,
             ctx,
             dispatched_spec,
             &dispatched_input,
             &dispatched.outcome,
-        )
-    {
-        match correction {
-            ContractCorrection::Accepted { outcome, input } => {
-                persist_dispatch_invocation(ctx, &step.id, &dispatched_input, &dispatched.outcome);
-                dispatched.outcome = outcome;
-                dispatched_input = input;
-            }
-            ContractCorrection::Refused { outcome, input } => {
-                refused_correction = Some((input, outcome));
+        ) {
+            match correction {
+                ContractCorrection::Accepted { outcome, input } => {
+                    persist_dispatch_invocation(
+                        ctx,
+                        &step.id,
+                        &dispatched_input,
+                        &dispatched.outcome,
+                    );
+                    dispatched.outcome = outcome;
+                    dispatched_input = input;
+                }
+                ContractCorrection::Refused { outcome, input } => {
+                    refused_correction = Some((input, outcome));
+                }
             }
         }
     }

@@ -16,9 +16,6 @@ mod recovery_log;
 mod workflow_dependency;
 mod workflow_read;
 
-#[cfg(test)]
-mod tests;
-
 use ci::log_answer as ci_log_answer;
 use ci::rerun as ci_rerun;
 
@@ -131,3 +128,25 @@ pub(crate) const CI_EMISSION_OBSERVE: &str = "ci.emission_observe";
 pub(crate) const CI_CURRENT_GATES: &str = "ci.current_gates";
 
 pub(crate) const CI_RERUN_PLAN: &str = "ci.rerun_plan";
+
+/// Whether `operation` mutates a remote Git branch/ref, pull request, or
+/// hosted CI workflow rather than performing a read-only observation.
+pub(crate) fn is_mutating_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        PUSH | CANDIDATE_REF_PUSH
+            | EVIDENCE_REF_PUSH
+            | PR_CREATE
+            | PR_ADD_LABELS
+            | PR_EDIT_BODY
+            | PR_READY
+            | PR_MERGE
+            | PR_CLOSE
+            | PR_UPDATE_BRANCH
+            | PR_RETRIGGER_CHECKS
+            | CI_RERUN_FAILED
+    )
+}
+
+#[cfg(test)]
+mod tests;

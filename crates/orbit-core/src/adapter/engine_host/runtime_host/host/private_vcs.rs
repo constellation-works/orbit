@@ -12,6 +12,9 @@ pub(super) fn run_private_vcs_operation(
     operation: &str,
     input: Value,
 ) -> Result<Value, OrbitError> {
+    if orbit_engine::is_mutating_private_vcs_operation(operation) {
+        host.ensure_bound_run_not_terminal()?;
+    }
     let runtime = host.runtime;
     // [ORB-26389] Every merge the engine requests leaves an audit row.
     if operation == orbit_engine::PRIVATE_VCS_PR_MERGE {

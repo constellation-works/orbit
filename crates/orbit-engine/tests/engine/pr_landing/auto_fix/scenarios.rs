@@ -1010,15 +1010,15 @@ fn auto_fix_resume_fixture(row: &std::path::Path) -> (Fixture, DeliveryHost) {
         &fx.open_input(&fx.candidate, &fx.base_sha),
     )
     .unwrap();
-    for (run, parent) in [
-        (RUN_ID, None),
-        ("jrun-middle", Some(RUN_ID)),
-        ("jrun-resumed", Some("jrun-middle")),
+    for (run, parent, state) in [
+        (RUN_ID, None, "failed"),
+        ("jrun-middle", Some(RUN_ID), "failed"),
+        ("jrun-resumed", Some("jrun-middle"), "running"),
     ] {
         host.runs.lock().unwrap().insert(
             run.into(),
             serde_json::from_value(json!({
-                "run_id": run, "job_id": "fixture-job", "attempt": 1, "state": "failed",
+                "run_id": run, "job_id": "fixture-job", "attempt": 1, "state": state,
                 "scheduled_at": Utc::now(), "created_at": Utc::now(),
                 "retry_source_run_id": parent
             }))

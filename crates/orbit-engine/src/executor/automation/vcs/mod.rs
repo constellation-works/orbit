@@ -163,6 +163,12 @@ pub fn run_private_operation(
     operations::run(process_env, operation, input)
 }
 
+/// Whether `operation` mutates a remote Git branch/ref, pull request, or
+/// hosted CI workflow rather than performing a read-only observation.
+pub fn is_mutating_private_vcs_operation(operation: &str) -> bool {
+    operations::is_mutating_operation(operation)
+}
+
 /// The [`PR_MERGE_ATTRIBUTION_FIELD`] value for a merge requested by the
 /// deterministic step whose input is `input`: the dispatcher injects the
 /// run as `job_run_id`/`run_id` and the step as `step_id`; the task is the

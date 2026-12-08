@@ -84,10 +84,24 @@ pub(super) fn update_or_create_run_state(
 
 /// The refusal every live-run control shares: a finished run admits no
 /// further control, whichever surface asked.
-pub(super) fn terminal_run_error(run_id: &str, state: JobRunState) -> OrbitError {
+pub(crate) fn terminal_run_error(run_id: &str, state: JobRunState) -> OrbitError {
     OrbitError::JobValidation(format!(
         "job run '{run_id}' is {state}; a terminal run admits no further work"
     ))
+}
+
+/// Refuse any write or further work once `run_id` has turned terminal
+/// (`interrupted`, `cancelled`, etc.). A missing run row is not terminal.
+pub(crate) fn ensure_run_not_terminal(
+    jobs: &crate::runtime::JobRuns,
+    run_id: &str,
+) -> Result<(), OrbitError> {
+    if let Some(state) = jobs.get_job_run_state(run_id)?
+        && state.is_terminal()
+    {
+        return Err(terminal_run_error(run_id, state));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

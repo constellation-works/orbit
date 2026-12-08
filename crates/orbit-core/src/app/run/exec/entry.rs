@@ -380,7 +380,7 @@ fn run_job_v2_from_yaml_with_run_context(
         input,
         &run_id,
         writer.clone(),
-        &rt.engine_host(),
+        &rt.engine_host_for_run(&run_id),
         resume,
     );
     let error_diagnostic = dispatch_result
@@ -389,7 +389,8 @@ fn run_job_v2_from_yaml_with_run_context(
         .and_then(orbit_engine::DispatchError::error_diagnostic);
     let outcome_res: Result<JobOutcome, OrbitError> = dispatch_result.map_err(|err| match err {
         refusal @ (orbit_engine::DispatchError::ProtocolSkew(_)
-        | orbit_engine::DispatchError::DeliveryRefused { .. }) => dispatch_error_to_orbit(refusal),
+        | orbit_engine::DispatchError::DeliveryRefused { .. }
+        | orbit_engine::DispatchError::RunTerminal { .. }) => dispatch_error_to_orbit(refusal),
         // Retain the typed host refusals for finalization.
         hold @ (orbit_engine::DispatchError::FootprintUnavailable(_)
         | orbit_engine::DispatchError::GitObjectLinkEscape(_)

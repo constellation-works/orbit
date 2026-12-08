@@ -169,6 +169,19 @@ fn apply(
             decision.kind()
         )));
     }
+    if let Some(state) = runtime.stores().jobs().get_job_run_state(run_id)?
+        && state.is_terminal()
+    {
+        // Replaying an already-recorded outcome on a terminal run is a pure
+        // read; a terminal run must never apply a new decision or mutate the
+        // task or run state.
+        if checkpoint.decision.as_ref() == Some(decision)
+            && let Some(outcome) = checkpoint.outcome
+        {
+            return Ok(applied_from_checkpoint_outcome(outcome));
+        }
+        return Err(crate::app::run::terminal_run_error(run_id, state));
+    }
     if matches!(decision, FinalRecoveryDecision::Resume { .. }) {
         record_decision(
             runtime,
@@ -296,6 +309,20 @@ fn warn_applied_despite(run_id: &str, application: &FinalRecoveryApplication, er
 /// work, so that refusal is an escalation. A refusal because the task is
 /// already terminal settles the run: the failure activity must not run
 /// over work final recovery will not reopen.
+fn applied_from_checkpoint_outcome(
+    outcome: FinalRecoveryCheckpointOutcome,
+) -> FinalRecoveryApplied {
+    match outcome {
+        FinalRecoveryCheckpointOutcome::Resume => FinalRecoveryApplied::Resume,
+        FinalRecoveryCheckpointOutcome::Settled { detail } => {
+            FinalRecoveryApplied::Settled { outcome: detail }
+        }
+        FinalRecoveryCheckpointOutcome::Escalated { detail } => {
+            FinalRecoveryApplied::Escalated { outcome: detail }
+        }
+    }
+}
+
 fn applied_from(outcome: FinalRecoveryOutcome) -> FinalRecoveryApplied {
     match outcome {
         FinalRecoveryOutcome::Resume { .. } => FinalRecoveryApplied::Resume,
@@ -353,7 +380,10 @@ fn record_decision(
     let update = runtime
         .stores()
         .jobs()
-        .update_run_state(run_id, &mut |_, state| {
+        .update_run_state(run_id, &mut |run_state, state| {
+            if run_state.is_terminal() {
+                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+            }
             if let Some(checkpoint) = state.final_recovery.as_mut() {
                 checkpoint.decision = Some(application.decision.clone());
                 checkpoint.fault = application.fault.clone();

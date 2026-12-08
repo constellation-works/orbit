@@ -9,7 +9,7 @@ use super::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
 use crate::executor::automation::input::{
-    canonicalize_existing_dir, required_input_string, required_job_run_id,
+    canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
 
 pub(super) const FAILED_HANDOFF_ACTOR: &str = "system";
@@ -192,6 +192,23 @@ pub(super) fn claimed_attempt_summary<H: RunLifecycle + ?Sized>(
     Some(implementer_summary(input))
 }
 
+/// Refuse any task, branch or pull-request mutation once the executing run
+/// has already turned terminal (`interrupted`, `cancelled`, etc.).
+pub(super) fn ensure_executing_run_not_terminal<H: RunLifecycle + ?Sized>(
+    host: &H,
+    run_id: &str,
+    action: &str,
+) -> Result<(), OrbitError> {
+    if let Some(state) = host.job_run_state(run_id)?
+        && state.is_terminal()
+    {
+        return Err(OrbitError::JobValidation(format!(
+            "{action}: job run '{run_id}' is {state}; a terminal run admits no further work"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
@@ -202,6 +219,11 @@ pub(super) fn load_handoff_context<H: RunLifecycle + ?Sized>(
         "workspace_path",
     )?;
     let batch_id = required_job_run_id(input, action)?.to_string();
+    // On a resumed run, `job_run_id` stays the worktree owner from the source
+    // run while the dispatcher injects the active executing run as `run_id`.
+    if let Some(executing_run_id) = input_string_field(input, "run_id") {
+        ensure_executing_run_not_terminal(host, &executing_run_id, action)?;
+    }
     let task_ids = completed_task_ids_from_input(input).ok_or_else(|| {
         OrbitError::InvalidInput(format!(
             "{action}: input.completed_task_ids must contain at least one task id"
@@ -261,10 +283,13 @@ pub(super) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>
 pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     context: &HandoffContext,
-    _input: &Value,
+    input: &Value,
     phase: FailedHandoffPhase,
     error: &OrbitError,
 ) -> Result<(), OrbitError> {
+    if let Some(executing_run_id) = input_string_field(input, "run_id") {
+        ensure_executing_run_not_terminal(host, &executing_run_id, "record_failed_handoff")?;
+    }
     let header = format!(
         "pr handoff failed [run={}] [phase={}]",
         context.batch_id,

@@ -17,8 +17,8 @@ use super::git::{
 };
 use super::handoff::{
     FAILED_HANDOFF_ACTOR, FailedHandoffPhase, HandoffContext, comment_already_recorded,
-    completed_task_ids_from_input, forge_hold_operation_id, load_handoff_context,
-    record_failed_handoff,
+    completed_task_ids_from_input, ensure_executing_run_not_terminal, forge_hold_operation_id,
+    load_handoff_context, record_failed_handoff,
 };
 use super::operations;
 use super::pr_answers::{PrMergeState, classify_pr_state, read_pr_status};
@@ -61,7 +61,12 @@ pub fn push_batch_changes<
         .transpose()?;
     let workspace_path = match handoff.as_ref() {
         Some(context) => context.workspace_path.clone(),
-        None => resolve_workspace_path(host, input)?,
+        None => {
+            if let Some(run_id) = input_string_field(input, "run_id") {
+                ensure_executing_run_not_terminal(host, &run_id, "git_push")?;
+            }
+            resolve_workspace_path(host, input)?
+        }
     };
 
     match push_batch_changes_inner(host, input, &workspace_path) {
@@ -421,6 +426,9 @@ pub(super) fn push_batch_changes_inner<
     }
     if let Some(retry) = input.get("forge_retry").filter(|value| !value.is_null()) {
         tool_input["forge_retry"] = retry.clone();
+    }
+    if let Some(run_id) = input_string_field(input, "run_id") {
+        ensure_executing_run_not_terminal(host, &run_id, "git_push")?;
     }
     let pushed = host.run_private_vcs_operation(operations::PUSH, tool_input)?;
 

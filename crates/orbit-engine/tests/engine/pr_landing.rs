@@ -4978,11 +4978,11 @@ fn conflicting_base_advances_after_recovery_are_chased_until_the_bound(sandbox: 
 /// Copy the certified source checkpoint and authenticate the same-job retry
 /// ancestry, as the owner's checkpoint resume does.
 fn completion_retry_input(host: &DeliveryHost, input: &Value, source: &str, retry: &str) -> Value {
-    for (run, parent) in [(source, None), (retry, Some(source))] {
+    for (run, parent, state) in [(source, None, "held"), (retry, Some(source), "running")] {
         locked(&host.runs).entry(run.into()).or_insert_with(|| {
             serde_json::from_value(json!({
                 "run_id": run, "job_id": "task_pr_pipeline", "attempt": 1,
-                "state": "held", "scheduled_at": Utc::now(), "created_at": Utc::now(),
+                "state": state, "scheduled_at": Utc::now(), "created_at": Utc::now(),
                 "retry_source_run_id": parent,
             }))
             .unwrap()

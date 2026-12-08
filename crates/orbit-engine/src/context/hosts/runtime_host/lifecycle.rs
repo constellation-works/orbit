@@ -81,6 +81,20 @@ pub trait RunLifecycle: Send + Sync {
         duration_ms: Option<u64>,
     ) -> Result<bool, OrbitError>;
     fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError>;
+    /// Current lifecycle state of `run_id`, observed without triggering
+    /// stale-run reconciliation. `Ok(None)` when the host has no persisted
+    /// record for `run_id`.
+    fn job_run_state(&self, run_id: &str) -> Result<Option<JobRunState>, OrbitError> {
+        match self.get_job_run(run_id) {
+            Ok(run) => Ok(run.map(|run| run.state)),
+            Err(OrbitError::Execution(message))
+                if message == "runtime host capability 'get_job_run' is unavailable" =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError>;
     fn write_run_state(&self, run_id: &str, state: &PipelineState) -> Result<(), OrbitError>;
 

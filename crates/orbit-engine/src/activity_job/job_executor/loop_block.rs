@@ -43,6 +43,7 @@ pub(super) fn run_loop(
         .map(|items| items.len() as u32)
         .unwrap_or(block.max_iterations);
     for iter in 1..=planned_iterations {
+        ctx.ensure_run_not_terminal()?;
         if timeout
             .is_some_and(|budget| loop_clock::now().saturating_duration_since(started) >= budget)
         {
