@@ -134,19 +134,35 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
             assert_eq!(bad_id_settle["provenance"], json!("unknown"));
 
             let requeue_denials = dashboard_denials(&fixture, "task.requeue");
-            assert_eq!(requeue_denials.len(), 1, "{requeue_denials:?}");
-            assert_eq!(
-                requeue_denials[0].target_id.as_deref(),
-                Some(resume_id.as_str())
+            assert_eq!(requeue_denials.len(), 2, "{requeue_denials:?}");
+            assert!(
+                requeue_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some(resume_id.as_str()))
             );
-            assert!(requeue_denials[0].error_message.is_some());
+            assert!(
+                requeue_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some("bad!id"))
+            );
+            assert!(
+                requeue_denials
+                    .iter()
+                    .all(|row| row.error_message.is_some())
+            );
             let settle_denials = dashboard_denials(&fixture, "task.settle_merged");
-            assert_eq!(settle_denials.len(), 1, "{settle_denials:?}");
-            assert_eq!(
-                settle_denials[0].target_id.as_deref(),
-                Some(settle_id.as_str())
+            assert_eq!(settle_denials.len(), 2, "{settle_denials:?}");
+            assert!(
+                settle_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some(settle_id.as_str()))
             );
-            assert!(settle_denials[0].error_message.is_some());
+            assert!(
+                settle_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some("bad!id"))
+            );
+            assert!(settle_denials.iter().all(|row| row.error_message.is_some()));
             assert!(task_mutation_audits(&fixture, "requeue", AuditEventStatus::Denied).is_empty());
             assert!(
                 task_mutation_audits(&fixture, "settle_merged", AuditEventStatus::Denied)
