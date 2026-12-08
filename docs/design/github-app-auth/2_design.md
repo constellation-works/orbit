@@ -236,7 +236,8 @@ modes:
      the [required set](#6-required-permissions) minus the granted set, for example
      `the GitHub App installation lacks: checks=read`, and where to grant it.
    - In `gh` mode Orbit cannot read a token's permissions. `doctor` instead probes: one cheap
-     read per required permission, each reported as granted or refused.
+     read per required permission, each reported as granted, refused or unverified. A read shows read
+   access only, so a required write permission stays unverified after a successful read.
 
 `gh` does not show GitHub's `X-Accepted-GitHub-Permissions` header for its high-level commands,
 so the report is built from the set difference, not from the header.
@@ -331,7 +332,8 @@ A new `github-auth` row, in both modes:
 
 - the mode and where it was set (workspace or global);
 - the acting identity;
-- one probe per required permission, each granted or refused, with the feature that needs it;
+- one probe per required permission, each granted, refused or unverified, with the feature that
+  needs it; the row is healthy only when every required permission is verified at its level;
 - whether the workspace's remote is on `github.com` and reachable with the credential.
 
 In `app` mode also: the key file passes the secret-file checks and parses; GitHub accepts the

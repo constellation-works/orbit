@@ -1,10 +1,10 @@
 //! The `github-auth` row: how Orbit authenticates to GitHub for this
-//! workspace, as whom, and which required permission the credential is
-//! refused. Its GitHub requests run only when the operator runs `orbit
+//! workspace, as whom, which required permission the credential is refused
+//! and which the probes cannot show. Its GitHub requests run only when the operator runs `orbit
 //! doctor`; the dashboard's report names the mode and remote without them.
 
 use orbit_common::Env;
-use orbit_tools::github_auth::permission::{REQUIRED_PERMISSIONS, probe_endpoint};
+use orbit_tools::github_auth::permission::{PermissionLevel, REQUIRED_PERMISSIONS, probe_endpoint};
 use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use orbit_tools::github_auth::{credential_provider, gh_environment};
 use orbit_tools::github_quota::{GithubCaller, run_gh_request};
@@ -20,8 +20,11 @@ const PROBE_TIMEOUT_MS: u64 = 10_000;
 /// What one permission probe found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ProbeAnswer {
-    /// GitHub answered the read.
+    /// GitHub answered a read that shows the whole required level.
     Granted,
+    /// GitHub answered a read, which shows read access only; the required
+    /// write level is unverified.
+    ReadGranted,
     /// GitHub refused the read for want of the permission.
     Refused,
     /// GitHub rejected the credential itself.
@@ -39,12 +42,31 @@ impl ProbeAnswer {
     fn describe(&self) -> String {
         match self {
             Self::Granted => "granted".to_string(),
+            Self::ReadGranted => "read granted only".to_string(),
             Self::Refused => "refused".to_string(),
             Self::CredentialRefused => "credential refused".to_string(),
             Self::NotFound => "not found (feature off, or no access)".to_string(),
             Self::Unknown(detail) => format!("unknown ({detail})"),
             Self::NotProbed => "not probed: GitHub offers no read that shows it".to_string(),
         }
+    }
+}
+
+impl ProbeAnswer {
+    /// The answer to a read that succeeded for a permission needing `level`.
+    fn read_succeeded(level: PermissionLevel) -> Self {
+        match level {
+            PermissionLevel::Read => Self::Granted,
+            PermissionLevel::Write => Self::ReadGranted,
+        }
+    }
+
+    /// Whether the answer is neither sufficient evidence nor a refusal.
+    fn unverified(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadGranted | Self::NotFound | Self::Unknown(_) | Self::NotProbed
+        )
     }
 }
 
@@ -141,17 +163,20 @@ fn probe_github(
         "{mode}; identity {identity}; remote github.com/{repository} {reachable}"
     )];
     let mut refused_required = Vec::new();
+    let mut unverified_required = Vec::new();
     for permission in REQUIRED_PERMISSIONS {
         let answer = match (permission.probe, &metadata) {
             (None, _) => ProbeAnswer::NotProbed,
             // The metadata read above is this permission's probe.
-            (Some(""), Ok(_)) => ProbeAnswer::Granted,
+            (Some(""), Ok(_)) => ProbeAnswer::read_succeeded(permission.level),
             (Some(""), Err(answer)) => answer.clone(),
             (Some(_), _) => probe_endpoint(permission, repository, &reference).map_or(
                 ProbeAnswer::NotProbed,
                 |endpoint| {
-                    gh(repo_root, env, &["api", &endpoint, "--silent"])
-                        .map_or_else(|answer| answer, |_| ProbeAnswer::Granted)
+                    gh(repo_root, env, &["api", &endpoint, "--silent"]).map_or_else(
+                        |answer| answer,
+                        |_| ProbeAnswer::read_succeeded(permission.level),
+                    )
                 },
             ),
         };
@@ -163,12 +188,18 @@ fn probe_github(
         {
             refused_required.push(permission.label());
         }
+        let unverified = !permission.optional && answer.unverified();
+        if unverified {
+            unverified_required.push(permission.label());
+        }
         lines.push(format!(
             "{} {}{} (needed for {})",
             permission.label(),
             answer.describe(),
             if permission.optional {
                 ", optional"
+            } else if unverified {
+                ", unverified"
             } else {
                 ""
             },
@@ -176,20 +207,36 @@ fn probe_github(
         ));
     }
     let message = lines.join("\n");
-    if refused_required.is_empty() && metadata.is_ok() {
+    if refused_required.is_empty() && unverified_required.is_empty() && metadata.is_ok() {
         return row(WorkspaceDoctorStatus::Ok, message, None);
     }
-    let remediation = if refused_required.is_empty() {
-        "Check `gh auth status` and the network route to github.com, then rerun `orbit doctor`."
-            .to_string()
-    } else {
-        format!(
+    let mut steps = Vec::new();
+    if !refused_required.is_empty() {
+        steps.push(format!(
             "Grant {} to the credential `gh` uses (a fine-grained token's repository \
              permissions, or the login's scopes), then rerun `orbit doctor`.",
             refused_required.join(", ")
-        )
-    };
-    row(WorkspaceDoctorStatus::Warning, message, Some(remediation))
+        ));
+    }
+    if !unverified_required.is_empty() {
+        steps.push(format!(
+            "The probes cannot verify {}: confirm each in the credential's permissions, or \
+             check `gh auth status` and the network route to github.com and rerun `orbit doctor`.",
+            unverified_required.join(", ")
+        ));
+    }
+    if steps.is_empty() {
+        steps.push(
+            "Check `gh auth status` and the network route to github.com, then rerun `orbit \
+             doctor`."
+                .to_string(),
+        );
+    }
+    row(
+        WorkspaceDoctorStatus::Warning,
+        message,
+        Some(steps.join(" ")),
+    )
 }
 
 /// Run one `gh` read under the cleared `gh` environment and the host's quota
