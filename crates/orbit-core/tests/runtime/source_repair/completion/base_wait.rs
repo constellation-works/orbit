@@ -55,7 +55,7 @@ pub(crate) fn completion_requeues_under_base_wait_before_asking_recovery() {
 /// Run the published tail into a `base_green` final-recovery wait: the PR's
 /// required check fails on its head and on the base.
 fn base_wait(f: &Fixture) {
-    tail_forge(&f, "lost_read");
+    tail_forge(f, "lost_read");
     std::fs::write(f._root.path().join("lost-read"), "reads succeed").unwrap();
     let job = f
         ._root
@@ -99,7 +99,7 @@ fn base_wait(f: &Fixture) {
     published["mergeStateStatus"] = json!("BLOCKED");
     published["statusCheckRollup"] = json!([failed]);
     std::fs::write(&f.answer, published.to_string()).unwrap();
-    let (result, attempts) = run_tail_expect(&f, 1);
+    let (result, attempts) = run_tail_expect(f, 1);
     assert!(!result.is_ok_and(|outcome| outcome.success));
     assert_eq!(attempts, ["complete_pr"]);
     let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
