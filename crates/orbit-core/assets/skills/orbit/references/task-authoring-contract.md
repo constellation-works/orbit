@@ -73,6 +73,10 @@ pickup. Do not confuse a task description with a design document or a transcript
     `rg -n -F 'old_setting' src/ | wc -l` returns 4 at
     filing, require it to return 0 after the removal. Use repository-wide scope
     only when filing-time results show that every match belongs to the target.
+  - Name the workspace guide's lint gate in a lint criterion (for example
+    `make ci-lint-affected`), not a raw `cargo clippy ... --all-targets
+    -- -D warnings`. A raw command skips the repository's lint allowances
+    and can be red on a green base.
 - **Timing and performance criteria:** a timing criterion must be stable under
   re-measurement of an unchanged binary: repeated measurement of the same binary
   on the same fixture must not be able to flip it across its bound.
