@@ -55,7 +55,7 @@ orbit.routine.control	active	yes	workspace:string, action:string	List workspace 
 orbit.run	active	yes	action:string	List, show, observe or resume workflow runs.
 orbit.search	active	yes	-	Search tasks, frictions and decisions using lexical matching. Listings and filters: the orbit skill's search.md reference.
 orbit.task.add	active	yes	title:string	Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.
-orbit.task.artifact	active	yes	action:string, id:string	Read/attach artifacts; list via `orbit.task.show` (`fields: ["artifacts"]`).
+orbit.task.artifact	active	yes	action:string, id:string	Read/attach artifacts. `get` returns bytes inline and cannot write a file (the CLI's `--out` saves them); list via `orbit.task.show` (`fields: ["artifacts"]`).
 orbit.task.block_triage	active	yes	action:string	Triage proposed tasks a task-pilot warning holds. `candidates` lists held tasks; `propose` opens an operator decision; `report` records a human action. Policy and the proof recipe: the orbit skill's references/tool-surface-pilot.md, section `Pilot-warning triage`.
 orbit.task.eligible	active	yes	-	List backlog and proposed tasks with no lock conflict against work in flight (read-only). Rules and fields: the orbit skill's task-fields-projections.md reference, section `Task lifecycle and listing`.
 orbit.task.list	active	yes	-	List tasks as {tasks, total, truncated}; rules: installed Orbit skill `references/task-fields-projections.md`.
