@@ -1,12 +1,12 @@
 //! Named-guard failures of `make ci-guards`: which guards failed and each
 //! one's own diagnostic lines, comparable between candidate and base.
 //!
-//! `scripts/ci-guardrails.sh` prints each guard's captured stderr, then that
+//! `scripts/ci-guardrails.sh` mirrors failed guard stdout to stderr, prints its
+//! captured stderr, then that
 //! guard's timing line (`ci-guardrails: <guard> <seconds> s`), then, for a
 //! failing guard, `ci-guardrails: FAILED <guard> (exit N)`. Guards are printed
 //! one after another, so the stderr lines before a guard's timing line are
-//! that guard's own output. Stdout carries no guard markers and is not
-//! attributable to a guard.
+//! that guard's own output. Stdout itself carries no guard markers.
 
 use orbit_common::security::release::sha256_hex;
 use std::path::Path;
