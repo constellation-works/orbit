@@ -20,7 +20,7 @@ use super::requeue_count::recent_requeues;
 use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
 use crate::OrbitRuntime;
-use crate::app::task;
+use crate::app::task::{self, TaskPublicationPort};
 
 pub(super) fn plan(
     rt: &OrbitRuntime,
@@ -171,10 +171,10 @@ pub(super) fn plan(
                         Some(FinalRecoveryAct::Reversible),
                         "Review the retry history and decide whether to requeue the task.",
                     )
-                } else if task::requeue::run_published_through_pipeline(rt, task)? {
-                    RaisedDecision::review_published_wait(&limit, waits, task)
                 } else {
-                    RaisedDecision::review_wait(&limit, waits)
+                    let publication =
+                        crate::app::port::TaskJob(rt).pipeline_wait_publication(task)?;
+                    RaisedDecision::review_wait_decision(publication, &limit, waits, task)
                 };
                 Plan::escalated_with_decision(
                     request,

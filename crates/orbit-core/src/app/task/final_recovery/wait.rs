@@ -13,7 +13,9 @@ use super::base_check::BaseCheckCache;
 use super::plan::{Plan, RaisedDecision};
 use super::request::FinalRecoveryRequest;
 use crate::OrbitRuntime;
-use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{
+    self, SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords,
+};
 use crate::runtime::run::task_coupling::provider_hold::same_provider;
 
 const WAIT_EVENT: &str = "final_recovery_wait";
@@ -134,11 +136,10 @@ impl RecoveryWaitMaintenance for OrbitRuntime {
                 }
                 let summary = format!("Final recovery's wait for {} expired.", wait.after);
                 let history = wait_history(&row.history);
-                let raise = if task::requeue::run_published_through_pipeline(self, &row.task)? {
-                    RaisedDecision::review_published_wait(&summary, history, &row.task)
-                } else {
-                    RaisedDecision::review_wait(&summary, history)
-                };
+                let publication =
+                    crate::app::port::TaskJob(self).pipeline_wait_publication(&row.task)?;
+                let raise =
+                    RaisedDecision::review_wait_decision(publication, &summary, history, &row.task);
                 let request =
                     super::persist::prepare_decision_request(self, &row.task, &raise, now, now)?;
                 self.stores().task_records().update(

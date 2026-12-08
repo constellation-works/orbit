@@ -69,3 +69,14 @@ impl std::fmt::Display for OwnerSourceIdentityRefusal {
         write!(f, "{} ({})", self.code(), self.detail())
     }
 }
+
+/// How a task's bound run published through its own pipeline, for wait review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PipelineWaitPublication {
+    /// The bound run is an exact owner-local single-task `task_pr_pipeline` run
+    /// with an authenticated `pr_open` checkpoint.
+    AuthenticatedPr,
+    /// The bound run recorded pipeline publication output (such as `push`),
+    /// without an authenticated pipeline PR that a requeue can resume.
+    Unresumable(Option<OwnerSourceIdentityRefusal>),
+}

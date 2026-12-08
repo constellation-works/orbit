@@ -12,7 +12,7 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::{EngineHost, run_sweep_at};
 use orbit_types::task::DecisionRequestState;
-use orbit_types::workflow::{FinalRecoveryAfter, FinalRecoveryDecision};
+use orbit_types::workflow::{FinalRecoveryAfter, FinalRecoveryDecision, JobRunState};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
 
@@ -282,6 +282,120 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
     assert_eq!(ids, ["done", "dismiss"], "{raised:?}");
     assert_eq!(raised.recommended.as_deref(), Some("dismiss"));
     assert!(raised.wait_history.join("\n").contains("base_green"));
+    let action = raised.human_action.as_deref().unwrap_or_default();
+    assert!(
+        action.contains("published this task's pull request")
+            && action.contains("recorded head")
+            && action.contains("required check"),
+        "{action}"
+    );
+
+    let human = f
+        .runtime
+        .clone()
+        .with_actor(ActorIdentity::human("human:operator"));
+    let answered = task::answer_decision_request_as_human(
+        &human,
+        &raised.id,
+        "dismiss",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    assert_eq!(
+        task::get_task(&f.runtime, &f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+}
+
+/// A conditional requeue past the shared bound after a successful `push` and
+/// failed/missing `pr_open` checkpoint must not claim a PR was published or
+/// tell the operator to rerun PR checks; it offers a settleable `dismiss`
+/// option and actionable guidance for the push-without-PR state.
+pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance() {
+    let mut f = Fixture::new();
+    published_owner::publication(&mut f);
+    assert_eq!(f.source.state, JobRunState::Running);
+    let mut state = f.state.clone();
+    assert!(state.pipeline.get("push").is_some_and(|v| !v.is_null()));
+    assert!(
+        state
+            .pipeline
+            .as_object_mut()
+            .unwrap()
+            .remove("pr_open")
+            .is_some()
+    );
+    state.record_step(
+        5,
+        JobRunState::Failed,
+        None,
+        Some("forge rate limit".into()),
+    );
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    assert_eq!(
+        current.job_run_id.as_deref(),
+        Some(f.source.run_id.as_str())
+    );
+    assert!(
+        state.published_through_pipeline(),
+        "push alone satisfies published_through_pipeline"
+    );
+    let observed = task::final_recovery_revision(&f.runtime, &current).unwrap();
+    let request = FinalRecoveryRequest {
+        task_id: f.task.clone(),
+        run_id: f.source.run_id.clone(),
+        observed,
+        repo_root: f.repo.clone(),
+        base_ref: "origin/main".into(),
+        completion: FinalRecoveryCompletion::Review,
+        requeue_bound: FinalRecoveryRequeueBound {
+            max_requeues: 0,
+            window: Duration::hours(24),
+        },
+    };
+    let outcome = task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({
+            "decision": "requeue",
+            "after": "base_green",
+            "reason": "pr_open failed while base checks were red."
+        })),
+    )
+    .unwrap();
+    assert!(
+        matches!(outcome, FinalRecoveryOutcome::Escalated { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        task::get_task(&f.runtime, &f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let [raised] = requests.as_slice() else {
+        panic!("expected one request past the bound, got {requests:?}");
+    };
+    let ids: Vec<_> = raised.answers.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["dismiss"], "{raised:?}");
+    assert_eq!(raised.recommended.as_deref(), Some("dismiss"));
+    assert!(raised.wait_history.join("\n").contains("base_green"));
+    let action = raised.human_action.as_deref().unwrap_or_default();
+    assert!(
+        action.contains(&f.source.run_id)
+            && action.contains("no authenticated pull request")
+            && action.contains("--discard-candidate"),
+        "{action}"
+    );
+    assert!(
+        !action.contains("published this task's pull request")
+            && !action.contains("rerun the pull request's failed required checks"),
+        "{action}"
+    );
 
     let human = f
         .runtime

@@ -12,7 +12,7 @@ use super::source_checks::{
 use super::{PRESERVED, PreservedPublication, PublishedResume};
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
-use crate::application::contracts::OwnerSourceIdentityRefusal;
+use crate::application::contracts::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 
 impl crate::app::run::TaskPort<'_> {
     /// The task's newest `task_pr_pipeline` run when it is a conclusively stopped
@@ -47,6 +47,41 @@ impl crate::app::run::TaskPort<'_> {
             return Ok(None);
         };
         Ok(Some((held.run_id.clone(), held, lineage)))
+    }
+
+    /// How `task`'s bound local run published through its own pipeline, for
+    /// wait review. `None` when the bound run did not publish through its
+    /// pipeline; `AuthenticatedPr` only when it is an exact owner-local
+    /// `task_pr_pipeline` run with an authenticated `pr_open` checkpoint.
+    pub(crate) fn pipeline_wait_publication_impl(
+        &self,
+        task: &Task,
+    ) -> Result<Option<PipelineWaitPublication>, OrbitError> {
+        let rt = self.0;
+        if !rt.task_run_is_local(task) {
+            return Ok(None);
+        }
+        let Some(bound_id) = task.job_run_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(state) = crate::app::run::read_run_state(rt, bound_id)? else {
+            return Ok(None);
+        };
+        if !state.published_through_pipeline() {
+            return Ok(None);
+        }
+        let Some((source, pr_open)) = published_owner_requeue_source(rt, task, bound_id)? else {
+            return Ok(Some(PipelineWaitPublication::Unresumable(None)));
+        };
+        if let Some(reason) = owner_source_identity_refusal(rt, &source, task)? {
+            return Ok(Some(PipelineWaitPublication::Unresumable(Some(reason))));
+        }
+        if !pr_open {
+            return Ok(Some(PipelineWaitPublication::Unresumable(Some(
+                OwnerSourceIdentityRefusal::PrCheckpointMissing,
+            ))));
+        }
+        Ok(Some(PipelineWaitPublication::AuthenticatedPr))
     }
 }
 
