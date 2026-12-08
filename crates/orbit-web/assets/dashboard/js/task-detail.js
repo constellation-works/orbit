@@ -665,14 +665,15 @@ export function buildTaskDetail(task, context, drain = null) {
     ]), true, false);
   }
   if (Array.isArray(task.owed_criteria) && task.owed_criteria.length) {
-    addField(disclosures, "Owed after deploy", taskEvidence.buildOwedCriteria(task.owed_criteria, task, detail, context), true, false, {
+    const hasOutstandingCriteria = task.owed_criteria.some((entry) => entry.state !== "met");
+    addField(disclosures, "Owed after deploy", taskEvidence.buildOwedCriteria(task.owed_criteria, task, detail, context), !hasOutstandingCriteria, !hasOutstandingCriteria, {
       count: task.owed_criteria.length,
     });
   }
 
   const disclosedDecisions = taskDecision.disclosedDecisions(task);
   if (disclosedDecisions.length) {
-    addField(disclosures, "Decision needed", taskDecision.buildOpenDecisions(task, detail, context), true, false, {
+    addField(disclosures, "Decision needed", taskDecision.buildOpenDecisions(task, detail, context), false, false, {
       count: disclosedDecisions.length,
     });
   }

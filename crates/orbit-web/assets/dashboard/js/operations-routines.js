@@ -524,7 +524,7 @@ function routineRow(payload, routine, workspaceId) {
   if (breaker || routine.failure_streak?.count) {
     lastRun.push(el("span", { class: "operation-cell-sub routine-failure-streak", text: routineFailureText(routine) }));
   }
-  card.append(
+  card.append(...[
     el("div", { class: "operation-row-head" }, [
       operationCell("", [routineButton(payload, routine)], "operation-cell-control"),
       operationCell("Routine", [
@@ -543,6 +543,10 @@ function routineRow(payload, routine, workspaceId) {
         : operationCell("Next fire", [el("span", { class: "operation-cell-main muted", text: nextAt ? `would be ${clockHm(nextAt)}` : "Paused" })]),
       operationCell("Last run", lastRun),
     ]),
+    breaker ? el("div", { class: "routine-breaker-actions" }, [
+      routineBreakerButton(payload, routine, "reset"),
+      routineBreakerButton(payload, routine, "bypass"),
+    ]) : null,
     operationDetails(detailsKey, [
       el("div", { class: "operation-target mono", text: routine.target }),
       el("div", { class: "operation-grid" }, [
@@ -555,14 +559,10 @@ function routineRow(payload, routine, workspaceId) {
         breaker ? field("Circuit breaker", `Tripped ${time(breaker.tripped_at)} · ${breaker.error_class || "failed"} · trip ${breaker.trips}${breaker.last_run_id ? ` · run ${breaker.last_run_id}` : ""}`) : null,
         breaker ? field("Next trial", breaker.next_trial_at ? time(breaker.next_trial_at) : "Pending") : null,
       ].filter(Boolean)),
-      breaker ? el("div", { class: "operation-actions routine-breaker-actions" }, [
-        routineBreakerButton(payload, routine, "reset"),
-        routineBreakerButton(payload, routine, "bypass"),
-      ]) : null,
       renderAutomation(routine.automation, `${detailsKey}:automation`, { kind: "routine", name: routine.name, workspace: workspaceId }),
       routine.description ? el("p", { class: "operation-description", text: routine.description }) : null,
     ]),
-  );
+  ].filter(Boolean));
   const editor = routineEditorElement({ payload, routine, nextAt: routineNextAt(routine), onClose: (saved) => {
       if (saved) routinesFetchOperations().catch(() => {});
       else if (operationsState.lastOperations && routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations, { force: true });
