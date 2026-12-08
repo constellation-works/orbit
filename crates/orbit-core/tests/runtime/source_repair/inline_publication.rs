@@ -40,10 +40,15 @@ fn incident() -> (Fixture, JobRun) {
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "pr_complete",
         &json!({}),
-        &json!({"job_run_id":f.source.run_id,"completed_task_ids":[f.task],"workspace_path":checkout,
+        &json!({"job_run_id":f.source.run_id,"run_id":retry.run_id,
+            "completed_task_ids":[f.task],"workspace_path":checkout,
             "pr_number":"17","completion":"done","auto_fix":true,"head":f.branch,
             "published_head_sha":f.head,"base":"main","max_wait_seconds":60}),
-        false, &HashMap::new(), None).unwrap_err();
+        false,
+        &HashMap::new(),
+        None,
+    )
+    .unwrap_err();
     assert!(
         expired.to_string().contains("deadline expired"),
         "{expired}"
