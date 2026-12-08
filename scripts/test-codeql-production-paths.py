@@ -155,6 +155,13 @@ class ProductionPathsTests(unittest.TestCase):
         # The guard pool sizes itself from the real budget query, so keep the real script.
         shutil.copy2(ROOT / "scripts/build-budget.py", self.root / "scripts/build-budget.py")
         shutil.copy2(ROOT / "scripts/ci-guardrails.sh", self.root / "scripts/ci-guardrails.sh")
+        # CI guardrails run the task-pilot offline suite, so its isolated copy
+        # must include the fixture inputs and imported runner modules.
+        shutil.copytree(ROOT / "tools/pilot-fixtures",
+                        self.root / "tools/pilot-fixtures")
+        activity = self.root / "crates/orbit-core/assets/activities/task_pilot.yaml"
+        activity.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "crates/orbit-core/assets/activities/task_pilot.yaml", activity)
         # The shared guard invokes the vendored integrity checker against these real inputs.
         shutil.copytree(ROOT / "docs/standards", self.root / "docs/standards")
         shutil.copy2(ROOT / "AGENTS.md", self.root / "AGENTS.md")
