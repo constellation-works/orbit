@@ -211,6 +211,14 @@ pub struct StoreRetentionOverview {
     pub audit_bytes: u64,
     pub run_states: u64,
     pub run_state_bytes: u64,
+    pub journal_rows: u64,
+    pub journal_bytes: u64,
+    pub journal_days: u32,
+    pub workspace_payload_bytes: u64,
+    /// Host-wide payload estimate using this workspace's retention windows.
+    pub host_candidate_bytes: u64,
+    pub host_recent_payload_bytes: u64,
+    pub largest_objects: Vec<(String, u64)>,
     pub blob_bytes: u64,
     /// Blobs older than the audit cutoff that no pending marker protects: an
     /// upper bound on what the sweep removes, since a newer row may still
@@ -575,6 +583,57 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
         },
         cutoff_for(days.runs)?,
     )?;
+    let journal_pass = retention_pass(rt, RetentionIdSource::CommitJournal)?;
+    let journal = store.read()?.retention().journal_candidates(
+        RetentionWorkspaceScope {
+            workspace_id: &journal_pass.workspace_id,
+            legacy_ids: journal_pass.legacy_ids.as_deref(),
+        },
+        cutoff_for(days.journal)?,
+    )?;
+    let snapshot = store.read()?;
+    let retention = snapshot.retention();
+    let workspace_payload_bytes = retention.workspace_payload_bytes(&audit_pass.workspace_id)?;
+    let host_recent_payload_bytes = retention.recent_payload_bytes(
+        audit_cutoff,
+        cutoff_for(days.runs)?,
+        cutoff_for(days.journal)?,
+    )?;
+    let mut host_candidate_bytes = retention
+        .audit_selection(AuditRetentionTable::Command, audit_scope, audit_cutoff)?
+        .bytes;
+    for source in [
+        RetentionIdSource::RunAudit,
+        RetentionIdSource::JobRuns,
+        RetentionIdSource::CommitJournal,
+    ] {
+        for id in retention.workspace_ids(source)? {
+            let scope = RetentionWorkspaceScope {
+                workspace_id: &id,
+                legacy_ids: None,
+            };
+            host_candidate_bytes += match source {
+                RetentionIdSource::RunAudit => {
+                    retention
+                        .audit_selection(AuditRetentionTable::Run, scope, audit_cutoff)?
+                        .bytes
+                }
+                RetentionIdSource::JobRuns => {
+                    retention
+                        .run_state_selection(scope, cutoff_for(days.runs)?)?
+                        .bytes
+                }
+                RetentionIdSource::CommitJournal => {
+                    retention
+                        .journal_candidates(scope, cutoff_for(days.journal)?)?
+                        .bytes
+                }
+                RetentionIdSource::BacklogForecast => 0,
+            };
+        }
+    }
+    let largest_objects = retention.largest_objects()?;
+    drop(snapshot);
     let root = AuditBlobRoot::new(&rt.paths().audit_dir);
     let past_cutoff = SystemTime::from(audit_cutoff);
     let marked: HashSet<String> = root
@@ -598,6 +657,13 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
         audit_bytes,
         run_states: runs.rows,
         run_state_bytes: runs.bytes,
+        journal_rows: journal.journal_ids.len() as u64,
+        journal_bytes: journal.bytes,
+        journal_days: days.journal,
+        workspace_payload_bytes,
+        host_candidate_bytes,
+        host_recent_payload_bytes,
+        largest_objects,
         blob_bytes,
         blob_bytes_past_cutoff,
         store: store.read()?.retention().space()?.into(),

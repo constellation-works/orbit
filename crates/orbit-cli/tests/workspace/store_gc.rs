@@ -584,6 +584,18 @@ fn journal_retention_plans_then_prunes_applied_rows() {
         }
     }
 
+    let doctor = doctor_check(&fixture, "store-retention");
+    let message = doctor["message"].as_str().unwrap();
+    assert!(
+        message.contains("journal for this workspace and unregistered partitions 3 rows"),
+        "{message}"
+    );
+    assert!(message.contains("older than 14 days"), "{message}");
+    assert!(
+        message.contains("host store") && message.contains("Current workspace"),
+        "{message}"
+    );
+
     let plan = fixture.json(&["gc", "journal", "--json"]);
     assert_eq!(plan["apply"], false);
     assert_eq!(plan["retention_days"], 14);
