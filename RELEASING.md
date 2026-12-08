@@ -325,7 +325,24 @@ If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is mi
 
 #### Promoting the first release after a hotfix
 
-After a hotfix release, the gate's merge-tree step conflicts even when the hotfix bookkeeping is already back-ported. The three-way base is the previous promotion, and since then `main` moved to the hotfix version while the tag moved to the new one, on the same version and CHANGELOG lines. First confirm that only those files differ: `git diff --name-only "$release" "$(git merge-tree --write-tree origin/main "$release" | sed -n '1p')"` lists only the version files, the lockfiles and `CHANGELOG.md`, and the tag's CHANGELOG already holds the hotfix section. Then build the promotion branch from the tag with one `ours` merge of `main`, which keeps the tag's tree exactly:
+After a hotfix release, the gate's merge-tree step conflicts even when the hotfix bookkeeping is already back-ported. The three-way base is the previous promotion, and since then `main` moved to the hotfix version while the tag moved to the new one, on the same version and CHANGELOG lines. Inspect both the conflicted paths and the changes in the merged tree:
+
+```sh
+if merged=$(git merge-tree --write-tree --name-only origin/main "$release"); then
+  :
+else
+  status=$?
+  [ "$status" -eq 1 ] || false
+fi &&
+tree=$(printf '%s\n' "$merged" | sed -n '1p') &&
+git cat-file -e "${tree}^{tree}" &&
+echo 'Conflicted paths:' &&
+printf '%s\n' "$merged" | sed '1d; /^$/q' &&
+echo 'Merged-tree differences:' &&
+git diff --name-only "$release" "$tree"
+```
+
+A Git error stops the check: exit 1 can also indicate an error, so the result must contain a valid tree. Confirm that both lists contain only version files, lockfiles and `CHANGELOG.md`, and that the tag's CHANGELOG already holds the hotfix section. Conflicted paths matter even when the merged tree matches the tag for those files. Then build the promotion branch from the tag with one `ours` merge of `main`, which keeps the tag's tree exactly:
 
 ```sh
 git switch -c "promote/${tag}" "$release" &&
@@ -334,7 +351,7 @@ git diff --quiet "$release" HEAD &&
 git push origin "promote/${tag}"
 ```
 
-Any other file in that list means `main` holds content the release lacks: stop and back-port it instead. Merge the PR with **Create a merge commit** as usual. In 10c the promoted commit is then this `ours` merge, which is not on `agent-main`, so take `promoted` from `origin/main^2^1`, the tag.
+Any other file in either list requires inspection: stop and back-port the missing change instead. Merge the PR with **Create a merge commit** as usual. In 10c the promoted commit is then this `ours` merge, which is not on `agent-main`, so take `promoted` from `origin/main^2^1`, the tag.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
