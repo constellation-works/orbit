@@ -61,7 +61,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
 | [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
-| [Human Decision Channel](./human-decision-channel/1_overview.md) | Complete plugin-request notifications, mail rendering and first downstream adoption | claude |
+| [Human Decision Channel](./human-decision-channel/1_overview.md) | Complete plugin-request notifications, mail rendering and first downstream adoption; decision routing awaits the operator's approval (ORB-33806) | claude |
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |

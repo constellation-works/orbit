@@ -2,17 +2,17 @@
 title: Human decision channel — Decisions
 owner: claude
 created_date: 2026-11-07
-updated_date: 2026-11-28
+updated_date: 2026-12-07
 last_validated: 2026-11-28
 status: Draft
 feature: human-decision-channel
 doc_role: decisions
 type: design
-summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority"
+summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority; proposed with decision routing: one routing table for every gate, the asker never settles its own question, a reader settles only on an agent's kinds, a wait raises no request, and a session holds rights only as an attended shift"
 tags: [human-decision-channel, plugins, distributions]
 paths: ["crates/orbit-core/src/app/task/decision/**", "crates/orbit-types/src/task/decision/request/**", "crates/orbit-web/src/api/decisions.rs"]
 related_features: [plugins, distributions, operator-attention, application-approvals, state-compatibility]
-related_artifacts: [ORB-22824]
+related_artifacts: [ORB-22824, ORB-33806]
 ---
 
 # Human decision channel — Decisions
@@ -185,8 +185,140 @@ included.
   show an answer the corpus has never published or a rule has since replaced, with nothing
   marking which one stands.
 
+The five entries below are proposed with [decision routing](./specs/decision-routing.md)
+([ORB-33806]). They bind once the operator approves that design. All five are standing rules
+(Door 2): each governs every gate, asker, reader and session this channel gains later.
+
+## Every request routes through one table, by the kind of its answers
+
+**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+
+### Context
+
+Three mechanisms each decided who answers a slice of requests: the risk tier (which requests
+an automation could answer), the `answer_triage` right (one gate, one raiser, the recommended
+answer) and the consensus lists (a seat's own calls and decisions). A request raised by a run
+matched none of them and went to the operator whatever it asked. The alternative was a fourth
+mechanism: a general `answer` right with routing rules of its own.
+
+### Decision
+
+Who answers a request is the `[consensus.decisions]` list of the kind of its answers. A new
+gate declares how its answers get a kind; a kind in no list is `operator_only`; the floor is
+code. No gate, right or plugin adds another routing rule.
+
+### Consequences
+
+- Readers, shadow, agreement figures, dispute and reversal are built once and cover every gate.
+- A new kind is one enum value and one default list.
+- Cost: the table named for consensus now also routes requests no seat raised, so its name
+  undersells it, and a mistake in one list misroutes every gate that uses the kind.
+
+## The asker never settles its own question
+
+**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+
+### Context
+
+An asker states the kind of each option it offers and marks one recommended. If a weak kind
+could settle with no reader, an asker could label an option `routine` and have its own
+recommendation applied. The plugin-request rule already refuses to let a raiser grade its own
+blast radius.
+
+### Decision
+
+A request raised by a run opens at no lower than one reader, and the reader is never the
+mandate, run or session that raised it. `no_approval` applies only to a seat's own tagged
+decision, which is recorded at once and listed for veto. This applies to every asker and gate
+added later.
+
+### Consequences
+
+- A mislabelled option still meets a second reader before it takes effect.
+- Cost: a question whose answer really is routine waits for a seat's next cycle, and with no
+  live seat it waits an hour and then reaches the operator.
+
+## A reader settles only on an agent's kinds, and passes up the rest
+
+**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+
+### Context
+
+A request often offers an ordinary option beside a waiver or a change of scope. Routing by the
+strictest option would send nearly every such request to the operator. Routing by the
+recommended option alone would let a reader choose the waiver.
+
+### Decision
+
+A request opens at the list of its recommended answer. A reader may choose only an option whose
+kind sits on its own list or a weaker one. When it judges that a stricter option is right, or
+that the request is mislabelled, it passes the request up with its reason. A request moves
+toward the operator and never away. This applies to every reader: a seat, a panel, an attended
+session.
+
+### Consequences
+
+- An agent's wrong answer is always one that can be undone.
+- The operator's queue holds what an agent judged to be the operator's, with a reason.
+- Cost: when the right answer was the stricter option and the reader settled on the recommended
+  one, the operator never sees the request; the loss is rework, and only the digest's
+  off-recommendation and repeat sections can show the pattern.
+
+## A wait raises no request
+
+**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+
+### Context
+
+A block that only waits (a red base branch, a quota that resets, a task that must land first)
+was raised as a request with one answer and a human action that said to come back later. One
+red base produced eight such requests in two days. The alternative was to let a seat answer
+them.
+
+### Decision
+
+Work that waits on a condition Orbit can observe is requeued under a hold that names the
+condition, and is admitted again when the condition clears. It becomes a request only when its
+bound is reached. A request is for a choice or an act, never for the passing of time. This
+applies to every later lane that would park work on a condition.
+
+### Consequences
+
+- One cause no longer becomes one request per task.
+- A held task is listed with its hold, not among decisions.
+- Cost: every wait needs a condition a machine can read; a cause Orbit cannot observe still
+  becomes a request, and a stale observation delays the return by its refresh interval.
+
+## A session holds a seat's rights only as an attended shift
+
+**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+
+### Context
+
+Supervising sessions answered requests and moved tasks through the operator override. The
+record then named the operator for an agent's choice, with no scope and no ledger. The only
+caller binding a process cannot claim by setting a value is the broker of a host-started
+sandbox, which a chat session does not have. The alternatives were to permit the override for
+sessions, or a server flag naming a mandate.
+
+### Decision
+
+A session exercises a seat's rights only by attending the seat: an admission the operator
+gives for that session id, recorded in the mandate's authority record, with every call checked
+by the resident guard and written under the session's own key. No mechanism writes a session's
+act under the operator's or a human's label. This applies to every later interactive surface.
+
+### Consequences
+
+- A session's decisions are scoped, ledgered and named as the session's.
+- One seat has one holder: a cycle or a session, never both.
+- Cost: one operator admission per session and shift; a restarted session asks again because
+  the session id is not stored; and the binding is an accident guard, not a boundary, against a
+  process running as the same OS user.
+
 ## Task References
 
+- [ORB-33806] — designed decision routing and proposed the five routing rules.
 - [ORB-30021] — proposed the decision history view and this rule.
 - [ORB-29992] — proposed sending standing notices through the channel as fleet notices.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback and proposed these rules.
