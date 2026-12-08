@@ -427,8 +427,35 @@ fn review_gate_handoff(
     refused: &DispatchError,
     admission: &Value,
 ) -> Value {
+    let owner_run_id = fixture.input["job_run_id"].as_str().unwrap();
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+    let run_id = match RunLifecycle::job_run_state(&host, owner_run_id).unwrap() {
+        Some(state) if state.is_terminal() => {
+            let source = RunLifecycle::get_job_run(&host, owner_run_id)
+                .unwrap()
+                .unwrap();
+            let retry = RunLifecycle::insert_job_run(
+                &host,
+                &source.job_id,
+                source.attempt + 1,
+                Utc::now(),
+                source.input,
+                Some(source.run_id),
+            )
+            .unwrap();
+            RunLifecycle::mark_job_run_running(
+                &host,
+                &retry.run_id,
+                Utc::now(),
+                std::process::id(),
+            )
+            .unwrap();
+            retry.run_id
+        }
+        _ => owner_run_id.to_string(),
+    };
     let mut pipeline = json!({
-        "worktree": {"job_run_id": fixture.input["job_run_id"], "workspace_path": fixture.repo},
+        "worktree": {"job_run_id": owner_run_id, "workspace_path": fixture.repo},
         "sync_base": {"base": "main", "base_ref": "main"},
     });
     if !admission.is_null() {
@@ -441,7 +468,7 @@ fn review_gate_handoff(
         &json!({
         "failed_step_id": failed_step_id, "error_code": refused.failure_code(),
         "error_message": refused.to_string(),
-        "run_id": fixture.input["job_run_id"],
+        "run_id": run_id,
         "job_input": {"task_ids": [fixture.task_id], "base_branch": "main", "base_sync": "local"},
         "pipeline": pipeline,
     }), false, &Default::default(), None).unwrap()

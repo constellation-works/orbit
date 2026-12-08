@@ -49,6 +49,7 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         request: &orbit_types::workflow::automation::DirectLandingRequest,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         crate::app::automation::record_direct_landing_intent(self.runtime, request)
     }
 
@@ -56,6 +57,7 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         request: &orbit_types::workflow::automation::DirectLandingRequest,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         claims::record_direct_landing(self.runtime, request)
     }
 
@@ -113,6 +115,10 @@ impl RunLifecycle for EngineHost<'_> {
 
     fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
         claims::get_job_run(self.runtime, run_id)
+    }
+
+    fn job_run_state(&self, run_id: &str) -> Result<Option<JobRunState>, OrbitError> {
+        self.runtime.stores().jobs().get_job_run_state(run_id)
     }
 
     fn read_run_state(
@@ -211,6 +217,7 @@ impl RunLifecycle for EngineHost<'_> {
         note: Option<String>,
         comment: Option<String>,
     ) -> Result<Task, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         task::start_task_as_system(self.runtime, task_id, note, comment)
     }
 
@@ -226,6 +233,7 @@ impl RunLifecycle for EngineHost<'_> {
     /// claimed leaf has already been refused upstream, and an unbound ordinary
     /// run keeps the pre-existing local admission unchanged.
     fn admit_task_for_workflow(&self, task_id: &str, workflow: &str) -> Result<Task, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         claims::admit_task_for_workflow(self.runtime, task_id, workflow)
     }
 
@@ -234,6 +242,7 @@ impl RunLifecycle for EngineHost<'_> {
         task_id: &str,
         update: TaskActivityUpdate,
     ) -> Result<Task, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         claims::update_task_from_activity(self.runtime, task_id, update)
     }
 
@@ -242,6 +251,7 @@ impl RunLifecycle for EngineHost<'_> {
         report: &orbit_types::workflow::handoff::FindingInvalidReport,
         base_branch: &str,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         task_automation::reject_invalid_finding(self.runtime, report, base_branch)
     }
 
@@ -253,6 +263,9 @@ impl RunLifecycle for EngineHost<'_> {
         activity: &str,
         paths: &[String],
     ) -> Result<Vec<String>, OrbitError> {
+        // Fence on the executing run, not the `run_id` parameter: on a resumed
+        // run, `run_id` is the worktree batch owner from the terminal source run.
+        self.ensure_bound_run_not_terminal()?;
         claims::widen_task_context_files(self.runtime, task_id, run_id, step, activity, paths)
     }
 
@@ -261,6 +274,11 @@ impl RunLifecycle for EngineHost<'_> {
         task_id: &str,
         update: TaskAutomationUpdate,
     ) -> Result<(), OrbitError> {
-        task_automation::apply_task_automation_update(self.runtime, task_id, update)
+        task_automation::apply_task_automation_update(
+            self.runtime,
+            task_id,
+            update,
+            self.bound_run_id(),
+        )
     }
 }

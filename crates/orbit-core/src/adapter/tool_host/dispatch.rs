@@ -382,58 +382,67 @@ fn execute_admitted(
             ),
         )
         .map(automation::Outcome::into_value),
-        OrbitBuiltinAction::Decision(verb) => run_audited_task_mutation(
-            core,
-            session_context,
-            (agent_for_audit.as_deref(), model_for_audit.as_deref()),
-            matches!(
+        OrbitBuiltinAction::Decision(verb) => {
+            if matches!(
                 verb,
                 DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
-            )
-            .then(|| MutationAudit {
-                verb: match verb {
-                    DecisionVerb::Submit => "decision_submit",
-                    DecisionVerb::PluginRaise => "decision_plugin_raise",
-                    _ => "decision_raise",
+            ) && let Some(run_id) = task_scope.run_id.as_deref()
+            {
+                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+            }
+            run_audited_task_mutation(
+                core,
+                session_context,
+                (agent_for_audit.as_deref(), model_for_audit.as_deref()),
+                matches!(
+                    verb,
+                    DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
+                )
+                .then(|| MutationAudit {
+                    verb: match verb {
+                        DecisionVerb::Submit => "decision_submit",
+                        DecisionVerb::PluginRaise => "decision_plugin_raise",
+                        _ => "decision_raise",
+                    },
+                    detail: json!({"tool": "orbit.decision"}),
+                    requested_target: None,
+                }),
+                |value: &Value| {
+                    MutationOutcome::applied(
+                        value
+                            .get("task_id")
+                            .and_then(Value::as_str)
+                            .map(ToOwned::to_owned),
+                    )
                 },
-                detail: json!({"tool": "orbit.decision"}),
-                requested_target: None,
-            }),
-            |value: &Value| {
-                MutationOutcome::applied(
-                    value
-                        .get("task_id")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned),
-                )
-            },
-            || {
-                task::exec(
-                    core,
-                    task::Command::Decision(
-                        verb,
-                        task::Input::from_tool_entry(
-                            input,
-                            ToolCall {
-                                caller: ToolCaller {
-                                    session_context,
-                                    agent,
-                                    model,
-                                    reservation_owner,
-                                    activity,
+                || {
+                    task::exec(
+                        core,
+                        task::Command::Decision(
+                            verb,
+                            task::Input::from_tool_entry(
+                                input,
+                                ToolCall {
+                                    caller: ToolCaller {
+                                        session_context,
+                                        agent,
+                                        model,
+                                        reservation_owner,
+                                        activity,
+                                    },
+                                    operator,
+                                    resident_action_key,
+                                    resident_ticket: resident_call
+                                        .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
                                 },
-                                operator,
-                                resident_action_key,
-                                resident_ticket: resident_call
-                                    .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
-                            },
+                            ),
                         ),
-                    ),
-                )
-                .and_then(task::Outcome::into_tool_answer)
-                .map(|(answer, _)| answer)
-            },
-        ),
+                    )
+                    .and_then(task::Outcome::into_tool_answer)
+                    .map(|(answer, _)| answer)
+                },
+            )
+        }
         OrbitBuiltinAction::Experiment(verb) => experiment::exec(
             core,
             experiment::Command::new(
@@ -516,11 +525,17 @@ fn execute_admitted(
             .into_value()
         }
         OrbitBuiltinAction::Task(verb) => {
+            let mutation_verb = task_verb_mutation_name(verb, &input);
+            if mutation_verb.is_some()
+                && let Some(run_id) = task_scope.run_id.as_deref()
+            {
+                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+            }
             let input_task_id = input
                 .get("id")
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned);
-            let audit = task_verb_mutation_name(verb, &input).map(|mutation_verb| {
+            let audit = mutation_verb.map(|mutation_verb| {
                 let mut detail = serde_json::Map::new();
                 detail.insert("tool".into(), json!(verb.tool_name()));
                 if let Some(requested_status) = input.get("status").and_then(Value::as_str) {

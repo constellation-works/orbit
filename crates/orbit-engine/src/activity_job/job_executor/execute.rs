@@ -152,6 +152,7 @@ pub fn execute_job_with_resume(
     let mut parked = None;
     let mut index = 0;
     while let Some(step) = job.steps.get(index) {
+        ctx.ensure_run_not_terminal()?;
         let step_index = index as u32;
         if replay_from == Some(index) {
             // Retained host history is provenance, never permission to skip a
@@ -241,6 +242,19 @@ pub fn execute_job_with_resume(
             Ok(false) => run_admitted_step(step, &ctx),
             Err(error) => Err(error),
         };
+        if !skipped && let Some(state) = ctx.terminal_run_state()? {
+            // A gracefully cancelled pull drain ends itself `cancelled` inside
+            // its final pass; stop cleanly without checkpointing or advancing.
+            if ran.as_ref().is_ok_and(|outcome| outcome.success)
+                && ctx.is_graceful_drain_cancel(state)
+            {
+                break;
+            }
+            return Err(DispatchError::RunTerminal {
+                run_id: ctx.run_id.clone(),
+                state,
+            });
+        }
         let failure = match ran {
             Ok(outcome) if outcome.success => Ok(outcome),
             Ok(outcome) => {
@@ -317,6 +331,9 @@ pub fn execute_job_with_resume(
                 child_cancelled = true;
                 break;
             }
+            // A terminal run admits no further work: do not run final recovery,
+            // failure handoff, or later steps, and do not checkpoint late results.
+            Err((error @ DispatchError::RunTerminal { .. }, _, _)) => return Err(error),
             // A parked delivery already recorded its stop. Neither repair nor
             // failure handoff may change its task or candidate on this run.
             Err((error @ DispatchError::DeliveryRefused { .. }, _, _)) => return Err(error),
@@ -345,6 +362,9 @@ pub fn execute_job_with_resume(
                     failure_code.as_ref(),
                     &mut final_recovery,
                 );
+                // Re-check in case the run turned terminal while final recovery
+                // was running; neither resume nor failure handoff may proceed.
+                ctx.ensure_run_not_terminal()?;
                 if let FinalRecoveryVerdict::Resume(target, context) = verdict {
                     resume_context = Some(*context);
                     forget_step_outputs_from(&ctx, job, target);

@@ -154,6 +154,7 @@ pub(super) fn run_fan_out(
     let mut collected_count = 0u32;
     let mut failed_count = 0u32;
     let mut first_error: Option<DispatchError> = None;
+    let mut run_terminal: Option<DispatchError> = None;
     let mut first_git_hold: Option<DispatchError> = None;
     let mut failure_diagnostic = FailedOutcomeDiagnostic::default();
     let mut sorted = results
@@ -190,6 +191,9 @@ pub(super) fn run_fan_out(
             Err(e) => {
                 failed_count += 1;
                 errors.push(Value::String(e.to_string()));
+                if matches!(e, DispatchError::RunTerminal { .. }) && run_terminal.is_none() {
+                    run_terminal = Some(e.clone());
+                }
                 if !panicked_workers.contains(&idx) && first_error.is_none() {
                     first_error = Some(e);
                 }
@@ -216,6 +220,10 @@ pub(super) fn run_fan_out(
 
     if let Some(error_key) = &fan_in.errors {
         record_pipeline(ctx, error_key, Value::Array(errors));
+    }
+
+    if let Some(err) = run_terminal {
+        return Err(err);
     }
 
     if !block_ok && let Some(err) = first_error {

@@ -161,6 +161,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
     let mut failure = failure;
     let mut round = 1;
     loop {
+        ctx.ensure_run_not_terminal()?;
         let check_repair =
             orbit_types::workflow::is_pr_auto_fix_check_repair(&failure.diagnostic());
         let recovery = match check_repair_route(&declared, ctx, check_repair) {
@@ -300,6 +301,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
         };
         // [ORB-14822] The agent cannot commit its repair; the host does,
         // and the retry below runs on that commit.
+        ctx.ensure_run_not_terminal()?;
         if let RetryPlan::Commit {
             recovery_model,
             bound,
@@ -328,6 +330,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
             }
         }
         emit_audit(pending_audit.take());
+        ctx.ensure_run_not_terminal()?;
         let rounds_left = round < MAX_CONFLICT_RECOVERY_ROUNDS;
         let recovered_conflict = (declared.name == PR_CONFLICT_RECOVERY_ACTIVITY && rounds_left)
             .then(|| failure.diagnostic());
@@ -492,6 +495,7 @@ fn post_recovery_attempt(
         {
             PostRecovery::RecoverAgain(handoff)
         }
+        Err(error @ DispatchError::RunTerminal { .. }) => PostRecovery::Settled(Err(error)),
         Err(DispatchError::DeliveryRefused {
             action,
             refusal,

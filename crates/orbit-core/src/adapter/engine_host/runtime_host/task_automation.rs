@@ -30,6 +30,7 @@ pub(super) fn apply_locked_task_automation_update(
     runtime: &OrbitRuntime,
     task_id: &str,
     update: TaskAutomationUpdate,
+    bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     // The landing a done transition names: its status note, else the PR this
     // update records (a batch merge passes only the merged PR's ref).
@@ -57,7 +58,10 @@ pub(super) fn apply_locked_task_automation_update(
                 )
             })?;
             updated = Some(apply_task_automation_update_under_lock(
-                runtime, task_id, update,
+                runtime,
+                task_id,
+                update,
+                bound_run_id,
             )?);
             if holds_evidence {
                 crate::app::review::evidence::resume_evidence_hold(runtime, task_id)?;
@@ -79,7 +83,11 @@ fn apply_task_automation_update_under_lock(
     runtime: &OrbitRuntime,
     task_id: &str,
     update: TaskAutomationUpdate,
+    bound_run_id: Option<&str>,
 ) -> Result<(Task, TaskStatus), OrbitError> {
+    if let Some(run_id) = bound_run_id {
+        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+    }
     let existing_task = task::get_task(runtime, task_id)?;
     if update
         .expected_status
@@ -180,7 +188,11 @@ pub(super) fn apply_task_automation_update(
     runtime: &OrbitRuntime,
     task_id: &str,
     update: TaskAutomationUpdate,
+    bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
+    if let Some(run_id) = bound_run_id {
+        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+    }
     if let Some(owner) = runtime.run().claim_owner() {
         if update
             .job_run_id
@@ -237,7 +249,7 @@ pub(super) fn apply_task_automation_update(
         )?;
         return Ok(());
     }
-    apply_locked_task_automation_update(runtime, task_id, update)
+    apply_locked_task_automation_update(runtime, task_id, update, bound_run_id)
 }
 
 /// Record an implementer's verified `finding-invalid.json` report as the

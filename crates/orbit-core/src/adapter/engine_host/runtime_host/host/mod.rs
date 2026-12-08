@@ -25,6 +25,10 @@ use crate::application::contracts::EngineHostPort;
 pub struct EngineHost<'a> {
     runtime: &'a OrbitRuntime,
     run_settings: Arc<RunSettings>,
+    /// The executing run this host serves, when bound to a run or inside a
+    /// detached pipeline worker. Mutating task and remote VCS operations
+    /// refuse once that run turns terminal.
+    bound_run_id: Option<String>,
 }
 
 impl<'a> EngineHost<'a> {
@@ -79,7 +83,26 @@ impl<'a> EngineHost<'a> {
         Self {
             runtime,
             run_settings: Arc::new(run_settings),
+            bound_run_id: None,
         }
+    }
+
+    /// Bind this adapter to `run_id`, so mutating host calls refuse once that
+    /// run turns terminal.
+    pub fn with_run_id(mut self, run_id: impl Into<String>) -> Self {
+        self.bound_run_id = Some(run_id.into());
+        self
+    }
+
+    pub(super) fn bound_run_id(&self) -> Option<&str> {
+        self.bound_run_id.as_deref()
+    }
+
+    pub(super) fn ensure_bound_run_not_terminal(&self) -> Result<(), orbit_common::OrbitError> {
+        let Some(run_id) = self.bound_run_id.as_deref() else {
+            return Ok(());
+        };
+        crate::app::run::ensure_run_not_terminal(self.runtime.stores().jobs(), run_id)
     }
 }
 
@@ -94,6 +117,10 @@ impl EngineHostPort for OrbitRuntime {
 
     fn engine_host(&self) -> EngineHost<'_> {
         EngineHost::new(self)
+    }
+
+    fn engine_host_for_run(&self, run_id: &str) -> EngineHost<'_> {
+        EngineHost::new(self).with_run_id(run_id)
     }
 }
 

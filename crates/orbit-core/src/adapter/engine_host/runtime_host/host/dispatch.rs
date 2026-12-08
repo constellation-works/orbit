@@ -45,6 +45,22 @@ impl Dispatch for EngineHost<'_> {
         input: &Value,
         tool_context: ToolContext,
     ) -> Result<Value, DispatchError> {
+        if let Some(run_id) = self.bound_run_id() {
+            match self.runtime.stores().jobs().get_job_run_state(run_id) {
+                Ok(Some(state)) if state.is_terminal() => {
+                    return Err(DispatchError::RunTerminal {
+                        run_id: run_id.to_string(),
+                        state,
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return Err(DispatchError::JobExecution(format!(
+                        "read lifecycle state of run '{run_id}': {error}"
+                    )));
+                }
+            }
+        }
         dispatch::run_deterministic(self.runtime, action, config, input, tool_context)
     }
 

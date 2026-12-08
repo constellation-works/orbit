@@ -152,6 +152,7 @@ pub(crate) use standing_drain::{
     DrainAdmissionWindow, drain_admission_windows_since, drain_intent_json,
     record_drain_start_intent,
 };
+pub(crate) use state_write::{ensure_run_not_terminal, terminal_run_error};
 pub(crate) use step_recovery::{recovery_run_descends_from, validate_step_recovery_mutation};
 pub use types::{
     JobRunCancelOutcome, JobRunCancelResult, JobRunCancelResultProfile, JobRunListParams,

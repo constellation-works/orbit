@@ -12,7 +12,8 @@ use super::super::super::forge_text;
 use super::super::super::freshness::branch_freshness_against_ref;
 use super::super::super::git::git_output;
 use super::super::super::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
+    FailedHandoffPhase, HandoffContext, ensure_executing_run_not_terminal, load_handoff_context,
+    record_failed_handoff,
 };
 use super::super::super::operations;
 use super::super::body::{
@@ -342,6 +343,10 @@ fn open_or_reuse_pr<
                     allowed_body_bytes = GITHUB_PR_BODY_BYTE_LIMIT,
                     "creating pull request with bounded body projection"
                 );
+                if let Some(executing_run_id) = input_string_field(input, "run_id") {
+                    ensure_executing_run_not_terminal(host, &executing_run_id, "pr_open")
+                        .map_err(|error| Box::new((FailedHandoffPhase::PrCreate, error)))?;
+                }
                 let created = match host.run_private_vcs_operation(
                     operations::PR_CREATE,
                     json!({

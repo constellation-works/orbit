@@ -173,6 +173,9 @@ pub(in crate::activity_job::job_executor) fn attempt_final_recovery(
     };
     let snapshot = CheckoutSnapshot::observe(ctx, &attempt.worktree.workspace_path);
     let answer = provider_answer(&attempt, recovery_input);
+    if ctx.terminal_run_state().ok().flatten().is_some() {
+        return types::FinalRecoveryVerdict::Settled;
+    }
     let outcome = admit_provider_answer(&attempt, &snapshot, answer);
     conclude_outcome(&attempt, outcome)
 }

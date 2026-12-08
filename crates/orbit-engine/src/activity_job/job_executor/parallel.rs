@@ -93,6 +93,7 @@ pub(super) fn run_parallel(
     let mut successes = 0u32;
     let mut failures = 0u32;
     let mut first_error: Option<DispatchError> = None;
+    let mut run_terminal: Option<DispatchError> = None;
     let mut failure_diagnostic = FailedOutcomeDiagnostic::default();
     // [ORB-20158] Branches waiting on an auto-task step: neither a success
     // nor a failure. The join decides once they settle.
@@ -113,6 +114,9 @@ pub(super) fn run_parallel(
             }
             Err(e) => {
                 failures += 1;
+                if matches!(e, DispatchError::RunTerminal { .. }) && run_terminal.is_none() {
+                    run_terminal = Some(e.clone());
+                }
                 if first_error.is_none() {
                     first_error = Some(e.clone());
                 }
@@ -163,6 +167,10 @@ pub(super) fn run_parallel(
         && let Some(park) = merge_parked(parks)
     {
         return Err(DispatchError::AutoTaskParked(Box::new(park)));
+    }
+
+    if let Some(err) = run_terminal {
+        return Err(err);
     }
 
     if !block_ok && let Some(err) = first_error {
@@ -446,6 +454,7 @@ fn checkpoint_branch(
     result: Result<StepOutcome, DispatchError>,
 ) -> Result<StepOutcome, DispatchError> {
     let outcome = result?;
+    ctx.ensure_run_not_terminal()?;
     if !outcome.success || ctx.restored_branches.is_none() {
         return Ok(outcome);
     }
