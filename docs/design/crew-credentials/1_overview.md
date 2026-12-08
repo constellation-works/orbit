@@ -3,7 +3,7 @@ title: Crew Credentials — Overview
 owner: claude
 created_date: 2026-10-20
 updated_date: 2026-11-28
-last_validated: 2026-11-28
+last_validated: 2026-12-08
 status: Draft
 stage: shipped
 next: "—"
