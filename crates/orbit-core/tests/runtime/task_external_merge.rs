@@ -62,6 +62,7 @@ crate::scenario_table!(
     an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
     an_unreadable_unmet_criteria_report_holds_settlement_fail_closed,
     a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
+    a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
     approving_a_task_held_for_unmet_criteria_reaches_done
 );
 
@@ -999,6 +1000,8 @@ fn an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared()
     let task = fx.add_task("Delivered with a shortfall", TaskStatus::Review, &[701]);
     fx.merge(701, &task, BOT, &fx.base.clone());
     fx.report_partial_criterion(&task);
+    let error = fx.settle_err(&task, "unclaimed active report");
+    assert!(error.contains("approve the task"), "{error}");
     assert_unmet_hold_everywhere(&fx, &task, "criterion 2 partial", "active report");
     fx.clear_unmet_criteria(&task);
     let settlement = fx.settle_one(&task);
@@ -1044,6 +1047,22 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
         fx.merge(number, task, "alice", LANDING);
         match held {
             Some(expected) => {
+                let error = fx.settle_err(task, "revoked handoff");
+                assert!(
+                    !error.to_ascii_lowercase().contains("approve"),
+                    "revoked handoff hold must not suggest ordinary approval: {error}"
+                );
+                assert!(
+                    error.contains(&format!(
+                        "orbit task recover-claim {} --phase handed_off --status",
+                        handoff.claim_id
+                    )),
+                    "revoked handoff hold must suggest claim recovery: {error}"
+                );
+                assert!(
+                    task::approve_task(&fx.runtime, task, None, None).is_err(),
+                    "ordinary approval must fail while the handed_off claim owns the task"
+                );
                 assert_unmet_hold_everywhere(&fx, task, expected, "revoked handoff");
                 fx.assert_phase(
                     &handoff.claim_id,
@@ -1056,6 +1075,71 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
                 fx.assert_done(task, "a cleared report settles the revoked handoff");
             }
         }
+    }
+}
+
+fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command() {
+    for (index, target) in [TaskStatus::Done, TaskStatus::Blocked]
+        .into_iter()
+        .enumerate()
+    {
+        let fx = Fixture::new();
+        let number = 4961 + index as u64;
+        *fx.report_before_claim.borrow_mut() = Some(
+            json!({"run_id": "jrun-held", "criteria": [
+                {"criterion": 2, "status": "partial", "reason": "docs missing"}
+            ]})
+            .to_string(),
+        );
+        let handoff = fx.handed_off(number, Authority::Revoked);
+        let task = handoff.task.as_str();
+        fx.merge(number, task, "alice", LANDING);
+
+        let refusal = fx.settle_err(task, "revoked handoff with unmet criteria");
+        assert!(
+            refusal.contains("held for review") && refusal.contains("criterion 2 partial"),
+            "{refusal}"
+        );
+        assert!(
+            !refusal.to_ascii_lowercase().contains("approve"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains(&format!(
+                "orbit task recover-claim {} --phase handed_off --status done --reason <reason> \
+                 --request <key>",
+                handoff.claim_id
+            )),
+            "{refusal}"
+        );
+        let approval_refusal = task::approve_task(&fx.runtime, task, None, None)
+            .expect_err("ordinary approval refuses under a handed_off claim")
+            .to_string();
+        assert!(
+            approval_refusal.contains("active execution claim"),
+            "{approval_refusal}"
+        );
+        fx.assert_phase(
+            &handoff.claim_id,
+            ExecutionClaimPhase::HandedOff,
+            "refusals leave claim ownership intact",
+        );
+        fx.assert_status(task, TaskStatus::Review, "refusals leave task in review");
+
+        let recovered = orbit_core::app::review::recover_claim_as_operator(
+            &fx.runtime,
+            &handoff.claim_id,
+            "handed_off",
+            target,
+            "operator",
+            "operator disposition for held delivery",
+            ("operator-recover", &format!("recover-held-{index}")),
+        )
+        .expect("suggested recover-claim remedy succeeds");
+        assert_eq!(recovered["phase"], "revoked", "{recovered}");
+        assert_eq!(recovered["task_status"], target.to_string(), "{recovered}");
+        fx.assert_phase(&handoff.claim_id, ExecutionClaimPhase::Revoked, "recovered");
+        fx.assert_status(task, target, "recovered target status");
     }
 }
 
