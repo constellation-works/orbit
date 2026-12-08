@@ -53,6 +53,8 @@ mod command;
 
 mod git_protection;
 
+mod github_auth;
+
 mod host;
 
 mod permission;

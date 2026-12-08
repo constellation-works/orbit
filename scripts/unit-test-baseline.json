@@ -237,10 +237,13 @@
         "app/automation/tests/source.rs::replay_moves_a_retained_exclusion_onto_its_canonical_commit",
         "app/automation/tests/source.rs::replay_provider_lookups_use_a_fresh_source_after_the_initial_head",
         "app/automation/tests/source.rs::slow_quota_probe_consuming_source_deadline_prevents_spawning_gh",
+        "app/automation/tests/source.rs::source_gh_children_get_only_the_gh_environment",
         "app/automation/tests/source.rs::timed_out_source_reaps_its_leader_and_kills_the_grandchild",
         "app/automation/tests/stall.rs::concurrent_reporters_for_one_divergence_persist_one_friction",
         "app/automation/tests/stall.rs::retries_and_sibling_consumers_reuse_one_divergence_record",
         "app/codebase/tests/presence.rs::permission_denied_lookup_does_not_claim_absence",
+        "app/doctor/tests/github_auth.rs::github_probes_run_only_for_the_operator_and_name_the_refused_permission",
+        "app/doctor/tests/github_auth.rs::parses_github_remote_forms",
         "app/doctor/tests/permissions.rs::disappearing_entries_are_skipped_at_metadata_and_read_dir_boundaries",
         "app/doctor/tests/permissions.rs::repair_refuses_final_and_parent_symlink_swaps_after_scanning",
         "app/doctor/tests/plugin_enablement.rs::absent_or_clean_host_config_is_ok",
@@ -521,6 +524,7 @@
         "executor/automation/ci/tests/pending.rs::red_run_that_failed_the_same_step_for_another_cause_stays_held",
         "executor/automation/ci/tests/pending.rs::red_run_that_reproduced_on_the_previous_completed_run_is_not_held",
         "executor/automation/tests/github_host.rs::background_read_at_the_background_reserve_runs_nothing",
+        "executor/automation/tests/github_host.rs::sweep_gh_children_get_only_the_gh_environment",
         "executor/automation/vcs/base/tests/claim.rs::a_base_replay_cut_by_a_shortened_deadline_is_inconclusive_and_not_cached",
         "executor/automation/vcs/base/tests/claim.rs::a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached",
         "executor/automation/vcs/base/tests/claim.rs::a_candidate_rerun_stopped_at_the_reserve_still_attributes_its_failures_to_the_base",
@@ -532,6 +536,7 @@
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_disabled_by_setting",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_on_task_batch_and_finalize_paths",
         "executor/automation/vcs/commit/tests/message.rs::regression_trailers_two_relations_in_order_and_missing_evidence",
+        "executor/automation/vcs/operations/tests/process.rs::delivery_gh_children_get_only_the_gh_environment",
         "executor/automation/vcs/operations/tests/process.rs::held_core_refuses_a_delivery_read_before_gh_runs",
         "executor/automation/vcs/operations/tests/process.rs::rate_limited_private_vcs_read_carries_the_typed_throttle",
         "executor/automation/vcs/operations/tests/push_retry.rs::invalid_evidence_ref_and_head_are_refused_before_push",
@@ -609,6 +614,7 @@
     "orbit-runtime": {
       "test_function_paths": [
         "base/tests/role.rs::resolves_each_process_role_and_its_accessor_answers",
+        "host/forge/tests/pr_forge.rs::forge_gh_children_get_only_the_gh_environment",
         "host/forge/tests/pr_forge.rs::held_forge_read_is_refused_typed_and_runs_nothing",
         "host/forge/tests/pr_forge.rs::live_read_preserves_another_stale_observation",
         "host/forge/tests/pr_forge_rerun.rs::rerun_refuses_after_bounded_wait_and_names_running_workflow",
@@ -751,6 +757,9 @@
     "orbit-tools": {
       "test_function_paths": [
         "builtin/proc/tests/git_config.rs::config_writes_are_refused_in_flag_and_subcommand_form",
+        "github_auth/tests/mod.rs::gh_environment_is_the_baseline_and_allowlist_without_provider_keys",
+        "github_auth/tests/mod.rs::github_refusals_classify_as_credential_or_permission",
+        "github_auth/tests/mod.rs::the_request_builder_never_inherits_and_its_spawn_binds_the_gh_environment",
         "plugin/tests/callback/credential.rs::a_forged_record_on_the_callback_descriptor_is_not_a_credential",
         "plugin/tests/callback/mod.rs::a_failed_credential_open_removes_the_minted_record",
         "plugin/tests/envelope.rs::a_delivered_value_in_an_update_name_cannot_reach_diagnostics_or_audit",

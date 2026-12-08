@@ -782,14 +782,39 @@ fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(s
 fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let input = json!({"pr": "42", "workspace_path": path_str(&fx.repo)});
-    for message in "HTTP 400: Bad Request;HTTP 401: Unauthorized;HTTP 403: Forbidden;HTTP 404: Not Found;HTTP 409: Conflict;HTTP 410: Gone;HTTP 422: Unprocessable Entity;HTTP 429: Too Many Requests;bad credentials;permission denied;not accessible by integration;authentication required;SAML authorization required;rate limit exceeded;HTTP 418: I'm a teapot;HTTP 4990: Not a 499 status token;https://api.github.com/graphql?status=499;Head sha can't be blank".split(';') {
+    for message in [
+        "HTTP 400: Bad Request",
+        "HTTP 401: Unauthorized",
+        "HTTP 403: Forbidden",
+        "HTTP 404: Not Found",
+        "HTTP 409: Conflict",
+        "HTTP 410: Gone",
+        "HTTP 422: Unprocessable Entity",
+        "HTTP 429: Too Many Requests",
+        "bad credentials",
+        "permission denied",
+        "not accessible by integration",
+        "authentication required",
+        "SAML authorization required",
+        "rate limit exceeded",
+        "HTTP 418: I'm a teapot",
+        "HTTP 403: Resource not accessible by integration",
+        "HTTP 4990: Not a 499 status token",
+        "https://api.github.com/graphql?status=499",
+        "Head sha can't be blank",
+    ] {
         fx.script_pr_views(&[message]);
         let error = run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input)
             .unwrap_err();
-        let failure = error
-            .private_vcs_failure()
-            .unwrap();
-        assert_eq!(failure.class, PrivateVcsFailureClass::Other);
+        let failure = error.private_vcs_failure().unwrap();
+        let expected = if message.starts_with("HTTP 401") || message == "bad credentials" {
+            PrivateVcsFailureClass::Credential
+        } else if message.contains("Resource not accessible") {
+            PrivateVcsFailureClass::Permission
+        } else {
+            PrivateVcsFailureClass::Other
+        };
+        assert_eq!(failure.class, expected, "{message}");
         assert_eq!(fx.pr_view_reads(), 1, "{message}: no retry");
     }
     fx.script_pr_views(&["HTTP 499: Bad credentials"]);
@@ -870,7 +895,22 @@ fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path
         );
         assert_eq!(fx.forge_calls(), ["pr list", "pr create"], "{outcome}");
         assert!(fx.forge_lines("created-prs").is_empty(), "{outcome}");
-        assert_create_failure(&host, &error, diagnostic);
+        // A permission refusal is typed and names the permissions Orbit needs.
+        let reported = if outcome == "auth" {
+            format!(
+                "{}: {diagnostic}",
+                orbit_tools::github_auth::permission::permission_failure_hint()
+            )
+        } else {
+            diagnostic.to_string()
+        };
+        assert_create_failure(&host, &error, &reported);
+        if outcome == "auth" {
+            assert_eq!(
+                error.private_vcs_failure().map(|failure| failure.class),
+                Some(PrivateVcsFailureClass::Permission)
+            );
+        }
     }
 }
 

@@ -42,6 +42,14 @@ const REPORT_PROBES: &[DoctorProbe] = &[
         routed_provider_rows(probe.runtime, probe.env)
     }),
     DoctorProbe::many("provider-auth", |probe| provider_auth_rows(probe.runtime)),
+    DoctorProbe::one("github-auth", |probe| {
+        super::github_auth::github_auth_row(
+            &probe.runtime.paths().repo_root,
+            probe.env,
+            probe.operator_run,
+        )
+    })
+    .slow(),
     DoctorProbe::many("provider-limits", |probe| {
         provider_limit_rows(probe.runtime)
     }),
@@ -225,7 +233,7 @@ pub fn run_doctor_report(
     if workers <= 1 {
         return probes
             .iter()
-            .flat_map(|probe| probe.run(runtime, env, deep, host))
+            .flat_map(|probe| probe.for_operator().run(runtime, env, deep, host))
             .collect();
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -237,7 +245,10 @@ pub fn run_doctor_report(
             let Some(&index) = dispatch.get(turn) else {
                 return done;
             };
-            done.push((index, probes[index].run(runtime, env, deep, host)));
+            done.push((
+                index,
+                probes[index].for_operator().run(runtime, env, deep, host),
+            ));
         }
     };
     let finished = std::thread::scope(|scope| {

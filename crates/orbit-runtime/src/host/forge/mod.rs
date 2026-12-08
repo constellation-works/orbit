@@ -322,6 +322,15 @@ pub trait TaskPrForge: Send + Sync {
         number: u64,
         comment: &str,
     ) -> Result<(), OrbitError>;
+
+    /// This forge over another environment snapshot, when it reads one. A
+    /// fixture that injects its own environment rebinds the real `gh` forge,
+    /// because `gh` gets only the snapshot's variables; substitutes answer
+    /// `None` and stay as injected.
+    #[cfg(any(test, feature = "test-support"))]
+    fn with_env(&self, _env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
+        None
+    }
 }
 
 /// A forge with no PRs, for runtimes that are not bound to a repository.
@@ -616,8 +625,10 @@ impl TaskPrForge for GhTaskPrForge {
             // This text is returned to an agent's call.
             let stderr =
                 orbit_common::security::redaction::redact_all_and_home(result.stderr.trim());
-            if !result.timed_out && forge_refused_request(&stderr) {
-                return Ok(PullRequestMergeOutcome::Refused { reason: stderr });
+            if !result.timed_out
+                && let Some(reason) = forge_refusal_reason(&stderr)
+            {
+                return Ok(PullRequestMergeOutcome::Refused { reason });
             }
             return Err(OrbitError::Execution(format!(
                 "gh api merge of pull request #{number} failed: {stderr}"
@@ -684,6 +695,14 @@ impl TaskPrForge for GhTaskPrForge {
         )
         .map(|_| ())
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn with_env(&self, env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
+        Some(Arc::new(Self {
+            env: env.clone(),
+            review_deliveries: self.review_deliveries.clone(),
+        }))
+    }
 }
 
 /// The forge for a host-bound runtime. This crate's own unit tests never
@@ -722,6 +741,27 @@ pub(super) fn forge_refused_request(stderr: &str) -> bool {
         .and_then(|(_, status)| status.split_once(')'))
         .and_then(|(status, _)| status.parse::<u16>().ok())
         .is_some_and(|status| (400..500).contains(&status) && !matches!(status, 408 | 429))
+}
+
+/// The reason a forge refusal reports, or `None` when [`forge_refused_request`]
+/// does not read `stderr` as one. A credential or permission refusal is typed
+/// by `orbit_tools::github_auth::refusal` and says so, naming the permissions
+/// Orbit needs.
+pub(super) fn forge_refusal_reason(stderr: &str) -> Option<String> {
+    use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
+    if !forge_refused_request(stderr) {
+        return None;
+    }
+    Some(match classify_github_refusal(stderr) {
+        Some(GithubRefusal::Permission) => format!(
+            "{}: {stderr}",
+            orbit_tools::github_auth::permission::permission_failure_hint()
+        ),
+        Some(GithubRefusal::Credential) => {
+            format!("GitHub refused the host's credential; run `gh auth status`: {stderr}")
+        }
+        None => stderr.to_string(),
+    })
 }
 
 fn has_state(entry: &Value, state: &str) -> bool {

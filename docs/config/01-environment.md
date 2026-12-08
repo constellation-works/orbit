@@ -11,6 +11,16 @@ fallback. Crew and service credential names come from configuration, and
 environment forwarding and redaction may inspect a process environment as a
 whole.
 
+Every GitHub CLI process Orbit starts (delivery, sweeps, forge reads and
+merges, task sources, and the `github.*` tools) gets a cleared environment
+holding only `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`,
+`TMPDIR`, `TZ`, `USER`, the four token variables, `GH_HOST`, `GH_CONFIG_DIR`,
+`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`. Nothing
+else from Orbit's own environment reaches it: provider API keys do not, and
+neither do proxy or CA variables such as `HTTPS_PROXY` or `SSL_CERT_FILE`,
+which `gh` therefore runs without. `orbit doctor` reports, on its
+`github-auth` row, which GitHub permissions that credential has.
+
 <!-- BEGIN GENERATED ENVIRONMENT REFERENCE -->
 | Variable | Meaning | Default when unset | Flag relationship |
 |---|---|---|---|

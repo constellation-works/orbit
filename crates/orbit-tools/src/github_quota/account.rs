@@ -20,11 +20,14 @@ pub fn request_account_key(env: &orbit_common::Env, request: &ExecRequest) -> St
     request::request_account(env, request)
 }
 
-/// The record key a `gh` call inheriting this process's environment uses.
+/// The record key a default `gh` call in this process uses.
 pub fn inherited_account_key(env: &orbit_common::Env) -> String {
     request::request_account(
         env,
-        &crate::gh_request::gh_exec_request(Vec::new(), None, 0),
+        &crate::github_auth::bind_gh_environment(
+            env,
+            &crate::gh_request::gh_exec_request(Vec::new(), None, 0),
+        ),
     )
 }
 

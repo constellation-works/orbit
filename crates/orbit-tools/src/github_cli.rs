@@ -15,6 +15,8 @@
 //! Every request builder returns an [`ExecRequest`](orbit_exec::ExecRequest) with `current_dir: None`.
 //! Set it to the repository the query is about before executing — `gh`
 //! otherwise resolves the repository from the caller's working directory.
+//! Every request carries a cleared environment that its spawn binds to
+//! [`crate::github_auth::gh_environment`].
 
 pub use crate::builtin::github::auth::build_exec_request as auth_status_request;
 pub use crate::builtin::github::dependabot_alerts::{
@@ -77,3 +79,4 @@ pub use crate::builtin::github::{
     CheckoutEvidence, LogSelection, StreamedLog, StreamedLogCollector, parse_gh_json,
     strip_ansi_sequences,
 };
+pub use crate::gh_request::gh_exec_request;

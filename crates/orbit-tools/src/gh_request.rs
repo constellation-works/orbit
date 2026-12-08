@@ -1,6 +1,6 @@
 //! The `gh` request primitives every GitHub caller in this crate shares: the
-//! inherited-environment `gh` invocation and the reader that types GitHub's
-//! authenticated throttling answer [ORB-20178].
+//! one `gh` request builder and the reader that types GitHub's authenticated
+//! throttling answer [ORB-20178].
 //!
 //! A crate-root leaf, so `github_quota` builds and classifies `gh` requests
 //! without naming the `builtin` GitHub tools that call into it [ORB-26098].
@@ -13,8 +13,11 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 /// The longest header value or account identifier [`read_throttle`] keeps.
 const MAX_TOKEN_BYTES: usize = 64;
 
-/// A `gh` invocation inheriting this process's environment, with `stdin`
-/// closed.
+/// A `gh` invocation with a cleared environment and `stdin` closed. Every
+/// spawn route binds it to [`crate::github_auth::gh_environment`] (the
+/// baseline, the `gh` allowlist and the credential provider's variables) with
+/// [`crate::github_auth::bind_gh_environment`]; it never inherits the parent
+/// environment.
 pub fn gh_exec_request(
     args: Vec<String>,
     current_dir: Option<String>,
@@ -26,7 +29,7 @@ pub fn gh_exec_request(
         current_dir,
         timeout_ms: Some(timeout_ms),
         stdin_mode: StdinMode::Null,
-        environment_mode: EnvironmentMode::Inherit,
+        environment_mode: EnvironmentMode::ClearAndSet(Vec::new()),
         debug: false,
     }
 }

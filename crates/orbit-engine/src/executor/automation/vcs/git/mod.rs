@@ -5,6 +5,7 @@ mod status;
 mod timeout;
 
 pub use command::BaseSyncMode;
+pub(in crate::executor::automation) use command::base_sync_mode_from_input;
 #[cfg(test)]
 pub(crate) use command::git_run_count;
 pub(crate) use command::{
@@ -14,13 +15,13 @@ pub(crate) use command::{
     git_output_paths, git_output_raw, git_output_raw_with_env, git_output_with_env, git_request,
     git_run, git_run_bytes, git_success, is_ancestor, slug, verify_direct_remote_target,
 };
-pub(in crate::executor::automation) use command::{base_sync_mode_from_input, gh_environment};
 pub use fetch::fetch_remote_base;
 #[cfg(test)]
 pub(crate) use fetch::fetch_remote_base_within;
 pub(in crate::executor::automation) use fetch::{
     normalize_base_branch, resolve_worktree_start_point, resolve_worktree_start_point_for_admission,
 };
+pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(crate) use status::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,

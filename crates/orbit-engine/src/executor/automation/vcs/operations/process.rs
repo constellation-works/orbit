@@ -1,5 +1,7 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
+use orbit_tools::github_auth::permission::permission_failure_hint;
+use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use std::path::Path;
 use std::time::Duration;
 
@@ -128,8 +130,12 @@ pub(in crate::executor::automation::vcs) fn carry_read_hold(
 /// as auth, an unknown head, or an invalid selector must fail on the first
 /// attempt [ORB-16340]. A transient failure is an observation failure unless
 /// a credential, permission, rate-limit or permanent-HTTP diagnostic appears
-/// anywhere in it. Orbit's own refusals never reach this text: they stay
-/// [`OrbitError::Execution`], which is never transient.
+/// anywhere in it. A failure that is not transient is a typed
+/// [`PrivateVcsFailureClass::Credential`] or
+/// [`PrivateVcsFailureClass::Permission`] refusal when
+/// `orbit_tools::github_auth::refusal` reads one, else `Other`. Orbit's own
+/// refusals never reach this text: they stay [`OrbitError::Execution`], which
+/// is never transient.
 fn classify(message: &str) -> PrivateVcsFailureClass {
     let text = message.to_ascii_lowercase();
     let transient = transient_http_499(&text)
@@ -146,7 +152,11 @@ fn classify(message: &str) -> PrivateVcsFailureClass {
         || text.contains("network is unreachable")
         || text.contains("error connecting to ");
     if !transient {
-        PrivateVcsFailureClass::Other
+        match classify_github_refusal(message) {
+            Some(GithubRefusal::Credential) => PrivateVcsFailureClass::Credential,
+            Some(GithubRefusal::Permission) => PrivateVcsFailureClass::Permission,
+            None => PrivateVcsFailureClass::Other,
+        }
     } else if [
         "http 400",
         "http 401",
@@ -234,9 +244,9 @@ fn build_vcs_request(
             current_dir: current_dir.map(|path| path.to_string_lossy().into_owned()),
             timeout_ms: Some(timeout_ms),
             stdin_mode: StdinMode::Null,
-            environment_mode: EnvironmentMode::ClearAndSet(super::super::git::gh_environment(
-                process_env,
-            )),
+            environment_mode: EnvironmentMode::ClearAndSet(
+                orbit_tools::github_auth::gh_environment(process_env),
+            ),
             debug: false,
         })
     }
@@ -359,33 +369,20 @@ pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
     ))
 }
 
-/// Whether `gh`'s diagnostic says it holds no usable GitHub credential: no
-/// login or token found, or GitHub rejecting the one it sent. A permission or
-/// missing-repository answer is a different failure and does not match.
-fn credentials_unavailable(stderr: &str) -> bool {
-    let text = stderr.to_ascii_lowercase();
-    [
-        "gh auth login",
-        "gh_token environment variable",
-        "bad credentials",
-        "not logged in",
-    ]
-    .iter()
-    .any(|token| text.contains(token))
-        || text.contains("http 401")
-}
-
 pub(in crate::executor::automation::vcs) fn succeeded(
     result: orbit_exec::ExecutionResult,
     operation: &str,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     if !result.success {
-        // Name a missing credential as such, so the caller's refusal is not
-        // read as a missing review or a landing hold [ORB-28025].
-        let reason = if credentials_unavailable(&result.stderr) {
-            "GitHub credentials are unavailable to the host's guarded read: "
-        } else {
-            ""
+        // Name a missing credential or permission as such, so the caller's
+        // refusal is not read as a missing review or a landing hold
+        // [ORB-28025].
+        let reason = match classify_github_refusal(&result.stderr) {
+            Some(GithubRefusal::Credential) => {
+                "GitHub credentials are unavailable to the host's guarded read: ".to_string()
+            }
+            Some(GithubRefusal::Permission) => format!("{}: ", permission_failure_hint()),
+            None => String::new(),
         };
         let message = format!(
             "private automation VCS {operation} failed: {reason}{}",

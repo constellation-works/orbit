@@ -70,7 +70,10 @@ pub(super) fn active_guard() -> Option<(GithubQuotaStore, GithubQuotaPolicy)> {
 /// refreshed first when due; `None` while the guard is off.
 pub fn host_quota_status(env: &orbit_common::Env) -> Option<GithubQuotaStatus> {
     let (store, policy) = active_guard()?;
-    let mut probe = crate::gh_request::gh_exec_request(Vec::new(), None, 0);
+    let mut probe = crate::github_auth::bind_gh_environment(
+        env,
+        &crate::gh_request::gh_exec_request(Vec::new(), None, 0),
+    );
     // Status inspection has no caller deadline; use the full refresh timeout.
     probe.timeout_ms = None;
     let account = request::request_account(env, &probe);

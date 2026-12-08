@@ -292,7 +292,9 @@ pub(super) fn recover<
             let permanent_refusal = reply
                 .as_ref()
                 .ok()
-                .filter(|reply| reply["refusal"] == "credential_or_permission")
+                .filter(|reply| {
+                    matches!(reply["refusal"].as_str(), Some("credential" | "permission"))
+                })
                 .map(|reply| {
                     reply["diagnostic"]
                         .as_str()

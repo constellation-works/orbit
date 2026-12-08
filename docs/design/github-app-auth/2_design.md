@@ -226,7 +226,7 @@ modes:
 
 1. **A typed class.** The private-VCS failure classes gain `credential` and `permission`.
    `403` with "Resource not accessible by integration" or "by personal access token" maps to
-   `permission`; the texts `credentials_unavailable` matches today map to `credential`.
+   `permission`; the missing-credential texts the delivery lane matched by hand map to `credential`.
 2. **The permission is named.**
    - In `app` mode the token store holds the granted `permissions`. A permission failure reports
      the [required set](#6-required-permissions) minus the granted set, for example

@@ -1,5 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
+use orbit_tools::github_auth::permission::{REQUIRED_PERMISSIONS, RequiredPermission};
+use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use orbit_tools::github_cli;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -159,13 +161,24 @@ impl HostDependabotQueries {
     }
 }
 
+/// The capability-unavailable detail for a failed alert read. A credential or
+/// permission refusal is typed by `orbit_tools::github_auth::refusal`; any
+/// other HTTP 403 on these endpoints is GitHub withholding the security
+/// permission too, and a 404 means the feature is off for the repository.
 fn classify_alert_failure(family: &str, stderr: &str) -> String {
     let detail = redact_all(stderr.trim());
     let lower = detail.to_ascii_lowercase();
+    match classify_github_refusal(&detail) {
+        Some(GithubRefusal::Credential) => {
+            return format!(
+                "GitHub refused the host's credential for {family}; run `gh auth status`: {detail}"
+            );
+        }
+        Some(GithubRefusal::Permission) => return permission_refused(family, &detail),
+        None => {}
+    }
     if lower.contains("403") {
-        return format!(
-            "GitHub returned HTTP 403 for {family}; the host token lacks the required repository security permission: {detail}"
-        );
+        return permission_refused(family, &detail);
     }
     if lower.contains("404") {
         return format!(
@@ -173,4 +186,18 @@ fn classify_alert_failure(family: &str, stderr: &str) -> String {
         );
     }
     format!("{family} could not be queried; refusing to report zero findings: {detail}")
+}
+
+/// A security-alert read GitHub refused for want of a permission. The
+/// security sweep's optional rows of the required-permissions table name it.
+fn permission_refused(family: &str, detail: &str) -> String {
+    let needed = REQUIRED_PERMISSIONS
+        .iter()
+        .filter(|row| row.optional && row.feature.starts_with("the security sweep"))
+        .map(RequiredPermission::label)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "GitHub refused {family} for want of a permission; the host's credential lacks one of {needed}: {detail}"
+    )
 }

@@ -209,8 +209,8 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 
 - `PrivateVcsFailureClass` (`crates/orbit-common/src/error/kinds.rs:538`) has transient and
   other variants only. No auth, permission or not-found class exists.
-- `credentials_unavailable` (`vcs/operations/process.rs:365`) labels missing credentials by
-  matching text. Rate limits are typed by `read_throttle` (`crates/orbit-tools/src/gh_request.rs:38`).
+- A text matcher in `vcs/operations/process.rs` labelled missing credentials. Slice 1 replaced
+  it with the typed `credential` class. Rate limits are typed by `read_throttle` (`crates/orbit-tools/src/gh_request.rs:38`).
 - "Resource not accessible by integration" is mapped to no class. Ad hoc text mappers exist in
   `vcs/operations/ci/rerun.rs:573`, `dependabot/query.rs:163` and
   `crates/orbit-runtime/src/host/forge/mod.rs:719`.

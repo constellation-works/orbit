@@ -93,3 +93,39 @@ fn live_read_preserves_another_stale_observation() {
         Some(ReviewDelivery::Closed)
     ));
 }
+
+/// Lane L3: a forge `gh` child runs under the cleared `gh` environment, not
+/// the host process's: provider keys and the `ORBIT_*` envelope never reach
+/// it, the operator's `GH_TOKEN` does.
+#[cfg(unix)]
+#[test]
+fn forge_gh_children_get_only_the_gh_environment() {
+    let scratch = TempDir::new().unwrap();
+    let gh = FixtureGh::create(scratch.path(), false).unwrap();
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.path().display()),
+        ),
+        ("HOME".to_string(), scratch.path().display().to_string()),
+        ("GH_TOKEN".to_string(), "operator-token".to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), "provider-key".to_string()),
+        ("ORBIT_TASK_ID".to_string(), "ORB-1".to_string()),
+    ]);
+    let _login = task_forge_gh_request(
+        &env,
+        orbit_tools::github_cli::authenticated_login_request(),
+        scratch.path(),
+        "gh api user",
+    );
+    assert_eq!(gh.calls(), ["api user --jq .login"]);
+    assert!(
+        gh.last_environment_names()
+            .iter()
+            .any(|name| name == "GH_TOKEN")
+    );
+    assert_eq!(
+        gh.last_environment_outside_gh_allowlist(),
+        Vec::<String>::new()
+    );
+}

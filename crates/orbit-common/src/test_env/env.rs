@@ -112,6 +112,14 @@ pub const INHERITED_AUTHORITY_ENV: &[&str] = &[
     // Routes plugin tool calls to the enclosing run's host broker instead of
     // the fixture's own install; a fixture that needs a broker sets its own.
     env_vars::ORBIT_PLUGIN_BROKER,
+    // The host's GitHub credential: a fixture's `gh` child, `orbit doctor`'s
+    // GitHub probes included, must never act as the host's account.
+    env_vars::GH_TOKEN,
+    env_vars::GITHUB_TOKEN,
+    env_vars::GH_ENTERPRISE_TOKEN,
+    env_vars::GITHUB_ENTERPRISE_TOKEN,
+    env_vars::GH_HOST,
+    env_vars::GH_CONFIG_DIR,
 ];
 
 struct ScopedEnvThreadOwner;

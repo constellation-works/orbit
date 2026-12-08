@@ -552,6 +552,12 @@ pub enum PrivateVcsFailureClass {
     LocalMergeQuotaRefused,
     /// The local GitHub quota guard refused a delivery PR list before dispatch.
     LocalGraphqlPrListQuotaRefused,
+    /// The host holds no usable GitHub credential: no login or token, or the
+    /// provider rejected the one sent.
+    Credential,
+    /// The provider accepted the credential but refused a permission the call
+    /// needs, such as GitHub's "Resource not accessible by integration".
+    Permission,
     /// Any other failure.
     Other,
 }
@@ -562,7 +568,11 @@ impl PrivateVcsFailureClass {
     pub fn is_transient(self) -> bool {
         !matches!(
             self,
-            Self::Other | Self::LocalMergeQuotaRefused | Self::LocalGraphqlPrListQuotaRefused
+            Self::Other
+                | Self::Credential
+                | Self::Permission
+                | Self::LocalMergeQuotaRefused
+                | Self::LocalGraphqlPrListQuotaRefused
         )
     }
 }
