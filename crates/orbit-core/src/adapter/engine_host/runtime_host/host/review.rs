@@ -215,7 +215,8 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &orbit_engine::PrAutoFixRequest,
     ) -> Result<orbit_engine::PrAutoFixAdmission, OrbitError> {
-        crate::app::run::admit_pr_auto_fix(self.runtime, request)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_pr_auto_fix(self.runtime, self.bound_run_id(), request)
     }
 
     fn admit_handoff_base_update(
@@ -223,6 +224,7 @@ impl ReviewGate for EngineHost<'_> {
         handoff_id: &str,
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         crate::app::run::admit_handoff_base_update(self.runtime, handoff_id, request)
     }
 
@@ -231,7 +233,8 @@ impl ReviewGate for EngineHost<'_> {
         task_ids: &[String],
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
-        crate::app::run::admit_pr_base_update(self.runtime, task_ids, request)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_pr_base_update(self.runtime, self.bound_run_id(), task_ids, request)
     }
 
     fn refresh_delivery_pull_request(
@@ -269,7 +272,15 @@ impl ReviewGate for EngineHost<'_> {
         plan: &orbit_types::workflow::CiRerunPlan,
         now_ms: u64,
     ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError> {
-        crate::app::run::admit_ci_rerun(self.runtime, task_ids, handoff_id, plan, now_ms)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_ci_rerun(
+            self.runtime,
+            self.bound_run_id(),
+            task_ids,
+            handoff_id,
+            plan,
+            now_ms,
+        )
     }
 
     fn admit_pr_infrastructure(
@@ -278,6 +289,13 @@ impl ReviewGate for EngineHost<'_> {
         task_ids: &[String],
         evidence: &orbit_types::workflow::PrInfrastructureEvidence,
     ) -> Result<orbit_types::workflow::PrInfrastructureAdmission, OrbitError> {
-        crate::app::run::admit_pr_infrastructure(self.runtime, execution, task_ids, evidence)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_pr_infrastructure(
+            self.runtime,
+            self.bound_run_id(),
+            execution,
+            task_ids,
+            evidence,
+        )
     }
 }
