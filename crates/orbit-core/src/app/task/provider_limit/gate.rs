@@ -181,6 +181,13 @@ impl ProviderLimitGate {
         self.limits.is_empty()
     }
 
+    /// Whether a live limit holds any account or model of provider `name`.
+    pub(crate) fn holds_provider(&self, name: &str) -> bool {
+        self.limits
+            .iter()
+            .any(|limit| same_provider(Some(&limit.provider), Some(name)))
+    }
+
     /// The limit holding `crew` back, the one lasting longest when several
     /// do.
     pub(crate) fn limit_for(&self, crew: &Crew) -> Option<&ProviderLimit> {

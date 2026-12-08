@@ -10,6 +10,7 @@ use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_core::test_support::{EngineHost, run_sweep_at};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{DecisionRequestState, DecisionRiskTier, TaskHistoryEntry};
+use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
     FinalRecoveryAct, PROVIDER_FAILURE_HOLD_EVENT, ProviderFailureClass, ProviderFailureHold,
@@ -219,6 +220,125 @@ pub(super) fn provider_wait_reuses_the_named_provider_hold() {
     assert_wait(&rt, &task, "provider: codex");
     // The provider reported a reset that is already past.
     record_hold(Utc::now() - Duration::seconds(1));
+    assert_eq!(
+        admission(&rt, &task.id).unwrap().status,
+        TaskStatus::InProgress
+    );
+}
+
+pub(super) fn provider_wait_holds_on_a_live_host_usage_limit_until_it_clears() {
+    let (_root, rt) = test_runtime();
+    let task = failed_task(&rt, "Usage limit delivery");
+    let reading = |provider: &str,
+                   exhausted: bool,
+                   used: f64,
+                   resets_at: DateTime<Utc>,
+                   observed_at: DateTime<Utc>| {
+        rt.record_provider_limit(&ProviderLimitObservation {
+            provider: provider.into(),
+            account: None,
+            model: None,
+            window: Some("five_hour".into()),
+            exhausted,
+            source: ProviderLimitSource::Event,
+            resets_at: Some(resets_at),
+            used_percent: Some(used),
+            window_minutes: Some(300),
+            gating: true,
+            partial: false,
+            observed_at,
+            run_id: None,
+            crew: None,
+            detail: String::new(),
+        })
+        .unwrap();
+    };
+    let now = Utc::now();
+    // The task's own history holds no provider hold: only the host's reading does.
+    reading(
+        "codex",
+        true,
+        100.0,
+        now + Duration::hours(2),
+        now - Duration::seconds(30),
+    );
+    let current = task::get_task(&rt, &task.id).unwrap();
+    assert_eq!(
+        requeue_after(&rt, &current, "provider: codex"),
+        FinalRecoveryOutcome::Requeued
+    );
+    assert_wait(&rt, &task, "provider: codex");
+
+    // A limit on another provider does not hold the wait; this one is still live.
+    reading(
+        "claude",
+        true,
+        100.0,
+        Utc::now() + Duration::hours(2),
+        Utc::now(),
+    );
+    assert_wait(&rt, &task, "provider: codex");
+
+    // A fresh reading below the limit clears the hold.
+    reading(
+        "codex",
+        false,
+        10.0,
+        Utc::now() + Duration::hours(2),
+        Utc::now(),
+    );
+    assert!(
+        attention(&rt, &task.id)["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        admission(&rt, &task.id).unwrap().status,
+        TaskStatus::InProgress
+    );
+}
+
+pub(super) fn provider_wait_releases_once_the_usage_limit_reset_has_passed() {
+    let (_root, rt) = test_runtime();
+    let task = failed_task(&rt, "Usage limit reset delivery");
+    let reading = |resets_at: DateTime<Utc>, observed_at: DateTime<Utc>| {
+        rt.record_provider_limit(&ProviderLimitObservation {
+            provider: "codex".into(),
+            account: None,
+            model: None,
+            window: Some("five_hour".into()),
+            exhausted: true,
+            source: ProviderLimitSource::Event,
+            resets_at: Some(resets_at),
+            used_percent: Some(100.0),
+            window_minutes: Some(300),
+            gating: true,
+            partial: false,
+            observed_at,
+            run_id: None,
+            crew: None,
+            detail: String::new(),
+        })
+        .unwrap();
+    };
+    let now = Utc::now();
+    reading(now + Duration::hours(1), now - Duration::seconds(30));
+    let current = task::get_task(&rt, &task.id).unwrap();
+    assert_eq!(
+        requeue_after(&rt, &current, "provider: codex"),
+        FinalRecoveryOutcome::Requeued
+    );
+    assert_wait(&rt, &task, "provider: codex");
+
+    // The provider now reports a reset that is already past.
+    reading(Utc::now() - Duration::seconds(1), Utc::now());
+    assert!(
+        attention(&rt, &task.id)["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         admission(&rt, &task.id).unwrap().status,
         TaskStatus::InProgress

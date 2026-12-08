@@ -170,7 +170,7 @@ in 24 hours; past that the decision is refused and the task stays blocked.
 A final-recovery `requeue` can carry an `after` condition. The task goes to
 backlog and spends one retry from the same bound. Admission waits for the
 named `task: <id>` in `blocked_by` to reach `done`, for the named
-`provider: <name>` hold to expire, or for `base_green` to observe passing
+`provider: <name>` hold or live usage limit to expire, or for `base_green` to observe passing
 required checks on the base branch. Completion recovery selects
 `base_green` itself when a required check failed on both the candidate and
 the current base tip. A detached baseline refresh updates the cached check
