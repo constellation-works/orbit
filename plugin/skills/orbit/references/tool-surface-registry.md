@@ -245,8 +245,9 @@ require operator capability; agent sessions are refused. `show`, `list` and
   freezing its definition. It is refused unless `experiments.enabled` is true,
   while 3 experiments are already running, and unless the definition is
   complete: at least two arms with unique names, exactly one control, positive
-  weights, a primary metric, and config overlays only for keys on
-  `experiments.config_keys`.
+  weights, a primary metric, and config values only for keys on
+  `experiments.config_keys` (validated and stored for compatibility, with no
+  per-run effect).
 - `orbit.experiment.reweight` changes a running or paused experiment's arm
   weights, retires arms, or both; each call opens a new segment recorded in the
   event log with weights before and after so tasks stay distinguishable.
@@ -262,9 +263,10 @@ require operator capability; agent sessions are refused. `show`, `list` and
   gets no overlay from the concluded experiment, but another running live
   experiment whose population the task matches can still apply its overlay to
   that admission. Already-admitted runs and claims keep their captured
-  treatment for supported surfaces (instructions, skills, tools, crew,
-  allowlisted config), including on resume. Historical crew-memory captures
-  remain stored but are no longer delivered. Concluding changes no configuration or repository file.
+  treatment for supported surfaces (instructions, skills, tools, crew),
+  including on resume. Allowlisted config values remain stored in the capture
+  for compatibility but have no per-run effect. Concluding changes no
+  configuration or repository file.
 - `orbit.experiment.delete` (operator CLI only) deletes a draft, concluded or
   abandoned experiment with its arms, events and assignments. It is refused for
   running or paused experiments, any that ran live and assigned tasks to arms

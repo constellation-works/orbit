@@ -30,7 +30,6 @@ use crate::app::task::TriageTarget;
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::listing::find_decision_request;
 use crate::app::task::decision::query::local_task_decision_requests;
-use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{
     TaskDispatchPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort, TaskReviewPort,
@@ -591,7 +590,6 @@ fn apply_decision_answer(
                         task_id,
                         note.map(str::to_string),
                         Some(comment),
-                        is_application_consent_actor(actor_label),
                     )?;
                     Ok(DecisionAnswerEffects {
                         deferred_approval: Some(effects),
@@ -648,6 +646,21 @@ fn apply_decision_answer(
                 actor_label,
                 via,
             )?;
+            Ok(DecisionAnswerEffects::default())
+        }
+        DecisionGate::ConsensusDecision => {
+            if orbit_types::identity::is_automation_actor(actor_label) {
+                return Err(OrbitError::decision_refused(
+                    DecisionRefusalCode::CallerNotAllowed,
+                    "this consensus decision requires the operator",
+                ));
+            }
+            if !request.awaits_operator() {
+                return Err(OrbitError::decision_refused(
+                    DecisionRefusalCode::AnswerNotApplicable,
+                    "this consensus decision still waits on its peers",
+                ));
+            }
             Ok(DecisionAnswerEffects::default())
         }
         DecisionGate::ConsensusCall => {

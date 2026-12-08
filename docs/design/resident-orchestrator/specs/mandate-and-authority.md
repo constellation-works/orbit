@@ -17,7 +17,7 @@ last_updated: 2026-12-04
 A resident works for exactly one **mandate**: an assignment task tagged `resident` that carries a
 `resident/mandate.json` artifact and an **authority** record. The mandate says what to achieve; the
 authority says what the resident may do to achieve it. Core computes every cycle's tool grant from
-the authority. Only the human widens authority; anyone who can write the assignment narrows it.
+the authority. Only the human widens authority; the human and the manager narrow it, and a model cycle cannot call the grant or control tools.
 
 ## Why This Exists
 
@@ -110,7 +110,7 @@ on the floor.
 
 | Right | Tools the cycle may call (writes in the mandate's own workspace unless specified) |
 |---|---|
-| none | read tools, `orbit.attention` runtime reads in covered workspaces [ORB-25254], `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read [ORB-26832]); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace [ORB-26833]); `orbit.evolution.add`; `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
+| none | read tools, `orbit.attention` runtime reads in covered workspaces [ORB-25254], `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read [ORB-26832]); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace [ORB-26833]); `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
 | `dispatch` | `orbit.run.ship`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
 | `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
 | `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
@@ -248,11 +248,14 @@ cycle sends the same reason and replays its receipt; a replay's `liveness` repor
 current state, not the evidence of the first recovery. See
 [Recover also frees an abandoned drain claim](../4_decisions.md#recover-also-frees-an-abandoned-drain-claim).
 
-Only friction updates and `resume_delivery` may write in another catalog
-workspace on the same host. The guard verifies the live cycle on the mandate's
-home workspace, refuses an uncovered target as `resident_scope_refused`, and
-records its `resident:<mandate>:<cycle>:<n>` row on the home mandate's action
-ledger.
+Friction updates and the brokered writes of `recover` (`resume_delivery`), `jobs`
+(`orbit.pipeline.invoke`, `orbit.pipeline.cancel`), `config` (`orbit.config.set`) and
+`auto_task` (`orbit.auto_task.add`, `orbit.auto_task.update`) may write in another catalog
+workspace on the same host. Friction update needs no right and is not brokered; the other
+four go through the run's authenticated broker. The guard verifies the live cycle on the
+mandate's home workspace, refuses an uncovered target as `resident_scope_refused` before
+the target is written, and records its `resident:<mandate>:<cycle>:<n>` row on the home
+mandate's action ledger. Every other write stays in the mandate's own workspace.
 
 ## Widening
 
@@ -286,9 +289,11 @@ ledger.
 `orbit.resident.control pause|stop` ([ORB-21245]), and a deadline shortened in the mandate are
 narrowing. `--deadline` must be earlier than the current deadline (or set the first one); it
 rewrites the mandate's `deadline` in the same update and records the new deadline in `narrowed[]`.
-A later deadline is refused there; extend a deadline by editing the mandate. Any caller that can write
-the assignment may narrow, including the resident's own cycle, and each narrowing is recorded in
-`narrowed[]` with its caller.
+A later deadline is refused there; extend a deadline by editing the mandate. The human and
+the manager narrow through these tools, and each narrowing is recorded in `narrowed[]` with its
+caller. A model cycle cannot: core refuses `orbit.resident.grant`, relay and control from a
+resident cycle ([manager channel](./manager-channel.md)), so a cycle cannot change its own authority or
+firing through them.
 
 Removing a right, dropping a workspace, pausing and stopping take effect for cycle execution at the
 next cycle boundary. Pause and stop prevent a new cycle from starting. A live cycle keeps its frozen

@@ -30,7 +30,7 @@ The sidebar follows the reader from setup to lookup. Labels are short and name t
 | **Get started** | Quickstart, Install, Connect your agent, Ship a first task, Delivery workflows | From nothing to a shipped task. |
 | **Concepts** | Overview, Tasks, Agents and crews, Activities and jobs, Routines and auto-tasks | The model to hold in your head. |
 | **Guides** | Overview, then six sub-groups: Deliver, Interfaces, Improve, Multiple machines, Maintain, Extend | One job per page. |
-| **Reference** | CLI, Configuration, the YAML formats, Policies, Where state lives, Application consent, Resident mandates | Lookup. |
+| **Reference** | CLI, Configuration, the YAML formats, Policies, Where state lives, Resident mandates | Lookup. |
 | **Project** | Changelog, Contributing, Privacy | About the project. |
 
 Rules:

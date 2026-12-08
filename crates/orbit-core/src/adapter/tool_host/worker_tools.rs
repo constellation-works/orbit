@@ -66,8 +66,7 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
         | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::Notice(_)
-        | OrbitBuiltinAction::Resident(_)
-        | OrbitBuiltinAction::Evolution(_) => None,
+        | OrbitBuiltinAction::Resident(_) => None,
         OrbitBuiltinAction::Drain(verb) => match verb {
             DrainVerb::Probe
             | DrainVerb::ReceiptLookup

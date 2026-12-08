@@ -580,16 +580,35 @@ fn queued_drain_lines(drain: &Value, capacity: &Value) -> Vec<String> {
         }
         _ => "single pass".to_string(),
     };
-    let starts = match (
-        capacity["drain_run_id"].as_str(),
-        capacity["ends_at"].as_str(),
-    ) {
-        (Some(live), Some(ends_at)) => format!("starts when {live} ends (window closes {ends_at})"),
-        (Some(live), None) => format!("starts when {live} ends"),
-        _ => "waiting for its slot".to_string(),
+    let age = drain["wait_seconds"]
+        .as_u64()
+        .map(|seconds| super::format::format_duration(Some(seconds.saturating_mul(1000))))
+        .unwrap_or_else(|| "unknown".to_string());
+    let starts = match drain["wait_reason"].as_str() {
+        Some("live_predecessor") => {
+            let blocker = drain["blocking_run_id"].as_str();
+            let live = blocker.unwrap_or("unknown");
+            // `ends_at` is the local live drain's window, or the most recent
+            // finished drain's when none is live. Name it only when the blocker
+            // is that drain, never a pending run or an unrelated drain.
+            let deadline = capacity["drain_run_id"]
+                .as_str()
+                .filter(|live_drain| Some(*live_drain) == blocker)
+                .and_then(|_| capacity["ends_at"].as_str());
+            match deadline {
+                Some(ends_at) => format!("waiting behind {live} (window closes {ends_at})"),
+                None => format!("waiting behind {live}"),
+            }
+        }
+        Some("stalled_launcher") => "launcher stopped before starting".to_string(),
+        Some("slot_free") => "job slot free; its launcher is starting it".to_string(),
+        _ => match drain["blocking_run_id"].as_str() {
+            Some(blocker) => format!("queued behind {blocker}; liveness unknown"),
+            None => "pending; liveness unknown".to_string(),
+        },
     };
     let mut lines = vec![format!(
-        "Queued drain: {run_id} (completion: {completion}; ceiling: {ceiling}; crews: {crews}; window: {window}); {starts}."
+        "Queued drain: {run_id} (completion: {completion}; ceiling: {ceiling}; crews: {crews}; window: {window}); {starts}; wait age: {age}."
     )];
     let unset = names(&drain["env_pass_unset"]);
     if !unset.is_empty() {

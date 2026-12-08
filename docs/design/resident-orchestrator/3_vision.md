@@ -45,7 +45,7 @@ may be distinctive about it. Nothing here is committed scope.
    resident escalations may be answered from precedent is a human call, made after the reversal
    metric has data.
 7. **A dashboard view.** Residents appear through checkpoints, attention items and the digest. A
-   dedicated view (timeline of cycles, open requests, costs) is likely worth it after the pilot.
+   dedicated view (timeline of cycles, open requests) is likely worth it after the pilot.
 
 ## 2. Prior Work
 
@@ -84,8 +84,8 @@ escalation equation. It lives in a separate repository, cited here by name.
   ordinary event.
 - **Authority is a record with an asymmetric write rule.** Narrowing is free and widening needs the
   human, so the relay layer (the manager) cannot become a privilege-escalation path.
-- **The system measures its own pain.** Cost events and evolution records turn "I had to do this by
-  hand again" into ranked evidence, and the human, not the system, decides what to build from it.
+- **The system keeps its pain visible.** Friction records, checkpoint actions and the manager digest
+  keep "I had to do this by hand again" in front of the human, who decides what to build from it.
 
 ## 4. References
 

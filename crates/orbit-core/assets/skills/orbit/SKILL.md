@@ -75,14 +75,12 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Tag a task: `no-drain`, `ui`, tags that carry instructions, light delivery | [`references/task-authoring-tags.md`](references/task-authoring-tags.md) |
 | Review a delivered diff | [`references/task-review.md`](references/task-review.md) |
 | Find prior tasks or frictions | [`references/search.md`](references/search.md) |
-| Run and interpret task-flow analytics | [`references/concepts.md#task-flow-analytics`](references/concepts.md#task-flow-analytics) |
 | Understand Orbit nouns | [`references/concepts.md`](references/concepts.md) |
 | Record a concrete recurring obstacle | [`references/friction.md`](references/friction.md) |
 | Resolve tool transport, schema shape, store selection, task IDs, host routing or common MCP arguments | [`references/tool-surface-routing.md`](references/tool-surface-routing.md) |
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
 | Read GitHub run logs or auth status, resident or distributed drain tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
 | Serve MCP or choose its toolsets | [`references/tool-surface-mcp-serve.md`](references/tool-surface-mcp-serve.md) |
-| Record and inspect repeated capability costs | [`references/tool-surface-evolution.md`](references/tool-surface-evolution.md) |
 | Read codebase risk analytics or path detail | [`references/tool-surface-codebase.md`](references/tool-surface-codebase.md) |
 | Handle task-pilot dependencies, retries or pilot warnings | [`references/tool-surface-pilot.md`](references/tool-surface-pilot.md) |
 | Raise or read a human decision request | [`references/tool-surface-decisions.md`](references/tool-surface-decisions.md) |

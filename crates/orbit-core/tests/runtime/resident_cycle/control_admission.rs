@@ -463,3 +463,146 @@ fn control_then_observe_keeps_a_live_worktree_and_still_drops_a_dead_one() {
         "a dead stopped cycle is closed: {shown}"
     );
 }
+
+/// An MCP session holding `capability`. The tool input's `model` is the
+/// caller's self-reported attribution; it never adds a capability.
+fn call_attributed(
+    fx: &super::Fixture,
+    input: Value,
+    capability: McpCapability,
+) -> Result<Value, String> {
+    let env = orbit_common::Env::capture();
+    orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone())
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            orbit_core::adapter::command::ToolCommandCall {
+                name: "orbit.resident.control",
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: orbit_core::adapter::command::ToolEntryPoint::Mcp,
+                session_context: orbit_types::tool::ToolSessionContext {
+                    effective_capabilities: [capability].into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .map(|outcome| outcome.value)
+        .map_err(|error| error.to_string())
+}
+
+/// A caller the process envelope cannot identify is refused a stop, whatever
+/// role or session it names. A session that holds a capability may stop the
+/// mandate, and the stop leaves the live cycle and its worker running and
+/// records exactly who stopped it.
+#[test]
+fn stop_needs_an_identified_caller_and_leaves_live_work_running() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::control_admission::stop_needs_an_identified_caller_and_leaves_live_work_running",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (mandate, run, brief, worktree, scratch) = admit_cycle(&fx, "stop-authority");
+    let control_events = |fx: &super::Fixture| {
+        task::get_task_history(&fx.runtime, &mandate)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == "resident_control")
+            .count()
+    };
+    let before = control_events(&fx);
+
+    // The plain CLI route carries no capability. A role label or a session
+    // id in the input is attribution and changes nothing.
+    for extra in [
+        json!({}),
+        json!({"by_session": "captain-session"}),
+        json!({"orchestrator": "captain"}),
+    ] {
+        let mut input = json!({"task_id": mandate, "action": "stop",
+                               "reason": "Daniel ordered this stop"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let refused = call_cli(&fx.runtime, "orbit.resident.control", input).unwrap_err();
+        assert!(
+            refused.contains("capability denied:") && refused.contains("holding [none]"),
+            "{refused}"
+        );
+    }
+    assert_eq!(control_events(&fx), before, "a refused stop writes nothing");
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    assert_eq!(shown["live_cycle"]["run_id"], run.as_str(), "{shown}");
+    assert!(shown["control"]["last"].is_null(), "{shown}");
+
+    // A session that holds a capability stops it, attributed to that
+    // session. The live cycle and its run finish on their own.
+    let stopped = call_attributed(
+        &fx,
+        json!({"task_id": mandate, "action": "stop", "by_session": "captain-session",
+               "model": "claude", "reason": "Daniel ordered this stop"}),
+        McpCapability::Agent,
+    )
+    .unwrap();
+    assert_eq!(stopped["state"], "ended", "{stopped}");
+    assert_eq!(stopped["handoff"], "cycle_live", "{stopped}");
+    assert_eq!(stopped["by"], "claude", "{stopped}");
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    assert_eq!(shown["control"]["last"]["action"], "stop", "{shown}");
+    assert_eq!(shown["control"]["last"]["by"], "claude", "{shown}");
+    assert_eq!(
+        shown["control"]["last"]["by_session"], "captain-session",
+        "{shown}"
+    );
+    assert_eq!(
+        shown["control"]["last"]["reason"], "Daniel ordered this stop",
+        "{shown}"
+    );
+    assert_eq!(shown["live_cycle"]["run_id"], run.as_str(), "{shown}");
+    assert_ne!(
+        fx.run_state(&run),
+        "cancelled",
+        "a stop must not cancel the live run"
+    );
+    assert!(worktree.join(".git").exists());
+    assert_eq!(
+        std::fs::read_to_string(&scratch).unwrap(),
+        "stop-authority",
+        "a stop must not remove the live cycle's checkout"
+    );
+    fx.checkpoint(&brief, &run);
+    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    assert_eq!(finished["finalized"], true, "{finished}");
+
+    // The audit trail keeps each refusal and the capability that admitted the
+    // stop; the session id lives in the mandate's control history above.
+    let rows = |status| {
+        orbit_core::app::audit::list_audit_events(
+            &fx.runtime,
+            None,
+            Some("orbit.resident.control".to_string()),
+            Some(status),
+            None,
+            10,
+        )
+        .unwrap()
+    };
+    let denied = rows(orbit_types::telemetry::AuditEventStatus::Denied);
+    assert_eq!(denied.len(), 3, "{denied:?}");
+    assert!(
+        denied
+            .iter()
+            .all(|row| row.effective_capabilities.is_empty()),
+        "{denied:?}"
+    );
+    let allowed = rows(orbit_types::telemetry::AuditEventStatus::Success);
+    assert_eq!(allowed.len(), 1, "{allowed:?}");
+    assert!(
+        allowed[0]
+            .effective_capabilities
+            .contains(&McpCapability::Agent),
+        "{allowed:?}"
+    );
+}

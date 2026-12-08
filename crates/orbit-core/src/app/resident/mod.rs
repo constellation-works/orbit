@@ -19,7 +19,7 @@
 //! Residents view's models; each of its writes is decided against the
 //! dashboard's resident operation and leaves one `dashboard.operations` row.
 //!
-//! Tier: composing. Names: task, run, automation, notice, evolution.
+//! Tier: composing. Names: task, run, automation, notice.
 
 mod assignment;
 
@@ -38,6 +38,8 @@ mod config_call;
 mod consensus_hold;
 
 mod control;
+
+mod decision;
 
 mod create;
 

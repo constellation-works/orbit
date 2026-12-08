@@ -453,7 +453,9 @@ impl<'de> Deserialize<'de> for ExternalRef {
 }
 
 /// Whether `actor` names a human/operator writer rather than Orbit automation,
-/// a precedent/model decision actor, or an application credential.
+/// a precedent/model decision actor, or a reserved `application` label. The
+/// label belongs to the removed application-consent feature; the exclusion
+/// stays so no caller can claim human attribution under it.
 pub fn is_human_attributed_task_actor(actor: &str) -> bool {
     let actor = actor.trim();
     !actor.is_empty()

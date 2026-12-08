@@ -51,13 +51,16 @@ impl<'a> BlindSeats<'a> {
     pub(crate) fn project_consensus(&self, shown: &mut Value) {
         match shown {
             Value::Array(items) => {
+                // Raw history has independent ballot entries. Resident reads
+                // see ballots through the folded request only, after closure.
+                items.retain(|item| item["event"] != orbit_types::workflow::CONSENSUS_BALLOT_EVENT);
                 // The history array carries the raise and the answer separately.
                 // Match by request id before modifying either serialized note.
                 let requests: std::collections::BTreeSet<_> = items
                     .iter()
                     .filter(|item| item["event"] == DECISION_REQUESTED_EVENT)
                     .filter_map(|item| parse_json_text(&item["note"]))
-                    .filter(|request| request["gate"] == DecisionGate::ConsensusCall.as_str())
+                    .filter(|request| consensus_gate(request["gate"].as_str()))
                     .filter_map(|request| request["id"].as_str().map(str::to_owned))
                     .collect();
                 for item in items {
@@ -79,23 +82,35 @@ impl<'a> BlindSeats<'a> {
                         item["note"] = json!(verdict.to_string());
                         item["by"] = verdict["reader"].clone();
                     }
+                    if item["event"] == orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT
+                        && let Some(mut addition) = parse_json_text(&item["note"])
+                    {
+                        omit_identity(&mut addition);
+                        item["note"] = json!(addition.to_string());
+                    }
                     self.project_consensus(item);
                 }
             }
             Value::Object(fields) => {
-                if fields.get("gate").and_then(Value::as_str)
-                    == Some(DecisionGate::ConsensusCall.as_str())
-                {
+                if consensus_gate(fields.get("gate").and_then(Value::as_str)) {
                     self.consensus_request(fields);
                 }
                 if fields.get("event").and_then(Value::as_str) == Some(DECISION_REQUESTED_EVENT)
                     && let Some(note) = fields.get_mut("note")
                     && let Some(mut record) = parse_json_text(note)
-                    && record["gate"] == DecisionGate::ConsensusCall.as_str()
+                    && consensus_gate(record["gate"].as_str())
                 {
                     self.project_consensus(&mut record);
                     *note = json!(record.to_string());
                     fields.insert("by".into(), record["filer"].clone());
+                }
+                if fields.get("event").and_then(Value::as_str)
+                    == Some(orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT)
+                    && let Some(note) = fields.get_mut("note")
+                    && let Some(mut addition) = parse_json_text(note)
+                {
+                    omit_identity(&mut addition);
+                    *note = json!(addition.to_string());
                 }
                 fields
                     .values_mut()
@@ -148,12 +163,12 @@ impl<'a> BlindSeats<'a> {
     }
 
     fn consensus_request(&self, fields: &mut Map<String, Value>) {
-        let requester = fields
-            .get("consensus_call")
-            .and_then(|call| {
-                call["route"]["reader"]["requester"]
+        let requester = ["consensus_call", "consensus_decision"]
+            .into_iter()
+            .find_map(|field| {
+                fields.get(field)?["route"]["reader"]["requester"]
                     .as_str()
-                    .map(str::to_string)
+                    .map(str::to_owned)
             })
             .or_else(|| {
                 fields
@@ -169,6 +184,20 @@ impl<'a> BlindSeats<'a> {
             });
         if fields.contains_key("filer") || requester.is_some() {
             fields.insert("filer".into(), json!(requester));
+        }
+        if !matches!(
+            fields.get("state").and_then(Value::as_str),
+            Some("answered" | "expired" | "superseded")
+        ) {
+            for field in ["consensus_call", "consensus_decision"] {
+                if let Some(panel) = fields
+                    .get_mut(field)
+                    .and_then(|record| record.get_mut("route")?.get_mut("panel")?.as_object_mut())
+                {
+                    panel.remove("ballots");
+                    panel.remove("tally");
+                }
+            }
         }
         if let Some(answer) = fields.get_mut("resolution").and_then(Value::as_object_mut) {
             project_operator_answer(answer);
@@ -339,6 +368,15 @@ fn hide_assignment_history(history: &mut Value) {
     }
 }
 
+fn consensus_gate(gate: Option<&str>) -> bool {
+    gate.and_then(DecisionGate::from_name).is_some_and(|gate| {
+        matches!(
+            gate,
+            DecisionGate::ConsensusCall | DecisionGate::ConsensusDecision
+        )
+    })
+}
+
 fn project_operator_answer(fields: &mut Map<String, Value>) {
     let provenance = fields.remove("provenance");
     if let Some(answered_by) = fields.get_mut("answered_by") {
@@ -346,7 +384,11 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
             provenance
                 .as_ref()
                 .and_then(Value::as_str)
-                .and_then(|value| value.strip_prefix("seat "))
+                .and_then(|value| {
+                    value
+                        .strip_prefix("seat ")
+                        .or_else(|| (value == "quorum panel").then_some(value))
+                })
                 .unwrap_or("peer")
         } else {
             "operator"

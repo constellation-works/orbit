@@ -288,8 +288,6 @@ impl OrbitRuntime {
             };
         #[cfg(unix)]
         if let Some(socket) = env.orbit_plugin_broker()
-            && session_context.application.is_none()
-            && env.orbit_application_credential_fd().is_none()
             && (host_read
                 || notice_write
                 || resident_call
@@ -352,33 +350,29 @@ impl OrbitRuntime {
         #[cfg(unix)]
         let mut claimed_owner_refusal = None;
         #[cfg(unix)]
-        match if session_context.application.is_some()
-            || env.orbit_application_credential_fd().is_some()
-        {
-            None
-        } else {
-            super::super::claimed::bridge_claimed_owner_call_with_env(
-                env,
-                &self.global_root(),
-                crate::adapter::command::dispatch::claimed::ClaimedOwnerCall {
-                    binding: self.run().claim_owner().map(|owner| owner.binding()),
-                    process_machine_id: self.automation_machine_identity(),
-                    name,
-                    input: &input,
-                    cwd: &std::env::current_dir()?,
-                    workspace_root: &self.paths().repo_root,
-                    entry_point,
-                },
-            )
-        } {
-            Some(super::super::claimed::ClaimedOwnerRoute::Forwarded(result)) => {
+        match crate::adapter::command::dispatch::claimed::bridge_claimed_owner_call_with_env(
+            env,
+            &self.global_root(),
+            crate::adapter::command::dispatch::claimed::ClaimedOwnerCall {
+                binding: self.run().claim_owner().map(|owner| owner.binding()),
+                process_machine_id: self.automation_machine_identity(),
+                name,
+                input: &input,
+                cwd: &std::env::current_dir()?,
+                workspace_root: &self.paths().repo_root,
+                entry_point,
+            },
+        ) {
+            Some(crate::adapter::command::dispatch::claimed::ClaimedOwnerRoute::Forwarded(
+                result,
+            )) => {
                 mark_tool_audit_recorded();
                 return Ok(ToolDispatchOutcome {
                     value: result?,
                     audit_recorded: false,
                 });
             }
-            Some(super::super::claimed::ClaimedOwnerRoute::Refused(error)) => {
+            Some(crate::adapter::command::dispatch::claimed::ClaimedOwnerRoute::Refused(error)) => {
                 claimed_owner_refusal = Some(error);
             }
             None => {}
@@ -397,24 +391,6 @@ impl OrbitRuntime {
                 orchestrator_model: None,
             },
             |input| {
-                let enforcement = match entry_point {
-                    ToolEntryPoint::Cli => CapabilityEnforcement::Enforce,
-                    ToolEntryPoint::Mcp => CapabilityEnforcement::McpSessionOnly,
-                };
-                let application =
-                    self.admit_application_call(name, &input, &mut session_context, enforcement)?;
-                if application {
-                    if let Some(output) =
-                        self.execute_application_builtin(name, &input, &session_context)?
-                    {
-                        return Ok(output);
-                    }
-                    if let Some(output) =
-                        self.execute_application_read(name, &input, &session_context)?
-                    {
-                        return Ok(output);
-                    }
-                }
                 #[cfg(unix)]
                 if self.tool_registry().plugin_binding(name).is_some() {
                     crate::runtime::plugin::broker::refuse_unbrokered_call(
@@ -633,11 +609,6 @@ impl OrbitRuntime {
                 .map(|crew| crew.assignment.model)
                 .filter(|model| !model.trim().is_empty());
         }
-        let mut application_session = audit.session_context.clone().unwrap_or_default();
-        let application_enforcement = match audit.entry_point {
-            ToolEntryPoint::Cli => CapabilityEnforcement::Enforce,
-            ToolEntryPoint::Mcp => CapabilityEnforcement::McpSessionOnly,
-        };
         execute_tool_dispatch_with_audit_store(
             env,
             AuditedToolCall {
@@ -650,12 +621,6 @@ impl OrbitRuntime {
             |params, invocation| self.record_audit_event_with_invocation(params, invocation),
             |input| {
                 let result = (|| {
-                    self.admit_application_call(
-                        name,
-                        &input,
-                        &mut application_session,
-                        application_enforcement,
-                    )?;
                     enforce_plugin_callback_allowlist(
                         env,
                         &self.global_root(),

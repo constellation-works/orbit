@@ -8,7 +8,7 @@ status: Accepted
 feature: operations-as-data
 doc_role: design
 type: design
-summary: The operation spec kernel v2, generic MCP/CLI adapters, and tool-entry validation are implemented for friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase, agent scorecard, resident checkpoint and evolution operations. The original migration phases are complete, with explicit verdicts for the remaining single-surface or wider CLI contracts.
+summary: The operation spec kernel v2, generic MCP/CLI adapters, and tool-entry validation are implemented for friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase, agent scorecard, resident checkpoint operations. The original migration phases are complete, with explicit verdicts for the remaining single-surface or wider CLI contracts.
 tags: [operations-as-data, architecture]
 paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/agent/**"]
 related_features: [operations-as-data, orbit-core]
@@ -680,7 +680,7 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 | 0c (planned; [ORB-31428] in backlog) | Audit the full friction warning window, then refuse undeclared fields | Preserves the 30-day compatibility window and resolves legitimate callers before tightening the tool contract |
 | 1 (done) | auto-task: 5 tools (`show` inactive), 10 CLI verbs | Second pilot. First noun whose CLI calls core directly; exercises `Enum`, `default`, parameter groups, CLI-only verbs (`toggle`, `delete`, `restore`, `recover`, `reset` with `mcp_scope: None`) and the tool-path rule |
 | 2 (done) | drain (6 tools) and workspace claim (3 inactive tools) | Tool-only, mechanical; collapses nine `OrbitBuiltinAction` variants; drain verbs keep their agent-floor rows in `GOVERNED_OPERATIONS` |
-| 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `flow`, `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
+| 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
 | 4 (done) | workflow run: `workflow.ship`, `workflow.run.show/list/resume`, `workflow.auto` | Operator-governed; the authorization matrix golden in `output_goldens.rs` must not move except as intended |
 | 5 (done) | `search` with `orbit search`; the remaining builtin tools judged individually below | Routine pause/resume is host-local state, not a definition toggle. Wider agent/job CLIs and tool-only operations retain their contracts |
 
@@ -891,7 +891,6 @@ added tool would move the all-tools authorization golden.
 
 | Subcommand | Verdict |
 |---|---|
-| `flow` | Stays hand-wired. A read-only report computed from status history; no tool and no second surface. |
 | `export` | Stays hand-wired. Writes a local archive file the operator names; a tool would hand a remote caller a path on this host. |
 | `import` | Stays hand-wired. Reads a local archive and writes bundles under the operator's conflict policy; the same path concern as `export`. |
 | `publication` | Stays hand-wired. Its own nested command (`publish`, `status`, `inspect`, `restore`) over the publication service, with `publish` governed on the CLI only; a tool would govern a second surface the baseline does not have. |
@@ -983,8 +982,7 @@ and the handler table in
 They are read-only and workspace-scoped over MCP. The deprecated
 `orchestrator` `scorecard` and `show` aliases that once shared this registry
 were removed with the orchestrators role ([ORB-23582]). The resident
-checkpoint write and evolution
-ledger verbs also use the shared registry ([ORB-21243], [ORB-21248]). These
+checkpoint write also uses the shared registry ([ORB-21243]). These
 later additions do not reopen the
 original phase 0–5 migration plan or change the hand-wired tool verdicts below.
 
@@ -1079,6 +1077,6 @@ migration phase.
 - [ORB-23582] — removed the orchestrator aliases and the orchestrators role.
 - [ORB-21243] — added the governed resident checkpoint write through the
   shared operation registry.
-- [ORB-21248] — added evolution ledger operations through the shared registry.
+- [ORB-21248] — added evolution ledger operations through the shared registry; removed in [ORB-33314].
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -115,10 +115,6 @@ const TASK_HEALTH: &[GroupedRow] = &[
         "Lint tasks for context-file and acceptance-criteria problems",
     ),
     (
-        "flow",
-        "Show filed-vs-closed rates over time — is the backlog draining?",
-    ),
-    (
         "locks",
         "Inspect, reserve, and release the file locks that gate dispatch",
     ),
@@ -253,18 +249,10 @@ const ROOT_SERVICES: &[GroupedRow] = &[
 ];
 
 const ROOT_ADVANCED: &[GroupedRow] = &[
-    (
-        "application",
-        "Consent to scoped application calls and manage credentials",
-    ),
     ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
         "List, show and answer human decision requests on held work",
-    ),
-    (
-        "evolution",
-        "Record and inspect capability gaps and their measured costs",
     ),
     (
         "experiment",

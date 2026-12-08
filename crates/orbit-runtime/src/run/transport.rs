@@ -92,19 +92,6 @@ impl RuntimeKernel {
         self.run().drain_owner_transport.as_ref()
     }
 
-    /// Read a host-owned projection that is not a task read from the owner,
-    /// with the owner route's lock-busy retry and response decoding. Task
-    /// reads go through [`crate::Stored::task`].
-    pub fn read_owner_tool_request<T: serde::de::DeserializeOwned>(
-        &self,
-        tool: &str,
-        request: Value,
-    ) -> Result<T, OrbitError> {
-        check_search_scope(tool, &request)?;
-        let owner = self.bound_claim_owner()?;
-        owner.route.read(owner.checkout, tool, request)
-    }
-
     pub fn bind_worker_session(&self, session: &mut ToolSessionContext) -> Result<(), OrbitError> {
         if let Some(owner) = self.stored().owner_route() {
             owner.bind_session(session)?;

@@ -444,7 +444,14 @@ async function pinOpenTask(taskId, context, tasks = []) {
     // not hold (done, archived, another page) has no listed owner at all.
     const workspace = taskState.taskPageId === taskId ? taskState.selectedTaskWorkspace : null;
     const owner = (Array.isArray(tasks) ? tasks : []).find(task => task && task.id === taskId && (!workspace || task.workspace_id === workspace));
-    const ownerTask = { id: taskId, workspace_id: workspace || owner?.workspace_id };
+    const ownerWorkspaceId = workspace || owner?.workspace_id;
+    const catalogOwner = isAggregateView() && !owner && ownerWorkspaceId
+      ? workspaceCatalogEntries().find((entry) => entry && entry.id === ownerWorkspaceId)
+      : null;
+    const ownerMeta = owner || (catalogOwner
+      ? { workspace_id: catalogOwner.id, workspace_name: catalogOwner.name, workspace_root: catalogOwner.root }
+      : null);
+    const ownerTask = mergeTaskRecord(ownerMeta, { id: taskId, workspace_id: ownerWorkspaceId });
     const readScope = !ownerTask.workspace_id && isAggregateView() ? { id: taskId, workspace_id: ALL_WORKSPACES_TOKEN } : ownerTask;
     const task = await fetchJson(taskDetailPath(readScope));
     if (superseded()) return;

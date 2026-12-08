@@ -41,7 +41,7 @@ Open a file only when its condition holds; each stands alone.
 | Completion holds; owner completion policy for distributed-drain handoffs (`review` versus automatic owner landing) | [configuration-completion](references/configuration-completion.md) |
 | Standing-drain keeper (`workflow.standing_drain.*`): what it submits, keys and ranges, enabling or disabling, verifying with `orbit doctor --check standing-drain` | [configuration-standing-drain](references/configuration-standing-drain.md) |
 | Configure or verify mid-run steering, rollout timing and limits | [configuration-mid-run-steering](references/configuration-mid-run-steering.md) |
-| The fixed bounds of fleet notices, the attention feed, the resident evolution ledger and the failing-job warning; host capability labels (`machine.labels`, `requires_labels`, placement waits) | [configuration-fleet](references/configuration-fleet.md) |
+| The fixed bounds of fleet notices, the attention feed, the failing-job warning; host capability labels (`machine.labels`, `requires_labels`, placement waits) | [configuration-fleet](references/configuration-fleet.md) |
 | Experiments: `[experiments]` settings, config overlays, lifecycle, shadow/live modes, readouts; crew comparison | [configuration-experiments](references/configuration-experiments.md) |
 | Executor image input: `spec.image_input`, `vision = false`, the canary and visual hold, `orbit agents vision-probe` | [configuration-image-input](references/configuration-image-input.md) |
 | Recovery settings: generated-file conflict recovery, prose-only validation, CI infrastructure reruns | [configuration-recovery](references/configuration-recovery.md) |
@@ -75,7 +75,6 @@ Open a file only when its condition holds; each stands alone.
 | Decision channels for plugin answer submission | [plugins-decision-channels](references/plugins-decision-channels.md) |
 | Plugin backends: Python with dependencies, built from source | [plugins-backends](references/plugins-backends.md) |
 | Manage a legacy external tool (`orbit tool add`, `list`, `show`, `run`, `enable`, `disable`, `remove`, `doctor`); migrate one to a plugin | [plugins-legacy-tools](references/plugins-legacy-tools.md) |
-| Host-local application acting on operator consent for exact tool calls: credentials, callbacks, rotation, revocation | [applications](references/applications.md) |
 | MCP clients, SSH federation, role and toolset selection, authority on the destination, TCP MCP | [remote-access-mcp](references/remote-access-mcp.md) |
 | Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-dashboard](references/remote-access-dashboard.md#dashboard-over-tailscale-serve) |
 | Remote dashboard and switching hosts in the dashboard | [remote-access-dashboard](references/remote-access-dashboard.md) |

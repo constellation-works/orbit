@@ -28,49 +28,30 @@ pub enum CapabilityEnforcement {
     McpSessionOnly,
 }
 
-/// What [`RuntimeKernel::admit_registered_tool`] decided about a call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RegisteredToolAdmission {
-    /// An application call its consent admitted. Nothing further is
-    /// authorized.
-    Admitted,
-    /// The capability chokepoint still applies
-    /// ([`RuntimeKernel::authorize_admitted_tool`]).
-    Capability {
-        /// The run of a resident cycle reading drain status or the claim
-        /// inspection. Whether its mandate covers this workspace (and, for
-        /// claims, grants `recover`) is a resident use case, so the caller
-        /// answers it and passes the answer on.
-        resident_drain_status_run: Option<String>,
-    },
-}
-
 impl RuntimeKernel {
     /// The first half of the admission dispatch and dry-run share: the tool
-    /// is enabled and active, and application consent has its say. This
-    /// never invokes a tool implementation.
+    /// is enabled and active. This never invokes a tool implementation.
+    ///
+    /// Returns the run of a resident cycle reading drain status or the
+    /// claim inspection. Whether its mandate covers this workspace (and, for
+    /// claims, grants `recover`) is a resident use case, so the caller
+    /// answers it and passes the answer to
+    /// [`Self::authorize_admitted_tool`].
     pub fn admit_registered_tool(
         &self,
         name: &str,
         input: &Value,
         tool_context: &ToolContext,
-        capability_enforcement: CapabilityEnforcement,
-    ) -> Result<RegisteredToolAdmission, OrbitError> {
+    ) -> Result<Option<String>, OrbitError> {
         self.check_tool_enabled(name)?;
         check_tool_active(self.tool_registry(), name)?;
-        let mut session = tool_context.session_context.clone();
-        if self.admit_application_call(name, input, &mut session, capability_enforcement)? {
-            return Ok(RegisteredToolAdmission::Admitted);
-        }
-        let resident_drain_status_run =
+        Ok(
             if crate::base::policy::is_resident_drain_observation_call(name, input) {
                 resident_cycle_run_id(tool_context)
             } else {
                 None
-            };
-        Ok(RegisteredToolAdmission::Capability {
-            resident_drain_status_run,
-        })
+            },
+        )
     }
 
     /// The second half: the capability row and the input-dependent

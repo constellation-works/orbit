@@ -259,7 +259,6 @@ fn identity_from(record: &SessionRecord) -> PluginCallbackIdentity {
             .as_ref()
             .and_then(|caller| caller.decision.clone()),
         unconfined: record.unconfined,
-        application: record.application.clone(),
         provenance: PluginProvenance {
             name: record.plugin.clone(),
             version: record.version.clone(),

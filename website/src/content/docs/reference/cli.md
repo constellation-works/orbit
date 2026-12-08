@@ -69,7 +69,6 @@ with `--host <host>` when it is on another host. An unknown prefix fails with
 | Command | Purpose |
 |---|---|
 | `orbit task lint [id]` | Flag context declarations that need repair and vague acceptance criteria. Without an ID it sweeps active tasks. |
-| `orbit task flow` | Show filed-versus-closed rates over time, to tell whether the backlog is draining. |
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve and release the file locks that gate parallel dispatch. |
 | `orbit task requeue <id> --reason <text>` | Return a blocked task to the queue onto its published candidate. `--discard-candidate` reruns it from scratch. |
 | `orbit task recheck-blocked` | List tasks blocked by a missing provider launcher or transient infrastructure. `--confirm` returns the cleared ones to `backlog`. |
@@ -236,13 +235,6 @@ See [Schedule recurring work](/how-to/recurring-work/).
 
 ## Advanced
 
-### Applications
-
-| Command | Purpose |
-|---|---|
-| `orbit application consent --input-file <file> --credential-file <file>` | Operator only. Approve a [consent request](/reference/application-consent/) so a Unix service or CLI child can make scoped calls into a workspace. |
-| `orbit application rotate\|revoke <consent_id>` | Replace a consent's credential (same two files as `consent`), or revoke the consent. |
-
 ### Decision requests
 
 With `decision_channel.enabled` on, work held on a human decision raises a
@@ -270,7 +262,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit experiment show <id>` \| `list` | Show one experiment with its arms and event log, or list the workspace's experiments. |
 | `orbit experiment delete <id> --reason <text>` | Delete a finished experiment that never applied a treatment. |
 
-### Residents and evolution
+### Residents
 
 | Command | Purpose |
 |---|---|
@@ -279,8 +271,6 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident relay <task> --quote <words> --source <json>` | Relay a human's words to a resident, verbatim. It never changes authority. |
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `pause` and `resume` accept a seat name; the other actions need the mandate's task id. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
-| `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations, reversals, top pains and open proposals. |
+| `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations and reversals. |
 | `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a `consensus_call` request. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
 | `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. A read is never classified: the text output says `only reads, never classified`, and JSON has `list: null` and `decided_by: "read"`. |
-| `orbit evolution add --event <json>` \| `list` \| `show <id>` | Record an interactive cost event, list evolution signatures with summed costs, or show one record with its occurrences. |
-| `orbit evolution decline <id> [--days <n>]` | Operator only: suppress proposals for a signature. |

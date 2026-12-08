@@ -153,7 +153,7 @@ The cost of each retention setting:
 - The fixed 14-day journal window: older applied transition diagnostics disappear,
   while published task history and recovery inputs stay.
 
-Across these settings, Cost, the task-store Codebase rankings, `orbit task flow` and
+Across these settings, Cost, the task-store Codebase rankings and
 friction stats keep working. These read retained invocation, task, reservation and
 friction records rather than the deleted audit payloads or checkpoints.
 

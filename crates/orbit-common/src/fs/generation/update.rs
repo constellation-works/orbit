@@ -320,17 +320,20 @@ impl GenerationUpdate {
             digest,
             identity.map(|identity| (identity, Access::Write)),
             None,
+            None,
         )
     }
 
     /// Record `digest` (and, with it, the envelope of `identity`) and hold
     /// the generation shared, registering `participant` before admission is
-    /// released.
+    /// released. Any `pending` switch claim is cleared while admission is still
+    /// held exclusively so no newly admitted process can observe it.
     pub(super) fn pin_as(
         mut self,
         digest: &str,
         identity: Option<(&CompatibilityIdentity, Access)>,
         participant: Option<&Participant<'_>>,
+        pending: Option<PendingClaim>,
     ) -> Result<GenerationGuard, OrbitError> {
         if !orbit_types::identity::is_sha256_hex(digest) {
             return Err(refusal::upgrade_admission_refusal(
@@ -378,6 +381,7 @@ impl GenerationUpdate {
             Some(participant) => guard.registered(&self.root, participant),
             None => guard,
         };
+        drop(pending);
         drop(self.admission);
         Ok(guard)
     }

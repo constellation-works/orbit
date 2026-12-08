@@ -1,5 +1,7 @@
-//! Drain approval decides at its own lock: an operator write that wins the
-//! race between the pilot write and the approval transition is honoured.
+//! Drain approval of a clean pilot assessment: an unchanged task gets exactly
+//! one ordinary approval naming the drain. The race with an operator write
+//! that lands before the approval is covered deterministically by the edit
+//! cases in `app/task/pilot/tests/drain_promotion.rs`.
 
 use chrono::Utc;
 use orbit_core::app::task;
@@ -80,60 +82,15 @@ fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
 
-/// Prepare and apply a clean assessment under the drain's authority, with
-/// `race` run just before the approval takes its locks.
-fn pilot_with_race(
-    workspace: &Workspace,
-    task: &Task,
-    drain: &str,
-    pilot: &str,
-    _race: Option<()>,
-) -> Value {
-    pilot_with_rationale(
-        workspace,
-        task,
-        drain,
-        pilot,
-        _race,
-        "README.md holds the change.",
-    )
-}
-
-fn pilot_with_rationale(
-    workspace: &Workspace,
-    task: &Task,
-    drain: &str,
-    pilot: &str,
-    _race: Option<()>,
-    assessment_rationale: &str,
-) -> Value {
-    pilot_with_findings(
-        workspace,
-        task,
-        drain,
-        pilot,
-        _race,
-        json!({
-            "assessment_rationale": assessment_rationale,
-        }),
-    )
-}
-
-fn pilot_with_findings(
-    workspace: &Workspace,
-    task: &Task,
-    drain: &str,
-    pilot: &str,
-    _race: Option<()>,
-    findings: Value,
-) -> Value {
+/// Prepare and apply a clean assessment under the drain's authority.
+fn pilot_clean_assessment(workspace: &Workspace, task: &Task, drain: &str, pilot: &str) -> Value {
     let runtime = &workspace.runtime;
     let prepared = action(
         runtime,
         "prepare_task_pilot",
         json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
     );
-    let mut assessment = json!({
+    let assessment = json!({
         "task_id": task.id,
         "context_files_before": task.context_files,
         "context_files_after": ["file:README.md"],
@@ -145,9 +102,6 @@ fn pilot_with_findings(
         "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
         "duplicate_of": null, "already_landed": null,
     });
-    for (field, value) in findings.as_object().expect("findings") {
-        assessment[field] = value.clone();
-    }
 
     // The fixture pilot read its checkout: report the observed pair of
     // the prepared revision and its tree.
@@ -200,7 +154,7 @@ fn unchanged_task_gets_exactly_one_ordinary_approval() {
     let task = qualifying_task(runtime);
     let (drain, pilot) = drain_with_pilot(runtime, &task.id);
 
-    let applied = pilot_with_race(&workspace, &task, &drain, &pilot, None);
+    let applied = pilot_clean_assessment(&workspace, &task, &drain, &pilot);
 
     let decision = &applied["drain_approval"][0];
     assert_eq!(decision["decision"], "promote", "{decision}");

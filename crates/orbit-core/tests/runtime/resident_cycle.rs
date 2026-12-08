@@ -663,7 +663,7 @@ impl Fixture {
             "authority": {"rights": brief["authority"]["rights"],
                           "observe_only": brief["authority"]["observe_only"],
                           "narrowed_by": brief["authority"]["narrowed_by"]},
-            "actions": [], "decisions": [], "requests": [], "costs": [],
+            "actions": [], "decisions": [], "requests": [],
             "notes": "Nothing to do yet.",
             "next_wake": {"reason": "heartbeat", "not_before": Utc::now() + Duration::hours(2)},
             "continuity": "rebuilt", "outcome": "idle", "probe": false
@@ -828,6 +828,7 @@ fn resident_broker_under(
         "orbit.task.recover:resume_delivery",
         "orbit.task.recover:recover_claim",
         "orbit.decision.answer",
+        "orbit.decision:raise",
         "orbit.config.set",
     ]
     .map(String::from)

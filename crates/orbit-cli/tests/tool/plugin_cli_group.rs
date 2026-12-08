@@ -10,26 +10,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 #[cfg(unix)]
-#[path = "application_authority.rs"]
-mod application_authority;
-
-#[cfg(unix)]
-#[path = "application_consent.rs"]
-mod application_consent;
-
-#[cfg(unix)]
-#[path = "application_admission.rs"]
-mod application_admission;
-
-#[cfg(unix)]
-#[path = "application_callbacks.rs"]
-mod application_callbacks;
-
-#[cfg(unix)]
-#[path = "application_auto_tasks.rs"]
-mod application_auto_tasks;
-
-#[cfg(unix)]
 #[path = "plugin_page_cli.rs"]
 mod plugin_page_cli;
 
@@ -741,18 +721,35 @@ fn enable_records_bare_fs_roots_that_load_as_the_same_roots() {
 fn enable_accepts_grants_with_host_scope_and_refuses_workspace_scope() {
     let fixture = Fixture::new();
     fixture.install_status("grantable", "  permissions:\n    network: any\n", &[]);
+    fixture.install_status("implicit", "  permissions:\n    network: any\n", &[]);
 
-    let implicit_host = fixture.run_json("plugin enable grantable --grant network");
-
+    // Each route starts from an ungranted plugin, so only its own command can
+    // have recorded the grant.
+    let ungranted = fixture.run_json("plugin show grantable");
+    assert_eq!(ungranted["granted"], json!([]), "{ungranted}");
     let explicit_host = fixture.run_json("plugin enable grantable --scope host --grant network");
-    assert_eq!(explicit_host, implicit_host);
     assert_eq!(
         explicit_host["granted"],
         json!(["network"]),
         "{explicit_host}"
     );
 
-    let workspace = fixture.refuse("plugin enable grantable --scope workspace --grant network");
+    let implicit_host = fixture.run_json("plugin enable implicit --grant network");
+    assert_eq!(
+        implicit_host["granted"],
+        json!(["network"]),
+        "{implicit_host}"
+    );
+
+    let shown = fixture.run_json("plugin show grantable");
+    assert_eq!(shown["granted"], json!(["network"]), "{shown}");
+
+    let unscoped = fixture.run_json("plugin show implicit");
+    assert_eq!(unscoped["granted"], json!(["network"]), "{unscoped}");
+
+    // A refused workspace-scope enable has no grant to leave behind.
+    fixture.install_status("wsscoped", "  permissions:\n    network: any\n", &[]);
+    let workspace = fixture.refuse("plugin enable wsscoped --scope workspace --grant network");
     let message = String::from_utf8_lossy(&workspace.get_output().stderr);
     assert!(message.contains("--grant"), "{message}");
     assert!(message.contains("host scope"), "{message}");
@@ -1426,15 +1423,24 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
         &golden,
         &updated.replacen("subject: conformance", "subject: still-broken", 1),
     );
-    fixture
-        .success([
+    let filtered = fixture
+        .command([
             "plugin",
             "test",
             &root_arg,
             "--case",
             "status_reports_ready",
+            "--json",
         ])
-        .stdout(predicate::str::contains("1 of 1"));
+        .success_json();
+    assert_eq!(filtered["passed"], true, "{filtered}");
+    assert_eq!(filtered["certified"], false, "{filtered}");
+    let results = filtered["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("results array: {filtered}"));
+    assert_eq!(results.len(), 1, "{filtered}");
+    assert_eq!(results[0]["name"], "status_reports_ready", "{filtered}");
+    assert_eq!(results[0]["passed"], true, "{filtered}");
 }
 
 #[cfg(unix)]

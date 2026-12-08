@@ -1,4 +1,4 @@
-//! Global-over-workspace layering.
+//! Workspace-over-global layering.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::consensus_policy::ConsensusList;

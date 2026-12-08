@@ -11,7 +11,7 @@ use std::time::Instant;
 use super::super::loader::LoadedRoutine;
 use super::contract::{RoutineDispatch, RoutineSweepReport, RunOwnerLiveness, SweepOptions};
 use super::core::BREAKER_BYPASS_FIRE_REASON;
-use super::report::{action, duration_from_minutes, skipped};
+use super::report::{action, duration_from_minutes, failure_report, skipped};
 use crate::condition::GuardVerdict;
 
 pub(super) struct FireRequest<'a> {
@@ -125,14 +125,10 @@ pub(super) fn fire(
                 )
             })?;
             Ok(RoutineSweepReport {
-                routine: name.clone(),
-                source: routine.source_workspace.clone(),
-                origin: routine.origin.as_str(),
-                action: fired_action,
                 reason: unscheduled.then(|| BREAKER_BYPASS_FIRE_REASON.to_string()),
                 slot: Some(slot.to_string()),
                 run_id: Some(run_id),
-                batch: Vec::new(),
+                ..action(routine, fired_action)
             })
         }
         Err(error) => {
@@ -149,14 +145,8 @@ pub(super) fn fire(
                 )
             })?;
             Ok(RoutineSweepReport {
-                routine: name.clone(),
-                source: routine.source_workspace.clone(),
-                origin: routine.origin.as_str(),
-                action: "error",
-                reason: Some(format!("dispatch failed: {error}")),
                 slot: Some(slot.to_string()),
-                run_id: None,
-                batch: Vec::new(),
+                ..failure_report(routine, format!("dispatch failed: {error}"))
             })
         }
     }

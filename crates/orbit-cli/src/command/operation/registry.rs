@@ -9,30 +9,6 @@ impl Commands {
     /// that keeps new CLI commands from silently inheriting policy defaults.
     pub fn operation(&self, env: &Env) -> CommandOperation {
         match self {
-            Commands::Application(command) => {
-                use super::super::application::ApplicationSubcommand;
-                let (subcommand, id) = match &command.command {
-                    ApplicationSubcommand::Consent(_) => ("consent", None),
-                    ApplicationSubcommand::Rotate(args) => {
-                        ("rotate", Some(args.consent_id.as_str()))
-                    }
-                    ApplicationSubcommand::Revoke(args) => {
-                        ("revoke", Some(args.consent_id.as_str()))
-                    }
-                };
-                CommandOperation::new(
-                    RuntimeNeed::Required,
-                    Some(admin_meta(
-                        "application",
-                        Some(subcommand),
-                        Some("application_consent"),
-                        id,
-                    )),
-                    None,
-                    // The review app's `exec` authorizes `application` commands.
-                    core_dispatch!(Application),
-                )
-            }
             Commands::Consensus(command) => {
                 use crate::command::consensus_policy::ConsensusSubcommand;
                 let (runtime_need, target_type, target) = match &command.command {
@@ -476,7 +452,6 @@ impl Commands {
                     TaskSubcommand::Operation(TaskInvocation::Contention(_)) => {
                         ("locks-contention", None, None)
                     }
-                    TaskSubcommand::Flow(_) => ("flow", None, None),
                     TaskSubcommand::Archive(args) => {
                         ("archive", Some("task"), Some(args.id.as_str()))
                     }
@@ -509,7 +484,6 @@ impl Commands {
                     TaskSubcommand::Reindex(_) => ("reindex", None, None),
                 };
                 let runtime_need = match &command.command {
-                    TaskSubcommand::Flow(_) => RuntimeNeed::ReadOnly,
                     TaskSubcommand::RecheckBlocked(args) if !args.confirm => RuntimeNeed::ReadOnly,
                     // Every other task verb keeps cwd (or `--workspace`) as its
                     // binding: only a read addressed by a globally unique ID can
@@ -569,9 +543,6 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Notice))
             }
             // Resident mandates are registry-driven like notices.
-            Commands::Evolution(command) => {
-                registry_operation(&command.command, core_dispatch!(Evolution))
-            }
             Commands::Resident(command) => {
                 registry_operation(&command.command, core_dispatch!(Resident))
             }

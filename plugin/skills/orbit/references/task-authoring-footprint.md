@@ -125,24 +125,14 @@ predict a new filename. Do not declare a declaration file for a file the
 build discovers automatically, such as a crate-root `tests/*.rs` binary.
 A body-only edit to an existing module adds no declaration selector.
 
-When the plan deletes a Rust `const`, `static`, `fn`, `struct`, `enum`, `trait`
-or `type`, a crate-public `pub use`, or a CSS class that a live document still
-names, declare each such document with `file:`. Live documents are the `docs/`
-tree (decision records, RCAs and standards excepted), the website content, the
-shipped skills, `ARCHITECTURE.md` and each crate's `AGENTS.md` and `CLAUDE.md`
-(`scripts/check-removed-code-identifiers.py:50-55`). Find the mentions with
-`rg -n -F '`<name>`' docs website/src/content ARCHITECTURE.md`, then search the
-shipped skills and the crate guides the same way. Declare
-`scripts/removed-code-identifiers-allowlist.json` with `file:` only when a
-mention will stay as a legitimate keep: the removed-code guard fails an
-unrecorded stale name (`scripts/check-removed-code-identifiers.py:1-34`) and
-accepts only an `(identifier, doc)` entry with a reason (`:47`, `:359`). Declare
-the allowlist too when the plan renames or moves a document it keys on, which
-`rg -n -F '<doc path>' scripts/removed-code-identifiers-allowlist.json` finds.
-Add no companion without one of these results. Declaring the allowlist does not
-authorize weakening, bypassing or pre-filling the guard: add an entry only for a
-stale name the guard reports in this diff, with its reason, and never edit the
-guard script or its fixtures to get past it.
+When the plan deletes a code identifier, such as a function, type, constant,
+re-export or CSS class, declare with `file:` each live document that still
+names it. Find candidate mentions with a repository search for the identifier
+text itself (`rg -n -F '<name>' .`), so qualified names and larger code spans
+are found. Check each result against the workspace's live-document rule; include
+only maintained documents that need updating, and skip dated records such as
+decision logs and incident write-ups, which keep history on purpose. Add no
+companion without such a mention.
 
 For review-filed tasks, task-pilot keeps selectors the finding names as change
 targets. It may omit a selector it verifies as read-only evidence or an

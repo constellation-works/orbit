@@ -56,8 +56,13 @@ pub struct ResidentCheckpoint {
     pub authority: ResidentCheckpointAuthority,
     pub actions: Vec<ResidentCheckpointAction>,
     pub decisions: Vec<ResidentCheckpointDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consensus_decisions: Vec<ResidentCheckpointConsensusDecision>,
     pub requests: Vec<ResidentCheckpointRequest>,
-    pub costs: Vec<ResidentCostEvent>,
+    /// Retired cost events: accepted so earlier checkpoints and cycles that
+    /// still send `costs` parse, never read or written back.
+    #[serde(default, skip_serializing)]
+    pub costs: Vec<serde_json::Value>,
     pub notes: String,
     pub next_wake: ResidentNextWake,
     pub continuity: String,
@@ -108,6 +113,17 @@ pub struct ResidentCheckpointDecision {
     pub precedent: Option<String>,
 }
 
+/// A no-approval decision recorded by core from the cycle's decision requests.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointConsensusDecision {
+    pub id: String,
+    pub summary: String,
+    pub tags: Vec<String>,
+    pub answer: String,
+    pub class: crate::task::DecisionRiskTier,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ResidentCheckpointRequest {
@@ -115,18 +131,6 @@ pub struct ResidentCheckpointRequest {
     pub decision_request: String,
     pub task: String,
     pub blocking: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentCostEvent {
-    pub kind: String,
-    pub what: String,
-    pub minutes: u64,
-    pub retries: u64,
-    pub slot_minutes: u64,
-    pub wished: Option<String>,
-    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -303,10 +307,8 @@ impl ResidentCheckpoint {
     fn validate_checkpoint(&self) -> RecordResult {
         nonempty(&self.run_id, "run_id")?;
         nonempty(&self.crew, "crew")?;
-        if self.actions.len() > 50 || self.decisions.len() > 20 || self.costs.len() > 20 {
-            return Err(invalid(
-                "record allows at most 50 actions, 20 decisions and 20 costs",
-            ));
+        if self.actions.len() > 50 || self.decisions.len() > 20 {
+            return Err(invalid("record allows at most 50 actions and 20 decisions"));
         }
         if self.notes.chars().count() > 2000 {
             return Err(invalid("`notes` exceeds 2000 characters"));
@@ -399,40 +401,6 @@ impl ResidentCheckpoint {
             nonempty(&request.decision_request, "requests.decision_request")?;
             task_id(&request.task, "requests.task")?;
         }
-        for cost in &self.costs {
-            cost.validate_cost_event()?;
-        }
-        Ok(())
-    }
-}
-
-impl ResidentCostEvent {
-    /// Validate the cost shape shared by checkpoints and interactive sessions.
-    pub fn validate_cost_event(&self) -> Result<(), ResidentCommentError> {
-        member(
-            &self.kind,
-            &["workaround", "manual_step", "retry", "wait"],
-            "costs.kind",
-        )?;
-        one_line(&self.what, "costs.what")?;
-        if ["workaround", "manual_step"].contains(&self.kind.as_str()) {
-            one_line(self.wished.as_deref().unwrap_or_default(), "costs.wished")?;
-        } else if let Some(wished) = &self.wished {
-            one_line(wished, "costs.wished")?;
-        }
-        if let Some(signature) = &self.signature
-            && (!(3..=64).contains(&signature.len())
-                || signature.split('-').any(|word| {
-                    word.is_empty()
-                        || !word
-                            .bytes()
-                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-                }))
-        {
-            return Err(invalid(
-                "`costs.signature` must be a kebab-case key of 3-64 characters",
-            ));
-        }
         Ok(())
     }
 }
@@ -458,14 +426,6 @@ fn member(value: &str, allowed: &[&str], field: &str) -> RecordResult {
 fn task_id(value: &str, field: &str) -> RecordResult {
     if !is_valid_orb_task_id(value) {
         return Err(invalid(format!("`{field}` must be an assignment task id")));
-    }
-    Ok(())
-}
-
-fn one_line(value: &str, field: &str) -> RecordResult {
-    nonempty(value, field)?;
-    if value.contains(['\n', '\r']) {
-        return Err(invalid(format!("`{field}` must be one line")));
     }
     Ok(())
 }

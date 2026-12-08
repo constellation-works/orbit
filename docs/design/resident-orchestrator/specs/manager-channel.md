@@ -42,7 +42,7 @@ below are thin, governed wrappers that close exactly those gaps.
 | Pause, resume, stop, take over, release | `orbit.resident.control` |
 | Broadcast | `orbit.notice.post` |
 | Everything waiting on the human | `orbit.attention` |
-| Digest | `orbit.resident.digest` ([evolution-ledger](./evolution-ledger.md#manager-digest)) |
+| Digest | `orbit.resident.digest` ([2_design.md §11.1](../2_design.md#111-the-manager-digest)) |
 
 ## `orbit.resident.grant`
 
@@ -151,7 +151,7 @@ because a leaf agent has no use for them. A resident cycle's own grant includes
 
 | Signal | Where | Attention kind |
 |---|---|---|
-| Progress, decisions, costs | `resident.checkpoint` on the assignment | — |
+| Progress, decisions | `resident.checkpoint` on the assignment | — |
 | An escalation | decision request on a human-crew task, plus a `resident.request` index comment | `decision_open` |
 | An ask for an act the resident lacks a right for | a `warn` notice, for an act that needs a right the cycle lacks, one per blocker ([notice-authority](../../fleet-notices/specs/notice-authority.md#resident-mandates)). Today it is read on the dashboard, in `orbit attention`, and in the decision digest's `notices` list once it has stood `notice_after` (an operator reads that list with `orbit decision digest` on an enabled decision channel). None of these reads is a delivery: automatic delivery needs a standing-notice transport, which is not built, so a registered decision channel does not send one yet ([human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer)). Once a transport exists, a registered channel sends it once it has stood `notice_after`; `notice_after = "off"` selects none, so none is sent and the digest lists none. A choice between options is raised as a decision request and cited as `decision` evidence | `notice_open` |
 | Handoff | assignment in `review` with execution summary | `review_waiting` |

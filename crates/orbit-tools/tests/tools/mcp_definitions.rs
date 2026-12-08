@@ -132,9 +132,6 @@ fn canonical_builtin_definitions_preserve_the_exact_workspace_surface() {
             "orbit.decision",
             "orbit.decision.digest",
             "orbit.decision.submit",
-            "orbit.evolution.add",
-            "orbit.evolution.list",
-            "orbit.evolution.show",
             "orbit.experiment.abandon",
             "orbit.experiment.assign",
             "orbit.experiment.clone",
@@ -392,11 +389,6 @@ fn every_declared_registry_enum_parameter_is_advertised_in_mcp_schema() {
         &registry,
     );
     total_checked += check_operations(
-        orbit_common::governance::evolution::EVOLUTION_OPERATIONS,
-        &definitions,
-        &registry,
-    );
-    total_checked += check_operations(
         orbit_common::governance::experiment::EXPERIMENT_OPERATIONS,
         &definitions,
         &registry,
@@ -483,7 +475,6 @@ fn every_builtin_id_route_is_declared_and_preserves_the_former_tables() {
     }
     let friction = "a friction id is workspace-local and carries no host prefix";
     let decision = "a decision request id is workspace-local and carries no host prefix";
-    let evolution = "an evolution record id is workspace-local and carries no host prefix";
     let experiment = "an experiment id is workspace-local and carries no host prefix";
     let run = "a run id is host-local: a run executes where it was admitted";
     let notice = "a notice id is workspace-local and carries no host prefix";
@@ -491,7 +482,7 @@ fn every_builtin_id_route_is_declared_and_preserves_the_former_tables() {
         builtin_mcp_rules(PLUGIN_RAISE_TOOL).id_route,
         McpIdRoute::Unspecified
     );
-    let workspace_local: [(&str, &str); 26] = [
+    let workspace_local: [(&str, &str); 24] = [
         ("orbit.friction.show", friction),
         ("orbit.friction.update", friction),
         ("orbit.friction.resolve", friction),
@@ -500,8 +491,6 @@ fn every_builtin_id_route_is_declared_and_preserves_the_former_tables() {
         ("orbit.decision.answer", decision),
         ("orbit.decision.reverse", decision),
         ("orbit.decision.submit", decision),
-        ("orbit.evolution.decline", evolution),
-        ("orbit.evolution.show", evolution),
         ("orbit.experiment.update", experiment),
         ("orbit.experiment.clone", experiment),
         ("orbit.experiment.start", experiment),

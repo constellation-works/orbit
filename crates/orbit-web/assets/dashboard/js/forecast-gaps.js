@@ -252,7 +252,7 @@ function gapsSentence() {
   return `The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`;
 }
 
-// One card of open gaps; a group with none renders nothing.
+// One group of open gaps; a group with none renders nothing.
 function gapGroup(title, items) {
   if (!items.length) return null;
   const rows = [...items]
@@ -261,7 +261,10 @@ function gapGroup(title, items) {
       el("dt", {}, [label, pinnedInfoHint(hint)]),
       el("dd", { class: "fc-gap-count", text: String(value) }),
     ]));
-  return forecastCard(title, null, [el("dl", { class: "fc-gaps" }, rows)], "fc-gap-group");
+  return el("section", { class: "fc-gap-group" }, [
+    el("h3", { class: "fc-sub-title", text: title }),
+    el("dl", { class: "fc-gaps" }, rows),
+  ]);
 }
 
 /// The Data gaps tab.
@@ -269,10 +272,10 @@ export function dataGapsPanelNodes() {
   const open = openCoverageItems();
   return [
     el("p", { class: "fc-gaps-sentence", text: gapsSentence() }),
-    open.length ? el("div", { class: "fc-gap-groups" }, [
+    open.length ? forecastCard("Open gaps", null, [el("div", { class: "fc-gap-groups" }, [
       gapGroup("This backlog", open.filter(([key]) => !HISTORY_CHECK_KEYS.has(key))),
       gapGroup("History", open.filter(([key]) => HISTORY_CHECK_KEYS.has(key))),
-    ]) : null,
+    ])]) : null,
     el("div", { class: "fc-more-list" }, [
       forecastMoreSection("gaps-details", "Details", null, [unavailableNote(), partialHistoryNote(), ...coverageChecklist()]),
     ]),

@@ -28,7 +28,7 @@ on write.
 The checkpoint is the resident's whole memory between cycles. If its shape were free prose, every
 cycle would re-interpret the last one, metrics could not count decisions or reversals, and a crash
 would leave no trace of what was half done. A validated record with action keys makes recovery
-mechanical and the evolution and metrics passes possible. The keys here are the cycle's
+mechanical and the metrics possible. The keys here are the cycle's
 `resident:<mandate>:<cycle>:<n>` keys. Core assigns them ([ORB-21244]): the cycle's tool guard
 numbers each admitted write under the assignment's write lock and returns the key as
 `resident_action_key`. No tool takes a caller-supplied resident key.
@@ -92,9 +92,6 @@ refused as `resident_action_in_doubt`, and the agent checks the subject's state 
     {"id": "d1", "summary": "Promoted ORB-21182 before ORB-21183: no file overlap", "class": "routine", "reversible": true, "p_wrong": "low", "rework_units": 2, "precedent": null}
   ],
   "requests": [{"id": "q1", "decision_request": "DR-…", "task": "ORB-21190", "blocking": false}],
-  "costs": [
-    {"kind": "manual_step", "what": "Cleared a stale pilot hold by comment", "minutes": 4, "retries": 0, "slot_minutes": 0, "wished": "Pilot re-checks a hold when its cause task lands", "signature": "manual-pilot-hold-clear"}
-  ],
   "notes": "ORB-21183 waits on DR-…; recheck CI on ORB-21181 next cycle.",
   "next_wake": {"reason": "heartbeat", "not_before": "2026-11-02T12:10:00Z"},
   "continuity": "resumed",
@@ -112,13 +109,12 @@ refused as `resident_action_in_doubt`, and the agent checks the subject's state 
 | `actions[]` | Every mutating action, with its action key. `result`: `ok`, `refused`, `failed`, `already_done` |
 | `decisions[]` | Choices the resident made itself. `class` is one of the escalation classes or `routine`/`reversible`; a non-escalating class with `reversible: true` is listed in the digest for veto |
 | `requests[]` | Escalations raised this cycle or still open |
-| `costs[]` | Cost events ([evolution-ledger](./evolution-ledger.md)); an empty list when none |
 | `notes` | ≤ 600 characters on new writes: only what changed this cycle and what is next. Standing state stays in structured fields such as `requests[]` and `decisions[]`; operator asks go in `requests[]`/notices, not notes |
 | `continuity` | `resumed`, `rebuilt` (conversation expired or absent) or `off` |
 | `conversation_ref` | Optional provider conversation reference for the next cycle. The cycle copies `brief.conversation_ref` verbatim (`null`/omitted when the brief carries none) [ORB-27730]; core forces `continuity` to `rebuilt` when a claimed `resumed` has no live prior reference |
 | `outcome` | `progress`, `idle` (woke, nothing to do), `unchanged` (heartbeat-only check with unchanged wake items; core writes it, no model cycle, and the brief skips it, see [Resume](#resume); checkpoint admission refuses it from an agent), `waiting` (only open requests), `incomplete` (synthesized), `handoff`, `ended` |
 
-Limits: 64 KiB per record, 50 actions, 20 decisions, 20 costs. A cycle that reaches a limit does
+Limits: 64 KiB per record, 50 actions, 20 decisions. A cycle that reaches a limit does
 not write a second checkpoint; it stops and leaves the rest to the next cycle. Bounded cycles are
 the point.
 
@@ -185,7 +181,7 @@ can arrive between cycles. The reported checkpoint authority never changes actua
 
 When the agent wrote no valid checkpoint, `resident_finalize` writes one with `outcome:
 incomplete`, `actions[]` rebuilt from the cycle's action ledger rows (the last phase of each key gives its
-`result`), empty `decisions`, `costs` and `notes`, and an
+`result`), empty `decisions` and `notes`, and an
 `error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). If finalize
 itself never ran (process killed), the next observe treats the cycle as dead, writes the same
 synthesized checkpoint for it, and starts a recovery cycle whose grant and checkpoint carry

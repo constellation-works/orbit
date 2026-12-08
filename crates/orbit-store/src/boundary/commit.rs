@@ -424,18 +424,13 @@ impl TaskCommitBoundary {
             repository::task_bundle::pending_done_resolves(bundle, &params.actor, now, transition);
         for entry in params.append_history.iter().chain(&pending_resolves) {
             events.push(TaskEventRowV2 {
-                schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
-                event_id: format!("EV-{next_event:04}"),
-                at: entry.at,
-                by: entry.by.clone(),
-                event_type: entry.event.clone(),
-                note: entry.note.clone(),
-                from_status: entry.from_status,
-                to_status: entry.to_status,
-                operation_id: None,
-                decision: entry.decision.clone(),
                 surface: None,
                 caller: None,
+                ..repository::task_bundle::history_entry_row(
+                    format!("EV-{next_event:04}"),
+                    entry,
+                    &entry.by,
+                )
             });
             next_event += 1;
         }

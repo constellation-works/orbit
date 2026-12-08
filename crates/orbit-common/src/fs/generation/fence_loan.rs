@@ -121,7 +121,10 @@ mod lent {
             }
         }
         let path = validated_generation_record_path(root, name).ok()?;
-        let expected = std::fs::metadata(&path).ok()?;
+        let expected = std::fs::symlink_metadata(&path).ok()?;
+        if !expected.is_file() {
+            return None;
+        }
         let actual = file.metadata().ok()?;
         if expected.dev() != actual.dev() || expected.ino() != actual.ino() {
             return None;

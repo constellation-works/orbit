@@ -91,20 +91,6 @@
     "reason": "Same isolated child as in_isolated_child, with extra provider-path environment. Baselined raw .output()."
   },
   {
-    "path": "crates/orbit-cli/tests/tool/application_authority.rs",
-    "function": "application_host_route_refuses_changed_inputs_and_revoked_consent",
-    "call": ".output()",
-    "ordinal": 0,
-    "reason": "pre_exec dup2 of host fds, then .output(). run_child_test does not expose pre_exec."
-  },
-  {
-    "path": "crates/orbit-cli/tests/tool/application_callbacks.rs",
-    "function": "application_callbacks_refuse_changed_artifact_and_second_pin_and_read_schema_4_sessions",
-    "call": ".output()",
-    "ordinal": 0,
-    "reason": "pre_exec dup2 of host fds, then .output(). run_child_test does not expose pre_exec."
-  },
-  {
     "path": "crates/orbit-cli/tests/tool/github_broker_sandbox.rs",
     "function": "github_reads_from_a_confined_worker_run_on_the_host",
     "call": ".output()",
@@ -410,7 +396,7 @@
     "function": "enter_fake_git_child",
     "call": ".output()",
     "ordinal": 0,
-    "reason": "Fake git and curl on PATH, then the isolated child is waited with .output() and assert_child_test_passed."
+    "reason": "Fake git on PATH, then the isolated child is waited with .output() and assert_child_test_passed."
   },
   {
     "path": "crates/orbit-web/src/api/tests/test_support.rs",

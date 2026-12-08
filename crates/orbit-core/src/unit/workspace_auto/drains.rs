@@ -184,6 +184,8 @@ pub(super) fn workspace_drains(
         .stores()
         .jobs()
         .list_pending_or_running_job_runs(DRAIN_JOB_NAME)?;
+    // The rows worker admission counts: pending and running, not retrying.
+    let scheduler_rows = runs.clone();
     runs.extend(
         runtime
             .stores()
@@ -199,10 +201,7 @@ pub(super) fn workspace_drains(
     let mut active = None;
     for run in runs {
         if run.state == orbit_types::workflow::JobRunState::Pending {
-            queued.push((
-                (run.scheduled_at, run.created_at, run.run_id.clone()),
-                queued_drain(runtime, &run),
-            ));
+            queued.push(((run.scheduled_at, run.created_at, run.run_id.clone()), run));
             continue;
         }
         if !matches!(
@@ -241,7 +240,49 @@ pub(super) fn workspace_drains(
     }
     // In the order the job's queue starts them.
     queued.sort_by(|(left, _), (right, _)| left.cmp(right));
-    Ok((active, queued.into_iter().map(|(_, drain)| drain).collect()))
+    let queued = queued
+        .into_iter()
+        .map(|(_, run)| queued_drain(runtime, &run, &scheduler_rows))
+        .collect();
+    Ok((active, queued))
+}
+
+/// Why a queued drain has not started, read the way the detached worker's
+/// admission reads it: its own launcher, then the job's `max_active_runs`
+/// against the pending and running rows ahead of it.
+fn queued_wait(
+    run: &JobRun,
+    scheduler_rows: &[JobRun],
+    max_active_runs: Option<u32>,
+) -> (&'static str, Option<String>) {
+    use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+    let owner = run.pid.map(|_| run_owner_liveness(run));
+    if owner == Some(RunOwnerLiveness::Stopped) {
+        return ("stalled_launcher", None);
+    }
+    // Without the definition the ceiling is unknown, so no blocker is named.
+    let Some(max_active_runs) = max_active_runs else {
+        return ("unknown_liveness", None);
+    };
+    if !scheduler_rows.iter().any(|row| row.run_id == run.run_id) {
+        return ("unknown_liveness", None);
+    }
+    match crate::app::run::pipeline_run_blocker(scheduler_rows, &run.run_id, max_active_runs) {
+        Some(blocker) => {
+            let alive =
+                blocker.pid.is_some() && run_owner_liveness(blocker) == RunOwnerLiveness::Alive;
+            (
+                if alive {
+                    "live_predecessor"
+                } else {
+                    "unknown_liveness"
+                },
+                Some(blocker.run_id.clone()),
+            )
+        }
+        None if owner == Some(RunOwnerLiveness::Alive) => ("slot_free", None),
+        None => ("unknown_liveness", None),
+    }
 }
 
 /// One drain waiting for the live one's slot, with what its window will do
@@ -249,7 +290,15 @@ pub(super) fn workspace_drains(
 /// was submitted with, the `execution.env.pass` names its submission did not
 /// hold (names only), and the Claude crews in its window that will start
 /// without a worker credential.
-fn queued_drain(runtime: &OrbitRuntime, run: &JobRun) -> Value {
+fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
+    let max_active_runs = crate::app::run::resolve_run_definition(runtime, run)
+        .ok()
+        .map(|(_, spec)| spec.max_active_runs);
+    let (wait_reason, blocking_run_id) = queued_wait(run, scheduler_rows, max_active_runs);
+    let wait_seconds = Utc::now()
+        .signed_duration_since(run.created_at)
+        .num_seconds()
+        .max(0);
     let input = run.input.as_ref();
     let field = |key: &str| input.and_then(|input| input.get(key));
     // An unreadable allowlist is reported as unrestricted; the drain itself
@@ -267,6 +316,9 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun) -> Value {
         .unwrap_or_default();
     json!({
         "run_id": run.run_id,
+        "wait_reason": wait_reason,
+        "blocking_run_id": blocking_run_id,
+        "wait_seconds": wait_seconds,
         "completion": field("completion").and_then(Value::as_str).unwrap_or("review"),
         "max_active_leaf_runs": field("max_active_leaf_runs")
             .and_then(json_u32)

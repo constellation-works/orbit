@@ -11,14 +11,12 @@ use crate::Store;
 use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
 use crate::driver::sqlite::host::read_pool::ReadGuard;
 use crate::repository::admission_load::AdmissionLoadRepository;
-use crate::repository::application_consent::ApplicationConsentRepository;
 use crate::repository::audit::{AuditEventRepository, V2AuditRepository};
 use crate::repository::automation::AutomationRepository;
 use crate::repository::backlog_forecast::BacklogForecastRepository;
 use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 use crate::repository::condition::ConditionRepository;
 use crate::repository::drain_intent::DrainIntentRepository;
-use crate::repository::evolution::EvolutionRepository;
 use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 use crate::repository::friction::FrictionRepository;
 use crate::repository::incident::IncidentRepository;
@@ -98,11 +96,6 @@ impl Snapshot<'_> {
         AgentFactRepository::for_snapshot(self)
     }
 
-    /// Read-only access to application consent records in this snapshot.
-    pub fn application_consent(&self) -> ApplicationConsentRepository<'_, Self> {
-        ApplicationConsentRepository::for_snapshot(self)
-    }
-
     /// Read-only access to stored backlog forecast records in this snapshot.
     pub fn backlog_forecast(&self) -> BacklogForecastRepository<'_, Self> {
         BacklogForecastRepository::for_snapshot(self)
@@ -111,11 +104,6 @@ impl Snapshot<'_> {
     /// Read-only access to stored codebase task-fact cache rows in this snapshot.
     pub fn codebase_fact(&self) -> CodebaseFactRepository<'_, Self> {
         CodebaseFactRepository::for_snapshot(self)
-    }
-
-    /// Read-only access to evolution ledger records in this snapshot.
-    pub fn evolution(&self) -> EvolutionRepository<'_, Self> {
-        EvolutionRepository::for_snapshot(self)
     }
 
     /// Read-only access to landed-delivery diff stat records in this snapshot.
@@ -273,11 +261,6 @@ impl Tx<'_> {
         AgentFactRepository::for_tx(self)
     }
 
-    /// Read-write access to application consent records inside this transaction.
-    pub fn application_consent(&self) -> ApplicationConsentRepository<'_, Self> {
-        ApplicationConsentRepository::for_tx(self)
-    }
-
     /// Read-write access to stored backlog forecast records inside this
     /// transaction.
     pub fn backlog_forecast(&self) -> BacklogForecastRepository<'_, Self> {
@@ -288,11 +271,6 @@ impl Tx<'_> {
     /// transaction.
     pub fn codebase_fact(&self) -> CodebaseFactRepository<'_, Self> {
         CodebaseFactRepository::for_tx(self)
-    }
-
-    /// Read-write access to evolution ledger records inside this transaction.
-    pub fn evolution(&self) -> EvolutionRepository<'_, Self> {
-        EvolutionRepository::for_tx(self)
     }
 
     /// Read-write access to landed-delivery diff stat records inside this

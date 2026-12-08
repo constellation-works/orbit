@@ -19,3 +19,11 @@ pub(super) fn apply_application_consent(conn: &Connection) -> Result<(), OrbitEr
     .map_err(sqlite_store_error)?;
     add_column_if_missing(conn, "audit_events", "application_json", "TEXT")
 }
+
+/// v104: drop the application consent table with the retired feature. The
+/// `audit_events.application_json` column stays: dropping it would rewrite the
+/// whole audit table, and nothing reads or writes it any more.
+pub(super) fn apply_remove_application_consent(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch("DROP TABLE IF EXISTS application_consents")
+        .map_err(sqlite_store_error)
+}

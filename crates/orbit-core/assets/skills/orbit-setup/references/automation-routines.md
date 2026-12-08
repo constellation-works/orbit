@@ -35,7 +35,7 @@ owner of its own copy. `orbit routine list` shows their names here.
 | `store-gc` | daily at 04:17 | `store_gc_pipeline` | Applies `orbit gc audit` and `orbit gc runs`: prunes audit rows older than `retention.audit_days` (this workspace and unregistered workspace ids) and unreferenced audit blobs; drops terminal-run pipeline state older than `retention.runs_days`, and per-minute resource history and admission forecasts older than 30 days, except the newest counted rows. Other workspaces keep their own window. Review both plans first — [maintenance-storage.md](maintenance-storage.md#store-retention). On a large store, try `retention.runs_days = 30`; smaller is refused, to keep 30-day reliability and forecast evidence. |
 | `task-publication` | weekly Sunday at 04:47 host-local time (`47 4 * * 0`) | `task_publication_pipeline` | Disabled by default (publishing task prose to a remote is an operator decision). Publishes only this owned workspace; unbound ones record `skipped: publication_unbound`; unchanged content is a recorded no-op; attachments always omitted. Replicas report it owner-only, never fire it. Missed runs skip; overlaps forbidden — [publication-bind.md](publication-bind.md#weekly-publication-routine). |
 
-`finding-verification`, `evolution-pass` and `ux-rules` were removed;
+`finding-verification`, `evolution-pass` (with the evolution ledger) and `ux-rules` were removed;
 `pilot-warning-triage` was retired via its `pilot_warnings_held` trigger, not
 its job. `orbit workspace sync` retires seeded copies. A definition targeting
 `finding_verification_pipeline`, `evolution_pass_pipeline` or

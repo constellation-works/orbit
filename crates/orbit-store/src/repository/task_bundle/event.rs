@@ -31,6 +31,30 @@ pub(crate) fn event_row(
     }
 }
 
+/// The row a caller-supplied history entry persists as, attributed to `by`.
+/// It carries the entry's timestamp, type, note, status pair, decision and
+/// provenance; callers clear what their write leaves out.
+pub(crate) fn history_entry_row(
+    event_id: String,
+    entry: &TaskHistoryEntry,
+    by: &str,
+) -> TaskEventRowV2 {
+    TaskEventRowV2 {
+        from_status: entry.from_status,
+        to_status: entry.to_status,
+        decision: entry.decision.clone(),
+        surface: entry.surface,
+        caller: entry.caller.clone(),
+        ..event_row(
+            event_id,
+            entry.at,
+            by,
+            entry.event.clone(),
+            entry.note.clone(),
+        )
+    }
+}
+
 /// The `tags_changed` event a write appends when it leaves different tags
 /// than it found, carrying both lists so a reader can replay the tags in
 /// force at any earlier time.

@@ -1,11 +1,10 @@
-//! Read-only manager view; task comments and ledger occurrences stay canonical.
+//! Read-only manager view; task comments stay canonical.
 
 use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::{DecisionGate, TaskStatus};
-use orbit_types::workflow::ResidentComment;
+use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusList, ResidentComment};
 use serde_json::{Value, json};
 
 use super::ResidentMandateState;
@@ -13,19 +12,13 @@ use super::due::checkpoints;
 use crate::OrbitRuntime;
 use crate::app::task;
 
-/// Assemble resident state, escalations, vetoable decisions, window costs,
-/// proposed evolution tasks and the metrics headline in this workspace.
-pub fn resident_digest(
-    rt: &OrbitRuntime,
-    since: Option<&str>,
-    top: usize,
-) -> Result<Value, OrbitError> {
-    if !(1..=100).contains(&top) {
-        return Err(OrbitError::InvalidInput(
-            "top must be between 1 and 100".into(),
-        ));
-    }
-    let default_window = format!("{}d", crate::app::evolution::EVOLUTION_WINDOW_DAYS);
+/// Days the digest covers when the caller names no window.
+const DIGEST_WINDOW_DAYS: u32 = 14;
+
+/// Assemble resident state, escalations, vetoable decisions and the metrics
+/// headline in this workspace.
+pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, OrbitError> {
+    let default_window = format!("{DIGEST_WINDOW_DAYS}d");
     let since = since.unwrap_or(&default_window);
     let now = Utc::now();
     let start = super::metric::parse_window_start(Some(since), now)?;
@@ -193,6 +186,23 @@ pub fn resident_digest(
                     "class": decision.class,
                 }));
             }
+            for decision in checkpoint
+                .consensus_decisions
+                .iter()
+                .filter(|decision| !reversed.contains(&decision.id))
+            {
+                decisions.push(json!({
+                    "mandate": id,
+                    "cycle": checkpoint.cycle,
+                    "at": comment.at,
+                    "decision": decision.id,
+                    "summary": decision.summary,
+                    "class": decision.class,
+                    "list": ConsensusList::NoApproval,
+                    "tags": decision.tags,
+                    "answer": decision.answer,
+                }));
+            }
         }
     }
     escalations.sort_by(|a, b| {
@@ -205,73 +215,64 @@ pub fn resident_digest(
             .cmp(&raised_at(b))
             .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
-    let records = crate::app::evolution::list_evolution_records(rt, None, Some(start))?;
-    let pains: Vec<Value> = records["records"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|record| record["state"] != "resolved")
-        .take(top)
-        .cloned()
-        .map(|mut record| {
-            record["summed_cost_minutes"] = json!(
-                record["minutes"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    .saturating_add(record["slot_minutes"].as_u64().unwrap_or_default())
-            );
-            record
-        })
-        .collect();
-    let all_records = crate::app::evolution::list_evolution_records(rt, None, None)?;
-    let linked: BTreeSet<&str> = all_records["records"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|record| record["state"] == "proposed")
-        .filter_map(|record| record["proposal_task"].as_str())
-        .collect();
-    let proposals: Vec<Value> = task::list_task_metadata(rt)?
-        .into_iter()
-        .filter(|task| {
-            task.status == TaskStatus::Proposed
-                && (linked.contains(task.id.as_str())
-                    || task
-                        .tags
-                        .iter()
-                        .any(|tag| tag.starts_with("evolution-record:")))
-        })
-        .map(|task| json!({"task_id": task.id, "title": task.title, "status": task.status}))
-        .collect();
     let mut settlements = Vec::new();
-    for request in task::list_decision_requests(rt, Some(DecisionGate::ConsensusCall), None, true)?
-    {
-        if let Some(call) = request.consensus_call
-            && let Some(route) = call.route.reader
+    for request in task::list_decision_requests(rt, None, None, true)? {
+        let Some(route) = request.consensus_route() else {
+            continue;
+        };
+        let Some(reader) = &route.reader else {
+            continue;
+        };
+        let tags = request
+            .consensus_decision
+            .as_ref()
+            .map(|decision| &decision.tags);
+        if let Some(panel) = &route.panel
+            && let Some(resolution) = request.resolution.as_ref()
+            && resolution.answered_by == CONSENSUS_PEER_ACTOR
+            && resolution.provenance.as_deref() == Some("quorum panel")
+            && resolution.answered_at >= start
         {
-            for verdict in call
-                .verdicts
-                .into_iter()
-                .filter(|verdict| !verdict.shadow && verdict.at >= start)
-            {
-                settlements.push((
-                    verdict.at,
-                    json!({
-                        "request_id": verdict.request_id,
-                        "gate": verdict.gate,
-                        "list": call.route.list,
-                        "requester": route.requester,
-                        "reader": verdict.reader,
-                    "reader_family": verdict.reader_family,
-                    "requester_family": route.requester_family,
-                    "same_family": verdict.same_family,
-                        "answer": verdict.answer_id,
-                        "checked": verdict.checked,
-                        "term": verdict.term,
-                        "at": verdict.at,
-                    }),
-                ));
+            settlements.push((
+                resolution.answered_at,
+                json!({
+                    "request_id": request.id,
+                    "gate": request.gate,
+                    "list": route.list,
+                    "tags": tags,
+                    "requester": reader.requester,
+                    "requester_family": reader.requester_family,
+                    "reader": "quorum panel",
+                    "answer": resolution.answer_id,
+                    "ballots": panel.ballots,
+                    "tally": panel.tally,
+                    "at": resolution.answered_at,
+                }),
+            ));
+        }
+        for verdict in request
+            .consensus_verdicts()
+            .iter()
+            .filter(|verdict| !verdict.shadow && verdict.at >= start)
+        {
+            let mut row = json!({
+                "request_id": verdict.request_id,
+                "gate": verdict.gate,
+                "list": ConsensusList::LeaderApproval,
+                "requester": reader.requester,
+                "reader": verdict.reader,
+                "reader_family": verdict.reader_family,
+                "requester_family": reader.requester_family,
+                "same_family": verdict.same_family,
+                "answer": verdict.answer_id,
+                "checked": verdict.checked,
+                "term": verdict.term,
+                "at": verdict.at,
+            });
+            if let Some(tags) = tags {
+                row["tags"] = json!(tags);
             }
+            settlements.push((verdict.at, row));
         }
     }
     settlements.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -287,8 +288,6 @@ pub fn resident_digest(
         "consensus_settlements": settlements,
         "open_escalations": escalations,
         "decisions_awaiting_veto": decisions,
-        "top_pains": pains,
-        "open_proposals": proposals,
         "metrics": metrics["totals"],
     }))
 }

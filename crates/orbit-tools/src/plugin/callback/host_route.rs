@@ -26,18 +26,9 @@
 //! route proves only that the caller descends from this backend, which is
 //! what the credential descriptor already proves.
 //!
-//! **The route has a closed tool list.** Decision-channel callbacks run here,
-//! and so does every tool an application consent may list as a callback (the
-//! ceiling table's callback column), but only for a session the host bound to
-//! an application: the consent witness those calls are admitted against is
-//! hidden from every plugin child. Every request is still held to the plugin
-//! allowlist and session ceiling; the runtime checks consent, input, digest,
-//! workspace, expiry and revocation before it runs anything.
-//!
-//! **The route holds the session's pin.** A callback admitted under a `pin`
-//! predicate binds its task for the rest of the invocation. The pin lives in
-//! the route, which the host owns and which lives exactly as long as the
-//! session: the child can neither write it nor reset it by reconnecting.
+//! **The route has a closed tool list.** Only decision-channel callbacks run
+//! here. Every request is still held to the plugin allowlist and session
+//! ceiling.
 
 #[cfg(unix)]
 mod unix {
@@ -92,10 +83,7 @@ mod unix {
                 lift_above(OwnedFd::from(child_end), PLUGIN_HOST_ROUTE_FD).map_err(io)?;
             host_end.set_read_timeout(Some(POLL)).map_err(io)?;
             let stop = Arc::new(AtomicBool::new(false));
-            let routed = RoutedCallback {
-                record,
-                pinned: PinnedTask::default(),
-            };
+            let routed = RoutedCallback { record };
             let server = std::thread::Builder::new()
                 .name("orbit-plugin-host-route".to_string())
                 .spawn({
@@ -191,10 +179,9 @@ mod unix {
             .and_then(|body| parse_request(&body))
         {
             Err(error) => PluginHostRouteReply::unanswered(&error),
-            Ok((tool, _)) if !routes_on_host(record, &tool) => {
+            Ok((tool, _)) if !routes_on_host(&tool) => {
                 PluginHostRouteReply::unanswered(&OrbitError::PolicyDenied(format!(
-                    "the plugin host route admits only {} and, for an application-bound host \
-                     session, application callback operations; '{tool}' is refused",
+                    "the plugin host route admits only {}; '{tool}' is refused",
                     DECISION_CALLBACK_TOOLS.join(" and ")
                 )))
             }
@@ -244,15 +231,12 @@ mod unix {
             return None;
         }
         // Only a process holding a credential the host wrote forwards: an
-        // ordinary caller may have any socket on the number. An application
-        // callback tool forwards only under an application-bound record;
-        // otherwise it runs in the backend's own sandbox like any granted
-        // callback.
-        let record = crate::plugin::callback::resolution::credential_from_descriptor(
+        // ordinary caller may have any socket on the number.
+        crate::plugin::callback::resolution::credential_from_descriptor(
             env,
             &crate::plugin::callback::resolution::callback_dir(global_root),
         )?;
-        if !super::routes_on_host(&record, tool) {
+        if !super::routes_on_host(tool) {
             return None;
         }
         Some(match call_host(tool, input) {
@@ -432,7 +416,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use super::SessionRecord;
 
@@ -466,10 +449,7 @@ const SCHEMA_VERSION: u64 = 1;
 /// The message a refusal carries when the frame names none a caller can read.
 const UNREADABLE_ERROR_MESSAGE: &str = "the host route answered with an unreadable error";
 
-/// The task a `pin` callback bound for one host route's session.
-type PinnedTask = Arc<Mutex<Option<String>>>;
-
-/// The session a host-route call runs under, and that session's pin.
+/// The session a host-route call runs under.
 #[derive(Clone)]
 #[cfg_attr(
     not(unix),
@@ -480,7 +460,6 @@ type PinnedTask = Arc<Mutex<Option<String>>>;
 )]
 struct RoutedCallback {
     record: SessionRecord,
-    pinned: PinnedTask,
 }
 
 thread_local! {
@@ -751,66 +730,19 @@ impl From<PluginHostRouteReply> for HostRouteOutcome {
 }
 
 /// Whether `tool` is a callback the host route may run on the host: a
-/// decision callback, or a tool an application consent may list as a
-/// callback.
+/// decision callback.
 pub fn is_host_routed_callback_tool(tool: &str) -> bool {
     DECISION_CALLBACK_TOOLS.contains(&tool)
-        || orbit_common::governance::authorization::application_callback_tool(tool)
 }
 
-/// Whether `record`'s child sends `tool` over the host route. An application
-/// callback tool is routed only for a session bound to an application;
-/// without one, a plugin granted the tool keeps calling it in its own
-/// sandbox, as before.
-pub(super) fn routes_on_host(record: &SessionRecord, tool: &str) -> bool {
-    DECISION_CALLBACK_TOOLS.contains(&tool)
-        || (record.application.is_some()
-            && orbit_common::governance::authorization::application_callback_tool(tool))
+/// Whether a child sends `tool` over the host route.
+pub(super) fn routes_on_host(tool: &str) -> bool {
+    is_host_routed_callback_tool(tool)
 }
 
-/// The session the current thread is answering a host-route call for, with
-/// the task its application invocation has pinned so far.
+/// The session the current thread is answering a host-route call for.
 pub(super) fn routed_callback_record() -> Option<SessionRecord> {
-    ROUTED_CALLBACK.with(|routed| {
-        routed.borrow().as_ref().map(|routed| {
-            let mut record = routed.record.clone();
-            if let Some(application) = record.application.as_mut() {
-                application
-                    .pinned_task
-                    .clone_from(&routed.pinned.lock().unwrap_or_else(PoisonError::into_inner));
-            }
-            record
-        })
-    })
-}
-
-/// Pin `task` for the rest of the application invocation the current
-/// host-route call runs under. Refused when another task is already pinned,
-/// and outside a host-route call, where no host-owned pin exists.
-pub fn pin_routed_application_task(task: &str) -> Result<(), OrbitError> {
-    ROUTED_CALLBACK.with(|routed| {
-        let routed = routed.borrow();
-        let Some(routed) = routed
-            .as_ref()
-            .filter(|routed| routed.record.application.is_some())
-        else {
-            return Err(OrbitError::CapabilityDenied(
-                "a pinned application callback runs only on the plugin host route".into(),
-            ));
-        };
-        let mut pinned = routed.pinned.lock().unwrap_or_else(PoisonError::into_inner);
-        match pinned.as_deref() {
-            Some(current) if current != task => Err(OrbitError::CapabilityDenied(
-                "application callback names a task other than the one this invocation pinned"
-                    .into(),
-            )),
-            Some(_) => Ok(()),
-            None => {
-                *pinned = Some(task.to_owned());
-                Ok(())
-            }
-        }
-    })
+    ROUTED_CALLBACK.with(|routed| routed.borrow().as_ref().map(|routed| routed.record.clone()))
 }
 
 /// No other platform inherits descriptors, so no call is forwarded.

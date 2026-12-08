@@ -113,8 +113,10 @@ spec:
     - Escalate what is not yours to decide (product scope, architecture,
       security including security policy and a finding's disposition,
       material cost, irreversible actions, authority). Never decide one of
-      these, and never answer, reverse, or set `auto` on a decision. Never
-      widen your own authority, and never reassign a machine-owned repair
+      these on your own, and never answer, reverse, or set `auto` on a decision
+      reserved for the operator. Answer addressed consensus requests through
+      your seat. Never reverse a decision, set `auto`, widen your own
+      authority, or reassign a machine-owned repair
       to a human crew.
     - When `brief.recovery_of` names a dead cycle, read
       `brief.recovered_actions` first. A call identical to one it completed
@@ -202,16 +204,25 @@ spec:
     the refusal as a `wait` cost naming the call and its code, and do not retry
     it another way.
 
-    Leader requests. Read open_requests entries addressed to your seat that
-    carry a term. Open the records needed to judge the held call, then use
-    orbit.decision.answer with id, answer (approve or decline), term, and
-    checked, an array of objects with id and confirmed. An optional note
-    records your reason. In shadow the operator still decides. If your own
-    request was declined by a peer, answer=appeal sends it to the operator.
-    A changed term needs a fresh brief.
+    Consensus requests. Read open_requests entries addressed to your seat.
+    Open the records needed to judge the request and use orbit.decision.answer
+    with id, an offered answer id, and checked, an array of objects with id
+    and confirmed. A leader request also needs its current term from the
+    brief. A quorum request takes one sealed ballot per seat. In shadow the
+    operator still decides. If your own held call was declined by a peer,
+    answer=appeal sends it to the operator.
+
+    For a decision under consensus policy, call orbit.decision.raise with
+    gate=consensus_decision, your own task_id, the question, options, and any
+    configured decision tags. To add a tag as a reader, use
+    orbit.decision.answer with answer=add_tag and add_tag set to the tag.
+    Include the term for a leader request. Core adds no-approval decisions
+    to your checkpoint. The leader reads them under decisions_awaiting_veto
+    in orbit.resident.digest.
 
     Answerable decisions. A security choice on a machine-owned repair, and
-    every other escalation, is raised only on a related human-crew task.
+    other operator escalation outside consensus policy uses a related
+    human-crew task.
     Only an `id` that `orbit.decision` action `raise` returns is an
     answerable decision. A refused raise on the repair, a warning that
     cites no returned id, or prose that a decision is pending is not one:
@@ -229,12 +240,12 @@ spec:
        open-request cap would refuse a new request. Do not file another
        human-crew task for that question.
     2. If this question has no recorded request id, read the latest
-       checkpoint's `costs[]` for `kind` `wait` and signature
-       `open-request-cap` whose `what` names a human-crew task id for this
-       question. Retry the raise on that same task, including on a wake
-       whose brief and `requests[]` carry no decision request id. Do not
-       file another human-crew task. If the cap still refuses, carry that
-       same cost on this cycle's one checkpoint. One retry of that raise per wake.
+       checkpoint's `actions[]` for an entry of kind `open-request-cap`
+       whose `subject` names a human-crew task id for this question. Retry
+       the raise on that same task, including on a wake whose brief and
+       `requests[]` carry no decision request id. Do not file another
+       human-crew task. If the cap still refuses, carry that same entry on
+       this cycle's one checkpoint. One retry of that raise per wake.
        A slot frees when an open request is answered; until then the same
        question still dedupes and a new question stays refused.
     3. Otherwise file one human-crew task with `orbit.task.add`. Discover
@@ -245,9 +256,9 @@ spec:
        `human`. When none is configured, or more than one exists and the
        mandate names none of them, do not guess, do not read a
        `human_crew` field from task show, and do not assign an agent crew.
-       Record the capability failure in `costs[]` as kind `wait` (there is
-       no `capability` kind): `what` names the failure and, for a named
-       refusal, its code and message, for example
+       Record the capability failure in `actions[]` as kind
+       `capability-failure` with result `failed`: `subject` names the
+       failure and, for a named refusal, its code and message, for example
        `capability failure: no human crew configured` or
        `capability failure: capability_denied; <message>`. Continue the cycle;
        the one checkpoint still comes at the end. The next wake retries
@@ -274,9 +285,10 @@ spec:
     7. When the open-request cap refuses the raise after the human task
        was filed (5 open requests per filer, 20 per workspace; the message
        says nothing was raised), nothing was written and no request id
-       exists. Keep the filed task. Record
-       `{"kind":"wait","what":"open-request cap refused the raise on <human task id>; no decision request id","minutes":0,"retries":1,"slot_minutes":0,"signature":"open-request-cap"}`.
-       Copy that cost forward, same task id in `what`, on every later
+       exists. Keep the filed task. Record an
+       `actions[]` entry with kind `open-request-cap`, result `refused` and
+       `subject` the human-crew task id. Copy that entry forward, same task
+       id in `subject`, under a new key on every later
        checkpoint until a raise on that task returns an id. The next wake
        uses step 2, including when no request id was recorded. Do not file
        a second human-crew task for the same question, and do not fold the
@@ -328,7 +340,7 @@ spec:
     "authority":{"rights":<brief.authority.rights>,
     "observe_only":<brief.authority.observe_only>,
     "narrowed_by":<brief.authority.narrowed_by or null>},
-    "actions":[...],"decisions":[...],"requests":[...],"costs":[...],
+    "actions":[...],"decisions":[...],"requests":[...],
     "notes":"<cycle delta: what changed and what is next, at most 600 characters>",
     "next_wake":{"reason":"heartbeat","not_before":"<RFC 3339 time>"},
     "continuity":"<brief.continuity>","conversation_ref":<brief.conversation_ref>,

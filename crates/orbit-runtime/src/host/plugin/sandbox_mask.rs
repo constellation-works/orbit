@@ -47,15 +47,13 @@ pub struct PreparedPluginMask {
 
 /// The trees an agent sandbox masks: plugin state, the plugin secret store
 /// and the decision-channel store, whose registrations carry each channel's
-/// token key, the host-only application-consent witnesses, and the
-/// broker-only GitHub run-log cache, which an agent reads only through the
-/// bounded, redacted `github.run.logs` response.
-pub fn plugin_masked_trees(global_root: &Path) -> [PathBuf; 5] {
+/// token key, and the broker-only GitHub run-log cache, which an agent reads
+/// only through the bounded, redacted `github.run.logs` response.
+pub fn plugin_masked_trees(global_root: &Path) -> [PathBuf; 4] {
     [
         plugin_state_root(global_root),
         plugin_secret_store_dir(global_root),
         decision_channel_store_dir(global_root),
-        global_root.join(orbit_common::fs::path::APPLICATION_CONSENT_WITNESS_DIR),
         global_root.join(orbit_tools::GITHUB_RUN_LOG_CACHE_DIR),
     ]
 }

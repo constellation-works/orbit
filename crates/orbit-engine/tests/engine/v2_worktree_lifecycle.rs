@@ -77,6 +77,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use self::checkout::worktree_setup_checks_native_linked_metadata_writes;
 use self::checkout::{
     local_landing_names_only_untracked_paths_conflicting_with_the_candidate,
     local_landing_precheck_uses_the_normalized_base_checkout,
@@ -3327,6 +3329,8 @@ worktree_families! {
     worktree_contracts_2: [
         worktree_setup_uses_the_branch_not_a_same_named_tag,
         worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched,
+        #[cfg(unix)]
+        worktree_setup_checks_native_linked_metadata_writes,
         worktree_setup_names_a_templated_branch_stably_and_refuses_an_unsafe_render,
         worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps_its_edits,
         local_landing_precheck_uses_the_normalized_base_checkout,

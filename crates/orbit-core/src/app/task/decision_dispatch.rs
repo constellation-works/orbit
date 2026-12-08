@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
-use orbit_types::task::AgentDecisionOptionInput;
+use orbit_types::task::{AgentDecisionOptionInput, DecisionGate};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
@@ -55,13 +55,44 @@ pub(super) fn dispatch(
                     ))
                 })?;
             let filer = runtime.actor().resolve_write_label(agent, model)?;
-            let raised = super::raise_agent_decision_request(runtime, AgentDecisionRaise {
+            let params = AgentDecisionRaise {
                 task_id: input.required_string("task_id")?,
                 question: input.required_string("question")?,
                 options,
                 topic: input.optional_string("topic")?,
                 filer,
-            })?;
+            };
+            let tags = input.optional_string_list("tags")?;
+            let gates = input.optional_string_list("gate")?;
+            let gate = match gates.as_deref() {
+                None => "agent_request",
+                Some([gate]) => gate,
+                _ => {
+                    return Err(OrbitError::InvalidInput(
+                        "choose one gate when raising a decision".into(),
+                    ));
+                }
+            };
+            let raised = match gate {
+                "consensus_decision" => {
+                    let key = resident_action_key.ok_or_else(|| {
+                        OrbitError::PolicyDenied(
+                            "a consensus_decision requires a seated resident cycle".into(),
+                        )
+                    })?;
+                    crate::app::port::TaskResident(runtime)
+                        .raise_consensus_as_resident(key, params, tags.unwrap_or_default())?
+                }
+                "agent_request" if tags.is_none() => {
+                    super::raise_agent_decision_request(runtime, params)?
+                }
+                "agent_request" => return Err(OrbitError::InvalidInput(format!(
+                    "decision tags require gate={}", DecisionGate::ConsensusDecision.as_str()
+                ))),
+                _ => return Err(OrbitError::InvalidInput(
+                    "raise accepts the agent_request or consensus_decision gate".into(),
+                )),
+            };
             let mut value = decision_request_json(&raised.request);
             value["deduplicated"] = json!(raised.deduplicated);
             Ok(value)

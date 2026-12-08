@@ -24,7 +24,9 @@ rather than held in an open chat. It is an Orbit activity, not a daemon and not 
 **fire** comes from the clock or from a change in the state the mandate watches. A fire reloads
 the mandate's assignment task, runs one bounded **cycle** (check, recover, dispatch, promote,
 merge, only within the authority the human granted), writes a structured **checkpoint** and
-exits. When nothing has changed, a fire is a deterministic no-op that starts no model. In front
+exits. When nothing has changed and only the heartbeat is due, a fire can end as an `unchanged`
+checkpoint core writes without starting a model; a sweep, a change, a deadline, maintenance or an
+open request still runs one cycle. In front
 of the residents sits one **manager**: an interactive session of any provider and the human's
 only conversational surface. It files and scopes mandates, relays the human's grants and
 directions verbatim, posts fleet notices and summarises progress. It holds no loop and no state
@@ -66,8 +68,8 @@ call the merge tool.
 
 Abstracting orchestration away has a cost the design also has to pay: the pain that drove Orbit's
 recent improvements (`orbit attention`, fleet notices) was felt by a human across sessions. A
-resident that quietly works around a gap hides it. The evolution loop
-([2_design.md §11](./2_design.md#11-the-evolution-loop)) keeps that signal.
+resident that quietly works around a gap hides it. The manager digest and friction
+([2_design.md §11](./2_design.md#11-the-manager-digest-and-probes)) keep that signal.
 
 ## 2. Core Concepts
 
@@ -79,12 +81,15 @@ resident that quietly works around a gap hides it. The evolution loop
   workspaces, crew and cadence, held as a versioned artifact on an `[orchestration]` assignment
   task ([specs/mandate-and-authority.md](./specs/mandate-and-authority.md)).
 - **Authority** — the rights a mandate grants (`dispatch`, `promote`, `merge`, `plugin_upgrade`,
-  `refresh`, `recover`, `promote_held`)
-  over its covered workspaces. Only the human widens it; anyone may narrow it.
+  `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) over its
+  covered workspaces. Only the human widens it; the human or the manager narrows it. A model cycle is refused
+  `orbit.resident.grant`, relay and control.
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,
   `taken_over`, `ended`) but no process between cycles.
 - **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
-  next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor.
+  next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor
+  (which defaults to the heartbeat). A heartbeat-only fire over an unchanged baseline records an
+  `unchanged` checkpoint without a model.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment
@@ -92,10 +97,6 @@ resident that quietly works around a gap hides it. The evolution loop
   ([specs/checkpoint-contract.md](./specs/checkpoint-contract.md)).
 - **Escalation** — a question the resident must not answer itself, raised to the human through the
   decision channel ([2_design.md §8](./2_design.md#8-escalation)).
-- **Cost event and evolution record** — a structured note of a workaround or manual step, and the
-  per-signature record that counts them across residents; the manager digest reads them
-  ([specs/evolution-ledger.md](./specs/evolution-ledger.md)). The evolution pass that turned
-  records into proposals was removed in [ORB-22844].
 
 Terms are defined in [references/glossary.md](./references/glossary.md).
 
@@ -111,7 +112,7 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 | Fires, the cycle job, authority-scoped tools | [2_design.md §4–§5](./2_design.md#4-lifecycle) | [ORB-21244] |
 | Manager ↔ resident channel, control, `resident` toolset | [specs/manager-channel.md](./specs/manager-channel.md) | [ORB-21245] |
 | Metrics that gate widening | [2_design.md §9](./2_design.md#9-metrics-that-gate-widening) | [ORB-21247] |
-| Cost events, evolution records, digest (evolution pass removed [ORB-22844]) | [specs/evolution-ledger.md](./specs/evolution-ledger.md) | [ORB-21248], [ORB-21249] |
+| Manager digest and probes (cost events, evolution records and the pass removed [ORB-22844], [ORB-33314]) | [2_design.md §11](./2_design.md#11-the-manager-digest-and-probes) | [ORB-21248], [ORB-21249] |
 | Manager and resident skill references | [2_design.md §10](./2_design.md#10-migration-and-pilot) | [ORB-21250] |
 | Pilot against an interactive baseline | [2_design.md §10](./2_design.md#10-migration-and-pilot) | [ORB-21251] |
 | Removed design, rejected alternatives, standing rules | [4_decisions.md](./4_decisions.md) | [ORB-21229] |
@@ -134,6 +135,7 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 - [ORB-21249] — slice 8: evolution pass and manager digest
 - [ORB-21250] — slice 9: manager and resident skill references
 - [ORB-21251] — slice 10: the pilot mandate (archived 2026-11-03, not done; re-file once a bounded mandate with an operator authority grant and a manager session is ready)
-- [ORB-22844] — removed the evolution pass routine, job and proposal filing; the ledger and manager digest stay
+- [ORB-22844] — removed the evolution pass routine, job and proposal filing
+- [ORB-33314] — removed the evolution ledger, cost events and the orbit evolution command; the manager digest stays
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

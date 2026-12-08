@@ -21,7 +21,7 @@ use std::path::Path;
 
 use crate::isolated_cli_fixture;
 
-fn local_read_projections_return_registered_keys_task_flow_and_artifact_manifest() {
+fn local_read_projections_return_registered_keys_and_artifact_manifest() {
     let fixture = Fixture::new();
     let keys = fixture.json(&["config", "keys", "--json"]);
     let supported = keys["keys"]
@@ -46,26 +46,6 @@ fn local_read_projections_return_registered_keys_task_flow_and_artifact_manifest
 
     let tasks = fixture.json(&["task", "list", "--json"]);
     let id = tasks.as_array().unwrap()[0]["id"].as_str().unwrap();
-    let flow = fixture.json(&["task", "flow", "--window", "1d", "--buckets", "2", "--json"]);
-    assert_eq!(flow["buckets"].as_array().unwrap().len(), 2);
-    assert_eq!(flow["totals"]["filed"], 1);
-    assert_eq!(flow["totals"]["open_now"], 1);
-    assert_eq!(flow["totals"]["net"], 1);
-    let filtered = fixture.json(&["task", "flow", "--tag", "absent-fixture-tag", "--json"]);
-    assert_eq!(filtered["totals"]["filed"], 0);
-    assert_eq!(filtered["totals"]["open_now"], 0);
-    assert!(filtered["verdict"].as_str().unwrap().starts_with("no data"));
-
-    let before_invalid_flow = fixture.json(&["task", "show", id, "--json"]);
-    fixture
-        .command(&["task", "flow", "--window", "invalid-duration", "--json"])
-        .assert()
-        .failure();
-    assert_eq!(
-        fixture.json(&["task", "show", id, "--json"]),
-        before_invalid_flow
-    );
-
     let source = fixture.repo.join("report.txt");
     fs::write(&source, "fixture artifact\n").unwrap();
     let stored = fixture.json(&[
@@ -888,8 +868,8 @@ fn local_read_projection_contracts() {
     }
     for (name, check) in [
         (
-            "local_read_projections_return_registered_keys_task_flow_and_artifact_manifest",
-            local_read_projections_return_registered_keys_task_flow_and_artifact_manifest as fn(),
+            "local_read_projections_return_registered_keys_and_artifact_manifest",
+            local_read_projections_return_registered_keys_and_artifact_manifest as fn(),
         ),
         (
             "task_show_formats_status_history_and_short_utc_timestamps_without_changing_json",

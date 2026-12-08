@@ -229,6 +229,116 @@ fn missing_tail_parent_dirs_are_applied_not_dropped_when_resolving_physical_path
 
 #[cfg(unix)]
 #[test]
+fn symlinks_after_cancelled_missing_parent_are_resolved_and_bounded() {
+    use orbit_common::OrbitError;
+    use orbit_common::fs::physical::{canonicalize_existing_prefix, resolve_symlinks};
+
+    let temp = TempDir::new().expect("tempdir");
+    let base = temp.path().canonicalize().expect("canonical base");
+    let workspace = base.join("workspace");
+    let outside = base.join("outside");
+    std::fs::create_dir(&workspace).expect("workspace");
+    std::fs::create_dir(&outside).expect("outside");
+    let secret = outside.join("secret");
+    std::fs::write(&secret, b"top-secret").expect("outside secret");
+
+    // Directory symlink reached after cancelling `nonexistent/..`.
+    let dir_link = workspace.join("link");
+    std::os::unix::fs::symlink(&outside, &dir_link).expect("directory symlink");
+    let via_dir_link = workspace.join("nonexistent/../link/secret");
+    assert_eq!(
+        resolve_symlinks(&via_dir_link).expect("resolve through dir symlink"),
+        secret,
+        "resolve_symlinks must resolve a directory symlink after missing/.. cancellation"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_dir_link),
+        secret,
+        "canonicalize_existing_prefix must resolve a directory symlink after missing/.. cancellation"
+    );
+
+    // Dangling symlink reached after cancelling `missing_dir/..`.
+    let dangling_target = outside.join("not_yet_created");
+    let dangling_link = workspace.join("dangling");
+    std::os::unix::fs::symlink(&dangling_target, &dangling_link).expect("dangling symlink");
+    let via_dangling = workspace.join("missing_dir/../dangling/secret");
+    let expected_dangling = dangling_target.join("secret");
+    assert_eq!(
+        resolve_symlinks(&via_dangling).expect("resolve through dangling symlink"),
+        expected_dangling,
+        "resolve_symlinks must resolve a dangling symlink after missing/.. cancellation"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_dangling),
+        expected_dangling,
+        "canonicalize_existing_prefix must resolve a dangling symlink after missing/.. cancellation"
+    );
+
+    // Multi-hop symlink chain with an intermediate cancelled `missing/..`.
+    let hop_two = workspace.join("hop_two");
+    let hop_one = workspace.join("hop_one");
+    std::os::unix::fs::symlink(&outside, &hop_two).expect("hop two symlink");
+    std::os::unix::fs::symlink("missing_inner/../hop_two", &hop_one).expect("hop one symlink");
+    let via_chain = workspace.join("nonexistent/../hop_one/secret");
+    assert_eq!(
+        resolve_symlinks(&via_chain).expect("resolve multi-hop chain"),
+        secret,
+        "resolve_symlinks must follow multi-hop symlink chains after missing/.. cancellation"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_chain),
+        secret,
+        "canonicalize_existing_prefix must follow multi-hop symlink chains after missing/.. cancellation"
+    );
+
+    // Symlink cycle reached after cancelling `nonexistent/..` stays bounded.
+    let loop_one = workspace.join("loop_one");
+    let loop_two = workspace.join("loop_two");
+    std::os::unix::fs::symlink(&loop_two, &loop_one).expect("loop one");
+    std::os::unix::fs::symlink(&loop_one, &loop_two).expect("loop two");
+    let via_cycle = workspace.join("nonexistent/../loop_one/secret");
+    let error = resolve_symlinks(&via_cycle).expect_err("symlink cycle must fail closed");
+    assert!(
+        matches!(
+            error,
+            OrbitError::InvalidInput(ref message)
+                if message.contains("too many levels of symbolic links")
+        ),
+        "expected symlink-depth refusal, got {error:?}"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_cycle),
+        via_cycle,
+        "canonicalize_existing_prefix must fall back on symlink-depth exhaustion"
+    );
+}
+
+#[test]
+fn resolve_symlinks_anchors_relative_paths_with_missing_first_component() {
+    use orbit_common::fs::physical::resolve_symlinks;
+    use std::path::Path;
+
+    let cwd = std::env::current_dir()
+        .expect("current_dir")
+        .canonicalize()
+        .expect("canonical current_dir");
+    let relative = Path::new("orbit_missing_first_component_probe/file");
+    assert!(
+        !cwd.join("orbit_missing_first_component_probe").exists(),
+        "probe directory must not exist"
+    );
+    assert_eq!(
+        resolve_symlinks(relative).expect("relative missing path resolves against cwd"),
+        cwd.join(relative)
+    );
+    assert!(
+        resolve_symlinks(Path::new("")).is_err(),
+        "empty path must still fail closed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn authority_root_is_stable_across_creating_a_missing_root_under_a_symlinked_ancestor() {
     use orbit_common::fs::generation::authority_root;
 
@@ -329,4 +439,170 @@ fn with_shared_file_lock_skips_missing_or_file_parent_and_coordinates_under_syml
     })
     .expect("re-entrant shared lock across symlinked parent");
     assert_eq!(nested, 2);
+}
+
+#[test]
+fn bounded_reader_handles_empty_buffers_and_rejects_limit_plus_one_immediately() {
+    use orbit_common::fs::archive::BoundedReader;
+    use std::io::{Cursor, Read};
+
+    let msg = "archive exceeds byte limit".to_string();
+
+    // Exact-limit stream allows zero-length reads and hits EOF cleanly.
+    let mut exact = BoundedReader::new(Cursor::new(b"12345".to_vec()), 5, msg.clone());
+    assert_eq!(exact.read(&mut []).expect("empty read before data"), 0);
+    let mut buf = [0u8; 10];
+    assert_eq!(exact.read(&mut buf).expect("exact limit read"), 5);
+    assert_eq!(&buf[..5], b"12345");
+    assert_eq!(exact.read(&mut []).expect("empty read at exact limit"), 0);
+    assert_eq!(exact.read(&mut buf).expect("eof at exact limit"), 0);
+
+    // A single read reaching byte `limit + 1` must fail immediately instead of
+    // returning `Ok(limit + 1)`.
+    let mut single_over = BoundedReader::new(Cursor::new(b"123456".to_vec()), 5, msg.clone());
+    assert_eq!(
+        single_over
+            .read(&mut [])
+            .expect("empty read while remaining > 0"),
+        0
+    );
+    let err = single_over
+        .read(&mut buf)
+        .expect_err("single read reaching limit + 1 must fail");
+    assert_eq!(err.kind(), io::ErrorKind::Other);
+    assert_eq!(err.to_string(), msg);
+    let empty_after_err = single_over
+        .read(&mut [])
+        .expect_err("empty read after exceeding limit must still fail");
+    assert_eq!(empty_after_err.to_string(), msg);
+
+    // `read_exact` for `limit + 1` bytes must fail rather than succeeding with the extra byte.
+    let mut exact_over = BoundedReader::new(Cursor::new(b"123456".to_vec()), 5, msg.clone());
+    let mut exact_buf = [0u8; 6];
+    let err = exact_over
+        .read_exact(&mut exact_buf)
+        .expect_err("read_exact at limit + 1 must fail");
+    assert_eq!(err.to_string(), msg);
+
+    // `io::copy` must fail before writing the `(limit + 1)`-th byte to the sink.
+    let mut copy_over = BoundedReader::new(Cursor::new(b"123456".to_vec()), 5, msg.clone());
+    let mut copied = Vec::new();
+    let err = io::copy(&mut copy_over, &mut copied).expect_err("io::copy over limit must fail");
+    assert_eq!(err.to_string(), msg);
+    assert!(
+        copied.len() <= 5,
+        "sink must never receive more than limit bytes, got {}",
+        copied.len()
+    );
+
+    // Chunked reads stop before writing the `(limit + 1)`-th byte too.
+    struct TwoChunkReader<'a>(&'a [u8], usize);
+    impl Read for TwoChunkReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let chunk = match self.1 {
+                0 => self.0.len().saturating_sub(1),
+                _ => self.0.len(),
+            };
+            self.1 += 1;
+            let n = chunk.min(buf.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+    let mut chunked_over = BoundedReader::new(TwoChunkReader(b"123456", 0), 5, msg.clone());
+    let mut chunked_out = Vec::new();
+    let err = io::copy(&mut chunked_over, &mut chunked_out)
+        .expect_err("chunked io::copy reaching limit + 1 must fail");
+    assert_eq!(err.to_string(), msg);
+    assert_eq!(chunked_out, b"12345");
+
+    // Zero limit allows empty streams and empty reads, and rejects 1 byte immediately.
+    let mut zero_empty = BoundedReader::new(Cursor::new(Vec::<u8>::new()), 0, msg.clone());
+    assert_eq!(zero_empty.read(&mut []).expect("zero limit empty buf"), 0);
+    assert_eq!(
+        zero_empty.read(&mut buf).expect("zero limit empty stream"),
+        0
+    );
+
+    let mut zero_over = BoundedReader::new(Cursor::new(b"x".to_vec()), 0, msg.clone());
+    assert_eq!(
+        zero_over
+            .read(&mut [])
+            .expect("zero limit empty buf before read"),
+        0
+    );
+    let err = zero_over
+        .read(&mut buf)
+        .expect_err("zero limit with 1 byte must fail immediately");
+    assert_eq!(err.to_string(), msg);
+}
+
+#[test]
+fn staged_atomic_temp_path_includes_process_pid_and_unique_counter() {
+    use orbit_common::fs::io::StagedTextFile;
+
+    let temp = TempDir::new().expect("tempdir");
+    let target = temp.path().join("record.json");
+    let mut staged_a = StagedTextFile::new(&target, "first").expect("stage first");
+    let staged_b = StagedTextFile::new(&target, "second").expect("stage second");
+
+    let mut staged_names: Vec<String> = std::fs::read_dir(temp.path())
+        .expect("read tempdir")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    staged_names.sort();
+    assert_eq!(staged_names.len(), 2, "{staged_names:?}");
+    assert_ne!(staged_names[0], staged_names[1]);
+
+    let expected_pid = std::process::id().to_string();
+    let mut counters = Vec::new();
+    for name in &staged_names {
+        let middle = name
+            .strip_prefix(".record.json.")
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .unwrap_or_else(|| panic!("unexpected staging filename: {name}"));
+        let parts: Vec<&str> = middle.split('.').collect();
+        assert_eq!(
+            parts.len(),
+            3,
+            "expected .<pid>.<nanos>.<counter>.tmp, got {name}"
+        );
+        assert_eq!(parts[0], expected_pid, "staging name missing PID: {name}");
+        assert!(
+            parts[1].parse::<u128>().is_ok(),
+            "expected nanos component in {name}"
+        );
+        counters.push(
+            parts[2]
+                .parse::<u64>()
+                .unwrap_or_else(|_| panic!("expected counter component in {name}")),
+        );
+    }
+    assert_ne!(counters[0], counters[1]);
+
+    staged_a.commit().expect("commit first");
+    drop(staged_b);
+
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("read committed target"),
+        "first"
+    );
+    let remaining: Vec<String> = std::fs::read_dir(temp.path())
+        .expect("read tempdir after commit")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(remaining, vec!["record.json".to_string()]);
 }

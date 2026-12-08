@@ -13,7 +13,7 @@
 //!   so `orbit task add`, `orbit.task.add` and `POST /api/tasks` end in the
 //!   same arm.
 //! - A task command that has no registry verb and stays hand-written on the
-//!   command line: archive, flow, locks contention, recheck-blocked,
+//!   command line: archive, locks contention, recheck-blocked,
 //!   settle-merged, export, import, reindex and publication.
 //! - A read model or a record the dashboard takes: [`Command::Read`] and
 //!   [`Command::Record`].
@@ -73,11 +73,9 @@ mod context_repair;
 mod context_widening;
 mod corpus_path;
 mod distributed_port;
-mod evolution_port;
 mod executor_host_os_limit;
 mod experiment_port;
 mod finding_verification;
-mod flow;
 mod grant;
 mod handoff_claim;
 mod helpers;
@@ -122,16 +120,13 @@ mod upgrade_readmission;
 mod validation_tool;
 mod workspace_auto_port;
 
-use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_store::TaskCompletionByComplexity;
 use orbit_tools::{ActivityBinding, ReservationOwnerContext};
 use orbit_types::identity::HumanCrew;
-use orbit_types::task::{
-    DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskStatus, TaskType,
-};
+use orbit_types::task::{DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskStatus};
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::JobRun;
 use orbit_types::workspace::WorkspacePublicationBinding;
@@ -190,9 +185,10 @@ pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_c
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
+pub(crate) use decision::raise::AgentDecisionRaised;
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionWakeReads, decision_request_json, is_plugin_decision_holder,
-    resident_triage_refusal,
+    normalize_decision_question, resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::{
@@ -235,7 +231,6 @@ pub(crate) use escalation_triage_step::{
     PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
     record_pilot_warning_triage,
 };
-pub(crate) use evolution_port::TaskEvolutionPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use executor_host_os_limit::task_host_fleet_note;
 pub(crate) use executor_host_os_limit::{
@@ -272,7 +267,6 @@ pub(crate) use finding_verification::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
-pub use flow::{Bucket, FlowReport};
 pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
 pub(crate) use handoff_claim::landing_claim;
 pub(crate) use helpers::{
@@ -468,9 +462,8 @@ pub(crate) use transition::{
     ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
     ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
-    guard_open_approval_decision, in_progress_transition_requires_plan,
-    is_application_consent_actor, is_operator_rescue_close, live_local_run_owning,
-    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    guard_open_approval_decision, in_progress_transition_requires_plan, is_operator_rescue_close,
+    live_local_run_owning, reject_blocked_task_for_triage_decision, reject_task_with_identity,
     run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
     task_status_transition_required_field, transition_task_to_backlog_with_identity,
     workflow_admissible_statuses,
@@ -483,9 +476,8 @@ pub(crate) use transition::{
 };
 pub(crate) use update::{
     TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
-    task_field_writer, update_task, update_task_as_application, update_task_as_decision_automation,
-    update_task_as_precedent, update_task_as_system, update_task_with_owner,
-    validate_and_normalize_task_field_edits,
+    task_field_writer, update_task, update_task_as_decision_automation, update_task_as_precedent,
+    update_task_as_system, update_task_with_owner, validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{
@@ -504,8 +496,7 @@ pub(crate) use write_response::{
     task_write_response_json, tasks_in_pilot_preparation,
 };
 pub(crate) use write_response::{
-    TaskFieldProjection, task_fields_response_json_projected,
-    task_fields_response_json_projected_hydrated, task_reference_status_index,
+    TaskFieldProjection, task_fields_response_json_projected_hydrated, task_reference_status_index,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task_bundle::migration::{
@@ -785,19 +776,6 @@ pub enum Command<'a> {
     Decision(DecisionVerb, Input<'a>),
     /// Archive a task in any status.
     Archive(Archive),
-    /// The inflow-versus-outflow report over the tasks carrying the tags.
-    Flow {
-        /// Tags a task must carry; none selects every task.
-        tags: Vec<String>,
-        /// Only tasks of this type.
-        task_type: Option<TaskType>,
-        /// End of the newest bucket.
-        now: DateTime<Utc>,
-        /// Width of each bucket.
-        width: Duration,
-        /// Number of buckets, oldest first.
-        buckets: usize,
-    },
     /// The lock contention across the backlog: `orbit task locks contention`.
     Contention,
     /// The infra-blocked tasks, requeueing the cleared ones on `confirm`.
@@ -1205,8 +1183,6 @@ pub enum Outcome {
     Reservation(Value),
     /// A task's full record, with what the command line shows beside it.
     Shown(Box<Shown>),
-    /// The task flow report.
-    Flow(FlowReport),
     /// The backlog's lock contention report.
     Contention(LockContentionReport),
     /// The infra-blocked tasks and the ones requeued.
@@ -1355,8 +1331,6 @@ outcome_accessors! {
     into_reservation => Reservation(Value),
     /// The task record the command line shows.
     into_shown => Shown(Box<Shown>),
-    /// The task flow report.
-    into_flow => Flow(FlowReport),
     /// The lock contention report.
     into_contention => Contention(LockContentionReport),
     /// The rechecked infra-blocked tasks.
@@ -1449,13 +1423,6 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => web::write(runtime, *write),
             },
             Command::Archive(archive) => surface::archive(runtime, archive),
-            Command::Flow {
-                tags,
-                task_type,
-                now,
-                width,
-                buckets,
-            } => surface::flow(runtime, &tags, task_type, now, width, buckets),
             Command::Contention => {
                 task_lock_contention(runtime, &[TaskStatus::Backlog]).map(Outcome::Contention)
             }

@@ -218,13 +218,15 @@ pub(in crate::executor::automation) fn setup_worktree<
     // ORB-11639: `ensure_worktree` refuses an existing branch or registered
     // checkout whose HEAD is not `base_sha`, so admission never sees a
     // checkpoint that later commit provenance would reject.
+    let process_env = host.process_env();
     let branch_name = ensure_worktree(
-        &host.process_env(),
+        &process_env,
         repo_root,
         &worktree_path,
         &base_sha,
         &branch_name,
     )?;
+    preflight_worktree_metadata(&process_env, &worktree_path)?;
     orbit_common::fs::path::ensure_orbit_scratch_dir(&worktree_path)?;
 
     // ORB-10602: mount-anchor materialization deliberately does *not* happen
@@ -396,6 +398,30 @@ fn ensure_worktree(
 
     git_success(process_env, repo_root, &["worktree", "prune"])?;
     add_worktree(process_env, repo_root, worktree_path, &target, branch_name)
+}
+
+/// Check the native pipeline's access, independently of the agent sandbox.
+/// A private temporary directory exercises the same parent directory used by
+/// Git's index lock and rebase state without touching either of them.
+fn preflight_worktree_metadata(
+    process_env: &orbit_common::Env,
+    worktree: &Path,
+) -> Result<(), OrbitError> {
+    let git_dir = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
+    let git_dir = Path::new(&git_dir);
+    let failure = |error: std::io::Error| {
+        OrbitError::WorktreeMetadataUnavailable(format!(
+            "native delivery cannot write linked-worktree Git metadata at `{}`: {error}; \
+             restore write access for the pipeline process before retrying. Agent sandbox \
+             Git metadata restrictions are separate and must remain in place",
+            git_dir.display()
+        ))
+    };
+    let probe = tempfile::Builder::new()
+        .prefix("orbit-delivery-probe-")
+        .tempdir_in(git_dir)
+        .map_err(failure)?;
+    probe.close().map_err(failure)
 }
 
 /// Read-only completeness check. Deleted tracked files, dirty files, and extra

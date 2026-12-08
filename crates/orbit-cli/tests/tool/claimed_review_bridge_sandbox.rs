@@ -488,6 +488,46 @@ impl Drop for KillPidOnDrop {
     }
 }
 
+/// A fixture session leading its own process group. Dropping it kills the
+/// group and reaps the leader, so the stand-in and the runtime it launched do
+/// not outlive the test whichever step fails, including before the runtime
+/// reports ready.
+#[cfg(target_os = "linux")]
+struct SessionGroup {
+    child: Child,
+}
+
+#[cfg(target_os = "linux")]
+impl SessionGroup {
+    fn spawn(command: &mut Command) -> Self {
+        use std::os::unix::process::CommandExt as _;
+
+        let child = command.process_group(0).spawn().expect("ssh stand-in");
+        Self { child }
+    }
+
+    /// SIGKILL the leader alone, as the broker kills a session by pid. The
+    /// runtime it launched is left to the parent-death wrapper, or, for the
+    /// negative control, to the drop.
+    fn kill_stand_in_only(&mut self) {
+        self.child.kill().expect("kill the stand-in");
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SessionGroup {
+    fn drop(&mut self) {
+        // The leader's pid is the group id. A group outlives its reaped
+        // leader while any member remains, so the id stays this fixture's
+        // for as long as there is anything to kill.
+        // Safety: `killpg` takes plain integers and touches no memory.
+        unsafe { libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL) };
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// Exclusive flock shared with the owner runtime the ssh stand-in execs.
 ///
 /// Acquiring it means that process has exited, including when SIGKILL was
@@ -918,22 +958,23 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
             .expect("owner store path"),
     );
     let ready = base.join("ready");
-    let mut session = Command::new(base.join("bin/ssh"))
-        .args(["-T", "--", "isolated-owner", "orbit hold"])
-        .env("HOME", &caller_home)
-        .env("ORBIT_FIXTURE_DB", &db)
-        .env("ORBIT_FIXTURE_READY", &ready)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("ssh stand-in");
+    // The guard owns the stand-in's whole process group, so every exit below,
+    // a panic included, kills and reaps the stand-in and the lock holder.
+    let mut session = SessionGroup::spawn(
+        Command::new(base.join("bin/ssh"))
+            .args(["-T", "--", "isolated-owner", "orbit hold"])
+            .env("HOME", &caller_home)
+            .env("ORBIT_FIXTURE_DB", &db)
+            .env("ORBIT_FIXTURE_READY", &ready)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    );
     // Keep the stand-in's stdin open until after SIGKILL, as a broker session
     // is killed while its pipe is still held.
-    let _stdin = session.stdin.take();
-    let pid = wait_for_holder(&ready, &mut session);
-    session.kill().expect("kill the stand-in");
-    let _ = session.wait();
+    let _stdin = session.child.stdin.take();
+    let pid = wait_for_holder(&ready, &mut session.child);
+    session.kill_stand_in_only();
     let locked = if release_on_parent_death {
         // The runtime is gone only once it has left the write that was in
         // flight. Waiting for that exit is the event; the hang guard bounds it
@@ -969,12 +1010,53 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
             Ok(()) => panic!("the deliberately held owner lock must exhaust its busy timeout"),
         }
     }
-    if holder_still_running(pid) {
-        let _ = Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
     locked
+}
+
+/// Fault path for the session guard, run without any concurrent load: a
+/// panic that unwinds past the guard, as a readiness failure does, must leave
+/// neither the stand-in nor a process it launched behind.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_session_fixture_leaves_no_stand_in_or_holder_behind() {
+    let holder = std::cell::Cell::new(0u32);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut session = SessionGroup::spawn(
+            Command::new("sh")
+                .args(["-c", "sleep 600 & echo $!; wait"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        );
+        let mut line = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(session.child.stdout.take().expect("stdout")),
+            &mut line,
+        )
+        .expect("holder pid line");
+        holder.set(line.trim().parse().expect("holder pid"));
+        panic!("injected readiness failure");
+    }));
+    assert!(unwound.is_err(), "the fault must unwind past the guard");
+    let pid = holder.get();
+    assert_ne!(pid, 0, "the holder reported its pid before the fault");
+    let started = Instant::now();
+    // A killed holder may linger as a zombie until its new parent reaps it.
+    let gone = || {
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|stat| {
+                stat.rsplit_once(')')
+                    .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
+            })
+            .unwrap_or(true)
+    };
+    while !gone() {
+        assert!(
+            started.elapsed() < orbit_common::test_env::FIXTURE_STEP_DEADLINE,
+            "the holder {pid} outlived the failed fixture"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1562,18 +1644,18 @@ fn sandbox_fixture() {
         "claimed_owner_bridge_refused",
     );
     refused(&running["stale_report"], "claimed_review_bridge_refused");
-    refused(&running["symlink"], "");
-    refused(&running["oversize"], "");
+    refused(&running["symlink"], "is outside workspace_root");
+    refused(&running["oversize"], "byte content limit");
     // The same refusals over MCP, whose adapter prepares the input itself.
     let mcp = &running["mcp_refusals"];
     mcp_refused(&mcp["wrong_path"], "claimed_review_bridge_refused");
     mcp_refused(&mcp["gate_record"], "claimed_review_bridge_refused");
     mcp_refused(&mcp["cross_task"], "claimed_owner_bridge_refused");
     mcp_refused(&mcp["stale_report"], "claimed_review_bridge_refused");
-    mcp_refused(&mcp["symlink"], "");
-    mcp_refused(&mcp["oversize"], "");
-    mcp_refused(&mcp["unlisted"], "");
-    mcp_refused(&mcp["other_owner"], "");
+    mcp_refused(&mcp["symlink"], "is outside workspace_root");
+    mcp_refused(&mcp["oversize"], "byte content limit");
+    mcp_refused(&mcp["unlisted"], "claimed_owner_bridge_refused");
+    mcp_refused(&mcp["other_owner"], "worker workspace binding mismatch");
     // The claimed task's record is an owner call the broker carries too; a
     // coordination tool outside that list is refused, never tried over SSH.
     assert_eq!(running["task_show"]["code"], 0, "{running}");
@@ -1581,7 +1663,7 @@ fn sandbox_fixture() {
         mcp["task_show"].get("error").is_none(),
         "the MCP read crosses the broker too: {running}"
     );
-    assert_ne!(running["unlisted"]["code"], 0, "{running}");
+    refused(&running["unlisted"], "claimed_owner_bridge_refused");
     for (forged, response) in running["forged"].as_object().unwrap() {
         assert_eq!(
             response["ok"], false,
@@ -1952,27 +2034,43 @@ fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Valu
     elapsed
 }
 
-/// A refused MCP call: an error answer that names `cause`.
+/// A refused MCP call: a well-formed JSON-RPC answer carrying a tool or
+/// protocol error, whose text names `cause`. A missing answer, or the server's
+/// own stderr after it died, is not a refusal.
 fn mcp_refused(result: &Value, cause: &str) {
-    let error = result
+    assert!(!cause.is_empty(), "a refusal must name its cause");
+    let answer = result
         .get("error")
-        .unwrap_or_else(|| panic!("refused: {result}"));
+        .filter(|answer| answer.is_object())
+        .unwrap_or_else(|| panic!("no well-formed MCP answer to refuse with: {result}"));
     assert!(
-        error.to_string().contains(cause),
+        answer.get("id").is_some_and(Value::is_u64),
+        "the refusal is a JSON-RPC answer to a call: {result}"
+    );
+    let tool_error = answer["result"]["isError"] == true;
+    let protocol_error = answer["error"]["message"].is_string();
+    assert!(
+        tool_error || protocol_error,
+        "the MCP answer must be an error, not a success: {result}"
+    );
+    assert!(
+        answer.to_string().contains(cause),
         "refusal names `{cause}`: {result}"
     );
 }
 
-/// A refused call: a failed exit whose error names `cause`.
+/// A refused call: a failed exit whose error names `cause`. A missing result,
+/// or a failure that carries no error text, is not a refusal.
 fn refused(result: &Value, cause: &str) {
-    assert_ne!(result["code"], 0, "refused: {result}");
-    assert!(
-        result["stderr"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(cause),
-        "refusal names `{cause}`: {result}"
-    );
+    assert!(!cause.is_empty(), "a refusal must name its cause");
+    let code = result["code"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("no CLI exit code to refuse with: {result}"));
+    assert_ne!(code, 0, "refused: {result}");
+    let stderr = result["stderr"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no CLI error text to refuse with: {result}"));
+    assert!(stderr.contains(cause), "refusal names `{cause}`: {result}");
 }
 
 fn wait_for(path: &Path, limit: Duration) {

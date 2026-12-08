@@ -1841,12 +1841,11 @@ done
 # a `crate::app::run` path from task is the same upward edge. The task flow
 # loop below checks each of these edges.
 
-# [ORB-28427] `notice`, `search` and `evolution` live in `app/`,
-# above `task`. `task` reaches `notice` and `evolution` only through
-# `TaskNoticePort` and `TaskEvolutionPort`, bound in `app/port.rs`, and must
-# never name any of those three apps directly. Like `resident`, those apps
-# must not import `adapter` or `bootstrap`.
-for moved_app in notice search evolution resident; do
+# [ORB-28427] `notice` and `search` live in `app/`, above `task`. `task`
+# reaches `notice` only through `TaskNoticePort`, bound in `app/port.rs`, and
+# must never name either app directly. Like `resident`, those apps must not
+# import `adapter` or `bootstrap`.
+for moved_app in notice search resident; do
   if [[ ! -d "$core_src/app/$moved_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$moved_app" >&2
     exit 1
@@ -1877,11 +1876,10 @@ done
 
 # Task flows keep the lower-module rules: none names a module above task,
 # whether `tag_instructions`, `app::automation`, `app::run`, `app::agent`,
-# `app::codebase`, `app::resident`, `app::notice`, `app::search`,
-# or `app::evolution`, or calls an inherent method that
+# `app::codebase`, `app::resident`, `app::notice` or `app::search`, or calls an inherent method that
 # `tag_instructions`, `app::automation` or `app::review` defines. The adjacent
 # surface dispatch files may name higher apps.
-task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|app::notice|app::search|app::evolution'
+task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|app::notice|app::search'
 for task_flow in "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path ||
     ! inherent_calls_into "$core_src" "$task_flow" \
@@ -2264,18 +2262,18 @@ store_src="$repo_root/crates/orbit-store/src"
 # The claim unit's crate-root re-exports (`pub use claim::{…}` in lib.rs) are the
 # same edge as `crate::claim`, in every layer below the claim rules [ORB-33166].
 store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|crate::admission_refusal'
-# Claim snapshots use Store::read, so the lower Store facade must not point
-# back to claim-owned types through either the module or its crate-root exports.
-if ! super_chains_into "$store_src" store.rs "$store_claim_names" named-path; then
-  echo "orbit-store Store facade must not name claim rules"
-  fail=1
-fi
-
 # [ORB-33053] lib.rs also re-exports the task store and the commit boundary at
 # the crate root, so each ban names the root spelling as well as the owning
 # module.
 store_task_names='crate::task|crate::TaskV2Store|crate::CoordinatedWorkspaceBackends|crate::TaskArtifactRepository|crate::TaskDocumentRepository|crate::TaskHistoryRepository|crate::TaskReservationRepository|crate::WorkspaceTaskBackends'
 store_boundary_names='crate::boundary|crate::TaskCommitBoundary'
+# Claim snapshots and the commit boundary / task store use Store::read, so the
+# lower Store facade must not point back to claim-, boundary- or task-owned
+# types through either the module or its crate-root exports.
+if ! super_chains_into "$store_src" store.rs "${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path; then
+  echo "orbit-store Store facade must not name claim rules, the task store or the task boundary"
+  fail=1
+fi
 
 # [ORB-33084] Contract, both drivers and the repositories sit below the claim
 # rules, so none of them may name `crate::claim` or its crate-root exports.
@@ -2856,7 +2854,8 @@ def use_tree(index, prefix=()):
     relative = path
     while relative[:1] in (("crate",), ("self",)) and len(relative) > 1:
         relative = relative[1:]
-    bindings.append((relative, bound))
+    qualified = path[:1] in (("crate",), ("self",)) and len(path) > 1
+    bindings.append((relative, bound, qualified))
     return index
 
 
@@ -2865,37 +2864,40 @@ root_modules = set()
 
 
 def strip_raw_identifier(token):
-    # Raw identifiers (`r#any`, `r#cfg`) name the same item as the plain
-    # spelling, so cfg classifiers must compare the stripped form [ORB-33176].
+    # Raw identifiers name the same item as the plain spelling, so cfg and
+    # macro namespace comparisons use one canonical spelling [ORB-33176].
     return token[2:] if token.startswith("r#") else token
 
 
 def cfg_attribute_gates(attribute):
     # `attribute` holds the tokens between `[` and `]`. Returns True when the
-    # attribute can make its item absent from some configuration.
-    # A predicate list may end in a comma at any nesting depth, so drop each
-    # comma that directly precedes a closing parenthesis before comparing.
-    # Raw identifiers name the same attribute or operator as the plain
-    # spelling, so compare the stripped form.
-    attribute = [strip_raw_identifier(token) for token in attribute]
-    attribute = [
-        token for at, token in enumerate(attribute)
-        if not (token == "," and attribute[at + 1:at + 2] == [")"])]
-    always_present = (
-        ["cfg", "(", "all", "(", ")", ")"],
-        ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
-    )
-    if attribute[:2] == ["cfg", "("]:
-        return attribute not in always_present
-    # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the predicate
-    # holds, so an item with any non-trivial inner cfg is absent from some
-    # configuration, even beside a literal always-present cfg.
-    return attribute[:2] == ["cfg_attr", "("] and any(
-        attribute[at:at + 2] == ["cfg", "("]
-        and not any(
-            attribute[at:at + len(gate)] == gate for gate in always_present
-        )
-        for at in range(2, len(attribute)))
+    # attribute can make its item absent from some configuration. Walk only
+    # cfg_attr branches whose predicates can hold; unknown predicates remain
+    # conservative. Nested attributes are split at top-level commas.
+    pending = [attribute]
+    while pending:
+        current = pending.pop()
+        head = [strip_raw_identifier(token) for token in current[:2]]
+        if head == ["cfg", "("]:
+            if cfg_predicate_value(current[2:-1])[0] is not True:
+                return True
+        elif head == ["cfg_attr", "("] and current[-1:] == [")"]:
+            inner = current[2:-1]
+            condition, at = cfg_predicate_value(inner)
+            if condition is False or inner[at:at + 1] != [","]:
+                continue
+            depth = 0
+            start = at + 1
+            for cursor in range(start, len(inner) + 1):
+                if cursor < len(inner) and inner[cursor] in ("(", "[", "{"):
+                    depth += 1
+                elif cursor < len(inner) and inner[cursor] in (")", "]", "}"):
+                    depth -= 1
+                elif depth == 0 and (cursor == len(inner) or inner[cursor] == ","):
+                    if cursor > start:
+                        pending.append(inner[start:cursor])
+                    start = cursor + 1
+    return False
 
 
 def cfg_gates_module(index):
@@ -3086,7 +3088,7 @@ def forwarder_name(cursor):
         ":", "item", ")", "=", ">", "{", "$", variable, "}",
     ] and (tokens[cursor + 16:cursor + 17] == ["}"]
            or tokens[cursor + 16:cursor + 18] == [";", "}"]):
-        return head[2]
+        return strip_raw_identifier(head[2])
     return None
 
 
@@ -3191,69 +3193,108 @@ for position, value in enumerate(tokens):
 # inside a `#[macro_use]` module whose declaration or body is gated, by an outer
 # attribute or a leading inner `#![cfg]`: the whole module may be absent, so its
 # non-forwarder macros never shadow, however they are gated themselves.
-item_macros = set()
-visible_scopes = []
-gated_scopes = []
-depth = 0
-index = 0
-forwarded_end = None
-while index < len(tokens):
-    value = tokens[index]
-    if (value == "macro_rules" and all(visible_scopes)
-            and not cfg_removes_item(index)):
-        name = forwarder_name(index)
-        if name is not None:
-            item_macros.add(name)
-        elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
-                and not any(gated_scopes) and not cfg_gates_module(index)):
-            item_macros.discard(tokens[index + 2])
-    qualified = (index >= 2 and tokens[index - 1] == "::"
-                 and tokens[index - 2] in ("crate", "self")
-                 and (index < 3 or tokens[index - 3] != "::"))
-    unqualified = index == 0 or tokens[index - 1] != "::"
-    if (depth == 0 and index + 2 < len(tokens)
-            and ((unqualified and value in item_macros)
-                 or (qualified and value in exported_macros))
-            and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
-        opening = tokens[index + 2]
-        closing = {"(": ")", "[": "]", "{": "}"}[opening]
-        nesting = 1
-        end = index + 3
-        while end < len(tokens) and nesting:
-            nesting += (tokens[end] == opening) - (tokens[end] == closing)
-            end += 1
-        if nesting == 0:
-            forwarded_end = end - 1
-            index += 3
+# A root `use` of a forwarder binds its name in the path namespace, so a
+# qualified call through that import resolves to the forwarder even without
+# `#[macro_export]`. `use` is order-independent, so rescan until no new
+# exported forwarder binding appears; each pass rebuilds the bindings from
+# scratch. Macro namespace sets store canonical plain spellings for definitions,
+# imports, lookups and shadowing. Any root path-namespace forwarder (from
+# `#[macro_export]` or a root `use`) is also callable by its bare name unless a
+# nearer textual definition of that name shadows it.
+while True:
+    exported_before = len(exported_macros)
+    shadowed_macros = set()
+    bindings = []
+    root_modules = set()
+    item_macros = set()
+    visible_scopes = []
+    gated_scopes = []
+    depth = 0
+    index = 0
+    forwarded_end = None
+    while index < len(tokens):
+        value = tokens[index]
+        if (value == "macro_rules" and all(visible_scopes)
+                and not cfg_removes_item(index)):
+            name = forwarder_name(index)
+            if name is not None:
+                item_macros.add(name)
+                shadowed_macros.discard(name)
+            elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
+                    and not any(gated_scopes) and not cfg_gates_module(index)):
+                name = strip_raw_identifier(tokens[index + 2])
+                item_macros.discard(name)
+                shadowed_macros.add(name)
+        callee = strip_raw_identifier(value)
+        qualified = (index >= 2 and tokens[index - 1] == "::"
+                     and tokens[index - 2] in ("crate", "self")
+                     and (index < 3 or tokens[index - 3] != "::"))
+        unqualified = index == 0 or tokens[index - 1] != "::"
+        if (depth == 0 and index + 2 < len(tokens)
+                and ((unqualified and (callee in item_macros
+                                       or (callee in exported_macros
+                                           and callee not in shadowed_macros)))
+                     or (qualified and callee in exported_macros))
+                and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
+            opening = tokens[index + 2]
+            closing = {"(": ")", "[": "]", "{": "}"}[opening]
+            nesting = 1
+            end = index + 3
+            while end < len(tokens) and nesting:
+                nesting += (tokens[end] == opening) - (tokens[end] == closing)
+                end += 1
+            if nesting == 0:
+                # A call whose path carries an always-false cfg never expands, so
+                # its arguments bind nothing and are skipped whole. A `self::` or
+                # `crate::` path starts two tokens back [ORB-33334].
+                if cfg_removes_item(index - 2 if qualified else index):
+                    index = end
+                    continue
+                forwarded_end = end - 1
+                index += 3
+                continue
+        if index == forwarded_end:
+            forwarded_end = None
+            index += 1
             continue
-    if index == forwarded_end:
-        forwarded_end = None
+        # An inline root module whose body opens with a gating inner cfg, such as
+        # `#![cfg(test)]` beside an always-true outer cfg, is absent from some
+        # configuration too, so it is not an always-declared root module [ORB-33172].
+        if (value == "mod" and depth == 0 and index + 1 < len(tokens)
+                and not cfg_gates_module(index)
+                and not (tokens[index + 2:index + 3] == ["{"] and inner_cfg_gates_body(index + 2))):
+            root_modules.add(tokens[index + 1].removeprefix("r#"))
+        if value == "use" and depth == 0:
+            first_binding = len(bindings)
+            end = use_tree(index + 1)
+            if cfg_removes_item(index):
+                del bindings[first_binding:]
+            else:
+                for relative, bound, qualified in bindings[first_binding:]:
+                    # Bare imports prefer textual macros, then the root path
+                    # namespace (including exports from ordinary child modules),
+                    # skipping any name a nearer textual definition shadows.
+                    macro_namespace = (exported_macros if qualified else
+                                       item_macros | (exported_macros - shadowed_macros))
+                    if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
+                        exported_macros.add(bound)
+            index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
+            continue
+        if value in ("{", "(", "["):
+            depth += 1
+            visible_scopes.append(
+                value == "{" and is_macro_use_module(index)
+                and not cfg_removes_item(index - 2) and not inner_cfg_removes_body(index))
+            gated_scopes.append(visible_scopes[-1] and (
+                cfg_gates_module(index - 2) or inner_cfg_gates_body(index)))
+        elif value in ("}", ")", "]"):
+            depth = max(0, depth - 1)
+            if visible_scopes:
+                visible_scopes.pop()
+                gated_scopes.pop()
         index += 1
-        continue
-    # An inline root module whose body opens with a gating inner cfg, such as
-    # `#![cfg(test)]` beside an always-true outer cfg, is absent from some
-    # configuration too, so it is not an always-declared root module [ORB-33172].
-    if (value == "mod" and depth == 0 and index + 1 < len(tokens)
-            and not cfg_gates_module(index)
-            and not (tokens[index + 2:index + 3] == ["{"] and inner_cfg_gates_body(index + 2))):
-        root_modules.add(tokens[index + 1].removeprefix("r#"))
-    if value == "use" and depth == 0:
-        end = use_tree(index + 1)
-        index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
-        continue
-    if value in ("{", "(", "["):
-        depth += 1
-        visible_scopes.append(
-            value == "{" and is_macro_use_module(index)
-            and not cfg_removes_item(index - 2) and not inner_cfg_removes_body(index))
-        gated_scopes.append(visible_scopes[-1] and (
-            cfg_gates_module(index - 2) or inner_cfg_gates_body(index)))
-    elif value in ("}", ")", "]"):
-        depth = max(0, depth - 1)
-        if visible_scopes:
-            visible_scopes.pop()
-            gated_scopes.pop()
-    index += 1
+    if len(exported_macros) == exported_before:
+        break
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.
 # A declared root module occupies the type namespace. A builder function can
@@ -3262,7 +3303,7 @@ while index < len(tokens):
 names = {"builder"}
 while True:
     previous = len(names)
-    for relative, bound in bindings:
+    for relative, bound, _qualified in bindings:
         if (relative and relative[0] in names
                 and (relative[0] == "builder" or relative[0] not in root_modules)):
             if relative[-1] == "*":

@@ -1254,7 +1254,6 @@ fn fresh_skill_install_writes_every_shipped_reference_and_resolves_links() {
     );
     for required in [
         "orbit/references/attention-reading.md",
-        "orbit-setup/references/applications.md",
         "orbit-setup/references/browser-checks.md",
         "orbit-setup/references/macos.md",
         "orbit-setup/references/providers.md",

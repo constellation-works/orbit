@@ -21,10 +21,12 @@
 //!   existing ancestor, surfaces any error other than `NotFound`, and answers
 //!   `None` when it runs out of ancestors. Use when the caller must reject an
 //!   unreadable or unresolvable path itself (Linux sandbox runtime paths).
-//! - [`canonicalize_existing_prefix`] — the lenient walk: tries every parent,
-//!   whatever error the nearer ones gave, and returns the input unchanged when
-//!   none canonicalizes. Use for best-effort anchoring that a later check
-//!   still bounds (task selector anchors).
+//! - [`canonicalize_existing_prefix`] — the lenient walk: moves past
+//!   per-component errors (such as a regular file or unreadable directory
+//!   ancestor), follows symlinks including dangling ones bounded by
+//!   `MAX_SYMLINK_FOLLOWS`, and returns the input unchanged when no ancestor
+//!   canonicalizes or the symlink bound is exceeded. Use for best-effort
+//!   anchoring that a later check still bounds (task selector anchors).
 //!
 //! Parent components (`..`) and dangling symlinks in the missing part of a
 //! path are handled differently by each variant:
@@ -33,15 +35,19 @@
 //! | --- | --- | --- |
 //! | [`physical_with_missing_tail`] | applied: cancels the missing name before it, else climbs the resolved prefix | not followed; a missing name |
 //! | [`lexical_normalize`] | applied by name alone | not followed; the filesystem is never read |
-//! | [`resolve_symlinks`] | applied: cancels the missing name before it, else climbs the canonical prefix | followed to its target, bounded by `ELOOP`; fails closed |
+//! | [`resolve_symlinks`] | cancels, re-resolves | followed (`ELOOP`), fails closed |
 //! | [`canonicalize_existing_prefix_checked`] | never applied: the walk answers `Ok(None)` on reaching one | not followed; a missing name |
-//! | [`canonicalize_existing_prefix`] | applied: cancels the missing name before it, else climbs the canonical prefix | not followed; a missing name |
+//! | [`canonicalize_existing_prefix`] | cancels, re-resolves | followed (`ELOOP`), fallback |
 //!
 //! A `..` that follows an existing component is resolved by the kernel during
-//! canonicalization in every filesystem-reading variant. Only
-//! [`resolve_symlinks`] follows a dangling link.
+//! canonicalization in every filesystem-reading variant. In
+//! [`resolve_symlinks`] and [`canonicalize_existing_prefix`], `..` cancels a
+//! missing name before it (or climbs the canonical prefix) and re-resolves
+//! subsequent existing components and symlinks; both follow dangling links,
+//! bounded by `MAX_SYMLINK_FOLLOWS` (failing closed vs falling back to input).
 
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use crate::OrbitError;
@@ -50,6 +56,23 @@ use crate::OrbitError;
 /// the kernel's `ELOOP` limit; a cycle of dangling links fails closed here
 /// instead of looping.
 const MAX_SYMLINK_FOLLOWS: usize = 40;
+
+enum PendingComponent {
+    Normal(OsString),
+    ParentDir,
+    Prefix(OsString),
+    RootDir,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResolutionMode {
+    /// Treat per-component errors (such as unreadable directories) as
+    /// unresolved tail names so higher ancestors still canonicalize.
+    Lenient,
+    /// Fail closed on unexpected filesystem errors (anything other than
+    /// `NotFound` or `NotADirectory`) and on symlink-loop exhaustion.
+    Strict,
+}
 
 /// The path as the kernel resolves it, for a path that need not exist.
 ///
@@ -147,89 +170,179 @@ pub fn normalize_path(path: &Path) -> PathBuf {
 /// Shared by `orbit-policy`'s rule matching and `orbit-tools`' workspace-boundary
 /// check so the two enforcement layers cannot drift.
 pub fn resolve_symlinks(path: &Path) -> Result<PathBuf, OrbitError> {
-    resolve_symlinks_bounded(path.to_path_buf(), 0)
+    resolve_symlinks_bounded(path, ResolutionMode::Strict)
 }
 
-fn resolve_symlinks_bounded(path: PathBuf, follows: usize) -> Result<PathBuf, OrbitError> {
-    if follows > MAX_SYMLINK_FOLLOWS {
+fn resolve_symlinks_bounded(path: &Path, mode: ResolutionMode) -> Result<PathBuf, OrbitError> {
+    if path.as_os_str().is_empty() {
         return Err(OrbitError::InvalidInput(format!(
-            "too many levels of symbolic links resolving {}",
+            "path has no file name: {}",
             path.display()
         )));
     }
-    if path.exists() {
-        return path
-            .canonicalize()
-            .map_err(|error| OrbitError::Io(format!("canonicalize {}: {error}", path.display())));
-    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        let cwd = std::env::current_dir()
+            .map_err(|error| OrbitError::Io(format!("current_dir: {error}")))?;
+        cwd.join(path)
+    };
 
-    let mut missing = Vec::new();
-    let mut ancestor = path.as_path();
-    while !ancestor.exists() {
-        // Dangling symlink: follow it (fail closed if the link is unreadable)
-        // and restart resolution at the rejoined target.
-        let is_symlink = ancestor
-            .symlink_metadata()
-            .map(|meta| meta.file_type().is_symlink())
-            .unwrap_or(false);
-        if is_symlink {
-            let target = ancestor.read_link().map_err(|error| {
-                OrbitError::Io(format!("read_link {}: {error}", ancestor.display()))
-            })?;
-            let mut rejoined = if target.is_absolute() {
-                target
-            } else {
-                ancestor
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_default()
-                    .join(target)
-            };
-            for name in missing.iter().rev() {
-                rejoined.push(name);
-            }
-            return resolve_symlinks_bounded(rejoined, follows + 1);
+    match absolute.canonicalize() {
+        Ok(canonical) => return Ok(canonical),
+        Err(error) if should_walk_after_canonicalize_error(&error, mode) => {}
+        Err(error) => {
+            return Err(OrbitError::Io(format!(
+                "canonicalize {}: {error}",
+                path.display()
+            )));
         }
-
-        let name = missing_tail_name(ancestor).ok_or_else(|| {
-            OrbitError::InvalidInput(format!("path has no file name: {}", path.display()))
-        })?;
-        missing.push(name);
-        ancestor = ancestor.parent().ok_or_else(|| {
-            OrbitError::InvalidInput(format!("path has no existing parent: {}", path.display()))
-        })?;
     }
 
-    let mut resolved = ancestor
-        .canonicalize()
-        .map_err(|error| OrbitError::Io(format!("canonicalize {}: {error}", ancestor.display())))?;
-    append_missing_tail(&mut resolved, &missing);
+    let mut pending = Vec::new();
+    push_components_reversed(&mut pending, &absolute);
+
+    let mut resolved = PathBuf::new();
+    let mut resolved_canonicalized = false;
+    let mut missing: Vec<OsString> = Vec::new();
+    let mut follows = 0usize;
+
+    while let Some(component) = pending.pop() {
+        match component {
+            PendingComponent::Prefix(prefix) => {
+                resolved.push(prefix);
+                resolved_canonicalized = false;
+            }
+            PendingComponent::RootDir => {
+                resolved.push(Component::RootDir.as_os_str());
+                resolved_canonicalized = false;
+            }
+            PendingComponent::ParentDir => {
+                if missing.pop().is_none() {
+                    resolved.pop();
+                }
+            }
+            PendingComponent::Normal(name) => {
+                if !missing.is_empty() {
+                    missing.push(name);
+                    continue;
+                }
+
+                let candidate = resolved.join(&name);
+                match candidate.symlink_metadata() {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        follows += 1;
+                        if follows > MAX_SYMLINK_FOLLOWS {
+                            return Err(OrbitError::InvalidInput(format!(
+                                "too many levels of symbolic links resolving {}",
+                                path.display()
+                            )));
+                        }
+                        let target = candidate.read_link().map_err(|error| {
+                            OrbitError::Io(format!("read_link {}: {error}", candidate.display()))
+                        })?;
+                        if target.is_absolute() {
+                            resolved.clear();
+                            resolved_canonicalized = false;
+                            push_components_reversed(&mut pending, &target);
+                        } else if target.has_root() {
+                            // Root-relative target (Windows `\...`): preserve
+                            // the current prefix via `Path::join`.
+                            let rooted = resolved.join(&target);
+                            resolved.clear();
+                            resolved_canonicalized = false;
+                            push_components_reversed(&mut pending, &rooted);
+                        } else {
+                            push_components_reversed(&mut pending, &target);
+                        }
+                    }
+                    Ok(_) => match candidate.canonicalize() {
+                        Ok(canonical) => {
+                            resolved = canonical;
+                            resolved_canonicalized = true;
+                        }
+                        Err(error)
+                            if mode == ResolutionMode::Lenient
+                                || is_missing_component_error(&error) =>
+                        {
+                            missing.push(name);
+                        }
+                        Err(error) => {
+                            return Err(OrbitError::Io(format!(
+                                "canonicalize {}: {error}",
+                                candidate.display()
+                            )));
+                        }
+                    },
+                    Err(error)
+                        if mode == ResolutionMode::Lenient
+                            || is_missing_component_error(&error) =>
+                    {
+                        missing.push(name);
+                    }
+                    Err(error) => {
+                        return Err(OrbitError::Io(format!(
+                            "symlink_metadata {}: {error}",
+                            candidate.display()
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
+    if !resolved_canonicalized && !resolved.as_os_str().is_empty() {
+        resolved = resolved.canonicalize().map_err(|error| {
+            OrbitError::Io(format!("canonicalize {}: {error}", resolved.display()))
+        })?;
+    }
+    for name in missing {
+        resolved.push(name);
+    }
     Ok(resolved)
 }
 
-/// The last component of a path that does not exist: its name, or `..`.
-/// `None` for a path with neither (a root, a prefix or an empty path).
-fn missing_tail_name(path: &Path) -> Option<OsString> {
-    match path.components().next_back()? {
-        component @ (Component::Normal(_) | Component::ParentDir) => {
-            Some(component.as_os_str().to_os_string())
+fn push_components_reversed(pending: &mut Vec<PendingComponent>, path: &Path) {
+    for component in path.components().rev() {
+        match component {
+            Component::Prefix(prefix) => {
+                pending.push(PendingComponent::Prefix(prefix.as_os_str().to_os_string()));
+            }
+            Component::RootDir => pending.push(PendingComponent::RootDir),
+            Component::CurDir => {}
+            Component::ParentDir => pending.push(PendingComponent::ParentDir),
+            Component::Normal(name) => {
+                pending.push(PendingComponent::Normal(name.to_os_string()));
+            }
         }
-        Component::CurDir | Component::RootDir | Component::Prefix(_) => None,
     }
 }
 
-/// Re-append a missing tail (collected last name first) to a canonical prefix.
-/// A `..` in the tail cancels the missing name before it, or climbs out of the
-/// canonical prefix when nothing missing precedes it: a name that does not
-/// exist cannot be a link, and the prefix holds no links.
-fn append_missing_tail(resolved: &mut PathBuf, missing: &[OsString]) {
-    for name in missing.iter().rev() {
-        if name == ".." {
-            resolved.pop();
-        } else {
-            resolved.push(name);
-        }
+fn is_missing_component_error(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+fn is_symlink_loop_error(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ELOOP)
     }
+    #[cfg(windows)]
+    {
+        const ERROR_CANT_RESOLVE_FILENAME: i32 = 1921;
+        error.raw_os_error() == Some(ERROR_CANT_RESOLVE_FILENAME)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn should_walk_after_canonicalize_error(error: &std::io::Error, mode: ResolutionMode) -> bool {
+    mode == ResolutionMode::Lenient
+        || is_missing_component_error(error)
+        || is_symlink_loop_error(error)
 }
 
 /// Split a path into the deepest ancestor that already exists and the
@@ -275,35 +388,19 @@ pub fn canonicalize_existing_prefix_checked(path: &Path) -> Result<Option<PathBu
     Ok(Some(resolved))
 }
 
-/// Canonicalize the longest existing ancestor, then append the missing tail.
+/// Canonicalize the longest existing ancestor, resolving symlinks (including
+/// dangling ones, bounded by `MAX_SYMLINK_FOLLOWS`), then append the missing
+/// tail.
 ///
-/// Returns the original path if no ancestor can be canonicalized.
+/// Returns the original path if no ancestor can be canonicalized or if symlink
+/// resolution exceeds `MAX_SYMLINK_FOLLOWS`.
 ///
 /// This is not a lenient wrapper of [`canonicalize_existing_prefix_checked`]:
-/// it moves past *any* canonicalization error, not just `NotFound`, so a path
+/// it moves past *any* per-component error, not just `NotFound`, so a path
 /// under a regular file or an unreadable directory still resolves against a
-/// higher ancestor; and it applies a `..` in the missing tail rather than
-/// stopping at it (it cancels the missing name before it, as in
-/// [`physical_with_missing_tail`]).
+/// higher ancestor; and it applies a `..` in the missing tail (cancelling the
+/// missing name before it and re-resolving any subsequent existing components
+/// or symlinks, as in [`resolve_symlinks`]).
 pub fn canonicalize_existing_prefix(path: &Path) -> PathBuf {
-    if let Ok(canonical) = path.canonicalize() {
-        return canonical;
-    }
-
-    let mut missing = Vec::new();
-    let mut ancestor = path;
-    while let Some(parent) = ancestor.parent() {
-        if parent == ancestor {
-            break;
-        }
-        if let Some(name) = missing_tail_name(ancestor) {
-            missing.push(name);
-        }
-        if let Ok(mut resolved) = parent.canonicalize() {
-            append_missing_tail(&mut resolved, &missing);
-            return resolved;
-        }
-        ancestor = parent;
-    }
-    path.to_path_buf()
+    resolve_symlinks_bounded(path, ResolutionMode::Lenient).unwrap_or_else(|_| path.to_path_buf())
 }

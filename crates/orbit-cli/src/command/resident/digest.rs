@@ -42,6 +42,23 @@ fn digest_text(value: &Value) -> String {
         .into_iter()
         .flatten()
     {
+        if let Some(tally) = settlement["tally"].as_object() {
+            let tally = tally
+                .iter()
+                .map(|(answer, count)| format!("{answer}: {count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                out,
+                "{} {} · {} · {} · {}",
+                text(&settlement["list"]),
+                text(&settlement["request_id"]),
+                text(&settlement["requester"]),
+                text(&settlement["answer"]),
+                tally,
+            );
+            continue;
+        }
         let checked = settlement["checked"]
             .as_array()
             .into_iter()
@@ -65,7 +82,6 @@ fn digest_text(value: &Value) -> String {
     for (field, label) in [
         ("open_escalations", "Open escalations"),
         ("decisions_awaiting_veto", "Decisions awaiting veto"),
-        ("open_proposals", "Proposals awaiting approval"),
     ] {
         let rows: Vec<&Value> = value[field].as_array().into_iter().flatten().collect();
         let _ = writeln!(out, "{label}: {}", rows.len());
@@ -77,18 +93,6 @@ fn digest_text(value: &Value) -> String {
                 .unwrap_or(&Value::Null);
             let _ = writeln!(out, "  {}", text(content));
         }
-    }
-    let _ = writeln!(out, "Top pains:");
-    for pain in value["top_pains"].as_array().into_iter().flatten() {
-        let _ = writeln!(
-            out,
-            "  {}: {} minute(s), {} occurrence(s), {} cycle(s), {} mandate(s)",
-            text(&pain["title"]),
-            text(&pain["summed_cost_minutes"]),
-            text(&pain["occurrence_count"]),
-            text(&pain["cycle_count"]),
-            text(&pain["mandate_count"])
-        );
     }
     let _ = writeln!(
         out,

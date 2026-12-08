@@ -1,20 +1,20 @@
 //  Generation admission forgets participants that have exited, admits ordinary
 //  startups in parallel, and lets exclusive waiters progress under startup load.
-// 
+//
 //  `.generation-compat.json` is the envelope of identities admitted since the
 //  authority last had no holder of `.generation.lock`. A guard drop does not
 //  rewrite that file; the next join must, or a departed writer keeps refusing
 //  newcomers and forcing live, compatible processes to yield.
-// 
+//
 //  Joins that write nothing shared hold admission shared, so concurrent
 //  startups are admitted side by side; a breaking upgrade or an update still
 //  excludes them. A join that cannot get admission within its bound says
 //  whether an upgrade held it or other startups did.
-// 
+//
 //  An updater waits for short-lived participants and refuses long-lived ones,
 //  except those a candidate-aware admission knows will hand over after the
 //  rename.
-// 
+//
 //  A feature schema widens like the store schema: a newer binary whose newer
 //  feature migrations are all additive or data-only joins live older ones.
 //  The task registry ledger does too, and a participant that predates it
@@ -1121,4 +1121,325 @@ fn an_update_waits_for_a_short_lived_participant_instead_of_refusing() {
     assert!(began.elapsed() >= hold, "the update waited for the tick");
     finishing.join().expect("tick thread");
     drop(update);
+}
+
+#[cfg(unix)]
+#[test]
+fn generation_admission_refuses_symlinks_at_lock_files() {
+    for lock_name in [".generation.lock", ".generation-admission.lock"] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("authority");
+        std::fs::create_dir(&root).expect("authority dir");
+        let outside = temp.path().join("outside-target");
+        std::fs::write(&outside, format!("1:{}\n", digest(1))).expect("outside target");
+        std::os::unix::fs::symlink(&outside, root.join(lock_name)).expect("symlink");
+
+        for access in [Access::ReadOnly, Access::Write] {
+            let Err(error) = join(
+                &root,
+                &digest(1),
+                &identity(0, 0),
+                ParticipantRole::Command,
+                access,
+            ) else {
+                panic!("symlink at generation lock file {lock_name} must be refused");
+            };
+            assert!(
+                matches!(error, OrbitError::UpgradeAdmissionRefused(_)),
+                "expected UpgradeAdmissionRefused for {lock_name}, got: {error:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn generation_admission_refuses_fifos_at_lock_files_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::mpsc;
+
+    for lock_name in [".generation.lock", ".generation-admission.lock"] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_path_buf();
+        let fifo = root.join(lock_name);
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).expect("fifo cstring");
+        // SAFETY: `c_fifo` is a valid NUL-terminated path for the call's duration.
+        assert_eq!(
+            unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) },
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+
+        for access in [Access::ReadOnly, Access::Write] {
+            let (tx, rx) = mpsc::channel();
+            let thread_root = root.clone();
+            let handle = std::thread::spawn(move || {
+                let result = join(
+                    &thread_root,
+                    &digest(10),
+                    &identity(10, 0),
+                    ParticipantRole::Command,
+                    access,
+                );
+                let _ = tx.send(result);
+            });
+            let Err(error) = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("FIFO at generation lock file must fail immediately without blocking")
+            else {
+                panic!("FIFO at generation lock file {lock_name} must be refused");
+            };
+            handle.join().expect("join thread");
+            assert!(
+                matches!(error, OrbitError::UpgradeAdmissionRefused(_)),
+                "expected UpgradeAdmissionRefused for {lock_name}, got: {error:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_participation_on_read_only_authority_directory_succeeds() {
+    struct ReadOnlyRestore {
+        dirs: Vec<PathBuf>,
+        files: Vec<PathBuf>,
+    }
+
+    impl Drop for ReadOnlyRestore {
+        fn drop(&mut self) {
+            for dir in &self.dirs {
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+            }
+            for file in &self.files {
+                let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("authority");
+    let writer = join(
+        &root,
+        &digest(10),
+        &identity(10, 0),
+        ParticipantRole::McpServe,
+        Access::Write,
+    )
+    .expect("initial writer initializes the authority");
+
+    let participants_dir = root.join(".generation-participants");
+    let files = vec![
+        root.join(".generation.lock"),
+        root.join(".generation-admission.lock"),
+        root.join(".generation-compat.json"),
+    ];
+    let dirs = vec![root.clone(), participants_dir.clone()];
+    for file in &files {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444))
+            .expect("make generation file read-only");
+    }
+    for dir in dirs.iter().rev() {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555))
+            .expect("make authority directory read-only");
+    }
+    let _restore = ReadOnlyRestore { dirs, files };
+
+    let reader_beside_live = join(
+        &root,
+        &digest(10),
+        &identity(10, 0),
+        ParticipantRole::Command,
+        Access::ReadOnly,
+    )
+    .expect("read-only participant joins beside live writer on read-only authority");
+    drop(reader_beside_live);
+    drop(writer);
+
+    let reader_after_exit = join(
+        &root,
+        &digest(11),
+        &identity(11, 0),
+        ParticipantRole::Command,
+        Access::ReadOnly,
+    )
+    .expect("read-only participant still joins empty read-only authority");
+    drop(reader_after_exit);
+}
+
+#[test]
+fn clock_hold_json_escaped_refusal_stays_within_1024_bytes_and_round_trips() {
+    use orbit_common::fs::generation::{
+        clock_generation_hold, finish_clock_generation_hold, record_clock_generation_hold,
+        record_clock_upgrade_refusal,
+    };
+
+    let temp = tempfile::tempdir().expect("authority");
+    let root = temp.path();
+    let clock_digest = digest(42);
+    let hold_path = root.join(".generation-clock-hold.json");
+
+    let payloads = [
+        "\"".repeat(700),
+        "\\\n\r\t\x00".repeat(200),
+        // Shorter than raw REFUSAL_MAX_BYTES (640) yet 2400 bytes once JSON-escaped.
+        "\x00".repeat(400),
+        "🦀\\\"\x07\n".repeat(150),
+    ];
+
+    for (index, payload) in payloads.iter().enumerate() {
+        let recorded = record_clock_upgrade_refusal(
+            root,
+            &clock_digest,
+            Utc::now(),
+            &OrbitError::Execution(payload.clone()),
+        )
+        .expect("record escaped refusal");
+        let on_disk_len = std::fs::metadata(&hold_path)
+            .expect("clock hold file exists")
+            .len();
+        assert!(
+            on_disk_len <= 1024,
+            "payload {index} serialized to {on_disk_len} bytes (> 1024)"
+        );
+        let decoded = clock_generation_hold(root)
+            .expect("decode clock hold")
+            .expect("clock hold present");
+        assert_eq!(decoded, recorded);
+        assert_eq!(decoded.refused_ticks, (index + 1) as u64);
+        assert!(
+            decoded
+                .refusal
+                .as_deref()
+                .is_some_and(|text| text.ends_with('…')),
+            "expected truncated refusal ending with ellipsis: {:?}",
+            decoded.refusal
+        );
+    }
+
+    record_clock_generation_hold(root, &clock_digest, Utc::now())
+        .expect("subsequent hold tick succeeds");
+    let decoded = clock_generation_hold(root)
+        .expect("decode after hold")
+        .expect("hold present");
+    assert_eq!(decoded.refused_ticks, (payloads.len() + 1) as u64);
+    assert!(decoded.refusal.is_none());
+
+    let summary = finish_clock_generation_hold(root, &clock_digest, Utc::now())
+        .expect("finish clock hold")
+        .expect("summary emitted");
+    assert!(
+        summary.contains(&format!("refused_ticks={}", payloads.len() + 1)),
+        "{summary}"
+    );
+    assert!(
+        clock_generation_hold(root)
+            .expect("decode after finish")
+            .is_none()
+    );
+
+    // An unexpectedly long digest + escaped refusal must still fit within 1024 bytes.
+    let long_digest = "d".repeat(950);
+    let recorded = record_clock_upgrade_refusal(
+        root,
+        &long_digest,
+        Utc::now(),
+        &OrbitError::Execution("\"".repeat(200)),
+    )
+    .expect("record long digest hold");
+    let on_disk_len = std::fs::metadata(&hold_path)
+        .expect("clock hold file exists")
+        .len();
+    assert!(on_disk_len <= 1024, "long digest hold took {on_disk_len} bytes");
+    let decoded = clock_generation_hold(root)
+        .expect("decode long digest hold")
+        .expect("hold present");
+    assert_eq!(decoded, recorded);
+}
+
+#[test]
+fn quiesce_clears_pending_switch_before_admission_reopens() {
+    let root = tempfile::tempdir().expect("authority");
+    let root = root.path().to_path_buf();
+    let old = identity(10, 0);
+    let newer = identity(12, 12);
+    let live = join(
+        &root,
+        &digest(10),
+        &old,
+        ParticipantRole::McpServe,
+        Access::Write,
+    )
+    .expect("v10 writer holds the authority");
+
+    let upgrader = std::thread::spawn({
+        let root = root.clone();
+        let newer = newer.clone();
+        move || {
+            join_within(
+                &root,
+                &digest(12),
+                &newer,
+                Access::Write,
+                Duration::from_secs(30),
+                || Ok(10),
+            )
+            .map_err(|error| error.to_string())
+        }
+    });
+    let waiting = Instant::now();
+    while pending_switch(&root).is_none() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(10),
+            "the breaking writer records a pending switch"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let target_waiter = std::thread::spawn({
+        let root = root.clone();
+        let newer = newer.clone();
+        move || {
+            join_within(
+                &root,
+                &digest(12),
+                &newer,
+                Access::ReadOnly,
+                Duration::from_secs(30),
+                || Ok(10),
+            )
+            .map_err(|error| error.to_string())
+        }
+    });
+
+    drop(live);
+    let upgraded = upgrader
+        .join()
+        .expect("upgrader thread")
+        .expect("upgrader takes over once live yields");
+    let waited = target_waiter
+        .join()
+        .expect("target waiter thread")
+        .expect("target waiter joins without seeing a stale pending switch");
+    assert!(pending_switch(&root).is_none());
+
+    let nested_digest = digest(12);
+    let nested = GenerationGuard::join(
+        &root,
+        &Participant {
+            digest: &nested_digest,
+            identity: &newer,
+            role: ParticipantRole::Command,
+            access: Access::Write,
+            handover: None,
+            in_activity: true,
+        },
+        Duration::ZERO,
+        || Ok(10),
+    )
+    .expect("in_activity command is admitted immediately after quiesce");
+
+    drop((nested, waited, upgraded));
 }

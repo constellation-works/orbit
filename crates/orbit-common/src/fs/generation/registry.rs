@@ -320,7 +320,7 @@ pub(super) fn live_participants(
             }
             Some(RELEASING_EXTENSION) if collect => {
                 // Renamed while locked, so an unlocked one has been released.
-                if let Ok(file) = File::open(&path)
+                if let Ok(file) = crate::fs::io::open_read_only_no_follow(&path)
                     && FileExt::try_lock_shared(&file).is_ok()
                 {
                     let _ = FileExt::unlock(&file);
@@ -333,7 +333,7 @@ pub(super) fn live_participants(
         if except.is_some_and(|own| own.path == path) {
             continue;
         }
-        let Ok(mut file) = File::open(&path) else {
+        let Ok(mut file) = crate::fs::io::open_read_only_no_follow(&path) else {
             continue;
         };
         if FileExt::try_lock_shared(&file).is_ok() {
@@ -410,7 +410,7 @@ pub fn observe_participants(root: &Path) -> ParticipantLookup {
         let Some(registration) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
-        let mut file = match File::open(&path) {
+        let mut file = match crate::fs::io::open_read_only_no_follow(&path) {
             Ok(file) => file,
             // Withdrawn between the listing and the open.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -473,22 +473,24 @@ pub(super) fn releasing(root: &Path) -> bool {
         let path = entry.path();
         path.starts_with(&dir)
             && path.extension().and_then(|ext| ext.to_str()) == Some(RELEASING_EXTENSION)
-            && File::open(&path).is_ok_and(|file| FileExt::try_lock_shared(&file).is_err())
+            && crate::fs::io::open_read_only_no_follow(&path)
+                .is_ok_and(|file| FileExt::try_lock_shared(&file).is_err())
     })
 }
 
 /// Remove a staged record nobody holds that is too old to be one a live
 /// registration created and has yet to lock.
 pub(super) fn collect_abandoned_stage(path: &Path) {
-    let abandoned = std::fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
+    let abandoned = std::fs::symlink_metadata(path)
         .ok()
+        .filter(|metadata| metadata.is_file())
+        .and_then(|metadata| metadata.modified().ok())
         .and_then(|modified| modified.elapsed().ok())
         .is_some_and(|age| age > STAGED_GRACE);
     if !abandoned {
         return;
     }
-    let Ok(file) = File::open(path) else {
+    let Ok(file) = crate::fs::io::open_read_only_no_follow(path) else {
         return;
     };
     if FileExt::try_lock_shared(&file).is_ok() {
@@ -580,7 +582,7 @@ pub(super) fn observe_pending_switch(root: &Path) -> Result<Option<PendingSwitch
     if !path.starts_with(&root) {
         return Err("the pending record path escapes the root".to_string());
     }
-    let mut file = match File::open(&path) {
+    let mut file = match crate::fs::io::open_read_only_no_follow(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("the pending record cannot be opened: {error}")),

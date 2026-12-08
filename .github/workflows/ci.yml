@@ -557,7 +557,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) && needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'skip' }}
     name: CI guardrails
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A change to a guard script also runs that guard's self-tests; the
+    # dependency-direction suite alone needs over 30 minutes on a runner.
+    timeout-minutes: 45
     env:
       # A failed sccache server compiles locally instead of failing the build.
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -1458,6 +1460,35 @@ jobs:
           cargo nextest run --profile ci --no-fail-fast "${reuse[@]}" \
             -E 'package(orbit-exec) & test(/^linux_landlock::tests::ruleset::/)'
 
+      # The two native plugin-build tests return early with a `DEFERRED:`
+      # notice when the host cannot apply the Bubblewrap build profile. Run
+      # them once, in the first shard, with the capability required: a runner
+      # that cannot apply it fails this step instead of reporting the
+      # install-time build as covered (STD-04 §R8). The list count is checked
+      # first so a renamed test cannot pass on an empty selection.
+      - name: Linux plugin build sandbox gate
+        if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-core')) }}
+        env:
+          ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX: "1"
+        run: |
+          set -euo pipefail
+          reuse=(--binaries-metadata target/nextest/binaries-metadata.json
+            --cargo-metadata target/nextest/cargo-metadata.json
+            --workspace-remap "$PWD" --target-dir-remap "$PWD/target")
+          filter='package(orbit-core) & binary(runtime) & test(/^admission_audit::plugin_build::a_consented_build_/)'
+          selected=$(cargo nextest list "${reuse[@]}" -E "$filter" --message-format json |
+            jq '[."rust-suites"[].testcases[] | select(."filter-match".status == "matches")] | length')
+          if [[ "$selected" -ne 2 ]]; then
+            echo "Linux plugin build sandbox gate expected two tests, selected $selected" >&2
+            exit 1
+          fi
+          cargo nextest run --profile ci --success-output immediate "${reuse[@]}" -E "$filter" 2>&1 |
+            tee "$RUNNER_TEMP/plugin-build-sandbox-gate.log"
+          if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/plugin-build-sandbox-gate.log"; then
+            echo "Linux plugin build sandbox gate skipped or deferred coverage" >&2
+            exit 1
+          fi
+
       # Require the public CLI permission-denial regression on an ordinary
       # user. The isolated child forwards skip notices to nextest's output.
       - name: Unreadable search index gate
@@ -1482,6 +1513,60 @@ jobs:
             tee "$RUNNER_TEMP/unreadable-index-gate.log"
           if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/unreadable-index-gate.log"; then
             echo "Unreadable search index gate skipped or deferred coverage" >&2
+            exit 1
+          fi
+
+      # Require the native Git metadata denial row on an ordinary user: with
+      # DAC override the row reports a SKIP notice instead of asserting denial.
+      - name: Git metadata denial gate
+        if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-engine')) }}
+        run: |
+          set -euo pipefail
+          if [[ $(id -u) -eq 0 ]]; then
+            echo "Git metadata denial gate requires a non-root user" >&2
+            exit 1
+          fi
+          reuse=(--binaries-metadata target/nextest/binaries-metadata.json
+            --cargo-metadata target/nextest/cargo-metadata.json
+            --workspace-remap "$PWD" --target-dir-remap "$PWD/target")
+          filter='package(orbit-engine) & binary(engine) & test(=v2_worktree_lifecycle::worktree_contracts_2)'
+          selected=$(cargo nextest list "${reuse[@]}" -E "$filter" --message-format json |
+            jq '[."rust-suites"[].testcases[] | select(."filter-match".status == "matches")] | length')
+          if [[ "$selected" -ne 1 ]]; then
+            echo "Git metadata denial gate expected one test, selected $selected" >&2
+            exit 1
+          fi
+          cargo nextest run --profile ci --success-output immediate "${reuse[@]}" -E "$filter" 2>&1 |
+            tee "$RUNNER_TEMP/git-metadata-denial-gate.log"
+          if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/git-metadata-denial-gate.log"; then
+            echo "Git metadata denial gate skipped or deferred coverage" >&2
+            exit 1
+          fi
+
+      # Require the distributed-drain native Git metadata denial row on an
+      # ordinary user. Its isolated child forwards skip notices to nextest.
+      - name: Distributed drain Git metadata denial gate
+        if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-core')) }}
+        run: |
+          set -euo pipefail
+          if [[ $(id -u) -eq 0 ]]; then
+            echo "Distributed drain Git metadata denial gate requires a non-root user" >&2
+            exit 1
+          fi
+          reuse=(--binaries-metadata target/nextest/binaries-metadata.json
+            --cargo-metadata target/nextest/cargo-metadata.json
+            --workspace-remap "$PWD" --target-dir-remap "$PWD/target")
+          filter='package(orbit-core) & binary(runtime) & test(=distributed_drain::failure_class::native_metadata_denial_releases_claim_as_environment)'
+          selected=$(cargo nextest list "${reuse[@]}" -E "$filter" --message-format json |
+            jq '[."rust-suites"[].testcases[] | select(."filter-match".status == "matches")] | length')
+          if [[ "$selected" -ne 1 ]]; then
+            echo "Distributed drain Git metadata denial gate expected one test, selected $selected" >&2
+            exit 1
+          fi
+          cargo nextest run --profile ci --success-output immediate "${reuse[@]}" -E "$filter" 2>&1 |
+            tee "$RUNNER_TEMP/distributed-drain-git-metadata-denial-gate.log"
+          if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/distributed-drain-git-metadata-denial-gate.log"; then
+            echo "Distributed drain Git metadata denial gate skipped or deferred coverage" >&2
             exit 1
           fi
 

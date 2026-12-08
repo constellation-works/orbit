@@ -187,7 +187,6 @@ pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
 pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};
 pub use repository::admission_load::AdmissionLoadRepository;
-pub use repository::application_consent::ApplicationConsentRepository;
 pub use repository::audit::{AuditEventRepository, V2AuditRepository};
 pub use repository::auto_task::AutoTaskWriteRepository;
 pub use repository::automation::AutomationRepository;
@@ -196,7 +195,6 @@ pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository}
 pub use repository::condition::ConditionRepository;
 pub use repository::consensus_lease::ConsensusLease;
 pub use repository::drain_intent::DrainIntentRepository;
-pub use repository::evolution::EvolutionRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 pub use repository::friction::FrictionRepository;

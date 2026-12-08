@@ -159,12 +159,23 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
     let mut rows = Vec::with_capacity(records.len());
     for item in &records {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        let task = text(&item["refs"]["task_id"]);
-        let reference = if task.is_empty() {
-            text(&item["refs"]["notice_id"])
-        } else {
-            task
-        };
+        let reference = [
+            "task_id",
+            "notice_id",
+            "friction_id",
+            "run_id",
+            "claim_id",
+            "routine",
+            "seat",
+        ]
+        .into_iter()
+        .find_map(|key| {
+            item["refs"][key]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
         rows.push(AttentionRow {
             severity: text(&item["severity"]),
             kind: text(&item["kind"]),
@@ -204,6 +215,9 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
     });
     if let Some(acknowledged) = value.get("acknowledged") {
         summary["acknowledged"] = acknowledged.clone();
+    }
+    if let Some(wait) = value.get("wait") {
+        summary["wait"] = wait.clone();
     }
     records.push(json!({"summary": summary}));
     Payload::blocks(value, blocks).with_records(records)

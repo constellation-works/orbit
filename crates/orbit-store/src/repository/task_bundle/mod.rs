@@ -24,7 +24,7 @@ pub(crate) use acceptance::{parse_acceptance, render_acceptance};
 pub(crate) use artifact_paths::{normalize_v2_artifact_path, resolve_v2_artifact_file_path};
 pub(crate) use creation_grant::{creation_state, make_creation_grant};
 pub(crate) use envelope_cache::{EnvelopeCache, persisted_file_stamp};
-pub(crate) use event::{event_row, pending_done_resolves, tags_changed_event};
+pub(crate) use event::{event_row, history_entry_row, pending_done_resolves, tags_changed_event};
 pub(crate) use index::{IndexUsable, TaskIndexSelector};
 pub(crate) use materialize::{
     task_and_events_from_bundle, task_comment_from_row, task_from_bundle, task_history_from_events,

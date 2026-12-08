@@ -104,7 +104,7 @@ An overlay is an object with any of these fields. Unknown fields are refused.
 | `skills` | `{"replace": {skill name: bundle directory}, "roles": [...]}` | Replaces each named skill with the bundle at that repository directory. |
 | `tools` | `{"add": [...], "remove": [...], "roles": [...]}` | Adds or removes tools. No tool may be in both lists. |
 | `crew` | `{"pool": [{"crew": name, "weight": n}]}` | Draws the implementing crew from this weighted pool instead of the usual draw. |
-| `config` | `{"values": {key: value}, "roles": [...]}` | Sets task-local configuration values. Each key must be listed in `experiments.config_keys`. The only keys Orbit admits, `workflow.explore.max_calls_per_run` and `visual_review.reviewer`, are kept for old experiments and ignored. |
+| `config` | `{"values": {key: value}, "roles": [...]}` | Stores task-local configuration values for compatibility. Each key must be listed in `experiments.config_keys`. The only keys Orbit admits, `workflow.explore.max_calls_per_run` and `visual_review.reviewer`, are retained as compatibility data for old experiments and have no per-run effect. |
 
 Roles are `implement`, `review` and `recovery`. `roles` defaults to
 `["implement"]`.
@@ -174,8 +174,9 @@ What ends or overrides a treatment:
   keep their treatment.
 - **Concluding or abandoning** stops the treatment for fresh admissions. Runs
   already admitted keep the treatment they captured for supported surfaces
-  (instructions, skills, tools, crew, allowlisted config), including on resume.
-  Historical crew-memory captures remain stored but are no longer delivered.
+  (instructions, skills, tools, crew), including on resume. Allowlisted config
+  values remain stored in the capture for compatibility but have no per-run
+  effect.
 - **An explicit crew** on the run or the task wins over an arm's crew
   overlay. Orbit then suppresses the arm's crew treatment for that admission,
   records the override on the run, and does not count it as delivered.

@@ -187,6 +187,8 @@ pub enum StepFailureCode {
     /// A claimed leaf could not reach its task's owner
     /// ([`OWNER_ROUTE_UNAVAILABLE_ERROR_CODE`]).
     OwnerRouteUnavailable,
+    /// Native linked-worktree metadata is unwritable on the delivery host.
+    WorktreeMetadataUnavailable,
     /// Recorded owner approval is still missing
     /// ([`OWNER_SIGNOFF_REQUIRED_ERROR_CODE`]). The run holds.
     OwnerSignoffRequired,
@@ -213,6 +215,7 @@ impl StepFailureCode {
     pub fn parse(code: &str) -> Self {
         match code {
             OWNER_ROUTE_UNAVAILABLE_ERROR_CODE => Self::OwnerRouteUnavailable,
+            "worktree_metadata_unavailable" => Self::WorktreeMetadataUnavailable,
             OWNER_SIGNOFF_REQUIRED_ERROR_CODE => Self::OwnerSignoffRequired,
             FOOTPRINT_UNAVAILABLE_ERROR_CODE => Self::FootprintUnavailable,
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
@@ -227,6 +230,7 @@ impl StepFailureCode {
     pub fn as_str(&self) -> &str {
         match self {
             Self::OwnerRouteUnavailable => OWNER_ROUTE_UNAVAILABLE_ERROR_CODE,
+            Self::WorktreeMetadataUnavailable => "worktree_metadata_unavailable",
             Self::OwnerSignoffRequired => OWNER_SIGNOFF_REQUIRED_ERROR_CODE,
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
             Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
@@ -259,6 +263,7 @@ impl From<String> for StepFailureCode {
     fn from(code: String) -> Self {
         match code.as_str() {
             OWNER_ROUTE_UNAVAILABLE_ERROR_CODE => Self::OwnerRouteUnavailable,
+            "worktree_metadata_unavailable" => Self::WorktreeMetadataUnavailable,
             OWNER_SIGNOFF_REQUIRED_ERROR_CODE => Self::OwnerSignoffRequired,
             FOOTPRINT_UNAVAILABLE_ERROR_CODE => Self::FootprintUnavailable,
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
@@ -423,7 +428,12 @@ impl ClaimFailureClass {
                 || message
                     .is_some_and(|message| failure_classification_text(message).contains(marker))
         };
-        if error_code == Some(super::super::DeliveryRefusal::StaleBranch.error_code()) {
+        if matches!(
+            failure_code,
+            Some(StepFailureCode::WorktreeMetadataUnavailable)
+        ) {
+            Some(Self::Environment)
+        } else if error_code == Some(crate::workflow::DeliveryRefusal::StaleBranch.error_code()) {
             // A retained stale-branch setup refusal protects unexplained history
             // and requires operator inspection before another attempt.
             Some(Self::Environment)

@@ -45,6 +45,17 @@ mv docs/design/<feature>/specs/_mechanism.md docs/design/<feature>/specs/<mechan
 
 Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for them.
 
+### The project design
+
+[`docs/design/0-orbit/`](./0-orbit/1_overview.md) is the design for Orbit as a whole. The `0-` prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the same scaffold with four differences:
+
+- It links to the doc that owns a fact and restates none: stances are in `docs/principles/`, the code map in `docs/architecture/`, mechanisms in the feature designs.
+- `3_vision.md` is required. It gives the high-level picture Orbit is striving towards, then open questions and references. It does not say how, for whom or by what measure; those belong in the overview and the design. It has no Prior Work or What May Be Distinctive section.
+- It holds the lessons: one file each under `references/lessons/`, summarized in `2_design.md`.
+- Its `1_overview.md` maps every feature folder once. A change that adds, archives or renames a feature folder updates that map in the same pull request.
+
+Feature designs are to carry ids `DS-01` onward in the order they began. Those ids are not assigned yet.
+
 The [`_templates/`](./_templates/) files carry the required frontmatter and section skeletons. They are the canonical copy source — the sections below describe only the *rules*, and point at the template they instantiate instead of repeating the boilerplate.
 
 ---
@@ -258,7 +269,7 @@ Retired features are removed from this table along with their folder.
 | Feature | Folder | Lead |
 |---------|--------|------|
 | Activity / Job | [docs/design/activity-job/](./activity-job/) | codex |
-| Application Approvals | [docs/design/application-approvals/](./application-approvals/) | claude |
+| Application Approvals (archived) | [docs/design/_archived/application-approvals/](./_archived/application-approvals/) | claude |
 | Agent Families | [docs/design/agent-families/](./agent-families/) | grok |
 | Agent Scorecards | [docs/design/agent-scorecards/](./agent-scorecards/) | claude |
 | Auditability | [docs/design/auditability/](./auditability/) | codex |

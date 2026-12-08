@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Layered crate graph, dependency rules, stability tiers and scoping; per-crate detail lives in docs/architecture/"
-last_validated: 2026-11-25
+last_validated: 2026-12-06
 ---
 
 # Architecture
@@ -49,7 +49,7 @@ its serde shapes are persisted contracts.
 |---|---|---|---|
 | [`orbit-types`](docs/architecture/orbit-types.md) | stable | I/O-free shared serde contracts, pure constructors, and narrow domain errors. | — |
 | [`orbit-common`](docs/architecture/orbit-common.md) | stable | `OrbitError` and shared workspace mechanisms (fs, process, security, storage, protocol, governance, observability, text, migration, model defaults). | types |
-| [`orbit-config`](docs/architecture/orbit-config.md) | internal | `config.toml` schema admission, global-over-workspace layering, provenance, resolved views, atomic edits, and seeding over explicit roots. | common, types |
+| [`orbit-config`](docs/architecture/orbit-config.md) | internal | `config.toml` schema admission, workspace-over-global layering (ordinary keys override per key; replace-only security keys do not inherit from global once a workspace policy layer exists; `[machine]` is global-only), provenance, resolved views, atomic edits, and seeding over explicit roots. | common, types |
 | [`orbit-policy`](docs/architecture/orbit-policy.md) | internal | Filesystem-profile policy resolution and deny-read/deny-modify path evaluation. | common, types |
 | [`orbit-exec`](docs/architecture/orbit-exec.md) | internal | Sandboxed and supervised subprocess execution, capture, timeouts, and build/browser-kit environments. | common, types |
 | [`orbit-auth`](docs/architecture/orbit-auth.md) | internal | Lease-listener credentials (`orbl_` tokens, scopes, token store, environment/client-address checks, and request rate limiting). | common, types |

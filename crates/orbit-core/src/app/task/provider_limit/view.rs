@@ -27,7 +27,7 @@ use orbit_types::workflow::{Provider, provider_account_label};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::gate::{reading_at_limit, reading_covers, reading_lifetime};
+use super::gate::{gate_lifetime, reading_at_limit, reading_covers, reading_lifetime};
 use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
 use super::pressure::{CrewUsagePressure, UsagePressure};
@@ -78,7 +78,8 @@ pub struct ProviderLimitReading {
     /// admission now.
     pub gated: bool,
     /// When the reading stops counting: its reset, or the lifetime admission
-    /// gives a reading that named none.
+    /// gives a reading that named none. While `gated`, when it stops gating,
+    /// which for a reading below exhaustion can come before its reset.
     pub until: DateTime<Utc>,
     /// The enabled configured crews the reading covers. Admission skips them
     /// while `gated`.
@@ -283,12 +284,16 @@ impl ProviderLimitsView {
                 }
                 let threshold =
                     policy.account_threshold(&observation.provider, observation.account.as_deref());
+                let gate_until = gate_lifetime(observation);
                 let gated = match threshold {
                     ProviderLimitThreshold::Off => false,
                     ProviderLimitThreshold::Percent(percent) => {
-                        observation.gating && reading_at_limit(observation, percent)
+                        observation.gating
+                            && gate_until > now
+                            && reading_at_limit(observation, percent)
                     }
                 };
+                let until = if gated { gate_until } else { until };
                 Some(ProviderLimitReading {
                     provider: canonical_provider(&observation.provider),
                     account: observation.account.clone(),

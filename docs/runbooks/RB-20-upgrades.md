@@ -1007,6 +1007,12 @@ signed release)`.
 
 ## Understand the version ledgers
 
+Workspace layout version 10 adds the resident consensus checkpoint format.
+Older binaries cannot read checkpoints carrying no-approval decisions or
+interpret quorum requests reliably. Upgrade every host that can access a
+shared workspace before opening it with the new binary. The migration
+records the compatibility floor and preserves existing records.
+
 Workspace layout version 9 fences older clients because they cannot preserve
 skipped-step checkpoint markers. Older writers drop the marker, and older
 readers restore a skipped step's null as an output on resume, changing
@@ -1569,10 +1575,15 @@ The separate, real incompatibility in the same release is the optional `memory` 
 the field but rejects one carrying a populated memory block. The field need not exist in every
 task or receipt, so memory-free traffic stays compatible across versions.
 
-Crew memory retirement preserves the three v87 tables and their append-only triggers. Backups
-and restored databases keep all rows. Current Orbit reads the optional memory member of old
-receipts and experiment arms as historical data. New arms cannot select it. Readout schema 2
-omits the memory-specific strata and dreaming costs. Conclusion events keep their recorded readout. The frozen v0.48.0 changelog entry overstates the database
+Crew memory retirement first preserved the three v87 tables and their append-only triggers; store
+schema v105 (`remove_crew_memory`) then drops `crew_memory_revisions`, `crew_memory_proposals` and
+`crew_memory_events` with their indexes and triggers. The triggers guard `UPDATE` and `DELETE` only, so
+`DROP TABLE` is not blocked. The step is breaking: an older binary that still reads those tables fails on
+a v105 store. Rows are not copied by the migration; archive them first (the operator exported each
+host's rows to JSONL under `~/.orbit/archive/2026-12-06-cleanup/`). A backup taken before v105 still holds
+the rows. The optional memory member of old receipts and experiment arms stays readable as opaque historical
+data. New arms cannot select it. Readout schema 2 omits the memory-specific strata and dreaming costs.
+Conclusion events keep their recorded readout. The frozen v0.48.0 changelog entry overstates the database
 refusal; per the RELEASING.md fix-forward policy it is left untouched, and this runbook is the
 maintained correction.
 

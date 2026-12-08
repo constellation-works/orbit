@@ -75,7 +75,6 @@ impl PluginBackendSpec {
             &self.allowed_tools(ctx),
         )?;
         callback.stamp_env(&mut environment);
-        callback.bind_application(ctx.session_context.application.as_deref())?;
         // A call the broker runs for an agent is held to that agent's
         // profile as well as the plugin's (design
         // `docs/design/plugins/specs/agent-call-broker.md` §5).

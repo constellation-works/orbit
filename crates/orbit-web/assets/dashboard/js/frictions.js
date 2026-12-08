@@ -14,7 +14,7 @@ import {
   paintFrictionDetail,
 } from './friction-detail.js';
 
-const FRICTION_LIMIT = positiveIntParam("frictions", 100);
+const FRICTION_LIMIT = Math.min(positiveIntParam("frictions", 100), 100);
 // A render bound for records already fetched. FRICTION_LIMIT is only how
 // many one request may return; painting all of them made the Knowledge pane
 // many screens tall. Eight cards keep Previous and Next beside the filters.
@@ -98,17 +98,6 @@ function frictionFilterLabel() {
   return frictionStatusFilter === "all" ? "all" : frictionStatusFilter;
 }
 
-function frictionAvailableCount(stats = {}) {
-  const open = Number(stats.open) || 0;
-  const triaged = Number(stats.triaged) || 0;
-  const total = Number(stats.total) || 0;
-  if (frictionStatusFilter === "active") return open + triaged;
-  if (frictionStatusFilter === "open") return open;
-  if (frictionStatusFilter === "triaged") return triaged;
-  if (frictionStatusFilter === "resolved") return Math.max(0, total - open - triaged);
-  return total;
-}
-
 function frictionVisibleWindow(items) {
   const fetched = items.length;
   const pageCount = Math.max(1, Math.ceil(fetched / FRICTION_PAGE_SIZE));
@@ -132,9 +121,7 @@ function paintFrictionCount(portion, available) {
   const to = portion.start + shown;
   const paged = portion.fetched > FRICTION_PAGE_SIZE;
   count.textContent = paged ? `${from}\u2013${to}/${available}` : `${shown}/${available}`;
-  count.title = portion.fetched === available
-    ? `Showing ${from}\u2013${to} of ${available} ${label} frictions`
-    : `Showing ${from}\u2013${to} of ${portion.fetched} fetched ${label} frictions; ${available} ${label} in total`;
+  count.title = `Showing ${from}\u2013${to} of ${available} ${label} frictions`;
 }
 
 function markFrictionPageButton(button, enabled) {
@@ -155,9 +142,7 @@ function renderFrictionPagination(portion, available) {
   const to = portion.start + portion.visible.length;
   const label = frictionFilterLabel();
   status.textContent = `${from}\u2013${to} of ${portion.fetched}`;
-  nav.title = portion.fetched === available
-    ? `Friction records ${from}\u2013${to} of ${portion.fetched} ${label}`
-    : `Loaded ${portion.fetched} of ${available} ${label} frictions`;
+  nav.title = `Friction records ${from}\u2013${to} of ${available} ${label}`;
   markFrictionPageButton(previous, frictionPage > 0);
   markFrictionPageButton(next, frictionPage < portion.pageCount - 1);
   const focused = document.activeElement;
@@ -392,7 +377,7 @@ function renderFrictions(payload) {
   const stats = (payload && payload.stats) || {};
   const accordion = frictionAccordionMedia.matches;
   renderFrictionStats(stats);
-  const available = frictionAvailableCount(stats);
+  const available = items.length;
   const portion = frictionVisibleWindow(items);
   paintFrictionCount(portion, available);
   renderFrictionPagination(portion, available);
@@ -702,6 +687,22 @@ function showFrictionAggregate() {
   if (nav) nav.hidden = true;
 }
 
+// Fetch each status in bounded batches, retaining the exact filtered list for
+// both the total and local paging. The endpoint does not return a filtered total.
+async function fetchFrictionBatches(params) {
+  const items = [];
+  const tags = new Set();
+  while (true) {
+    params.set("offset", String(items.length));
+    const payload = await fetchJson(`/api/frictions?${params.toString()}`);
+    const batch = Array.isArray(payload?.items) ? payload.items : [];
+    items.push(...batch);
+    for (const tag of (Array.isArray(payload?.tags) ? payload.tags : [])) tags.add(tag);
+    if (batch.length < FRICTION_LIMIT) break;
+  }
+  return { items, tags: [...tags] };
+}
+
 export async function fetchAndRenderFrictions() {
   if (isAggregateView()) {
     showFrictionAggregate();
@@ -721,12 +722,11 @@ export async function fetchAndRenderFrictions() {
   const listRequests = statuses.map((status) => {
     const sp = frictionScopeParams(new URLSearchParams());
     sp.set("limit", String(FRICTION_LIMIT));
-    // Newest first: without `order`, the server defaults to oldest first and
-    // the 100-record cap keeps only the oldest page, hiding recent reports.
+    // Merge status streams in newest-first order after fetching every batch.
     sp.set("order", "newest");
     if (status !== "all") sp.set("status", status);
     if (frictionSearchQuery) sp.set("q", frictionSearchQuery);
-    return fetchJson(`/api/frictions?${sp.toString()}`);
+    return fetchFrictionBatches(sp);
   });
   const panelKey = `${frictionStatusFilter}:${frictionSearchQuery}:${frictionOrigin}:${frictionAppliesTo}`;
   return requestPanel("frictions-body", panelKey, () => Promise.all([
@@ -739,8 +739,7 @@ export async function fetchAndRenderFrictions() {
     }
     const items = payloads
       .flatMap((payload) => Array.isArray(payload && payload.items) ? payload.items : [])
-      .sort(compareFrictionsNewest)
-      .slice(0, FRICTION_LIMIT);
+      .sort(compareFrictionsNewest);
     // A report older than the fetched page stays reachable through its address.
     pinnedFrictionRow = null;
     if (addressedFriction && !items.some(frictionIsAddressed)) {

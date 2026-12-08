@@ -77,22 +77,28 @@ pub(super) fn open(root: &Path, name: &str) -> Result<Record, OrbitError> {
             writable: true,
             borrowed: false,
         }),
-        Err(error) => File::open(&path)
-            .map(|file| Record {
-                file,
-                writable: false,
-                borrowed: false,
-            })
-            // The read-only retry only explains its own failure. Report why
-            // the participating open was refused — and since not even an
-            // absent record could be created here, the root's writability is
-            // the remedy rather than quiescing processes.
-            .map_err(|_| {
-                refusal::upgrade_admission_unwritable(
-                    UpgradeAdmissionRefusalKind::Other,
-                    format!("the generation record cannot be opened ({error})"),
-                )
-            }),
+        Err(error) if crate::fs::io::is_readonly_or_access_error(&error) => {
+            crate::fs::io::open_read_only_no_follow(&path)
+                .map(|file| Record {
+                    file,
+                    writable: false,
+                    borrowed: false,
+                })
+                // The read-only retry only explains its own failure. Report why
+                // the participating open was refused — and since not even an
+                // absent record could be created here, the root's writability is
+                // the remedy rather than quiescing processes.
+                .map_err(|_| {
+                    refusal::upgrade_admission_unwritable(
+                        UpgradeAdmissionRefusalKind::Other,
+                        format!("the generation record cannot be opened ({error})"),
+                    )
+                })
+        }
+        Err(error) => Err(refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            format!("the generation record cannot be opened ({error})"),
+        )),
     }
 }
 
@@ -130,7 +136,7 @@ pub(super) fn read_compat(root: &Path, recorded: &str) -> Option<Envelope> {
     if !path.starts_with(&root) {
         return None;
     }
-    let file = File::open(&path).ok()?;
+    let file = crate::fs::io::open_read_only_no_follow(&path).ok()?;
     let mut raw = String::new();
     file.take(16 * 1024).read_to_string(&mut raw).ok()?;
     let record: CompatRecord = serde_json::from_str(&raw).ok()?;
