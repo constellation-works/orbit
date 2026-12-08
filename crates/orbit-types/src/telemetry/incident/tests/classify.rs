@@ -51,15 +51,24 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
     // [ORB-33592] An admitted check repair that ran recovery without repairing
     // the head holds the run (`delivery_repair_dispatched`); the audit row
     // keeps the refusal text, not the typed code.
-    let check_repair_hold = "execution failed: deterministic action pr_complete refused: \
-                             admitted check repair ran step_failure_recovery and it did not \
-                             repair the head; the run holds. The admission remains recorded \
-                             and spends one repair attempt. Inspect the recovery attempt.";
+    // The production hold text, as the engine renders it before appending the
+    // original diagnostic (`hold_unrepaired_check_repair`).
+    let check_repair_sentence = "admitted check repair ran step_failure_recovery and it did not \
+                                 repair the head; the run holds. The admission remains recorded \
+                                 and spends one repair attempt. Inspect the recovery attempt; \
+                                 because this held run is terminal, starting a new authorized \
+                                 delivery run on the same head admits another repair attempt \
+                                 while per-PR budget remains, or repair and publish a new head, \
+                                 then start a new delivery attempt. Exhausting the per-PR budget \
+                                 fails the run.";
+    let check_repair_hold = format!(
+        "execution failed: deterministic action `pr_complete` refused: {check_repair_sentence}"
+    );
     assert_eq!(
         classify_failure(
             "job run-pipeline-worker",
             AuditEventStatus::Failure,
-            Some(check_repair_hold),
+            Some(&check_repair_hold),
         ),
         FailureClass::Expected,
         "an unrepaired admitted check repair is a documented hold even when its audit row has failure status"
@@ -117,6 +126,25 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         ),
         FailureClass::Unexpected,
         "a forge-observation gap is not a documented hold"
+    );
+
+    // [ORB-34034] The hold must lead the refusal: a forge-read gap whose
+    // transport cause quotes the check-repair hold is still a forge-read gap.
+    let forge_gap_quoting_hold = format!(
+        "execution failed: deterministic action `pr_complete` refused: \
+         delivery_forge_observation_unavailable: completion could not read the forge before \
+         sending a merge or auto-merge request (private automation VCS pr.status failed: TLS \
+         handshake timeout; {check_repair_sentence}); no merge or auto-merge request was sent; \
+         the task stays in review and resuming the held run reads the forge again"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&forge_gap_quoting_hold),
+        ),
+        FailureClass::Unexpected,
+        "a forge-observation gap that quotes a check-repair hold is not a documented hold"
     );
 
     let unrelated_pr_complete = "execution failed: deterministic action pr_complete failed: \

@@ -160,8 +160,10 @@ fn is_delivery_outcome(message: &str) -> bool {
     };
     // [ORB-33592] An admitted check repair ran recovery without repairing the
     // head, so the run holds (`delivery_repair_dispatched`). The audit row
-    // keeps this refusal text, not the typed code.
-    if reason.contains(
+    // keeps this refusal text, not the typed code. [ORB-34034] The hold must
+    // lead the refusal: a forge-read gap whose transport cause quotes it is
+    // still a forge-read gap.
+    if reason.starts_with(
         "admitted check repair ran step_failure_recovery and it did not repair the head; \
          the run holds",
     ) {
