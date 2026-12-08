@@ -83,8 +83,9 @@ record of these frictions; they are the operator's account.
 - **Holder** — the process that holds a listener when it is not the owner itself, such
   as an `ssh` tunnel child. Its PID is recorded separately, with an optional PID
   namespace claim and an optional process-start token.
-- **Identity token** — the existing process-start token (`ps-lstart-utc-v2:…`), which
-  carries the writer's PID namespace and the process start time. For a child holder,
+- **Identity token** — the process-start token (`linux-start-v3:…` on Linux), which
+  carries the writer's PID namespace when available. Linux v3 records the boot ID
+  and raw process start ticks. For a child holder,
   the token is stored separately from the holder PID. A token is evidence only with its
   capture mark ([2_design.md §6](./2_design.md#6-status-claims-and-observations)); every
   `job_runs` token written before the mark exists has none.

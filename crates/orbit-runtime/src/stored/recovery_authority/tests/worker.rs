@@ -6,6 +6,9 @@ use super::super::{RecoveryAuthority, worker};
 #[cfg(target_os = "linux")]
 #[test]
 fn worker_process_binding_survives_descendants_and_forged_environment() {
+    use orbit_common::process::identity::{
+        ProbeOutcome, STABLE_TOKEN_PREFIX, probe_process_start_identity_for_token,
+    };
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     const CHILD_TEST: &str = "stored::recovery_authority::tests::worker::worker_process_binding_survives_descendants_and_forged_environment";
@@ -53,6 +56,28 @@ fn worker_process_binding_survives_descendants_and_forged_environment() {
     let root = TempDir::new().expect("authority root");
     let authority = RecoveryAuthority::open(root.path()).expect("authority");
     let binding = worker_binding();
+
+    let legacy_root = TempDir::new().expect("legacy authority root");
+    let legacy_authority = RecoveryAuthority::open(legacy_root.path()).expect("legacy authority");
+    let pid = std::process::id();
+    let ProbeOutcome::Token(legacy_token) =
+        probe_process_start_identity_for_token(pid, STABLE_TOKEN_PREFIX)
+    else {
+        panic!("live v2 process token unavailable");
+    };
+    legacy_authority
+        .store
+        .insert_or_get_worker_process_binding(
+            pid,
+            &legacy_token,
+            &serde_json::to_string(&binding).expect("encode binding"),
+        )
+        .expect("persist binding under the old key");
+    assert_eq!(
+        worker::current_worker_binding(legacy_root.path()).expect("resolve legacy binding"),
+        Some(binding.clone())
+    );
+
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
     orbit_common::test_env::clear_inherited_authority(|key| {
         command.env_remove(key);

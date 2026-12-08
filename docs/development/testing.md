@@ -91,7 +91,7 @@ Detached workers also monitor their actual working directory throughout admissio
 
 ### Tests that depend on host process visibility
 
-`orbit_common::process::identity` derives process-start tokens from `/proc` on Linux, libproc on macOS and `ps -o lstart=` elsewhere, keeping the UTC/C-locale `ps` format so persisted tokens stay compatible. When the probe is `Unavailable`, production takes its fail-safe branch: an owner it cannot verify is neither finalized nor signalled.
+`orbit_common::process::identity` derives Linux v3 tokens from the PID namespace, boot ID, and raw start ticks. When verifying a persisted Linux v1 or v2 token, it reproduces the UTC/C-locale `ps` format from `/proc`. macOS uses libproc or a bounded `ps -o lstart=` fallback, and other Unix hosts use `ps`. When the probe is `Unavailable`, production takes its fail-safe branch: an owner it cannot verify is neither finalized nor signalled.
 
 A test whose subject is the token first calls `orbit_common::test_env::start_identity_probe_blocker()`. `None`: assert fully. `Some(reason)`: return early or assert the fail-safe branch, and log `reason`. Never weaken the full assertion. For a live process outside the test, use `orbit_common::test_env::spawn_unrelated_process()`, not pid 1, whose start time macOS hides from unprivileged callers.
 

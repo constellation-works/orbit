@@ -10,7 +10,7 @@
 
 use orbit_common::process::identity::{
     ProbeOutcome, ProcessLiveness, is_stable_token, probe_process_liveness,
-    probe_process_start_identity, stable_tokens_match,
+    probe_process_start_identity_for_token, stable_tokens_match,
 };
 use orbit_common::{Env, OrbitError};
 use orbit_types::workflow::JobRunState;
@@ -228,15 +228,14 @@ pub(super) fn report(
                     }
                     // The general liveness probe conservatively calls an unverifiable PID
                     // alive. A public live claim requires a matching process identity.
-                    let verified =
-                        token
-                            .filter(|token| is_stable_token(token))
-                            .is_some_and(|token| match probe_process_start_identity(pid) {
-                                ProbeOutcome::Token(current) => {
-                                    stable_tokens_match(token, &current)
-                                }
-                                _ => false,
-                            });
+                    let verified = token.filter(|token| is_stable_token(token)).is_some_and(
+                        |token| {
+                            matches!(
+                                probe_process_start_identity_for_token(pid, token),
+                                ProbeOutcome::Token(current) if stable_tokens_match(token, &current)
+                            )
+                        },
+                    );
                     if !verified {
                         unknown = true;
                         continue;

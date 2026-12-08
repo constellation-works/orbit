@@ -1,60 +1,18 @@
-//! Stable cross-process identity tokens for job-run owner verification.
-//!
-//! On Unix, the token uses the UTC / C-locale rendering of `ps -o lstart=`
-//! so the persisted value does not depend on the caller's locale or timezone.
-//! Linux reads the start time and boot time from `/proc`, without executing
-//! `ps` or consulting `PATH`. macOS reads the same value from libproc first,
-//! because a sandboxed agent cannot exec the setuid `ps`. Other Unix hosts
-//! execute `ps` with `TZ=UTC` / `LC_ALL=C` / `LANG=C`. Tokens written
-//! by this helper carry a [`STABLE_TOKEN_PREFIX`] so readers can distinguish
-//! them from legacy unversioned values.
-//!
-//! [ORB-10594] A PID only names a process *within a PID namespace*. Orbit
-//! spawns sandboxed agents under `bwrap --unshare-all --proc /proc`, which
-//! gives them a private PID namespace: inside it, the host PIDs that own live
-//! job runs are invisible to both `ps` and `kill(pid, 0)`, and every liveness
-//! probe run from there reports "process not found" for a perfectly healthy
-//! worker. Sandboxed agents routinely call the Orbit CLI, and every CLI open
-//! sweeps for orphaned runs — so the token records the *namespace it was
-//! written in* and readers refuse to judge liveness across a namespace
-//! boundary.
+//! Process-start identity, process state, and liveness probes.
 
-#[cfg(unix)]
-use std::io;
-#[cfg(all(unix, not(target_os = "linux")))]
-use std::process::Command;
-#[cfg(all(unix, not(target_os = "linux")))]
-use std::time::Duration;
+mod token;
 
-#[cfg(all(unix, not(target_os = "linux")))]
-use super::bounded::{BoundedRunError, run_bounded_capped_typed};
-
-/// Prefix on versioned identity tokens. Persisted tokens that start with this
-/// prefix were written by the stable strategy and must match exactly.
-///
-/// v2 adds the writer's PID namespace: `ps-lstart-utc-v2:pidns=<inode>:<lstart>`.
-pub const STABLE_TOKEN_PREFIX: &str = "ps-lstart-utc-v2:";
-
-/// Prefix on pre-[ORB-10594] versioned tokens, which carry no namespace field.
-/// Still read (a run claimed by an older binary outlives its upgrade), never
-/// written.
-pub const STABLE_TOKEN_PREFIX_V1: &str = "ps-lstart-utc-v1:";
-
-/// Field introducing the PID namespace inside a v2 token.
-const PID_NAMESPACE_FIELD: &str = "pidns=";
-
-/// Namespace value written when the host cannot report one (non-Linux, or an
-/// unreadable `/proc/self/ns/pid`). Reads back as "namespace unknown".
-const UNKNOWN_PID_NAMESPACE: &str = "-";
-
-/// A `ps -o lstart=` for one pid answers in milliseconds; a `ps` that does not
-/// is unreadable identity, which callers already treat as unavailable.
-#[cfg(all(unix, not(target_os = "linux")))]
-const PS_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// One `lstart` line is under 40 bytes.
-#[cfg(all(unix, not(target_os = "linux")))]
-const PS_OUTPUT_LIMIT: usize = 4096;
+#[cfg(all(test, target_os = "macos"))]
+pub(super) use token::darwin_lstart_utc;
+pub(crate) use token::self_start_identity_probe_blocker;
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use token::with_identity_proc_root;
+pub use token::{
+    STABLE_TOKEN_PREFIX, STABLE_TOKEN_PREFIX_V1, STABLE_TOKEN_PREFIX_V3, current_pid_namespace,
+    is_stable_token, pid_namespace_scope, probe_process_start_identity,
+    probe_process_start_identity_for_token, process_start_identity_token, stable_tokens_match,
+    token_pid_namespace, token_start_identity,
+};
 
 /// Where the observer stands relative to the PID namespace a token was
 /// written in.
@@ -193,255 +151,6 @@ pub struct DarwinBsdInfo {
     pub start_tvusec: u64,
 }
 
-/// True for a token written by either versioned strategy.
-pub fn is_stable_token(token: &str) -> bool {
-    token.starts_with(STABLE_TOKEN_PREFIX) || token.starts_with(STABLE_TOKEN_PREFIX_V1)
-}
-
-/// The PID namespace a v2 token was written in, when it names one. `None` for
-/// v1/legacy tokens and for v2 tokens whose writer could not resolve one.
-pub fn token_pid_namespace(token: &str) -> Option<&str> {
-    let rest = token.strip_prefix(STABLE_TOKEN_PREFIX)?;
-    let tail = rest.strip_prefix(PID_NAMESPACE_FIELD)?;
-    let (namespace, _) = tail.split_once(':')?;
-    (namespace != UNKNOWN_PID_NAMESPACE).then_some(namespace)
-}
-
-/// The process-start portion of a versioned token, with any namespace field
-/// stripped. `None` when the token is not versioned.
-pub fn token_start_identity(token: &str) -> Option<&str> {
-    if let Some(rest) = token.strip_prefix(STABLE_TOKEN_PREFIX) {
-        return Some(match rest.strip_prefix(PID_NAMESPACE_FIELD) {
-            // The namespace value never contains ':', so the first separator
-            // ends it and everything after is the (colon-bearing) lstart.
-            Some(tail) => tail
-                .split_once(':')
-                .map(|(_, lstart)| lstart)
-                .unwrap_or(tail),
-            None => rest,
-        });
-    }
-    token.strip_prefix(STABLE_TOKEN_PREFIX_V1)
-}
-
-/// True when a persisted token and a freshly probed one describe the same
-/// process. Version-tolerant: a v1 token persisted before [ORB-10594] still
-/// verifies against a v2 probe on its process-start value, so upgrading the
-/// binary does not invalidate the owners of in-flight runs.
-pub fn stable_tokens_match(persisted: &str, probed: &str) -> bool {
-    let (Some(persisted_start), Some(probed_start)) = (
-        token_start_identity(persisted),
-        token_start_identity(probed),
-    ) else {
-        return false;
-    };
-    if persisted_start != probed_start {
-        return false;
-    }
-    match (token_pid_namespace(persisted), token_pid_namespace(probed)) {
-        (Some(recorded), Some(current)) => recorded == current,
-        _ => true,
-    }
-}
-
-/// The observer's own PID namespace, as the inode number Linux reports for
-/// `/proc/self/ns/pid` (`pid:[4026531836]` → `4026531836`).
-///
-/// Constant for the lifetime of the process — a process cannot leave its PID
-/// namespace — so it is resolved once and cached; the orphan sweep asks per
-/// run.
-pub fn current_pid_namespace() -> Option<&'static str> {
-    #[cfg(target_os = "linux")]
-    {
-        use std::sync::OnceLock;
-        static NAMESPACE: OnceLock<Option<String>> = OnceLock::new();
-        NAMESPACE
-            .get_or_init(|| {
-                let link = std::fs::read_link("/proc/self/ns/pid").ok()?;
-                let rendered = link.to_string_lossy();
-                let (_, tail) = rendered.split_once('[')?;
-                let (inode, _) = tail.split_once(']')?;
-                (!inode.is_empty()).then(|| inode.to_string())
-            })
-            .as_deref()
-    }
-    #[cfg(not(target_os = "linux"))]
-    None
-}
-
-/// Classify the observer against the namespace recorded in `persisted`.
-///
-/// Deliberately conservative in one direction only: on Linux a missing
-/// namespace on either side yields [`PidNamespaceScope::Unknown`], never
-/// `Foreign`. Treating "unknown" as foreign would disable genuine-orphan
-/// detection outright for any deployment whose workers legitimately run inside
-/// a container.
-///
-/// A host without PID namespaces is the exception: it cannot share the Linux
-/// namespace a token records, so such a token is `Foreign` there. Reading it as
-/// `Unknown` would compare a Linux start time against whatever local process
-/// holds the number and report a live remote worker `Exited`.
-pub fn pid_namespace_scope(persisted: Option<&str>) -> PidNamespaceScope {
-    match (
-        persisted.and_then(token_pid_namespace),
-        current_pid_namespace(),
-    ) {
-        (Some(recorded), Some(current)) if recorded == current => PidNamespaceScope::Same,
-        (Some(_), Some(_)) => PidNamespaceScope::Foreign,
-        (Some(_), None) if cfg!(not(target_os = "linux")) => PidNamespaceScope::Foreign,
-        _ => PidNamespaceScope::Unknown,
-    }
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn lstart_raw(pid: u32) -> Result<Option<String>, io::Error> {
-    use crate::env_vars;
-
-    #[cfg(target_os = "macos")]
-    if let Some(lstart) = darwin_lstart_utc(pid) {
-        return Ok(Some(lstart));
-    }
-    let mut cmd = Command::new("ps");
-    cmd.args(["-o", "lstart=", "-p", &pid.to_string()]);
-    cmd.env(env_vars::TZ, "UTC")
-        .env(env_vars::LC_ALL, "C")
-        .env(env_vars::LANG, "C");
-    let output = run_bounded_capped_typed(&mut cmd, PS_TIMEOUT, PS_OUTPUT_LIMIT).map_err(
-        |error| match error {
-            BoundedRunError::Spawn(error) => error,
-            BoundedRunError::Run(error) => io::Error::other(error.to_string()),
-        },
-    )?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok((!token.is_empty()).then_some(token))
-}
-
-/// Linux reads the start time from `/proc` without executing `ps`.
-#[cfg(target_os = "linux")]
-fn lstart_raw(pid: u32) -> Result<Option<String>, io::Error> {
-    linux_lstart_utc(pid)
-}
-
-/// Linux uses the same integer-second calculation as procps `lstart`:
-/// `/proc/stat`'s `btime` + `/proc/<pid>/stat`'s `starttime` / clock ticks.
-/// Only a missing process record means `NoProcess`; unreadable or malformed
-/// kernel data must not turn an unverifiable owner into a verified one.
-#[cfg(target_os = "linux")]
-fn linux_lstart_utc(pid: u32) -> io::Result<Option<String>> {
-    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let start_ticks = parse_linux_process_stat(&stat)
-        .map(|parsed| parsed.start_ticks)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid process starttime"))?;
-    // Safety: sysconf only queries the host's clock-tick rate.
-    let ticks_per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
-        .ok()
-        .filter(|ticks| *ticks > 0)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid clock-tick rate"))?;
-    let boot_time = std::fs::read_to_string("/proc/stat")?
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))
-        .and_then(|field| field.trim().parse::<u64>().ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid kernel boot time"))?;
-    let started = boot_time
-        .checked_add(start_ticks / ticks_per_second)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid process start time"))?;
-    Ok(Some(started.format("%a %b %e %H:%M:%S %Y").to_string()))
-}
-
-/// The kernel's start time for `pid`, rendered exactly as `ps -o lstart=`
-/// prints it under `TZ=UTC LC_ALL=C` (`%c` in the C locale).
-///
-/// On macOS `ps` is setuid root, and the agent sandbox refuses to exec it,
-/// while `proc_pidinfo` stays allowed. Reading libproc directly lets a
-/// sandboxed worker compute the same token for its ancestors that the host
-/// recorded outside the sandbox. `None` sends the caller to `ps`, which still
-/// tells a missing process from an unreadable one.
-#[cfg(target_os = "macos")]
-pub(crate) fn darwin_lstart_utc(pid: u32) -> Option<String> {
-    let key = crate::process::ancestry::process_start_key(pid)?;
-    let seconds = i64::try_from(darwin_start_seconds(key.starttime)).ok()?;
-    Some(format_lstart_utc(seconds))
-}
-
-/// `ps`'s C-locale `%c`: `Sun Sep  7 04:05:06 2026`.
-#[cfg(target_os = "macos")]
-pub(crate) fn format_lstart_utc(seconds: i64) -> String {
-    chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
-        .unwrap_or_default()
-        .format("%a %b %e %H:%M:%S %Y")
-        .to_string()
-}
-
-/// Backs [`crate::test_env::start_identity_probe_blocker`]: the reason the
-/// stable probe cannot produce a token for the current process, if any.
-#[cfg(unix)]
-pub(crate) fn self_start_identity_probe_blocker() -> Option<String> {
-    match lstart_raw(std::process::id()) {
-        Ok(Some(_)) => None,
-        Ok(None) => Some(
-            if cfg!(target_os = "linux") {
-                "Linux /proc reported no process for this process's own pid"
-            } else {
-                "`ps -o lstart=` reported no process for this process's own pid"
-            }
-            .to_string(),
-        ),
-        Err(error) => Some(if cfg!(target_os = "linux") {
-            format!("Linux /proc process-start identity is unreadable or invalid: {error}")
-        } else {
-            format!(
-                "`ps` cannot be executed from this process (an agent sandbox that denies `ps`?): {error}"
-            )
-        }),
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn self_start_identity_probe_blocker() -> Option<String> {
-    Some("process-start identity probes are Unix-only".to_string())
-}
-
-/// Probe a running process and classify the outcome.
-#[cfg(unix)]
-pub fn probe_process_start_identity(pid: u32) -> ProbeOutcome {
-    match lstart_raw(pid) {
-        Ok(Some(raw)) => {
-            let namespace = current_pid_namespace().unwrap_or(UNKNOWN_PID_NAMESPACE);
-            ProbeOutcome::Token(format!(
-                "{STABLE_TOKEN_PREFIX}{PID_NAMESPACE_FIELD}{namespace}:{raw}"
-            ))
-        }
-        Ok(None) => ProbeOutcome::NoProcess,
-        Err(_) => ProbeOutcome::Unavailable,
-    }
-}
-
-/// Report that this platform cannot provide a versioned process-start identity.
-#[cfg(not(unix))]
-pub fn probe_process_start_identity(_pid: u32) -> ProbeOutcome {
-    ProbeOutcome::Unavailable
-}
-
-/// Versioned, locale/timezone-stable process-start identity token. Writers
-/// (and readers that only need a `String`) call this; consumers that need to
-/// distinguish probe-not-found from probe-unavailable call
-/// [`probe_process_start_identity`] instead.
-pub fn process_start_identity_token(pid: u32) -> Option<String> {
-    match probe_process_start_identity(pid) {
-        ProbeOutcome::Token(s) => Some(s),
-        ProbeOutcome::NoProcess | ProbeOutcome::Unavailable => None,
-    }
-}
-
 /// Probe whether a recorded PID is still the live process it was recorded as.
 ///
 /// `pid_start_time` is the token captured alongside the PID (see
@@ -471,7 +180,7 @@ pub fn probe_process_liveness(pid: u32, pid_start_time: Option<&str>) -> Process
         // not falsified. The PID is alive either way.
         return ProcessLiveness::Alive;
     }
-    match probe_process_start_identity(pid) {
+    match probe_process_start_identity_for_token(pid, persisted) {
         ProbeOutcome::Token(current) if stable_tokens_match(persisted, &current) => {
             ProcessLiveness::Alive
         }
@@ -586,7 +295,7 @@ pub fn probe_process_stopped(pid: u32, pid_start_time: Option<&str>) -> bool {
         }
         match pid_start_time.filter(|token| is_stable_token(token)) {
             Some(recorded) => matches!(
-                probe_process_start_identity(pid),
+                probe_process_start_identity_for_token(pid, recorded),
                 ProbeOutcome::Token(current) if stable_tokens_match(recorded, &current)
             ),
             None => true,

@@ -2,6 +2,12 @@
 
 use orbit_common::OrbitError;
 #[cfg(unix)]
+use orbit_common::process::identity::process_start_identity_token;
+#[cfg(target_os = "linux")]
+use orbit_common::process::identity::{
+    ProbeOutcome, STABLE_TOKEN_PREFIX, probe_process_start_identity_for_token,
+};
+#[cfg(unix)]
 use orbit_store::recovery_authority::RecoveryAuthorityReadOnly;
 use std::path::Path;
 
@@ -185,9 +191,7 @@ fn resolve_worker_binding(
     }
     let mut pid = std::process::id();
     for _ in 0..256 {
-        if let Some(identity) = orbit_common::process::identity::process_start_identity_token(pid)
-            && let Some(value) = reader.worker_process_binding(pid, &identity)?
-        {
+        if let Some(value) = read_worker_process_binding(&reader, pid)? {
             let binding: orbit_types::tool::WorkerInvocation = serde_json::from_str(&value)
                 .map_err(|error| OrbitError::Store(error.to_string()))?;
             binding.validate()?;
@@ -204,6 +208,27 @@ fn resolve_worker_binding(
     Err(OrbitError::Execution(
         "worker process ancestry limit exceeded".into(),
     ))
+}
+
+#[cfg(unix)]
+fn read_worker_process_binding(
+    reader: &RecoveryAuthorityReadOnly,
+    pid: u32,
+) -> Result<Option<String>, OrbitError> {
+    if let Some(identity) = process_start_identity_token(pid)
+        && let Some(value) = reader.worker_process_binding(pid, &identity)?
+    {
+        return Ok(Some(value));
+    }
+    // The authority store keys the binding by the whole token. Workers bound
+    // before the upgrade still have the v2 key.
+    #[cfg(target_os = "linux")]
+    if let ProbeOutcome::Token(identity) =
+        probe_process_start_identity_for_token(pid, STABLE_TOKEN_PREFIX)
+    {
+        return reader.worker_process_binding(pid, &identity);
+    }
+    Ok(None)
 }
 
 /// The identity of `pid`'s PID namespace as seen through `proc_root`: the

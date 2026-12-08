@@ -1255,7 +1255,7 @@ fn cancel_task_leaf_requeues_by_default_and_block_is_explicit(fx: &Fixture) {
 fn linux_start_identity_without_ps_matches_pre_change_owner_tokens() {
     use orbit_common::process::identity::{
         ProbeOutcome, STABLE_TOKEN_PREFIX, STABLE_TOKEN_PREFIX_V1, current_pid_namespace,
-        probe_process_start_identity, stable_tokens_match,
+        probe_process_start_identity, probe_process_start_identity_for_token, stable_tokens_match,
     };
     const TEST: &str =
         "run_observation::linux_start_identity_without_ps_matches_pre_change_owner_tokens";
@@ -1272,10 +1272,16 @@ fn linux_start_identity_without_ps_matches_pre_change_owner_tokens() {
             ProbeOutcome::Token(token.clone()),
             "PATH-free identity mismatch"
         );
-        assert!(stable_tokens_match(
-            &token,
-            &format!("{STABLE_TOKEN_PREFIX_V1}{raw}")
-        ));
+        let ns = current_pid_namespace().expect("Linux PID namespace");
+        for persisted in [
+            format!("{STABLE_TOKEN_PREFIX_V1}{raw}"),
+            format!("{STABLE_TOKEN_PREFIX}pidns={ns}:{raw}"),
+        ] {
+            assert!(matches!(
+                probe_process_start_identity_for_token(pid, &persisted),
+                ProbeOutcome::Token(current) if stable_tokens_match(&persisted, &current)
+            ));
+        }
         assert_eq!(
             probe_process_start_identity(u32::MAX),
             ProbeOutcome::NoProcess
@@ -1286,12 +1292,9 @@ fn linux_start_identity_without_ps_matches_pre_change_owner_tokens() {
     let Some(raw) = ps_lstart_utc(TEST, pid) else {
         return;
     };
-    let ns = current_pid_namespace().expect("Linux PID namespace");
-    let token = format!("{STABLE_TOKEN_PREFIX}pidns={ns}:{raw}");
-    assert_eq!(
-        probe_process_start_identity(pid),
-        ProbeOutcome::Token(token.clone())
-    );
+    let ProbeOutcome::Token(token) = probe_process_start_identity(pid) else {
+        panic!("live process identity unavailable");
+    };
     let mut child = Command::new(std::env::current_exe().unwrap());
     clear_authority(&mut child);
     let out = child

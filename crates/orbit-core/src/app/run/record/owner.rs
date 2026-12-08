@@ -6,7 +6,7 @@ use orbit_common::OrbitError;
 #[cfg(unix)]
 use orbit_common::process::identity::{
     KernelLiveness, PidNamespaceScope, ProbeOutcome, is_stable_token, pid_namespace_scope,
-    probe_process_group_liveness, probe_process_start_identity, stable_tokens_match,
+    probe_process_group_liveness, probe_process_start_identity_for_token, stable_tokens_match,
 };
 use orbit_types::workflow::{JobRun, JobRunState};
 #[cfg(unix)]
@@ -414,7 +414,7 @@ pub(super) fn stop_provider_process(
         pid,
         pid_start_time,
         orbit_common::process::identity::probe_process_liveness,
-        probe_process_start_identity,
+        |pid| probe_process_start_identity_for_token(pid, pid_start_time.unwrap_or_default()),
     )
 }
 
@@ -626,11 +626,12 @@ pub(super) fn running_run_owner_stale_reason(_run: &JobRun) -> Option<()> {
 
 #[cfg(unix)]
 pub(super) fn classify_run_owner(run: &JobRun) -> OwnerIdentity {
+    let persisted = run.pid_start_time.as_deref();
     classify_run_owner_with_probes(
         run.pid,
-        run.pid_start_time.as_deref(),
-        pid_namespace_scope(run.pid_start_time.as_deref()),
-        start_identity_probe,
+        persisted,
+        pid_namespace_scope(persisted),
+        |pid| probe_process_start_identity_for_token(pid, persisted.unwrap_or_default()),
         process_is_alive,
     )
 }
@@ -646,11 +647,6 @@ pub(crate) fn running_run_has_verified_owner(run: &JobRun) -> bool {
 #[cfg(not(unix))]
 pub(crate) fn running_run_has_verified_owner(_run: &JobRun) -> bool {
     false
-}
-
-#[cfg(unix)]
-fn start_identity_probe(pid: u32) -> ProbeOutcome {
-    probe_process_start_identity(pid)
 }
 
 /// Inner, testable form of [`classify_run_owner`] with the probes injected.

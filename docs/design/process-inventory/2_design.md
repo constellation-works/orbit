@@ -59,9 +59,13 @@ for its lifetime
 
 **Process identity.** `job_runs` carries `pid` and `pid_start_time`. The token in
 `pid_start_time` is written by
-[`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs)
-(`ps-lstart-utc-v2:pidns=<inode>:<lstart>`): the kernel's start time for the pid plus
-the PID namespace the writer stood in [ORB-10594]. This is the form
+[`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs).
+Linux writes `linux-start-v3:pidns=<inode>:<boot_id>:<start_ticks>` using the
+writer's PID namespace, the kernel boot ID, and the process's raw start ticks.
+Those values survive a wall-clock step. Linux still probes recorded
+`ps-lstart-utc-v1:` and `ps-lstart-utc-v2:` tokens using the original wall-clock
+calculation, which remains sensitive to clock steps. Other Unix hosts still
+write v2. This is the process reference
 [STD-03@2](../../standards/STD-03-concurrency-and-process-safety/STD-03.md) §R14
 requires of a persisted reference to a process. `probe_process_liveness` judges a
 recorded pid against its token [ORB-10496], and its answers are wider than their names:
@@ -74,9 +78,8 @@ recorded pid against its token [ORB-10496], and its answers are wider than their
   A token with no namespace recorded is probed as if it were local.
 
 The probe does not verify the procfs view it reads. Its `pidns=` label is the caller's
-namespace, not the view the timestamp came from, so a writer whose procfs is an
-ancestor's can store a timestamp from an unrelated entry under its own label. §6 treats
-such a token as unverified.
+namespace. A writer whose procfs is an ancestor's can store a start identity from
+an unrelated entry under its own label. §6 treats such a token as unverified.
 
 **Other pid records.** None of these describes a live server.
 
