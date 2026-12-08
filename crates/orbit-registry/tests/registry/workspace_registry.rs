@@ -162,6 +162,45 @@ fn a_deleted_checkout_is_found_by_a_path_spelled_through_a_symlinked_ancestor() 
     assert!(find_checkout_by_path(&registry, &linked.join("elsewhere")).is_none());
 }
 
+/// An alias outside the checkout tree points at the checkout's physical root.
+/// Deleting the checkout leaves the alias dangling, but its stored target still
+/// names the recorded root, so the alias and a descendant spelling find it.
+#[cfg(unix)]
+#[test]
+fn a_dangling_alias_to_a_deleted_checkout_still_names_the_checkout() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let physical = temp.path().join("physical");
+    std::fs::create_dir_all(physical.join("checkout")).expect("checkout directory");
+    let recorded = physical
+        .join("checkout")
+        .canonicalize()
+        .expect("resolve the checkout");
+    let alias = temp.path().join("alias");
+    std::os::unix::fs::symlink(&recorded, &alias).expect("alias the checkout");
+    let registry = WorkspaceRegistry {
+        workspaces: vec![logical_workspace("ws_aliased", None)],
+        checkouts: vec![WorkspaceCheckout::owner(
+            "ws_aliased".to_string(),
+            recorded.clone(),
+            recorded.join(".orbit"),
+        )],
+        ..Default::default()
+    };
+    std::fs::remove_dir_all(&recorded).expect("delete the checkout");
+
+    for spelled in [alias.clone(), alias.join("src"), recorded.join("src")] {
+        assert_eq!(
+            find_checkout_by_path(&registry, &spelled)
+                .map(|checkout| checkout.workspace_id.as_str()),
+            Some("ws_aliased"),
+            "{} names the deleted checkout recorded at {}",
+            spelled.display(),
+            recorded.display()
+        );
+    }
+    assert!(find_checkout_by_path(&registry, &temp.path().join("other")).is_none());
+}
+
 /// A stale checkout path may later be occupied by a symlink loop. The loop
 /// cannot be followed, but the symlinked ancestor above it still resolves, so
 /// the recorded checkout is found by the ancestor rather than lost to the raw
