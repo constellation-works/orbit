@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::binding::{self, DecisionBinding};
 use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate};
 use super::model::{
-    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
-    DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
-    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionApplied,
-    DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
+    ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT,
+    DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
+    DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS,
+    DecisionApplied, DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
     MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, PRECEDENT_ACTOR, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
@@ -452,6 +452,7 @@ pub fn decision_requests_from_history(
                         answer_id: incumbent,
                         answered_by: CONSENSUS_PEER_ACTOR.to_string(),
                         provenance: Some(ELECTION_KEPT_PROVENANCE.to_string()),
+                        consensus_source: Some(ConsensusResolutionSource::ElectionIncumbentKept),
                         note: None,
                         answered_at: closed_at,
                         precedent: None,

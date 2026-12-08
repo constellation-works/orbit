@@ -3,14 +3,13 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    DECISION_WITHDRAWN_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
-    DecisionRequestState, TaskHistoryEntry,
+    ConsensusResolutionSource, DECISION_WITHDRAWN_EVENT, DecisionAnswer, DecisionBinding,
+    DecisionGate, DecisionRequest, DecisionRequestState, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
     CONSENSUS_DISPUTE_EVENT, CONSENSUS_ELECTION_COOLDOWN_HOURS, CONSENSUS_ELECTION_TAG,
     CONSENSUS_PEER_ACTOR, ConsensusCallState, ConsensusDecision, ConsensusDispute,
-    ConsensusElection, ConsensusList, ConsensusReaderRoute, ELECTION_KEPT_PROVENANCE,
-    ResidentAuthority,
+    ConsensusElection, ConsensusList, ConsensusReaderRoute, ResidentAuthority,
 };
 use serde_json::json;
 
@@ -45,7 +44,8 @@ impl ConsensusReader<'_> {
         let peer_settled = request.state == DecisionRequestState::Answered
             && request.resolution.as_ref().is_some_and(|resolution| {
                 resolution.answered_by == CONSENSUS_PEER_ACTOR
-                    && resolution.provenance.as_deref() != Some(ELECTION_KEPT_PROVENANCE)
+                    && resolution.consensus_resolution_source()
+                        != Some(ConsensusResolutionSource::ElectionIncumbentKept)
             });
         let route = request
             .consensus_route()
@@ -248,7 +248,10 @@ impl ConsensusReader<'_> {
         let Some(winner) = request
             .resolution
             .as_ref()
-            .filter(|resolution| resolution.provenance.as_deref() != Some(ELECTION_KEPT_PROVENANCE))
+            .filter(|resolution| {
+                resolution.consensus_resolution_source()
+                    != Some(ConsensusResolutionSource::ElectionIncumbentKept)
+            })
             .map(|resolution| &resolution.answer_id)
         else {
             return Ok(());

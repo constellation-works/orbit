@@ -159,6 +159,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
         assert_eq!(shown["filer"], seat);
         assert_eq!(shown["resolution"]["answered_by"], "operator");
         assert!(shown["resolution"].get("provenance").is_none());
+        assert!(shown["resolution"].get("consensus_source").is_none());
         assert!(shown["consensus_call"]["input"].get("model").is_none());
 
         let shown = fx
@@ -211,6 +212,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
     let decision = fx.operator_call("orbit.decision", decision_input);
     assert_eq!(decision["consensus_call"]["input"]["model"], "codex");
     assert_eq!(decision["resolution"]["answered_by"], "human:daniel");
+    assert!(decision["resolution"].get("consensus_source").is_none());
     assert_eq!(
         task::decision_request_shown(&fx.runtime, &request_id, None).unwrap(),
         decision
@@ -505,6 +507,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         answer_id: CONSENSUS_CALL_APPROVE.into(),
         answered_by: "human:daniel".into(),
         provenance: Some("cli".into()),
+        consensus_source: None,
         note: None,
         answered_at: old_answered_at,
         precedent: None,
