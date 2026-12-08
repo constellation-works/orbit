@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.59.1 — 2026-12-08
+
+### Security
+
+- Update `serde_json` to 1.0.157 for [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html) and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html), in the CLI and the desktop app. Upgrade every host from 0.59.0 to 0.59.1.
+
 ## 0.59.0 — 2026-12-07
 
 ### Security
