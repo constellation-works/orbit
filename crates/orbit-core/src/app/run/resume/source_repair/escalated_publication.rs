@@ -2,7 +2,8 @@
 //!
 //! Such a run pushed and opened its PR through its pipeline steps, then either
 //! failed completion and its failure handoff kept that PR open
-//! (`review_completion_failure` or `landing_review_failure`), ended cancelled,
+//! (`review_completion_failure` or `landing_review_failure`), failed after a
+//! final-recovery requeue preserved that PR (its handoff never runs), ended cancelled,
 //! was held for a review decision, or completed into review with an open PR.
 //! No `[BLOCKED]` PR receipt exists, so the failure-handoff requeue does not
 //! apply. Explicit source repair can authorize source work separately under
@@ -225,7 +226,17 @@ pub(crate) fn escalated_publication_local_gate_with(
     require_current_requeue_source(rt, task, &source, &source_id, entries)?;
     let state = crate::app::run::read_run_state(rt, &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
-    if source.state == JobRunState::Failed {
+    // A failed run's failure handoff keeps its pull request with a receipt.
+    // A run final recovery settled with a publication-preserving requeue
+    // (such as a wait for the base to turn green) never runs that handoff;
+    // its preservation record stands in for the receipt, and the unchanged
+    // specification is checked below as for any run without one.
+    let preserved_by_final_recovery = source.state == JobRunState::Failed
+        && state.failure_activity_checkpoint.is_none()
+        && super::published_owner::final_recovery_preserved_publication(&source_id, entries)
+        && task::recorded_final_recovery(rt, &task.id, &source_id)?
+            == Some(crate::app::task::FinalRecoveryOutcome::Requeued);
+    if source.state == JobRunState::Failed && !preserved_by_final_recovery {
         let receipt = state.failure_activity_checkpoint.as_ref().ok_or_else(|| {
             refuse("the run's failure handoff recorded no receipt keeping its pull request")
         })?;

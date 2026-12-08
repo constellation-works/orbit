@@ -85,7 +85,11 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use completion::base_wait::completion_requeues_under_base_wait_before_asking_recovery;
+use completion::base_wait::{
+    completion_requeues_under_base_wait_before_asking_recovery,
+    expired_published_base_wait_settles_through_its_options,
+    published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
+};
 use completion::mutation::{
     enabled_completion_refuses_repair_and_mutation_provenance,
     expired_completion_budget_never_merges,
@@ -1060,6 +1064,8 @@ crate::scenario_table!(
 crate::scenario_table!(
     published_completion_base_wait,
     completion_requeues_under_base_wait_before_asking_recovery,
+    expired_published_base_wait_settles_through_its_options,
+    published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
 );
 
 crate::scenario_table!(

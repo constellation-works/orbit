@@ -24,9 +24,9 @@ pub(crate) use requeue::{
     published_resume, unbound_publication_on_record_with,
 };
 pub(super) use requeue::{
-    footprint_held_adopted_source_with, owner_source_identity, owner_source_identity_with,
-    published_owner_requeue_record_with, require_current_requeue_source,
-    stopped_failed_requeue_source_with,
+    final_recovery_preserved_publication, footprint_held_adopted_source_with,
+    owner_source_identity, owner_source_identity_with, published_owner_requeue_record_with,
+    require_current_requeue_source, stopped_failed_requeue_source_with,
 };
 pub(super) use source_checks::{
     footprint_held, held_for_review_decision, require_stopped_published_requeue_source,

@@ -387,6 +387,26 @@ pub(crate) fn failure_handoff_requeue_record_with(
 /// refused here before anything is written. Read the whole preservation
 /// history: an identical first record cannot hide a duplicate, malformed
 /// or untrusted record that the next admission would refuse.
+/// Whether `entries` hold exactly one system record preserving failed run
+/// `source_id`'s own pipeline publication, the record a final-recovery
+/// requeue writes, not a failure-handoff one. Such a run ends without the
+/// failure-handoff receipt a failed publication otherwise carries, because
+/// its failure activity never runs after a settled recovery.
+pub(in crate::app::run::resume::source_repair) fn final_recovery_preserved_publication(
+    source_id: &str,
+    entries: &[TaskHistoryEntry],
+) -> bool {
+    let mut records = entries
+        .iter()
+        .filter(|e| e.event == PRESERVED && e.by == "system")
+        .filter_map(|e| parse_preserved(e).ok())
+        .filter(|record| record.source_run_id == source_id);
+    matches!(
+        (records.next(), records.next()),
+        (Some(record), None) if record.schema_version == 1 && !record.failure_handoff
+    )
+}
+
 pub(crate) fn preservation_to_append_with(
     rt: &OrbitRuntime,
     task: &Task,

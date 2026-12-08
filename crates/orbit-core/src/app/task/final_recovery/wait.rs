@@ -132,7 +132,12 @@ impl RecoveryWaitMaintenance for OrbitRuntime {
                     return Ok(());
                 }
                 let summary = format!("Final recovery's wait for {} expired.", wait.after);
-                let raise = RaisedDecision::review_wait(&summary, wait_history(&row.history));
+                let history = wait_history(&row.history);
+                let raise = if task::requeue::run_published_through_pipeline(self, &row.task)? {
+                    RaisedDecision::review_published_wait(&summary, history, &row.task)
+                } else {
+                    RaisedDecision::review_wait(&summary, history)
+                };
                 let request =
                     super::persist::prepare_decision_request(self, &row.task, &raise, now, now)?;
                 self.stores().task_records().update(
