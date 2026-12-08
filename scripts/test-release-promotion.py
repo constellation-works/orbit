@@ -1052,5 +1052,86 @@ class HotfixBackportTests(PromotionFixture):
         self.assert_refused(result, self.pr_branch("1.0.2"), main_before)
 
 
+class PostHotfixPromotionTests(PromotionFixture):
+    def setUp(self):
+        super().setUp()
+        self.build()
+        self.commit_file(self.operator, "version.txt", "0.9.0\n", "initial version")
+        self.commit_file(self.operator, "CHANGELOG.md", "old\n", "initial changelog")
+        with self.main_accepts_pull_requests():
+            self.git(self.operator, "push", "origin", "HEAD:main", "HEAD:agent-main")
+        self.git(self.other, "fetch", "origin")
+        self.git(self.other, "checkout", "-B", "hotfix", "origin/main")
+        self.commit_file(self.other, "version.txt", "0.9.1\n", "hotfix version")
+        self.commit_file(self.other, "CHANGELOG.md", "hotfix\n", "hotfix notes")
+
+    def prepare_release(self, delete=False, clean_change=False):
+        if delete:
+            self.git(self.other, "rm", "base.txt")
+            self.git(self.other, "commit", "-m", "delete on main")
+        if clean_change:
+            self.commit_file(self.other, "main-only.txt", "unbackported\n", "main-only change")
+        self.git(self.other, "push", "origin", "HEAD:refs/heads/hotfix/test")
+        self.merge_pull_request("hotfix/test")
+        self.sync_agent_main()
+        if delete:
+            self.commit_file(self.operator, "base.txt", "release edit\n", "edit on release")
+        self.commit_file(self.operator, "CHANGELOG.md", "release including hotfix\n", "release notes")
+        self.tag_release("1.0.0")
+        self.git(self.operator, "fetch", "origin")
+
+    def run_block(self, marker, release=None):
+        body = section(RELEASING.read_text(encoding="utf-8"),
+                       "#### Promoting the first release after a hotfix", 4)
+        script = fenced_block(body, marker, "post-hotfix promotion")
+        env = dict(self.env, release=release or self.release, tag="v1.0.0")
+        return self_test_hang.run(["bash", "-o", "pipefail", "-c", script],
+                                  step="post-hotfix promotion", cwd=self.operator,
+                                  env=env, text=True, capture_output=True)
+
+    def test_modify_delete_conflict_is_listed_even_when_tree_keeps_release_file(self):
+        self.prepare_release(delete=True)
+        result = self.run_block("git merge-tree --write-tree --name-only")
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        conflicts, differences = result.stdout.split("Merged-tree differences:")
+        self.assertIn("base.txt", conflicts.splitlines())
+        self.assertIn("version.txt", conflicts.splitlines())
+        self.assertIn("CHANGELOG.md", conflicts.splitlines())
+        self.assertNotIn("base.txt", differences.splitlines())
+        self.assertFalse(self.ref_exists("refs/heads/promote/v1.0.0"))
+
+    def test_cleanly_merged_main_change_is_listed(self):
+        self.prepare_release(clean_change=True)
+        result = self.run_block("git merge-tree --write-tree --name-only")
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertIn("main-only.txt", result.stdout.split("Merged-tree differences:")[1].splitlines())
+
+    def test_fatal_merge_tree_error_stops_check(self):
+        self.prepare_release()
+        result = self.run_block("git merge-tree --write-tree --name-only", release="missing-ref")
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertNotIn("Merged-tree differences:", result.stdout)
+
+    def test_bookkeeping_conflicts_allow_ours_promotion_and_postcheck(self):
+        self.prepare_release()
+        check = self.run_block("git merge-tree --write-tree --name-only")
+        self.assertEqual(check.returncode, 0, self.describe(check))
+        paths = set(check.stdout.splitlines()) - {"Conflicted paths:", "Merged-tree differences:", ""}
+        self.assertEqual(paths, {"version.txt", "CHANGELOG.md"})
+        result = self.run_block("git merge -s ours")
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.rev(self.origin, "promote/v1.0.0^1"), self.release)
+        self.assertEqual(self.rev(self.origin, "promote/v1.0.0^{tree}"),
+                         self.rev(self.origin, f"{self.release}^{{tree}}"))
+        self.merge_pull_request("promote/v1.0.0")
+        script = postcheck_script(RELEASING.read_text(encoding="utf-8"), "1.0.0")
+        script = script.replace("origin/main^2'", "origin/main^2^1'")
+        check = self_test_hang.run(["bash", "-o", "pipefail", "-c", script],
+                                   step="post-hotfix postcheck", cwd=self.operator,
+                                   env=self.env, text=True, capture_output=True)
+        self.assertEqual(check.returncode, 0, self.describe(check))
+        self.assertIn(f"promoted {self.release}", check.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
