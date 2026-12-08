@@ -2,8 +2,8 @@
 // The public "what shipped" surface. It renders the repository's tracked
 // CHANGELOG.md directly so the site never carries a second, drifting copy;
 // the file is compiled at release time (see RELEASING.md), so this page only
-// ever describes released behavior. The build stays a pure function of tracked
-// sources — the import is resolved at build time, nothing is fetched.
+// ever describes released behavior. This page uses tracked sources; the security
+// routes separately fetch published advisory data at build time.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Content as ChangelogContent, getHeadings } from '../../../CHANGELOG.md';
 

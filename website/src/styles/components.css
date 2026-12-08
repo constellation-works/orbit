@@ -345,3 +345,140 @@
 .orbit-changelog li + li {
   margin-top: var(--orbit-space-2);
 }
+
+/* ------------------------------------------------------------------------
+   Security advisories (/security/ and /security/<GHSA-id>/)
+   ------------------------------------------------------------------------ */
+.orbit-advisory-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--orbit-space-1);
+  min-width: 0;
+}
+
+.orbit-advisory-id,
+.orbit-mono {
+  font-family: var(--sl-font-mono);
+}
+
+.orbit-advisory-id {
+  color: var(--orbit-text);
+  font-size: var(--orbit-text-body);
+  font-weight: 600;
+}
+
+.orbit-advisory-index a:hover .orbit-advisory-id,
+.orbit-advisory-index a:focus-visible .orbit-advisory-id {
+  color: var(--orbit-link);
+}
+
+.orbit-advisory-meta {
+  align-items: center;
+  color: var(--orbit-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--orbit-text-sm);
+  gap: var(--orbit-space-2);
+}
+
+.orbit-advisory-meta time {
+  font-family: var(--sl-font-mono);
+}
+
+.orbit-advisory-severity {
+  background: var(--orbit-surface);
+  border: 1px solid var(--orbit-line);
+  border-radius: 999px;
+  color: var(--orbit-text-2);
+  font-size: var(--orbit-text-xs);
+  font-weight: 500;
+  line-height: 1;
+  padding: var(--orbit-space-1) var(--orbit-space-2);
+}
+
+.orbit-advisory-index .orbit-index-desc {
+  color: var(--orbit-text-2);
+}
+
+.orbit-advisory-back {
+  font-size: var(--orbit-text-ui);
+}
+
+.orbit-advisory-summary {
+  color: var(--orbit-text);
+  font-size: var(--orbit-text-lede);
+  line-height: 1.5;
+}
+
+.sl-markdown-content table.orbit-advisory-facts {
+  display: table;
+  table-layout: fixed;
+  width: 100%;
+}
+
+.sl-markdown-content table.orbit-advisory-facts th {
+  color: var(--orbit-text);
+  font-weight: 500;
+  text-align: left;
+  vertical-align: middle;
+  width: 8.5rem;
+}
+
+.sl-markdown-content table.orbit-advisory-facts td {
+  color: var(--orbit-text-2);
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.sl-markdown-content table.orbit-advisory-facts code.orbit-advisory-code {
+  white-space: nowrap;
+}
+
+.sl-markdown-content table.orbit-advisory-facts code.orbit-advisory-code-wrap {
+  white-space: normal;
+}
+
+.orbit-advisory-cvss {
+  color: var(--orbit-text-muted);
+  font-family: var(--sl-font-mono);
+  font-size: var(--orbit-text-sm);
+}
+
+.orbit-advisory-ref {
+  overflow-wrap: anywhere;
+}
+
+.orbit-advisory-list {
+  list-style: disc;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.orbit-advisory-body {
+  border-top: 1px solid var(--orbit-line);
+  margin-top: var(--orbit-space-6);
+  padding-top: var(--orbit-space-5);
+}
+
+.orbit-advisory-body > h2 {
+  font-size: var(--orbit-text-h2);
+  margin-bottom: var(--orbit-space-3);
+  margin-top: 0;
+}
+
+.orbit-advisory-body h3 {
+  font-size: var(--orbit-text-lede);
+  margin-bottom: var(--orbit-space-2);
+  margin-top: var(--orbit-space-5);
+}
+
+@media (max-width: 40rem) {
+  .sl-markdown-content table.orbit-advisory-facts th {
+    padding-inline: var(--orbit-space-3);
+    width: 6.75rem;
+  }
+
+  .sl-markdown-content table.orbit-advisory-facts td {
+    padding-inline: var(--orbit-space-3);
+  }
+}
