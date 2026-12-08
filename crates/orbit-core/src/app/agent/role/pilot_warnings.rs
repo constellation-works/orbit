@@ -29,10 +29,7 @@
 //! turn a historical hold clean.
 
 use chrono::{DateTime, Utc};
-use orbit_types::task::{
-    TASK_FIELDS_UPDATED_EVENT, Task, TaskComment, TaskHistoryEntry, TaskStatus,
-    task_fields_updated_documents,
-};
+use orbit_types::task::{Task, TaskComment, TaskDocumentKind, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::DrainHoldFinding;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -41,7 +38,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::app::agent::effort::{
     MainActivity, MainInvocationUnit, ModelEffortKey, main_invocation_effort, model_effort_key,
 };
-use crate::app::agent::record::spec_documents;
 use crate::app::agent::score::{Denominator, Occurrence, Stat, Tally, number};
 use crate::app::agent::{AgentFacts, WindowBounds};
 use crate::app::codebase::PilotRun;
@@ -464,18 +460,26 @@ fn outcome(
         if next.is_some_and(|next| entry.at >= next) {
             return (Outcome::Excluded("superseded by a later assessment"), None);
         }
-        if entry.event == TASK_FIELDS_UPDATED_EVENT && by_writer(entry) {
-            if let Some(documents) = spec_documents(entry) {
+        if by_writer(entry)
+            && let Some(updated) = entry.updated_documents()
+        {
+            let spec: Vec<&'static str> = [
+                TaskDocumentKind::Description,
+                TaskDocumentKind::AcceptanceCriteria,
+            ]
+            .into_iter()
+            .filter(|document| updated.contains(document))
+            .map(TaskDocumentKind::as_str)
+            .collect();
+            if !spec.is_empty() {
                 if held {
                     return settled(
                         Outcome::Confirmed,
                         entry,
-                        format!("{} edited by {}", documents.join(" and "), entry.by),
+                        format!("{} edited by {}", spec.join(" and "), entry.by),
                     );
                 }
-            } else if task_fields_updated_documents(entry.note.as_deref().unwrap_or_default())
-                .is_empty()
-            {
+            } else if updated.is_empty() {
                 bare_edit = true;
             }
         }

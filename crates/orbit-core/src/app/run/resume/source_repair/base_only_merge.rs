@@ -18,10 +18,7 @@
 
 use orbit_common::SourceRepairAuthorityRefusal;
 use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, run_git_within, with_git_fetch_lock};
-use orbit_types::task::{
-    ACCEPTANCE_CRITERIA_DOCUMENT, CANDIDATE_DISCARDED_EVENT, DESCRIPTION_DOCUMENT,
-    TASK_FIELDS_UPDATED_EVENT, task_fields_updated_documents,
-};
+use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, TaskDocumentKind};
 use orbit_types::workflow::SourceRepairBaseOnlyMerge;
 use std::path::Path;
 
@@ -206,11 +203,13 @@ fn verify_task_specification_unchanged(
     }
     if history.iter().any(|entry| {
         entry.at >= source.created_at
-            && entry.event == TASK_FIELDS_UPDATED_EVENT
-            && entry.note.as_deref().is_some_and(|note| {
-                task_fields_updated_documents(note)
-                    .into_iter()
-                    .any(|doc| doc == DESCRIPTION_DOCUMENT || doc == ACCEPTANCE_CRITERIA_DOCUMENT)
+            && entry.updated_documents().is_some_and(|documents| {
+                documents.iter().any(|document| {
+                    matches!(
+                        document,
+                        TaskDocumentKind::Description | TaskDocumentKind::AcceptanceCriteria
+                    )
+                })
             })
     }) {
         return Err(drift("task specification changed after publication"));

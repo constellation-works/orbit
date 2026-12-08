@@ -7,9 +7,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
-    ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, FINAL_RECOVERY_DECIDED_EVENT,
-    TASK_FIELDS_UPDATED_EVENT, TaskDecision, TaskHistoryEntry, TaskStatus,
-    task_fields_updated_documents,
+    FINAL_RECOVERY_DECIDED_EVENT, TaskDecision, TaskDocumentKind, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{RecoveryFault, TASK_BLOCKED_BY_AGENT_EVENT};
 use serde::{Deserialize, Serialize};
@@ -117,14 +115,15 @@ pub(in crate::app::agent) fn run_spans(history: &[TaskHistoryEntry]) -> Vec<Run>
 
 /// The description and acceptance criteria an `updated` entry names.
 pub(in crate::app::agent) fn spec_documents(entry: &TaskHistoryEntry) -> Option<Vec<&'static str>> {
-    if entry.event != TASK_FIELDS_UPDATED_EVENT {
-        return None;
-    }
-    let named = task_fields_updated_documents(entry.note.as_deref()?);
-    let documents: Vec<&'static str> = [DESCRIPTION_DOCUMENT, ACCEPTANCE_CRITERIA_DOCUMENT]
-        .into_iter()
-        .filter(|document| named.contains(document))
-        .collect();
+    let updated = entry.updated_documents()?;
+    let documents: Vec<&'static str> = [
+        TaskDocumentKind::Description,
+        TaskDocumentKind::AcceptanceCriteria,
+    ]
+    .into_iter()
+    .filter(|document| updated.contains(document))
+    .map(TaskDocumentKind::as_str)
+    .collect();
     (!documents.is_empty()).then_some(documents)
 }
 

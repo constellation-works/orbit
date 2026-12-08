@@ -3,10 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::{DecisionRequest, PRECEDENT_BOOKKEEPING_NOTE};
-use crate::task::{
-    ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, TASK_FIELDS_UPDATED_EVENT, Task,
-    TaskHistoryEntry, TaskStatus, task_fields_updated_documents,
-};
+use crate::task::{Task, TaskDocumentKind, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{HeldCandidate, ReviewGateHistoryNote};
 
 /// Stale-guard binding of a [`DecisionRequest`]: the episode, operation or
@@ -229,13 +226,14 @@ pub(super) fn task_revision_changed_since(
         .filter(|entry| !is_precedent_bookkeeping(entry))
         .any(|entry| {
             entry.to_status.is_some()
-                || (entry.event == TASK_FIELDS_UPDATED_EVENT
-                    && entry.note.as_deref().is_some_and(|note| {
-                        task_fields_updated_documents(note).iter().any(|document| {
-                            *document == DESCRIPTION_DOCUMENT
-                                || *document == ACCEPTANCE_CRITERIA_DOCUMENT
-                        })
-                    }))
+                || entry.updated_documents().is_some_and(|documents| {
+                    documents.iter().any(|document| {
+                        matches!(
+                            document,
+                            TaskDocumentKind::Description | TaskDocumentKind::AcceptanceCriteria
+                        )
+                    })
+                })
                 || (binds_candidate
                     && entry_candidate_identity(entry)
                         .is_some_and(|identity| candidate.as_deref() != Some(identity.as_str())))
