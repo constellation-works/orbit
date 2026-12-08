@@ -76,6 +76,10 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | File a split, migration or other task that creates files | [`references/task-authoring-new-files.md`](references/task-authoring-new-files.md) |
 | Tag a task: `no-drain`, `ui`, tags that carry instructions, light delivery | [`references/task-authoring-tags.md`](references/task-authoring-tags.md) |
 | Review a delivered diff | [`references/task-review.md`](references/task-review.md) |
+| Review-gate report: judge a hard timing criterion | [`references/review-report-timing.md`](references/review-report-timing.md) |
+| Review-gate report: file a non-`required` validation record or a base replay | [`references/review-report-validation-roles.md`](references/review-report-validation-roles.md) |
+| Review-gate report: name a `host_sandbox_test` | [`references/review-report-host-checks.md`](references/review-report-host-checks.md) |
+| Review-gate report: refresh or judge screenshot evidence | [`references/review-report-screenshots.md`](references/review-report-screenshots.md) |
 | Find prior tasks or frictions | [`references/search.md`](references/search.md) |
 | Understand Orbit nouns | [`references/concepts.md`](references/concepts.md) |
 | Record a concrete recurring obstacle | [`references/friction.md`](references/friction.md) |
