@@ -18,6 +18,8 @@ use self::wait::{
     base_wait_uses_only_cached_checks_for_admission,
     dependency_wait_releases_when_the_blocking_task_is_done,
     expired_wait_raises_one_reversible_request_with_its_history,
+    provider_wait_holds_on_a_live_host_usage_limit_until_it_clears,
+    provider_wait_releases_once_the_usage_limit_reset_has_passed,
     provider_wait_reuses_the_named_provider_hold,
     requested_act_and_code_refusals_record_the_required_authority,
 };
@@ -584,6 +586,8 @@ crate::scenario_table!(
 crate::scenario_table!(
     final_recovery_wait_scenarios,
     dependency_wait_releases_when_the_blocking_task_is_done,
+    provider_wait_holds_on_a_live_host_usage_limit_until_it_clears,
+    provider_wait_releases_once_the_usage_limit_reset_has_passed,
     provider_wait_reuses_the_named_provider_hold,
     base_wait_uses_only_cached_checks_for_admission,
     expired_wait_raises_one_reversible_request_with_its_history,

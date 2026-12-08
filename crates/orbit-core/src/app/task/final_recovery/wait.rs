@@ -102,7 +102,8 @@ impl RecoveryWaitRead for OrbitRuntime {
         Ok(self
             .provider_crew_outages(now)?
             .iter()
-            .any(|outage| same_provider(outage.provider.as_deref(), Some(name))))
+            .any(|outage| same_provider(outage.provider.as_deref(), Some(name)))
+            || task::provider_limit_gate(self, now).holds_provider(name))
     }
 }
 
