@@ -3,6 +3,7 @@
 daemons, or deletion."""
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -91,13 +92,18 @@ else:
 
 # Stands in for `python3` to give the benchmark's embedded Python a different
 # effective uid, so the ownership checks are exercised without root or chown.
-# BENCH_FAKE_EUID is "always" or the argument count of the one call to affect
-# (path admission passes three arguments, ownership verification two).
+# Only the stdin script (`python3 -`) is faked. BENCH_FAKE_EUID is "always" or
+# the argument count of the one call to affect (path admission passes three
+# arguments, ownership verification two). Any other invocation, such as a
+# transport reached through its shebang, runs under the real interpreter and
+# never reads stdin.
 FAKE_EUID = r'''#!{python}
 import os
 import sys
 
 args = sys.argv[1:]
+if args[:1] != ["-"]:
+    os.execv("{python}", ["{python}", *args])
 if os.environ["BENCH_FAKE_EUID"] in ("always", str(len(args) - 1)):
     os.geteuid = lambda: os.getuid() + 1
 sys.argv = args
@@ -111,6 +117,18 @@ def write_transport(tools, names):
     transport.chmod(0o755)
     for tool in names:
         (tools / tool).symlink_to(transport)
+
+
+@contextlib.contextmanager
+def open_stdin():
+    """Yield a stdin whose write end stays open, as on a terminal, so a read
+    blocks rather than seeing end-of-file."""
+    read_end, write_end = os.pipe()
+    try:
+        yield read_end
+    finally:
+        os.close(write_end)
+        os.close(read_end)
 
 
 def path_without_sccache(shadows):
@@ -416,8 +434,9 @@ def check_ownership(script, root, scenario):
     if not default:
         env.update(ORBIT_COMPILER_CACHE_BENCH_DIR=str(work),
                    ORBIT_COMPILER_CACHE_BENCH_RESULT=str(work / "result.txt"))
-    process = subprocess.run(["bash", str(script)], env=env, text=True,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+    with open_stdin() as stdin:
+        process = subprocess.run(["bash", str(script)], env=env, text=True, stdin=stdin,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
     recorded = [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
     errors = []
     if scenario == "existing-private":
@@ -456,6 +475,30 @@ def check_ownership(script, root, scenario):
                 events=recorded, stderr=process.stderr[-3000:])
 
 
+def check_shim_passthrough(root):
+    """Check that a transport reached through its shebang runs under the real
+    interpreter, with the fake-uid shim installed and stdin left open."""
+    fixture = root / "shim-passthrough"
+    tools = fixture / "bin"
+    tools.mkdir(parents=True)
+    write_transport(tools, ("git",))
+    shim = tools / "python3"
+    shim.write_text(FAKE_EUID.replace("{python}", sys.executable))
+    shim.chmod(0o755)
+    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
+               BENCH_FAKE_EUID="always", BENCH_EVENTS=str(fixture / "events.jsonl"))
+    with open_stdin() as stdin:
+        process = subprocess.run([str(tools / "git"), "rev-parse", "HEAD"], env=env, text=True,
+                                 stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 timeout=20)
+    errors = []
+    if process.returncode != 0 or process.stdout != "fixture-head\n":
+        errors.append(f"transport did not answer through its shebang: exit {process.returncode}, "
+                      f"stdout {process.stdout!r}")
+    return dict(scenario="shim-passthrough", exit_code=process.returncode, errors=errors,
+                events=[], stderr=process.stderr[-3000:])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--script", type=Path, default=Path(__file__).with_name("bench-compiler-cache.sh"))
@@ -477,6 +520,7 @@ def main():
         results += [check_ownership(args.script.resolve(), Path(directory), scenario) for scenario in (
             "default-private", "existing-private", "existing-group-writable",
             "existing-world-writable", "foreign-owner", "foreign-marker-owner")]
+        results.append(check_shim_passthrough(Path(directory)))
     if args.report:
         args.report.write_text(json.dumps(results, indent=2) + "\n")
     for result in results:
