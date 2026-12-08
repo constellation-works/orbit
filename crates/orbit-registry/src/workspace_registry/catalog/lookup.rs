@@ -176,17 +176,26 @@ pub fn local_workspaces(
 /// symlinked `~/workspace`) must still name a checkout whose directory has
 /// since been deleted, where it can no longer be canonicalized whole. A tail
 /// name that cannot be followed (a symlink loop) stays a missing name under the
-/// resolved ancestor rather than discarding it.
+/// resolved ancestor rather than discarding it. A dangling symlink whose target
+/// is a recorded checkout root (the checkout directory is gone, the alias
+/// remains) is followed to that target, so the alias and its descendants still
+/// name the checkout.
 pub fn find_checkout_by_path<'a>(
     registry: &'a WorkspaceRegistry,
     cwd: &Path,
 ) -> Option<&'a WorkspaceCheckout> {
     let resolved = orbit_common::fs::physical::physical_with_missing_tail(cwd);
+    // Follows a dangling link to its stored target, which the per-component
+    // resolution above leaves as a missing name under the link's own parent.
+    let followed = orbit_common::fs::physical::canonicalize_existing_prefix(cwd);
     let mut best_match: Option<(&WorkspaceCheckout, usize)> = None;
 
     for checkout in &registry.checkouts {
         for candidate in std::iter::once(&checkout.repo_root).chain(&checkout.path_overrides) {
-            if !cwd.starts_with(candidate) && !resolved.starts_with(candidate) {
+            if !cwd.starts_with(candidate)
+                && !resolved.starts_with(candidate)
+                && !followed.starts_with(candidate)
+            {
                 continue;
             }
             let candidate_len = candidate.as_os_str().len();
