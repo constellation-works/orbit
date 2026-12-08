@@ -12,10 +12,9 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::checks::{
     BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
-    HeadCheckRead, head_check_evidence, unmoved_red_base,
+    HeadCheckRead, dependency_base, head_check_evidence, unmoved_red_base,
 };
 use crate::executor::automation::vcs::freshness::{PrBase, PrBaseError, resolve_pr_base};
-use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr_answers::answers::{
     CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
 };
@@ -475,22 +474,13 @@ pub(in crate::executor::automation::vcs::pr) fn repair_failed_checks<
             Ok(found) => found,
             Err(stop) => return CheckRepair::Ended(stop.into_error(pr_number)),
         };
-    let dependency_base = status.base_branch.as_deref().and_then(|base| {
-        git_output(
-            &host.process_env(),
-            Path::new(workspace_path),
-            &[
-                "merge-base",
-                head_sha,
-                &format!("refs/remotes/origin/{base}"),
-            ],
-        )
-        .ok()
-    });
-    let dependency_context = status
-        .head_branch
-        .as_deref()
-        .zip(dependency_base.as_deref());
+    let accepted_base = dependency_base(
+        host,
+        Path::new(workspace_path),
+        head_sha,
+        status.base_branch.as_deref(),
+    );
+    let dependency_context = status.head_branch.as_deref().zip(accepted_base.as_deref());
     let (evidence, annotations, failures) = match head_check_evidence(
         host,
         HeadCheckRead {

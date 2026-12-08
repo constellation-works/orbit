@@ -148,7 +148,7 @@ pub use base_update::verify_refreshed_head_from_base;
 pub use base_update::{MergedBaseRefresh, verify_merged_base_refresh};
 pub(in crate::executor::automation::vcs) use classify::{BaseComparison, unmoved_red_base};
 pub(in crate::executor::automation::vcs) use head::{
-    HeadCheckEvidence, HeadCheckRead, head_check_evidence,
+    HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };
 pub(in crate::executor::automation::vcs) use inherited::{
     InheritedFailure, base_inherited_failure,

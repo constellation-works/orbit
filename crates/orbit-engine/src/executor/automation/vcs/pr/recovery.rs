@@ -7,10 +7,11 @@ use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::checks::{
-    HeadCheckEvidence, HeadCheckRead, head_check_evidence,
+    HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };
 use crate::executor::automation::vcs::pr_answers::answers::{
-    CheckState, RequiredChecks, read_required_checks, read_required_checks_with_base,
+    CheckState, RequiredChecks, read_pr_status, read_required_checks,
+    read_required_checks_with_base,
 };
 
 /// Whether current checks authorize a complete recovery diagnosis.
@@ -64,12 +65,31 @@ pub(crate) fn completion_recovery_checks<
             "completion recovery required checks have not all concluded; wait for a complete failure diagnosis".into(),
         ));
     }
-    let mut failures = Vec::new();
-    for check in required
+    let failed_checks: Vec<_> = required
         .checks
         .iter()
         .filter(|check| check.state == Some(CheckState::Failed))
+        .collect();
+    let mut base_branch = input
+        .get("base_branch")
+        .or_else(|| input.get("base"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let mut head_branch = None;
+    if !failed_checks.is_empty()
+        && let Ok(status) = read_pr_status(host, workspace, pr)
+        && status.head_sha.as_deref() == Some(required.head_sha.as_str())
     {
+        head_branch = status.head_branch;
+        if base_branch.is_none() {
+            base_branch = status.base_branch;
+        }
+    }
+    let accepted_base =
+        dependency_base(host, workspace, &required.head_sha, base_branch.as_deref());
+    let dependency_context = head_branch.as_deref().zip(accepted_base.as_deref());
+    let mut failures = Vec::new();
+    for check in failed_checks {
         let name = check
             .name
             .as_deref()
@@ -82,15 +102,12 @@ pub(crate) fn completion_recovery_checks<
                 tasks: &[task_id.to_string()],
                 pr,
                 head: &required.head_sha,
-                base_branch: input
-                    .get("base_branch")
-                    .or_else(|| input.get("base"))
-                    .and_then(Value::as_str),
+                base_branch: base_branch.as_deref(),
                 failed: &[failed],
                 required: &required,
                 allow_suspect_repair: false,
                 deadline_ms: None,
-                dependency_context: None,
+                dependency_context,
             },
         ) {
             HeadCheckEvidence::Repair { evidence, .. } => evidence,
