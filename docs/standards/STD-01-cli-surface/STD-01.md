@@ -2,12 +2,14 @@
 id: STD-01-cli-surface
 title: CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
 summary: Normative rules for any constellation CLI's user-facing surface — noun-verb grammar, honoring every input or rejecting it, read-only commands that never write, human vs `--json` output, stdout/stderr split, tables, color/TTY, errors and exit codes, help, goldens, deprecation, no internal IDs; adopt at a pinned version in every new CLI.
-tags: [standard, cli, output, ux, help, errors, deprecation]
+tags: [standard, cli, errors, ux]
 version: 6
+status: active
+concern: "Does the command surface keep its contract with scripts and people: grammar, inputs, output modes, exit codes, help, and the stability of what callers depend on?"
 created_date: 2026-09-26
 updated_date: 2026-11-29
 last_validated: 2026-09-26
-related: [STD-02-rust-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification, STD-05-security-boundaries]
+related: [STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification, STD-05-security-boundaries]
 binds:
   tags: [cli]
   globs: ["**/cli.rs", "**/cli/**", "**/help.rs", "**/usage_error.rs", "**/parse.rs", "**/main.rs", "**/command/**", "**/commands/**", "**/output/**", "**/tests/goldens/**", "**/tests/help_goldens/**", "**/tests/output_goldens/**", "**/cli.py"]

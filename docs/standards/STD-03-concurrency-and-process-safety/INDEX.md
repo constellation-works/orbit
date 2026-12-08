@@ -1,0 +1,69 @@
+<!-- canon index generator 1: written by canon from STD-03.md, its subgroups and rules.toml; do not edit -->
+
+# STD-03 index
+
+## common
+
+### Async and in-memory shared state
+
+- R1 · local · A synchronous lock guard (a mutex, a read-write lock, or a `RefCell` borrow) MUST NOT be held across an `.await` or any…
+- R2 · local · Every channel or queue between concurrent tasks or threads MUST be bounded.
+- R3 · review · Code that holds more than one lock at a time MUST acquire the locks in one documented order, the same order on every pa…
+
+### Cleanup guards
+
+- R4 · local · Every side effect that must be undone MUST be bound to a guard.
+
+### Durable on-disk state
+
+- R5 · local · A durable file MUST be replaced atomically.
+- R6 · review · On-disk state that more than one process mutates MUST be changed only while holding an OS advisory lock that the kernel…
+- R7 · review · Lock acquisition MUST be bounded by a deadline.
+- R8 · review · Writes that must become visible together across more than one store MUST publish through one durable commit decision: a…
+- R9 · local · Recovery of an interrupted multi-step write MUST finish before any state is exposed: it either completes the write or r…
+
+### Version skew and state evolution
+
+- R10 · local · A binary that finds persisted state newer than it understands MUST NOT write to it, migrate it down, or reinterpret it.
+- R23 · local · Every schema or on-disk layout change MUST ship as a new migration appended to an ordered, versioned registry.
+- R24 · review · A new or stricter validation rule MUST migrate or grandfather existing state that the old rule accepted: a config file,…
+- R25 · local · (SHOULD). A tool that installs default resources (config, templates, job definitions) into user-owned locations SHOULD…
+- R26 · review · (SHOULD). A fix to persisted state, installed resources or runtime behaviour SHOULD reach installs that already exist a…
+- R33 · review · No legacy support before the first release. An application or tool whose repository has never published a release (no r…
+- R34 · review · Legacy duties start with the first release tag. The obligations to retain, quarantine and migrate superseded formats, s…
+
+### Subprocesses
+
+- R11 · review · Every spawned child MUST be the leader of its own process group, or be placed in its own cgroup or job object, so that…
+- R12 · review · Termination on timeout, cancellation or a parent signal MUST follow three steps.
+- R13 · local · Every exit path, including a clean exit, MUST end with the child reaped and its group swept before the supervisor retur…
+- R14 · local · A supervisor MUST NOT signal a PID or process group after the child that owned it has been reaped.
+- R15 · review · A child's stdout and stderr MUST be drained at the same time as the wait, and captured output MUST have a byte limit.
+- R16 · local · A deliberately detached process MUST satisfy two conditions: a durable owner record identifies it, and it runs in its o…
+
+### Tests and fixtures
+
+- R17 · review · A test that waits for a concurrent process MUST wait in-process, with an explicit deadline and a liveness check on the…
+- R18 · local · Every test fixture that spawns a process MUST own it through a panic-safe guard that terminates and reaps it on drop.
+- R19 · local · Tests MUST NOT run the real product binary or worker through a production self-re-exec path (`current_exe()`, `sys.argv…
+- R20 · local · Tests MUST NOT read or write real host state.
+
+### Containment and resource bounds
+
+- R21 · local · The runtime that hosts test or agent workloads MUST reclaim every descendant when the owning unit ends, whether or not…
+- R22 · local · Anything that runs unattended MUST have a wall-clock timeout and a process-count and memory ceiling, enforced outside t…
+
+### Moving inputs and integrity guards
+
+- R27 · local · A long-running operation MUST resolve each moving reference it depends on (a branch name, a `latest` tag, a symlink, a…
+- R28 · local · A fail-closed concurrency or integrity guard MUST compare only state that can affect the operation it protects, such as…
+
+### Destructive operations and recovery
+
+- R29 · review · Before deleting, resetting, overwriting or reclaiming anything, code MUST establish positively that it owns the target…
+- R30 · review · A failure path MUST make completed work durable and recoverable before any teardown.
+
+### Distributed and remote effects
+
+- R31 · local · Once a request that can change remote state has been sent, a lost or timed-out reply MUST be reported as outcome unknow…
+- R32 · local · Git automation MUST fetch the relevant refs before judging containment, ancestry or freshness against a remote.

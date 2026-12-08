@@ -2,13 +2,16 @@
 id: STD-04-testing-and-verification
 title: Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct
 summary: Normative rules for how a change is tested and verified — boundary-first tests with unit tests only by admission, regression tests that drive the real entry point and fail before the fix, no weakened guards, behaviour-only and hermetic tests, visible skips, root-caused flakes, gates that cannot pass vacuously, regenerated artifacts, docs claims and examples as contracts, and the evidence whoever makes the change (human or agent) must produce before calling it done; follow it in any project with tests, CI or docs.
-tags: [standard, testing, verification, ci, docs, agents]
-version: 2
+tags: [standard, docs]
+version: 3
+status: active
+concern: "Do the tests, and the verification the author states, prove what the change claims?"
 created_date: 2026-09-26
-updated_date: 2026-11-25
+updated_date: 2026-12-08
 last_validated: 2026-10-03
-related: [STD-01-cli-surface, STD-02-rust-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-05-security-boundaries, STD-06-design-docs-and-feature-tracking]
+related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-05-security-boundaries, STD-06-design-docs-and-feature-tracking]
 binds:
+  tags: [performance, perf-review]
   globs: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/*.test.ts", "**/*.test.tsx", "**/*.test.js", "**/conformance/**"]
 ---
 
@@ -25,7 +28,7 @@ Every rule is portable. A single-crate CLI or a small Python tool with no CI run
 Orbit is the worked example, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
 Other standards own the neighbouring rules, and this one does not repeat them:
-- **Test layout and behaviour-only assertions in Rust** are [STD-02](../STD-02-rust-architecture-and-errors/STD-02.md) §R19 to §R21. §R5 below extends the behaviour-only rule to every language. STD-02 says *where* a Rust unit test lives; §R23 below decides *whether* one should exist.
+- **Test layout and behaviour-only assertions in Rust** are [STD-02](../STD-02-architecture-and-errors/STD-02.md) §R19 to §R21. §R5 below extends the behaviour-only rule to every language. STD-02 says *where* a Rust unit test lives; §R23 below decides *whether* one should exist.
 - **Test waits, fixture process guards, the self-re-exec ban and host-state isolation** are [STD-03](../STD-03-concurrency-and-process-safety/STD-03.md) §R17 to §R20. Runtime containment and wall-clock limits for test runs are STD-03 §R21 and §R22.
 - **Help text and golden-tested CLI surfaces** are [STD-01](../STD-01-cli-surface/STD-01.md) §R22 and §R24.
 - **Security boundaries** are STD-05-security-boundaries. Only the documented claim about a boundary (§R13) is in scope here.
@@ -93,9 +96,17 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R21.** Before a destructive operation on shared state, the author MUST capture what it destroys in a recoverable form: a commit SHA, a copy, an export, or a dry-run inventory.
 - **R22.** The author MUST NOT modify, stash, clean or discard another actor's work. That work includes another session's uncommitted edits, pre-existing changes in a checkout, and another person's branch. Use operations scoped to the author's own changes.
 
+### Performance work
+
+- **R26.** Before timing a candidate, the implementer MUST exercise the relevant boundary and verify comparable behavior, using a deterministic work measure when one exists (reads per request, bytes decoded, rows visited). If no proxy captures the mechanism, the design explains why. STD-04 governs the regression test, including the failing baseline at the production entry point.
+- **R27.** A performance claim MUST identify the pinned base and candidate, approved comparator, metric, fixture identity, relevant environment, sampling method and results, with an unchanged-build control or equivalent estimate of noise for timing claims. State the scope the evidence supports: a lower read count supports a claim about reads; a latency claim needs latency observations. A previously specified hard target can pass or fail on valid comparable samples. Missing samples, failed parity or noise that prevents interpretation yield an inconclusive timing result.
+- **R28.** The measurement plan MUST identify the smallest representative fixture, its size and relevant population, expected restore/reset count and cost, peak scratch-space estimate, available disk, and who cleans up on completion, cancellation or timeout. Reused inputs are pinned by digest or an equivalent immutable identity. Preserve the data properties needed to expose the original cost and keep disposable writes separate from live data.
+- **R29.** Before implementing an optimization or a change to a measurement method, the implementer MUST confirm that an owner-certified design exists (an accepted STD-06 design or an approved scoped revision) and stop if it does not. A regression fix that restores a certified contract MAY cite that contract and use STD-04 regression evidence instead; a fix that adds a new mechanism or changes a performance target returns to design review.
+- **R30.** A measurement worker MUST stay within the elapsed-time ceiling, phase allowances and stop conditions it was given. It stops a step known to be over budget at preflight. On an overrun it stops the run, keeps the evidence, records the phase and the elapsed time, and does not start a larger follow-up without an explicit capacity and budget decision.
+
 ## Applies to
 
-- `universal`: R1 to R25. Any project with tests, CI or documentation, of any size or language, and any author of a change, human or agent.
+- `universal`: R1 to R30. Any project with tests, CI or documentation, of any size or language, and any author of a change, human or agent.
 - `rust`: the nextest, `#[ignore]`, `cargo test --doc` and `--include-ignored` gates in [`checks.md`](checks.md). Rust projects also follow STD-02 §R19 to §R21 for test layout.
 - `cli`: R13 and R14 bind on help text and documented command lines, alongside STD-01 §R22 and §R24.
 - `stateful`: R19 to R22 bind hardest where the state is shared: trackers, remotes and repositories with more than one actor.

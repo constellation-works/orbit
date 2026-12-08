@@ -16,7 +16,7 @@ Orbit runs provider CLIs inside the operator's repositories, with the operator's
 
 The cost of the alternative was observed. On a host that restricts unprivileged user namespaces, every dispatch failed at spawn with a permission error that read, to anyone above the spawn layer, like an executor defect. The most recent occurrence appears to have been cleared out of band, with no record of what changed. The [sandbox decision](../design/policy-sandbox/4_decisions.md#sandbox-availability-is-a-host-precondition-not-a-runtime-fallback) records both and chose refusal. The alternative it rejected, a best-effort sandbox that falls back to an unsandboxed run, would have kept dispatch running on such hosts. It would also have made the missing sandbox invisible, because the work succeeded.
 
-The code-level split between checks that must refuse and side channels that may continue is [STD-02 §R31](../standards/STD-02-rust-architecture-and-errors/STD-02.md). This page does not restate it.
+The code-level split between checks that must refuse and side channels that may continue is [STD-02 §R31](../standards/STD-02-architecture-and-errors/STD-02.md). This page does not restate it.
 
 ## In practice
 

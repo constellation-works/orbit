@@ -1,0 +1,53 @@
+<!-- canon index generator 1: written by canon from STD-04.md, its subgroups and rules.toml; do not edit -->
+
+# STD-04 index
+
+## common
+
+### Test design
+
+- R1 · review · A regression test MUST drive the entry point that production callers use: the same surface (CLI, API handler, tool disp…
+- R2 · local · A regression test MUST be shown to fail against the unfixed code before the fix is accepted.
+- R3 · review · When a correct guard or test blocks a change, the change MUST fix the upstream defect.
+- R4 · review · A change that deliberately widens a fail-closed check MUST first run that check's existing negative cases, and they MUS…
+- R5 · review · In every language, a test MUST assert behaviour by running the code under test.
+- R23 · review · Behaviour MUST be tested at a stable boundary by default:
+- R24 · review · Every golden or snapshot diff in a change MUST be explained by that change.
+- R25 · review · A unit test MAY be retired when a boundary test or golden now covers its behaviour, or when it fails §R23's admission c…
+
+### Hermeticity and isolation
+
+- R6 · local · A test MUST NOT change process-global state in the shared test process unless every test in that process that can obser…
+- R7 · review · A test MUST NOT depend on a live service, the host's service manager, the network, or discovery that walks above its te…
+- R8 · local · A test that cannot run in the current environment MUST skip visibly: its output names the missing capability.
+- R9 · local · A flaky test MUST be fixed at its root cause.
+
+### Gates and CI
+
+- R10 · local · A gate that ran zero tests or asserted nothing MUST fail.
+- R11 · local · Generated and derived artifacts MUST be regenerated in the same change as their source.
+- R12 · local · The fast local gate an author runs before handoff MUST include every parity and drift check that CI runs: the cheap `--…
+
+### Docs as contracts
+
+- R13 · review · Comments, help text, documentation and validation stamps are claims, and a claim the code does not uphold is a defect.
+- R14 · local · Every documented command and code example MUST run against the current version.
+
+### Verification conduct
+
+- R15 · local · A validation step counts only with positive evidence that it completed and passed: the producer's own exit status, or a…
+- R16 · local · A handoff MUST list each validation command with its outcome: passed, failed, or not run with the reason.
+- R17 · review · Before treating a red gate as caused by the change, or as a blocker, the author MUST reproduce it on a pristine tree at…
+- R18 · review · Before acting on a task, issue or finding, the author MUST verify its premises against the live code at the current hea…
+- R19 · review · After a write to durable or shared state (a tracker record, a remote, a shared file), the author MUST read the result b…
+- R20 · review · Before retrying a write whose result is unknown, the author MUST list or query for the record the write would have crea…
+- R21 · review · Before a destructive operation on shared state, the author MUST capture what it destroys in a recoverable form: a commi…
+- R22 · review · The author MUST NOT modify, stash, clean or discard another actor's work.
+
+### Performance work
+
+- R26 · review · Before timing a candidate, the implementer MUST exercise the relevant boundary and verify comparable behavior, using a…
+- R27 · review · A performance claim MUST identify the pinned base and candidate, approved comparator, metric, fixture identity, relevan…
+- R28 · review · The measurement plan MUST identify the smallest representative fixture, its size and relevant population, expected rest…
+- R29 · review · Before implementing an optimization or a change to a measurement method, the implementer MUST confirm that an owner-cer…
+- R30 · review · A measurement worker MUST stay within the elapsed-time ceiling, phase allowances and stop conditions it was given.

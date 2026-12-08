@@ -214,3 +214,48 @@ changed = { version = 2, date = "2026-10-03" }
 origin = "incident"
 refs = ["F2026-07-142", "F2026-07-160"]
 check = "review"
+
+[R26]
+state = "live"
+cluster = "Performance work"
+added = { version = 3, date = "2026-12-08" }
+origin = "incident"
+refs = ["ORB-31416", "ORB-31442"]
+check = "review"
+moved_from = ["STD-15 §R3"]
+
+[R27]
+state = "live"
+cluster = "Performance work"
+added = { version = 3, date = "2026-12-08" }
+origin = "incident"
+refs = ["ORB-31171", "ORB-31442"]
+check = "review"
+moved_from = ["STD-15 §R4"]
+
+[R28]
+state = "live"
+cluster = "Performance work"
+added = { version = 3, date = "2026-12-08" }
+origin = "incident"
+refs = ["ORB-31442", "ORB-31416"]
+check = "review"
+moved_from = ["STD-15 §R6"]
+
+[R29]
+state = "live"
+cluster = "Performance work"
+added = { version = 3, date = "2026-12-08" }
+origin = "incident"
+refs = ["ORB-31419", "ORB-31417", "ORB-31171", "ORB-31173"]
+check = "review"
+moved_from = ["STD-15 §R2"]
+
+[R30]
+state = "live"
+cluster = "Performance work"
+added = { version = 3, date = "2026-12-08" }
+origin = "incident"
+refs = ["ORB-31416", "ORB-31442"]
+check = "review"
+moved_from = ["STD-15 §R5"]

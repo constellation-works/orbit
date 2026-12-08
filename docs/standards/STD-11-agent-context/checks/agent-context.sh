@@ -51,8 +51,10 @@ paragraph_check() {
           line=$0; sub(/\r$/, "", line)
           if (standard == "11" && NR == 1 && line == "---") { fm=1; next }
           if (fm) { if (line == "---") fm=0; next }
-          if (index(line, "<!-- constellation-standards:begin -->")) { flush(); managed=1; next }
-          if (managed) { if (index(line, "<!-- constellation-standards:end -->")) managed=0; next }
+          # Tooling-managed blocks: the legacy sync block and the block Canon writes.
+          if (!managed && index(line, "<!-- constellation-standards:begin -->")) { flush(); managed="<!-- constellation-standards:end -->"; next }
+          if (!managed && index(line, "<!-- canon:begin -->")) { flush(); managed="<!-- canon:end -->"; next }
+          if (managed) { if (index(line, managed)) managed=""; next }
           if (fence) {
             closing=line; sub(/^[ \t]*/, "", closing)
             if (substr(closing, 1, length(fence)) == fence && substr(closing, length(fence)+1) ~ /^[ \t]*$/) fence=""

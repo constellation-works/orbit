@@ -2,8 +2,10 @@
 id: STD-11-agent-context
 title: Agent context files — skills and instruction files loaded by an agent harness
 summary: Normative rules for the skills and instruction files an agent harness loads — their source, content, structure, size, links and checks; follow them in every repository agents work in.
-tags: [standard, docs, agents]
+tags: [standard, docs]
 version: 6
+status: active
+concern: "Will an agent harness load the right instructions, and only those?"
 created_date: 2026-11-22
 updated_date: 2026-11-29
 last_validated: 2026-11-22
