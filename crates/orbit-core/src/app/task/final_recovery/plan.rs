@@ -210,16 +210,25 @@ impl Plan {
 
     /// An interrupted published run cannot be requeued as a repair source,
     /// even after its original worker exits, so the answer refuses every
-    /// backlog return that carries no rewrite. Strip those options, keep
+    /// backlog return without a changing rewrite. Strip those options, keep
     /// `dismiss` when none remain, and direct the operator to the checkpoint
     /// resume after the worker stops.
-    pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest) {
+    pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest, task: &Task) {
         let Some(raise) = self.raise.as_mut() else {
             return;
         };
         raise.answers.retain(|answer| {
             !answer.option.as_ref().is_some_and(|option| {
-                option.rewrite.is_none() && option_returns_blocked_task_to_backlog(&option.action)
+                let changes_spec =
+                    option.rewrite.as_ref().is_some_and(|rewrite| {
+                        rewrite.description.as_ref().is_some_and(|description| {
+                            description.trim() != task.description.trim()
+                        }) || rewrite
+                            .acceptance_criteria
+                            .as_ref()
+                            .is_some_and(|criteria| *criteria != task.acceptance_criteria)
+                    });
+                !changes_spec && option_returns_blocked_task_to_backlog(&option.action)
             })
         });
         if raise.answers.is_empty() {

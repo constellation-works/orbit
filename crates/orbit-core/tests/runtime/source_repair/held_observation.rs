@@ -412,6 +412,73 @@ fn interrupted_decisions_keep_other_options() {
     );
 }
 
+fn interrupted_decisions_filter_unchanged_rewrites() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Unchanged", "consequence": "Retry",
+                 "rewrite": {"description": format!("  {}  ", current.description.trim()),
+                             "acceptance_criteria": current.acceptance_criteria},
+                 "action": {"kind": "requeue"}},
+                {"summary": "Changed", "consequence": "Retry with new criteria",
+                 "rewrite": {"acceptance_criteria": ["A genuinely different criterion"]},
+                 "action": {"kind": "requeue"}},
+                {"summary": "Reject", "consequence": "Stop work", "action": {"kind": "reject"}}
+            ], "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        ["2", "3"]
+    );
+    assert_eq!(request.recommended, None);
+}
+
+fn interrupted_decisions_with_only_unchanged_rewrites_fall_back() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Same description", "consequence": "Retry",
+                 "rewrite": {"description": current.description}, "action": {"kind": "requeue"}},
+                {"summary": "Same criteria", "consequence": "Re-plan",
+                 "rewrite": {"acceptance_criteria": current.acceptance_criteria},
+                 "action": {"kind": "re_pilot"}}
+            ], "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(request.answers.len(), 1);
+    assert_eq!(request.answers[0].id, "dismiss");
+    assert!(request.answers[0].option.is_none());
+    assert_eq!(request.recommended.as_deref(), Some("dismiss"));
+    assert!(
+        request
+            .human_action
+            .as_deref()
+            .unwrap()
+            .contains(&format!("orbit job resume {}", f.source.run_id))
+    );
+    answer(&f, &request, "dismiss").unwrap();
+    assert_eq!(status(&f), TaskStatus::Blocked);
+}
+
 /// A `Decide` on an interrupted published run offers only answers it can
 /// apply: a change of crew, a re-pilot or a split without a rewrite returns
 /// the task to backlog, which the run's candidate refuses, so each is
@@ -531,6 +598,8 @@ crate::scenario_table!(
     an_ordinary_escalation_keeps_its_requeue_answer,
     an_interrupted_publication_offers_an_applicable_answer,
     interrupted_decisions_keep_other_options,
+    interrupted_decisions_filter_unchanged_rewrites,
+    interrupted_decisions_with_only_unchanged_rewrites_fall_back,
     interrupted_decisions_strip_every_backlog_return_without_rewrite,
     interrupted_decisions_keep_the_option_that_does_not_return_the_task,
     unpublished_interrupted_escalation_keeps_requeue,
