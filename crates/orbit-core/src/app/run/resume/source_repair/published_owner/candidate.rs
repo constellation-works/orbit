@@ -208,16 +208,45 @@ fn resolve_owner_published_candidate(
     };
     // Setup can stamp the task and lose its reply before checkpointing
     // the prior id. Never skip a newer attempt to find an older publication.
-    let recovered_source;
+    let mut recovered_source;
+    let mut held_retry_lineage: Option<Vec<String>> = None;
     let source_id: &str = match source_id {
         // The binding setup recorded may be a footprint-held run that only
-        // adopted this publication [ORB-24993].
+        // adopted this publication [ORB-24993], or the bound publisher whose
+        // held review-decision completion retry was preserved on requeue.
         Some(id) => {
             recovered_source = published_source_through_footprint_hold(rt, id)?;
+            if let Ok(pred_id) = predecessor()
+                && pred_id != recovered_source
+                && records.iter().any(|(_, r)| r.source_run_id == pred_id)
+                && let Some(pred) = crate::app::run::get_job_run_backend(rt, &pred_id)?
+                && super::held_for_review_decision(&pred)
+                && let Some(lineage) =
+                    held_completion_retry_lineage(rt, &pred, &task, Some(&recovered_source))?
+            {
+                recovered_source = pred_id;
+                held_retry_lineage = Some(lineage);
+            }
             &recovered_source
         }
         None if !records.is_empty() || task.github_pr_number().is_some() => {
             recovered_source = predecessor()?;
+            if let Some(pred) = crate::app::run::get_job_run_backend(rt, &recovered_source)?
+                && super::held_for_review_decision(&pred)
+                && let Some(owner_id) = crate::app::run::read_run_state(rt, &recovered_source)?
+                    .and_then(|state| {
+                        state
+                            .pipeline
+                            .get("worktree")?
+                            .get("job_run_id")?
+                            .as_str()
+                            .map(str::to_string)
+                    })
+                    .filter(|owner| owner != &recovered_source)
+            {
+                held_retry_lineage =
+                    held_completion_retry_lineage(rt, &pred, &task, Some(&owner_id))?;
+            }
             &recovered_source
         }
         None => return Ok(None),
@@ -326,8 +355,14 @@ fn resolve_owner_published_candidate(
         return observe_handoff_publication(rt, source, task, state, definition)
             .map(|(_, _, binding)| Some(binding));
     }
-    observe_published_source(rt, source, task, PublicationMode::Automatic)
-        .map(|(_, _, binding)| Some(binding))
+    observe_published_source(
+        rt,
+        source,
+        task,
+        PublicationMode::Automatic,
+        held_retry_lineage.as_deref(),
+    )
+    .map(|(_, _, binding)| Some(binding))
 }
 
 /// [ORB-20956] Whether an operator's discard of a publication still

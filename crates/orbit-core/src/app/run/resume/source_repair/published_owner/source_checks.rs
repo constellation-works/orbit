@@ -43,7 +43,9 @@ fn step_holds_review_decision(step: &JobRunStep) -> bool {
 
 /// `source` is `held` because a before-landing review left its pull request
 /// open for a recorded decision.
-fn held_for_review_decision(source: &JobRun) -> bool {
+pub(in crate::app::run::resume::source_repair) fn held_for_review_decision(
+    source: &JobRun,
+) -> bool {
     source.state == JobRunState::Held && source.steps.iter().any(step_holds_review_decision)
 }
 

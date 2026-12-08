@@ -566,7 +566,9 @@ pub(super) fn update_task_locked(
     if let Some(preserved) = backlog_preservation {
         // The `requeued` decision is written only with its preservation
         // record, exactly as `write_candidate_requeue` writes it.
-        if let Some(run_id) = task.job_run_id.clone() {
+        if let Some(run_id) =
+            task::requeue::preserved_source_run_id(&preserved).or_else(|| task.job_run_id.clone())
+        {
             append_history.push(
                 TaskHistoryEntry::new(
                     chrono::Utc::now(),

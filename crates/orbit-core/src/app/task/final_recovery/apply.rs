@@ -121,6 +121,16 @@ pub(crate) fn apply_classified_final_recovery(
             if interrupted_publication {
                 plan.interrupted_run(request, &task);
             }
+            if !completion_observation
+                && !interrupted_publication
+                && plan.raise.is_some()
+                && plan.status == TaskStatus::Blocked
+                && task::requeue::run_published_through_pipeline(rt, &task)?
+                && let Some(action) = crate::app::port::TaskJob(rt)
+                    .unrequeueable_published_recovery_action(&task, &request.run_id)?
+            {
+                plan.unrequeueable_publication(&task, action);
+            }
             // Completion checks guard a transition into done. `Plan::refused`
             // copies the current status, so an already-done task is not a
             // completion: the refusal comment and decision must still be

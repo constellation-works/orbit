@@ -335,8 +335,13 @@ fn classify_completion(
             "reviewer repair requires governed candidate recovery",
         ));
     }
-    let (_, _, binding) =
-        observe_published_source(rt, source.clone(), task.clone(), PublicationMode::Automatic)?;
+    let (_, _, binding) = observe_published_source(
+        rt,
+        source.clone(),
+        task.clone(),
+        PublicationMode::Automatic,
+        None,
+    )?;
     let worktree = checkpoint("worktree", "worktree_setup")?;
     let checkout = std::path::Path::new(field(worktree, "workspace_path")?);
     // [ORB-17140] A base that advanced after publication is not drift.

@@ -20,6 +20,7 @@ pub(super) fn observe_published_source(
     source: JobRun,
     task: Task,
     mode: PublicationMode,
+    held_retry_lineage: Option<&[String]>,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
     let (explicit, allow_base_only_merge) = match mode {
         PublicationMode::Automatic => (false, false),
@@ -33,7 +34,7 @@ pub(super) fn observe_published_source(
         task,
         explicit,
         false,
-        None,
+        held_retry_lineage,
         allow_base_only_merge,
     )
 }
@@ -65,6 +66,7 @@ pub(super) fn observe_escalated_publication_with(
     rt: &OrbitRuntime,
     source: JobRun,
     task: Task,
+    held_retry_lineage: Option<&[String]>,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
@@ -76,22 +78,59 @@ pub(super) fn observe_escalated_publication_with(
         false,
         PublicationReads {
             explicit: false,
-            held_retry_lineage: None,
+            held_retry_lineage,
             history,
             observational,
         },
     )
 }
 
+/// Whether `state`'s `failure_activity_checkpoint`, if present, is a
+/// `pr_failure_handoff` receipt that kept the run's pipeline publication for
+/// `task_id` (as opposed to opening a separate `[BLOCKED]` PR or holding a
+/// pre-PR candidate). When `allowed_runs` is `Some`, `handoff_run_id` must
+/// belong to that lineage.
+fn failure_handoff_keeps_pipeline_publication(
+    state: &PipelineState,
+    task_id: &str,
+    allowed_runs: Option<&[String]>,
+) -> bool {
+    let Some(receipt) = state.failure_activity_checkpoint.as_ref() else {
+        return true;
+    };
+    let output = &receipt.output;
+    let run_ok = match allowed_runs {
+        Some(runs) => output
+            .get("handoff_run_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| runs.iter().any(|candidate| candidate == id)),
+        None => output
+            .get("handoff_run_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty()),
+    };
+    run_ok
+        && receipt.activity_name == "pr_failure_handoff"
+        && orbit_types::workflow::FailureHandoffDecision::from_output(output)
+            .is_some_and(orbit_types::workflow::FailureHandoffDecision::keeps_pipeline_publication)
+        && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true)
+        && output.get("task_id").and_then(Value::as_str) == Some(task_id)
+        && output.get("failed_step_id").and_then(Value::as_str)
+            == Some(receipt.failed_step_id.as_str())
+}
+
 /// The stopped owner-local completion-retry chain `[owner, ..., source]`
 /// when `source` is a conclusively stopped `Held` run that reused
-/// `task.job_run_id`'s published checkpoints without a `failure_activity_checkpoint`.
+/// `owner_id` (defaulting to `task.job_run_id`)'s published checkpoints
+/// without replacing that publication (no `failure_activity_checkpoint`,
+/// or only one keeping the pipeline publication).
 pub(super) fn held_completion_retry_lineage(
     rt: &OrbitRuntime,
     source: &JobRun,
     task: &Task,
+    owner_id: Option<&str>,
 ) -> Result<Option<Vec<String>>, OrbitError> {
-    let Some(owner_id) = task.job_run_id.as_deref() else {
+    let Some(owner_id) = owner_id.or(task.job_run_id.as_deref()) else {
         return Ok(None);
     };
     if source.state != JobRunState::Held
@@ -105,7 +144,7 @@ pub(super) fn held_completion_retry_lineage(
     };
     if source_state.run_id != source.run_id
         || source_state.job_id != source.job_id
-        || source_state.failure_activity_checkpoint.is_some()
+        || !failure_handoff_keeps_pipeline_publication(&source_state, &task.id, None)
         || source_state
             .pipeline
             .get("worktree")
@@ -170,7 +209,7 @@ pub(super) fn held_completion_retry_lineage(
         }
         let parent_state = crate::app::run::read_run_state(rt, parent_id)?
             .ok_or_else(|| refuse("held completion retry ancestor checkpoints missing"))?;
-        if parent_state.failure_activity_checkpoint.is_some() {
+        if !failure_handoff_keeps_pipeline_publication(&parent_state, &task.id, None) {
             return Ok(None);
         }
         child = parent;
@@ -179,7 +218,12 @@ pub(super) fn held_completion_retry_lineage(
         .ok_or_else(|| refuse("checkpoint owner state is missing"))?;
     if owner_state.run_id != owner.run_id
         || owner_state.job_id != owner.job_id
-        || owner_state.failure_activity_checkpoint.is_some()
+        || !failure_handoff_keeps_pipeline_publication(
+            &owner_state,
+            &task.id,
+            Some(std::slice::from_ref(&owner.run_id)),
+        )
+        || !failure_handoff_keeps_pipeline_publication(&source_state, &task.id, Some(&chain))
     {
         return Ok(None);
     }
@@ -317,6 +361,7 @@ fn observe_publication_checkpoints_with(
             allow_missing_branch: false,
             allow_base_only_merge,
             certified_tip: proof.certified_tip.as_ref(),
+            completion_repair_tip: proof.completion_repair_tip.as_ref(),
             preserved_review_tip: proof.preserved_review_tip.as_ref(),
         },
         observational,

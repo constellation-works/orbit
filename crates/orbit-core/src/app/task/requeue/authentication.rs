@@ -273,11 +273,24 @@ pub(super) fn authenticate_operator_requeue_with(
     Ok(None)
 }
 
+/// The source run id recorded inside a `published_owner_requeued` history
+/// entry, when readable.
+pub(crate) fn preserved_source_run_id(entry: &TaskHistoryEntry) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(entry.note.as_deref()?)
+        .ok()?
+        .get("source_run_id")?
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 /// Whether the newest typed final-recovery decision Orbit recorded for
-/// `task`'s current run is `requeued`, with no discard after it. Such a
-/// requeue keeps the run's publication for the next run to resume, whichever
-/// status event carried it (final recovery, an operator, the cleared-infra
-/// requeue), so the task's moves back to the backlog must not close it.
+/// `task`'s current run (or a preserved held completion-retry successor
+/// recorded since the last `in-progress` transition) is `requeued`, with no
+/// discard after it. Such a requeue keeps the run's publication for the next
+/// run to resume, whichever status event carried it (final recovery, an
+/// operator, the cleared-infra requeue), so the task's moves back to the
+/// backlog must not close it.
 pub(crate) fn current_run_requeue_stands(task: &Task, history: &[TaskHistoryEntry]) -> bool {
     let Some(run_id) = task.job_run_id.as_deref() else {
         return false;
@@ -286,8 +299,23 @@ pub(crate) fn current_run_requeue_stands(task: &Task, history: &[TaskHistoryEntr
         .iter()
         .rposition(|entry| entry.event == CANDIDATE_DISCARDED_EVENT)
         .map_or(0, |index| index + 1);
-    authoritative_recovery_outcome(&history[after_discard..], run_id)
-        == Some(&RecordedFinalRecovery::Requeued)
+    let tail = &history[after_discard..];
+    if authoritative_recovery_outcome(tail, run_id) == Some(&RecordedFinalRecovery::Requeued) {
+        return true;
+    }
+    let after_start = tail
+        .iter()
+        .rposition(|entry| entry.to_status == Some(TaskStatus::InProgress))
+        .map_or(0, |index| index + 1);
+    tail[after_start..]
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "published_owner_requeued" && entry.by == "system")
+        .and_then(preserved_source_run_id)
+        .is_some_and(|preserved_id| {
+            authoritative_recovery_outcome(tail, &preserved_id)
+                == Some(&RecordedFinalRecovery::Requeued)
+        })
 }
 
 fn conflict_recovery_message(

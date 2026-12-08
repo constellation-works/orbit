@@ -12,10 +12,7 @@ mod source_checks;
 
 use serde::{Deserialize, Serialize};
 
-use requeue::{
-    footprint_held_adopted_source, owner_source_identity_with,
-    published_source_through_footprint_hold,
-};
+use requeue::{footprint_held_adopted_source, published_source_through_footprint_hold};
 
 pub(super) use candidate::read_owner_publication_binding_with;
 pub(crate) use candidate::{
@@ -27,10 +24,13 @@ pub(crate) use requeue::{
     published_resume, unbound_publication_on_record_with,
 };
 pub(super) use requeue::{
-    footprint_held_adopted_source_with, owner_source_identity, published_owner_requeue_record_with,
-    require_current_requeue_source, stopped_failed_requeue_source_with,
+    footprint_held_adopted_source_with, owner_source_identity, owner_source_identity_with,
+    published_owner_requeue_record_with, require_current_requeue_source,
+    stopped_failed_requeue_source_with,
 };
-pub(super) use source_checks::{footprint_held, require_stopped_published_requeue_source};
+pub(super) use source_checks::{
+    footprint_held, held_for_review_decision, require_stopped_published_requeue_source,
+};
 
 const PRESERVED: &str = "published_owner_requeued";
 
