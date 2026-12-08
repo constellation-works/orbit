@@ -6,7 +6,7 @@ updated_date: 2026-12-07
 last_validated: 2026-11-28
 status: Accepted
 stage: shipped
-next: "Complete plugin-request notifications, mail rendering and first downstream adoption; decision routing awaits the operator's approval (ORB-33806)"
+next: "Complete plugin-request notifications, mail rendering and first downstream adoption; build decision routing, approved and not built (ORB-33806)"
 feature: human-decision-channel
 doc_role: overview
 type: design
@@ -143,12 +143,12 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Plugin-raised requests: shipped core path and remaining delivery slices | [2_design.md §12](./2_design.md#12-plugin-raised-decision-requests-with-an-apply-callback) | [ORB-22824] |
 | Standing `warn` notices: trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (proposal) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
-| Who answers a request: kinds, one routing table, waits, seats (proposal) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806] |
+| Who answers a request: kinds, one routing table, waits, seats (approved, not built) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
 ## Task References
 
-- [ORB-33806] — proposes decision routing: who answers a request.
+- [ORB-33806] — designed decision routing: who answers a request.
 - [ORB-29998] — implements the `NoticeStanding` trigger and `notice_after` (§13 slice 1).
 - [ORB-30021] — proposes listing closed requests under Knowledge and a `decision` search kind.
 - [ORB-30029] — builds the dashboard's Knowledge › Decisions view.

@@ -8,7 +8,7 @@ status: Draft
 feature: human-decision-channel
 doc_role: decisions
 type: design
-summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority; proposed with decision routing: one routing table for every gate, the asker never settles its own question, a reader settles only on an agent's kinds, a wait raises no request, and a session holds rights only as an attended shift"
+summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority; approved with decision routing: one routing table for every gate, the asker never settles its own question, a reader settles only on an agent's kinds, a wait raises no request, and a session holds rights only as an attended shift"
 tags: [human-decision-channel, plugins, distributions]
 paths: ["crates/orbit-core/src/app/task/decision/**", "crates/orbit-types/src/task/decision/request/**", "crates/orbit-web/src/api/decisions.rs"]
 related_features: [plugins, distributions, operator-attention, application-approvals, state-compatibility]
@@ -185,13 +185,13 @@ included.
   show an answer the corpus has never published or a rule has since replaced, with nothing
   marking which one stands.
 
-The five entries below are proposed with [decision routing](./specs/decision-routing.md)
-([ORB-33806]). They bind once the operator approves that design. All five are standing rules
+The operator approved the five entries below with [decision routing](./specs/decision-routing.md)
+on 2026-12-07 ([ORB-33806]). All five are standing rules
 (Door 2): each governs every gate, asker, reader and session this channel gains later.
 
 ## Every request routes through one table, by the kind of its answers
 
-**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+**Recorded:** 2026-12-07 · [ORB-33806]
 
 ### Context
 
@@ -216,7 +216,7 @@ code. No gate, right or plugin adds another routing rule.
 
 ## The asker never settles its own question
 
-**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+**Recorded:** 2026-12-07 · [ORB-33806]
 
 ### Context
 
@@ -240,7 +240,7 @@ added later.
 
 ## A reader settles only on an agent's kinds, and passes up the rest
 
-**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+**Recorded:** 2026-12-07 · [ORB-33806]
 
 ### Context
 
@@ -266,7 +266,7 @@ session.
 
 ## A wait raises no request
 
-**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+**Recorded:** 2026-12-07 · [ORB-33806]
 
 ### Context
 
@@ -291,7 +291,7 @@ applies to every later lane that would park work on a condition.
 
 ## A session holds a seat's rights only as an attended shift
 
-**Recorded:** 2026-12-07 · [ORB-33806] (proposed)
+**Recorded:** 2026-12-07 · [ORB-33806]
 
 ### Context
 
@@ -318,7 +318,7 @@ act under the operator's or a human's label. This applies to every later interac
 
 ## Task References
 
-- [ORB-33806] — designed decision routing and proposed the five routing rules.
+- [ORB-33806] — designed decision routing and its five routing rules.
 - [ORB-30021] — proposed the decision history view and this rule.
 - [ORB-29992] — proposed sending standing notices through the channel as fleet notices.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback and proposed these rules.

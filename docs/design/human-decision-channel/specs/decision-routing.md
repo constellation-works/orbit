@@ -4,7 +4,7 @@ summary: "Spec: a decision request goes to whoever holds what the asker lacks â€
 last_validated: 2026-12-07
 title: Spec â€” Decision routing
 owner: claude
-status: Draft
+status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, resident-consensus, standing-residents, spec]
 related_features: [resident-consensus, standing-residents, resident-orchestrator, operator-attention, federated-mcp]
@@ -19,8 +19,8 @@ things: a condition that is not yet true, a second reader with the workspace's c
 something only the operator holds. The first raises no request. The second goes to a seat. Only
 the third reaches the operator, and it is a closed list of kinds.
 
-**Status.** Proposed on 2026-12-07. The operator approved writing this design the same day
-([ORB-33806]); the design itself awaits the operator's approval and nothing here is built. Code
+**Status.** The operator approved this design on 2026-12-07 ([ORB-33806]); nothing here is
+built. Code
 and documents were read at `397e90c18d` (agent-main, 2026-12-07). Figures are measured unless
 marked as an estimate.
 
