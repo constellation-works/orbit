@@ -4,13 +4,14 @@ use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
 };
 use orbit_types::task::{
-    GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskStatus, names_task_delivery_pull_request,
+    GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus,
+    names_task_delivery_pull_request,
 };
-use orbit_types::workflow::ConventionTemplate;
 use orbit_types::workflow::handoff::{
     AcceptedHandoff, HandoffDelivery, LandingAttempt, LandingAttemptState, LandingStartState,
     LandingStopEvidence,
 };
+use orbit_types::workflow::{ConventionTemplate, UnmetCriteriaReport};
 use serde_json::Value;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -360,7 +361,7 @@ pub(super) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt, &task, claims)?;
-    if let Some(owed) = owed_settlement_hold(rt, &task.id) {
+    if let Some(owed) = settlement_hold(rt, &task.id) {
         return Err(owed);
     }
     build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
@@ -764,13 +765,35 @@ pub(super) fn stopped_publication_mismatch(
     Ok((!differs.is_empty()).then(|| differs.join(", ")))
 }
 
-/// Why a delivered task that still owes criteria after deploy stays in
-/// review, or `None` when it owes none. An unreadable history holds it.
-pub(super) fn owed_settlement_hold(rt: &OrbitRuntime, task_id: &str) -> Option<String> {
-    task::get_task(rt, task_id)
+/// Why a delivered task stays in review though its pull request merged, or
+/// `None` when nothing holds it: it still owes criteria after deploy, or its
+/// implementer handed off an acceptance criterion unmet or partly met. An
+/// unreadable history or unmet-criteria report holds it too. Approval, or a
+/// later handoff that reports every criterion met, releases it.
+pub(super) fn settlement_hold(rt: &OrbitRuntime, task_id: &str) -> Option<String> {
+    let owed = task::get_task(rt, task_id)
         .and_then(|task| crate::app::task::ensure_post_deploy_criteria_met(rt, &task))
         .err()
-        .map(|error| error.to_string())
+        .map(|error| error.to_string());
+    owed.or_else(|| match task::get_task_history(rt, task_id) {
+        Ok(history) => unmet_criteria_hold(&history),
+        Err(error) => Some(format!("held for review: unreadable task history: {error}")),
+    })
+}
+
+/// Why the newest unmet-criteria report in `history` holds its task in
+/// review, or `None` when it names no criterion.
+fn unmet_criteria_hold(history: &[TaskHistoryEntry]) -> Option<String> {
+    match UnmetCriteriaReport::current(history) {
+        Ok(None) => None,
+        Ok(Some(report)) => Some(format!(
+            "held for review: the implementer of run {} handed off {}; approve the task or \
+             have a later handoff report every criterion met",
+            report.run_id,
+            report.summary()
+        )),
+        Err(reason) => Some(format!("held for review: {reason}")),
+    }
 }
 
 /// Why a stopped or revoked handoff's task did not settle: its candidate PR, as the

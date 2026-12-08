@@ -28,7 +28,10 @@ crate::scenario_table!(
     alternating_blockers_on_one_head_record_each_code_once,
     a_retargeted_pull_request_is_not_merged_and_lands_once_restored,
     second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason,
-    a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty
+    a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty,
+    an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled,
+    an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
+    an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared
 );
 
 /// A finished delivery run of `task` that carried `completion`.
@@ -638,4 +641,51 @@ fn second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason() 
         "forge refusal quotes its reason: {}",
         recorded[0].detail
     );
+}
+
+/// The sweep tick and the owner pass leave `task` and its open pull request
+/// alone: nothing merged, nothing settled.
+fn assert_not_landed(fx: &Fixture, forge: &FakeForge, task: &str, case: &str) {
+    tick(fx, false, false);
+    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    assert!(landed.is_empty(), "{case}: {landed:?}");
+    assert!(
+        forge.merges().is_empty(),
+        "{case}: the pull request is not merged"
+    );
+    fx.assert_status(task, TaskStatus::Review, case);
+}
+
+fn an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(
+        &fx,
+        &task,
+        "done",
+        JobRunState::Held,
+        Some("delivery_check_runs_absent"),
+    );
+    fx.report_partial_criterion(&task);
+    assert_not_landed(&fx, &forge, &task, "active report");
+}
+
+fn an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    fx.report_unmet_criteria(&task, "not json");
+    assert_not_landed(&fx, &forge, &task, "unreadable report");
+}
+
+fn an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    fx.report_partial_criterion(&task);
+    assert_not_landed(&fx, &forge, &task, "active report");
+    fx.clear_unmet_criteria(&task);
+    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    assert_eq!(landed.len(), 1, "{landed:?}");
+    assert_eq!(forge.merges().len(), 1);
+    fx.assert_done(&task, "a cleared report lands normally");
 }

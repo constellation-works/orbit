@@ -6,7 +6,7 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
-use super::candidate::{delivery_target_branch, owed_settlement_hold, settlement_candidate};
+use super::candidate::{delivery_target_branch, settlement_candidate, settlement_hold};
 use super::handoff::external_handoff_settlement_context;
 use super::model::{BacklogDelivery, ExternalMergeSettlement};
 use super::rescued::check_recovered_merge;
@@ -122,7 +122,7 @@ fn write_revoked_handoff_settlement(
     if let Some(live) = task::live_task_run(rt, observed) {
         return Err(refusal::refused(id, &live));
     }
-    if let Some(owed) = owed_settlement_hold(rt, id) {
+    if let Some(owed) = settlement_hold(rt, id) {
         return Err(refusal::refused(id, &owed));
     }
     task::ensure_mutation_proposals_applied(rt, observed)
@@ -255,7 +255,7 @@ pub(super) fn write_external_merge_settlement_as(
         if let Some(rescue) = rescue {
             check_recovered_merge(rt, &task, rescue, landing)?;
         }
-        if let Some(owed) = owed_settlement_hold(rt, id) {
+        if let Some(owed) = settlement_hold(rt, id) {
             return Err(refusal::refused(id, &owed));
         }
         task::ensure_mutation_proposals_applied(rt, &task)

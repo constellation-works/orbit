@@ -58,6 +58,14 @@ crate::scenario_table!(
 );
 
 crate::scenario_table!(
+    unmet_criteria_hold,
+    an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
+    an_unreadable_unmet_criteria_report_holds_settlement_fail_closed,
+    a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
+    approving_a_task_held_for_unmet_criteria_reaches_done
+);
+
+crate::scenario_table!(
     stopped_handoff,
     stopped_handoff_settles_a_deleted_branch_after_two_operator_updates
 );
@@ -968,6 +976,95 @@ fn clock_tick_leaves_guarded_tasks_and_follower_hosts_unsettled() {
     let replica = tick(&fx, false, true);
     assert!(replica.external_merge_settlements.is_empty(), "{replica:?}");
     fx.assert_status(&eligible, TaskStatus::Blocked, "tick follower unsettled");
+}
+
+/// Every automated settlement route leaves `task` in review and names the hold.
+fn assert_unmet_hold_everywhere(fx: &Fixture, task: &str, expected: &str, case: &str) {
+    let error = fx.settle_err(task, case);
+    assert!(
+        error.contains("held for review") && error.contains(expected),
+        "{case}: {error}"
+    );
+    assert!(fx.settle_all().is_empty(), "{case}: owner pass");
+    let outcome = tick(fx, false, false);
+    assert!(
+        outcome.external_merge_settlements.is_empty(),
+        "{case}: {outcome:?}"
+    );
+    fx.assert_status(task, TaskStatus::Review, case);
+}
+
+fn an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Delivered with a shortfall", TaskStatus::Review, &[701]);
+    fx.merge(701, &task, BOT, &fx.base.clone());
+    fx.report_partial_criterion(&task);
+    assert_unmet_hold_everywhere(&fx, &task, "criterion 2 partial", "active report");
+    fx.clear_unmet_criteria(&task);
+    let settlement = fx.settle_one(&task);
+    assert_eq!(settlement.pr_number, 701, "cleared report settles");
+    fx.assert_done(&task, "a later handoff with no unmet criteria releases it");
+}
+
+fn an_unreadable_unmet_criteria_report_holds_settlement_fail_closed() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Unreadable report", TaskStatus::Review, &[711]);
+    fx.merge(711, &task, BOT, &fx.base.clone());
+    fx.report_unmet_criteria(&task, "not json");
+    assert_unmet_hold_everywhere(&fx, &task, "unreadable", "unreadable report");
+    // An older readable clearing report must not shadow the unreadable newest.
+    fx.clear_unmet_criteria(&task);
+    fx.report_unmet_criteria(&task, "{\"run_id\":\"r\"}");
+    assert_unmet_hold_everywhere(&fx, &task, "unreadable", "newest unreadable");
+}
+
+fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
+    // A bound claim refuses the owner's history writes, so each report is
+    // recorded before the claim binds.
+    let reports = [
+        (
+            json!({"run_id": "jrun-held", "criteria": [
+                {"criterion": 2, "status": "partial", "reason": "docs missing"}
+            ]})
+            .to_string(),
+            Some("criterion 2 partial"),
+        ),
+        ("not json".to_string(), Some("unreadable")),
+        (
+            json!({"run_id": "jrun-later", "criteria": []}).to_string(),
+            None,
+        ),
+    ];
+    for (index, (report, held)) in reports.into_iter().enumerate() {
+        let fx = Fixture::new();
+        let number = 4931 + index as u64;
+        *fx.report_before_claim.borrow_mut() = Some(report);
+        let handoff = fx.handed_off(number, Authority::Revoked);
+        let task = handoff.task.as_str();
+        fx.merge(number, task, "alice", LANDING);
+        match held {
+            Some(expected) => {
+                assert_unmet_hold_everywhere(&fx, task, expected, "revoked handoff");
+                fx.assert_phase(
+                    &handoff.claim_id,
+                    ExecutionClaimPhase::HandedOff,
+                    "the claim stays handed off while held",
+                );
+            }
+            None => {
+                assert_eq!(fx.settle_one(task).pr_number, number);
+                fx.assert_done(task, "a cleared report settles the revoked handoff");
+            }
+        }
+    }
+}
+
+fn approving_a_task_held_for_unmet_criteria_reaches_done() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Accepted shortfall", TaskStatus::Review, &[]);
+    fx.report_partial_criterion(&task);
+    task::approve_task(&fx.runtime, &task, None, None).expect("approval releases the hold");
+    fx.assert_done(&task, "operator approval");
 }
 
 fn clock_tick_forge_failure_does_not_fail_the_tick() {
