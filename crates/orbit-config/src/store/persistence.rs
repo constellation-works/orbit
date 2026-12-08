@@ -146,15 +146,23 @@ impl ConfigStore {
         let toggles = existing.doc.remove(PLUGIN_ENABLEMENT_TABLE);
         let content = match mode {
             WorkspaceInitMode::RequireExisting => {
+                let display_path = redact_home_dir(&path.display().to_string());
+                let workspace_state = if path.exists() {
+                    format!(
+                        "workspace config exists at '{display_path}' but contains only plugin \
+                         enablement toggles, so it is not a policy layer yet"
+                    )
+                } else {
+                    format!("no workspace config exists yet at '{display_path}'")
+                };
                 return Err(OrbitError::invalid_input_with_suggestions(
                     format!(
-                        "no workspace config exists yet at '{}'; `orbit config set` without \
+                        "{workspace_state}; `orbit config set` without \
                          --global refuses to create one implicitly because doing so makes the \
                          security-sensitive sandbox, approval, and environment settings use \
                          workspace values or built-in defaults. Rerun with --seed-from-global to \
                          copy the current global policy explicitly, or --fresh to accept built-in \
-                         security defaults and start from an empty file",
-                        redact_home_dir(&path.display().to_string())
+                         security defaults and start from an empty file"
                     ),
                     Vec::new(),
                 ));
