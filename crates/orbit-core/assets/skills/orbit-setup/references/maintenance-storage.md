@@ -89,8 +89,8 @@ as does each task's newest applied row.
 
 The window is shorter because the journal grows fastest: at about 600 rows of
 about 80 KB a day, 60 days would pass 2.5 GiB. Rows are selected by one read
-with no write lock, then deleted by key in batches. The `store-gc` routine does
-not run it; apply it yourself.
+with no write lock, then deleted by key in batches. The `store-gc` routine runs
+it daily with the audit and run sweeps.
 
 Deletes run in batches of 1,000 rows, each its own short write transaction, so
 running workers are not starved. Freed pages stay in the database file; each
@@ -104,7 +104,7 @@ sqlite3 ~/.orbit/orbit.db 'VACUUM;'
 `orbit doctor` reports what audit and run retention could reclaim now
 (`store-retention`), not journal rows. It warns when the store file exceeds 1
 GiB with no store-gc routine enabled, and names the enable command. To run the
-audit and run sweeps daily, enable the seeded `store-gc` routine
+audit, run, and journal sweeps daily, enable the seeded `store-gc` routine
 ([automation-scheduler.md](automation-scheduler.md)).
 
 On a replica checkout the same cron routine runs against that host's own store
