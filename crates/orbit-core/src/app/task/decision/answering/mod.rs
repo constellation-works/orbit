@@ -17,6 +17,7 @@ use crate::app::task::TriageTarget;
 
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
 pub(in crate::app::task) use fresh::{DerivedAnswer, admit_derived_answer, with_derived_answer};
+pub(crate) use option::option_returns_blocked_task_to_backlog;
 pub use record::answer_decision_request_as_human;
 pub(crate) use record::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
