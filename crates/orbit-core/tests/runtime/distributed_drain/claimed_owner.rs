@@ -15,6 +15,64 @@ use orbit_engine::RunLifecycle;
 use super::claimed_review::{ReviewedLeaf, revision};
 use super::*;
 
+pub(crate) fn terminal_claimed_mutations_are_fenced() {
+    let leaf = ReviewedLeaf::admit();
+    let env = orbit_common::Env::from_vars(
+        leaf.bound
+            .env()
+            .utf8_vars()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .filter(|(k, _)| k != "ORBIT_RUN_ID" && k != "ORBIT_MANAGED_RUN_CONTEXT")
+            .chain([
+                ("ORBIT_RUN_ID".to_string(), leaf.leaf.clone()),
+                ("ORBIT_MANAGED_RUN_CONTEXT".to_string(), "1".to_string()),
+            ]),
+    );
+    let bound = orbit_core::test_support::with_runtime_env(leaf.bound.clone(), env);
+    let source = leaf.pair.follower_repo.join(".orbit/tmp/fence.txt");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "evidence").unwrap();
+    let add =
+        || {
+            bound.run_tool("orbit.task.add", json!({
+        "title": "Claimed follow-up", "description": "Worker finding",
+        "complexity": "low", "relations": [{"type": "spawned_from", "target": leaf.task}],
+        "model": "codex"
+    }))
+        };
+    let put = |path: &str| {
+        bound.run_tool(
+            "orbit.task.artifact.put",
+            json!({
+                "id": leaf.task, "path": path, "source_path": source, "model": "codex"
+            }),
+        )
+    };
+    add().expect("live claimed add succeeds");
+    put("evidence/live.txt").expect("live claimed artifact succeeds");
+    assert!(
+        leaf.pair
+            .follower_jobs
+            .finalize_job_run(&leaf.leaf, JobRunState::Cancelled, Utc::now(), None)
+            .unwrap()
+    );
+    for result in [add(), put("evidence/late.txt")] {
+        let error = result.expect_err("terminal claimed mutation must fail");
+        assert!(
+            error
+                .to_string()
+                .contains("a terminal run admits no further work"),
+            "{error}"
+        );
+    }
+    let manifest = task::get_task_artifact_manifest(&leaf.pair.wire.owner, &leaf.task).unwrap();
+    assert!(
+        !manifest
+            .iter()
+            .any(|entry| entry.path == "evidence/late.txt")
+    );
+}
+
 /// A pulled leaf deduplicates against owner records through the public tool API.
 fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
     let leaf = ReviewedLeaf::admit();

@@ -660,6 +660,11 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
 }
 
 #[test]
+fn terminal_run_fences_claimed_worker_mutations() {
+    super::distributed_drain::claimed_owner::terminal_claimed_mutations_are_fenced();
+}
+
+#[test]
 fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
     for terminal_state in [JobRunState::Interrupted, JobRunState::Cancelled] {
         let fx = FenceFixture::new(None);
