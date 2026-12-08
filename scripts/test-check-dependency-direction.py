@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -344,6 +345,65 @@ class RelativeImportTests(unittest.TestCase):
         self.guard, env_updates = dependency_guard_fixture.prepare_guard_workspace(self.root)
         self.env = dict(os.environ, **env_updates)
         self.app = self.root / dependency_guard_fixture.CORE_APPLICATION
+
+    def test_worker_crash_cleans_scratch(self):
+        scratch = self.root / "worker-scratch"
+        scratch.mkdir()
+        (self.app / "bad.rs").write_bytes(b"\xff\xfe invalid utf8\n")
+        result = self.run_guard(env=dict(self.env, TMPDIR=str(scratch)), shell=SYSTEM_BASH)
+        self.assertGreater(result.returncode, 0, result.stderr)
+        self.assertNotEqual(result.returncode, 141, result.stderr)
+        self.assertIn("dependency worker failed", result.stderr)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_substituted_worker_crash_cleans_scratch(self):
+        scratch = self.root / "worker-scratch"
+        scratch.mkdir()
+        source = self.guard.read_text()
+        needle = "        status = HANDLERS[cmd](argv[1:], out_buf, err_buf)"
+        self.assertIn(needle, source)
+        source = source.replace(needle, "        if 'unit/backlog_forecast' in argv:\n"
+                                "            raise RuntimeError('fixture worker crash')\n" + needle)
+        self.guard.write_text(source)
+        result = self.run_guard(env=dict(self.env, TMPDIR=str(scratch)), shell=SYSTEM_BASH)
+        self.assertGreater(result.returncode, 0, result.stderr)
+        self.assertNotEqual(result.returncode, 141, result.stderr)
+        self.assertIn("fixture worker crash", result.stderr)
+        self.assertIn("dependency worker failed", result.stderr)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_worker_exits_after_parent_is_killed(self):
+        marker = self.root / "worker-ready"
+        worker_marker = self.root / "worker-python"
+        gate = self.root / "parent-gate"
+        os.mkfifo(gate)
+        source = self.guard.read_text()
+        ready = 'exec 5>&- 6>&-\n\nworker_call()'
+        self.assertIn(ready, source)
+        source = source.replace(ready, 'exec 5>&- 6>&-\n'
+                                f'printf "%s\\n" "$worker_pid" > {shlex.quote(str(marker))}\n'
+                                f'read -r unused < {shlex.quote(str(gate))}\n\nworker_call()')
+        source = source.replace('    wf.write("READY\\n")',
+                                f'    pathlib.Path({str(worker_marker)!r}).write_text(str(__import__("os").getpid()))\n'
+                                '    wf.write("READY\\n")')
+        self.guard.write_text(source)
+        process = subprocess.Popen([SYSTEM_BASH, str(self.guard)], env=self.env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            deadline = time.monotonic() + GUARD_TIMEOUT_SECONDS
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), "worker did not reach startup barrier")
+            wrapper_pid = int(marker.read_text())
+            python_pid = int(worker_marker.read_text())
+            os.kill(process.pid, signal.SIGKILL)
+            self.assert_cannot_execute(python_pid)
+            self.assert_cannot_execute(wrapper_pid)
+        finally:
+            # The unreaped group leader keeps the process group identity owned.
+            _signal_owned_group(process, signal.SIGKILL)
+            process.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
 
     def test_renamed_rusqlite_is_not_allowed_in_production_dependencies(self):
         manifest = self.root / "crates/orbit-core/Cargo.toml"

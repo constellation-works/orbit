@@ -331,9 +331,8 @@ worker_pid=""
 cleanup_guard_scratch() {
   rm -f "$dependency_listing"
   if [[ -n "$worker_pid" ]]; then
-    : >"$worker_dir/quit"
-    printf '1\0__QUIT__\0' >&7 2>/dev/null || true
     exec 7>&- 2>/dev/null || true
+    exec 5>&- 6>&- 2>/dev/null || true
     wait "$worker_pid" 2>/dev/null || true
     exec 8<&- 2>/dev/null || true
     worker_pid=""
@@ -364,7 +363,7 @@ done < "$dependency_listing"
 mkfifo "$req_fifo" "$resp_fifo"
 exec 5<>"$req_fifo" 6<>"$resp_fifo"
 (
-  exec 5>&- 6>&-
+  exec 5>&-
   rc=0
   python3 -u - "$req_fifo" "$resp_fifo" "$worker_out" "$worker_err" <<'PY' || rc=$?
 import io
@@ -1720,9 +1719,9 @@ with open(req_fifo, "rb") as rf, open(resp_fifo, "w", encoding="utf-8") as wf:
         wf.write(f"{status}\t{1 if out_s else 0}\t{1 if err_s else 0}\n")
         wf.flush()
 PY
-  if [[ ! -e "$worker_dir/quit" ]]; then
-    printf 'DEAD:%s\n' "$rc" >"$resp_fifo" 2>/dev/null || true
-  fi
+  # The inherited read-write anchor cannot block on open if the parent dies.
+  # It also supplies a startup failure sentinel before READY was sent.
+  printf 'DEAD:%s\n' "$rc" >&6 2>/dev/null || true
 ) &
 worker_pid=$!
 exec 7>"$req_fifo"
@@ -1735,10 +1734,16 @@ exec 5>&- 6>&-
 
 worker_call() {
   local argc=$# arg rc has_out has_err
-  printf '%s\0' "$argc" >&7
-  for arg in "$@"; do
-    printf '%s\0' "$arg" >&7
-  done
+  # A dead worker leaves a readerless FIFO. Isolate SIGPIPE from the main
+  # shell so its EXIT trap can close descriptors and reap the wrapper.
+  if ! ( printf '%s\0' "$argc" >&7 || exit 1
+    for arg in "$@"; do
+      printf '%s\0' "$arg" >&7 || exit 1
+    done
+  ) 2>/dev/null; then
+    echo "dependency worker failed: request pipe closed" >&2
+    exit 1
+  fi
   if ! IFS=$'\t' read -r rc has_out has_err <&8 || [[ ! "$rc" =~ ^[0-9]+$ ]]; then
     echo "dependency worker failed: ${rc:-eof}" >&2
     exit 1
