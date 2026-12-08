@@ -31,10 +31,16 @@ still needs the operator's met record.
 
 An implementer's unmet-criteria report holds a merged delivery in `review` the
 same way. While its newest report names an acceptance criterion unmet or partly
-met, or cannot be read, settlement and owner auto-landing refuse, and the reason
-names the criteria. Approving the task (`orbit task update <task-id> --approve`)
-releases the hold unless a local run still lists it; so does a later handoff
-that reports every criterion met.
+met, settlement refuses with a reason naming each shortfall (for example,
+`criterion 2 partial`). While the newest report cannot be read, settlement
+refuses with an unreadability reason instead, naming the report — not the
+criteria.
+
+Run `orbit task settle-merged <task-id>` to see the reason on a held task. The
+owner auto-landing pass skips a held task without recording a new
+`landing_follow_up` for the hold. Approving the task
+(`orbit task update <task-id> --approve`) releases the hold unless a local run
+still lists it; so does a later handoff that reports every criterion met.
 
 A claimed handoff whose completion authority an operator revoked keeps its claim
 `handed_off` and task in `review`; Approve is refused and revocation is final.
