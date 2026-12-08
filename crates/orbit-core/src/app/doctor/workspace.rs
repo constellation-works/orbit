@@ -472,14 +472,13 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
         "neither candidate payload plus free pages nor recent payload accounts for half of the store; the reclaimable share of other pages is unknown"
     };
     let message = format!(
-        "host store {} ({} free); host-wide older candidate payload {}, recent retained payload {}, using this workspace's windows (excludes indexes); {characterization}; largest tables/indexes: {holders}. \
+        "host store {} ({} free); host-wide older candidate payload {}, using this workspace's windows (excludes indexes); {characterization}; largest tables/indexes: {holders}. \
          Current workspace selected audit/run/journal payload {} (lower bound, excludes indexes and other tables); store-gc {}. \
          Reclaimable payload: host command audit and run audit for this workspace and unregistered partitions {} rows ({}) older than {} days; terminal run state for this workspace and unregistered partitions {} runs ({}) older than {} days; journal for this workspace and unregistered partitions {} rows ({}) older than {} days. \
          Workspace audit blobs: up to {} of {} may be reclaimable. Plan with `orbit gc audit`, `orbit gc runs`, and `orbit gc journal`.",
         human_bytes(overview.store.file_bytes),
         human_bytes(overview.store.freelist_bytes),
         human_bytes(overview.host_candidate_bytes),
-        human_bytes(overview.host_recent_payload_bytes),
         human_bytes(overview.workspace_payload_bytes),
         if routine.enabled {
             "enabled"
