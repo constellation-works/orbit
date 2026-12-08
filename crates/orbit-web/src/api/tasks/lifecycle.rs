@@ -3,18 +3,15 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::{
-    DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
-};
 use orbit_core::app::task::ExternalMergeSettlementProfile;
-use orbit_core::app::task::{DashboardAction, Outcome};
+use orbit_core::app::task::{DashboardAction, DashboardOperation, Outcome};
 use serde_json::json;
 
 use super::DASHBOARD_ACTOR;
 use super::request::{ApproveBody, ArchiveBody, RejectBody, RequeueBody};
 use super::writes::{self, WebTaskMutationMeta, run_audited_web_task_mutation};
 use crate::api::helpers;
-use crate::api::routines::{authorization_denied, authorized_caller};
+use crate::api::routines::dashboard_caller;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{OptionalJson, bad_request, blocking, map_runtime_error, validate_id};
 use crate::state::{DashboardState, WsCore};
@@ -108,12 +105,15 @@ pub(in crate::api) async fn requeue_task_action(
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<RequeueBody>,
 ) -> Response {
-    if let Err(denial) = authorized_caller(&DASHBOARD_TASK_REQUEUE, state.operator_session()) {
-        return authorization_denied(denial);
-    }
     let id = match validate_id(&id) {
         Ok(id) => id.to_string(),
-        Err(message) => return bad_request(message),
+        Err(message) => {
+            return writes::governed_bad_request(
+                &state,
+                DashboardOperation::Requeue,
+                bad_request(message),
+            );
+        }
     };
     let reason = body.reason.unwrap_or_default();
     let discard = body.discard_candidate;
@@ -124,6 +124,7 @@ pub(in crate::api) async fn requeue_task_action(
         json!({ "discard_candidate": discard }),
     );
     meta.role = Some(DASHBOARD_ACTOR.to_string());
+    meta.origin = dashboard_caller(&state, None, "");
     let result = helpers::blocking_join("task requeue", move || {
         run_audited_web_task_mutation(
             &core,
@@ -152,16 +153,19 @@ pub(in crate::api) async fn settle_merged_task_action(
     WsCore(core): WsCore,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(denial) = authorized_caller(&DASHBOARD_TASK_SETTLE_MERGED, state.operator_session())
-    {
-        return authorization_denied(denial);
-    }
     let id = match validate_id(&id) {
         Ok(id) => id.to_string(),
-        Err(message) => return bad_request(message),
+        Err(message) => {
+            return writes::governed_bad_request(
+                &state,
+                DashboardOperation::SettleMerged,
+                bad_request(message),
+            );
+        }
     };
     let mut meta = WebTaskMutationMeta::new(caller, "settle_merged", Some(id.clone()), json!({}));
     meta.role = Some(DASHBOARD_ACTOR.to_string());
+    meta.origin = dashboard_caller(&state, None, "");
     let result = helpers::blocking_join("task settle-merged", move || {
         run_audited_web_task_mutation(
             &core,

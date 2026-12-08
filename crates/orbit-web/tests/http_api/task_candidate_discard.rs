@@ -4,6 +4,7 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
+use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use serde_json::{Value, json};
@@ -138,7 +139,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             let requeue = |id: &str| format!("/api/tasks/{id}/requeue{ws}");
             let detail = |id: &str| format!("/api/tasks/{id}{ws}&detail_candidate=true");
             let anon = fixture.server(false);
-            error_code(
+            let denied = error_code(
                 anon.send(
                     "POST",
                     &requeue(&ids[0]),
@@ -146,6 +147,31 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 ),
                 403,
                 "authorization_denied",
+            );
+            assert_eq!(denied["operation"], json!("task.requeue"));
+            assert_eq!(denied["provenance"], json!("unknown"));
+            let denials: Vec<_> = orbit_core::app::audit::list_audit_events_with_kind(
+                &fixture.runtime,
+                None,
+                None,
+                Some("task.requeue".into()),
+                Some(AuditEventStatus::Denied),
+                None,
+                20,
+            )
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.command == "dashboard.operations")
+            .collect();
+            assert_eq!(denials.len(), 1, "{denials:?}");
+            assert_eq!(denials[0].target_id.as_deref(), Some(ids[0].as_str()));
+            assert!(
+                denials[0]
+                    .arguments_json
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("\"discard_candidate\":true"),
+                "{denials:?}"
             );
             let operator = fixture.server(true);
             let id = &ids[0];

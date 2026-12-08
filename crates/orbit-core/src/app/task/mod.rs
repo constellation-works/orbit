@@ -136,7 +136,7 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::exec::{self, App, Operation, SessionAudit};
+use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation, Session, SessionAudit};
 use crate::Core;
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
@@ -882,6 +882,14 @@ impl<'a> Input<'a> {
             Request::Dashboard(_) => &Value::Null,
         }
     }
+
+    /// The dashboard write this input carries, when the dashboard sent it.
+    fn dashboard_write(&self) -> Option<&DashboardWrite> {
+        match &self.request {
+            Request::Dashboard(write) => Some(write),
+            Request::Fields(_) | Request::Tool(..) => None,
+        }
+    }
 }
 
 /// Everything the tool entry knows about *who* is making a call.
@@ -992,8 +1000,24 @@ pub struct DashboardWrite {
     pub model: Option<String>,
     /// The mutation row's detail.
     pub detail: Value,
+    /// Where the dashboard request came from, for a governed write's audit row.
+    pub origin: DashboardOrigin,
     /// What to write.
     pub action: DashboardAction,
+}
+
+/// The governed dashboard writes of the task app, for early session admission
+/// before request parsing or workspace work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DashboardOperation {
+    /// Requeue a blocked task or discard its published candidate.
+    Requeue,
+    /// Settle a task whose delivery pull request merged outside Orbit.
+    SettleMerged,
+    /// Record an operator verdict on a task-pilot admission hold.
+    PilotAdmission,
+    /// Record an operator measurement of an owed post-deploy criterion.
+    PostDeploy,
 }
 
 /// What one dashboard write does.
@@ -1463,6 +1487,17 @@ impl<'a> App for TaskApp<'a> {
         };
         Some(audit::writer(write))
     }
+
+    fn dashboard_row(
+        _result: &Result<Outcome, crate::Error>,
+        _target: &str,
+        _arguments: Value,
+    ) -> Option<DashboardRow> {
+        // Admitted dashboard task writes record their `task.mutation` row via
+        // `session_audit`; `dashboard.operations` records only refused
+        // sessions.
+        None
+    }
 }
 
 /// A command answered another outcome than the one its surface renders.
@@ -1475,6 +1510,22 @@ fn unexpected_outcome(expected: &str) -> crate::Error {
 /// Run one task command: authorize it, audit it, run it.
 pub fn exec<'a>(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
     exec::run::<TaskApp<'a>>(core, command)
+}
+
+/// Decide what `command` requires of `session` before workspace work. [`exec`]
+/// decides the same requirement again.
+pub fn admit(session: Session, command: &Command<'_>) -> Result<(), crate::Error> {
+    exec::admit::<TaskApp<'_>>(session, command)
+}
+
+/// Decide what a governed dashboard task write requires of `session` before
+/// request parsing or workspace work. [`exec`] decides the same requirement
+/// again and records a refused session's audit row.
+pub fn admit_dashboard(
+    session: Session,
+    operation: DashboardOperation,
+) -> Result<(), crate::Error> {
+    exec::admit_operation(session, &surface::dashboard_operation(operation))
 }
 
 #[cfg(test)]
