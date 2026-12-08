@@ -1,13 +1,14 @@
 //! Bounded observations, never authorization for a CI mutation.
 
-use orbit_common::{OrbitError, security::redaction::redact_all_and_home};
+use orbit_common::OrbitError;
+use orbit_common::security::redaction::redact_all_and_home;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::super::operations::{CiCommitJobEvidence, CiCommitJobIdentity};
-use super::super::pr_answers::PullRequestStatus;
 use super::log::DeferredLogRead;
 use crate::context::{ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiCommitJobIdentity};
+use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
 
 const MAX_OBSERVATIONS: usize = 16;
 

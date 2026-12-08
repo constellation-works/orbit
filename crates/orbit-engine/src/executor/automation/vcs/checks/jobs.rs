@@ -6,15 +6,17 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::super::ci::log_signature::{
+use super::failure::{CheckFailureClass, FailedJob};
+use crate::context::HostEnvironment;
+use crate::executor::automation::ci::log_signature::{
     LineKind, classify_log_lines, declared_infrastructure_signature, diagnostic_excerpt,
     log_payload,
 };
-use super::super::baseline::network_inconclusive;
-use super::super::operations;
-use super::super::operations::{CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion};
-use super::failure::{CheckFailureClass, FailedJob};
-use crate::context::HostEnvironment;
+use crate::executor::automation::vcs::baseline::network_inconclusive;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::{
+    CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion,
+};
 
 /// Largest log excerpt a stop's evidence carries per failed job.
 const MAX_EXCERPT_BYTES: usize = 2 * 1024;

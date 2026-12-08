@@ -4,8 +4,6 @@ use orbit_types::workflow::PrAutoFixFailedCheck;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::ci::log_signature::error_signature;
-use super::super::pr_answers::RequiredChecks;
 use super::annotations::source_annotations;
 use super::dependency_excerpt::{DependencyProofScope, dependency_repair_excerpt};
 use super::jobs::{
@@ -14,6 +12,8 @@ use super::jobs::{
 };
 use super::log::{CheckReadGap, DeferredLogRead, prerequisite_log};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::ci::log_signature::error_signature;
+use crate::executor::automation::vcs::pr_answers::RequiredChecks;
 
 /// What the failed checks on a pull request's head show an `--auto-fix`
 /// watcher, read with the same job and log answers the landing uses.

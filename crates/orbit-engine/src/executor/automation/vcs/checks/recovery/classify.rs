@@ -8,24 +8,25 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
-use super::super::super::operations::{CiCommitJobEvidence, CiJobEvent};
-use super::super::annotations::unanswered_required;
-use super::super::jobs::{
-    answers, commit_jobs, dependency_only_log, excerpt, job_label, unsuccessful,
-};
-use super::super::log::job_log;
-use super::super::read_wait::ThrottledRead;
 use super::dependency::{DependencyAuthScope, fold_dependency_waiters};
 use super::state::{CheckRecovery, CheckRecoveryStep};
 use crate::context::{
     HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::checks::annotations::unanswered_required;
 use crate::executor::automation::vcs::checks::classify::{
     BaseComparison, LoggedJobClassification, classify_logged_job,
 };
 use crate::executor::automation::vcs::checks::failure::{
     CheckFailureClass, FailedJob, unreadable_job_text,
 };
+use crate::executor::automation::vcs::checks::failure_ledger;
+use crate::executor::automation::vcs::checks::jobs::{
+    answers, commit_jobs, dependency_only_log, excerpt, job_label, unsuccessful,
+};
+use crate::executor::automation::vcs::checks::log::job_log;
+use crate::executor::automation::vcs::checks::read_wait::ThrottledRead;
+use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiJobEvent};
 
 /// The failed jobs the first phase classified, for the second phase to act on.
 pub(super) struct ClassifiedFailures<'a> {
@@ -70,7 +71,7 @@ pub(super) fn classify_failed_checks<
         pr,
     } = checks;
     let workspace = &context.workspace_path;
-    if let Some(reason) = super::super::rerun::infrastructure_backoff(
+    if let Some(reason) = crate::executor::automation::vcs::checks::rerun::infrastructure_backoff(
         host,
         std::slice::from_ref(&context.task_id),
         head,
@@ -181,7 +182,9 @@ pub(super) fn classify_failed_checks<
             )));
         };
         let label = job_label(job);
-        if let Some(conclusion) = super::super::jobs::concluded_stopped(job) {
+        if let Some(conclusion) =
+            crate::executor::automation::vcs::checks::jobs::concluded_stopped(job)
+        {
             // The conclusion is the classification. Reading the log would
             // turn a 404 or a truncated stop into an unclassified hold.
             jobs.push(FailedJob {
@@ -189,7 +192,9 @@ pub(super) fn classify_failed_checks<
                 job_id,
                 label,
                 class: CheckFailureClass::Transient,
-                signature: super::super::jobs::conclusion_signature(conclusion),
+                signature: crate::executor::automation::vcs::checks::jobs::conclusion_signature(
+                    conclusion,
+                ),
                 why: format!("the job concluded {conclusion}"),
                 excerpt: String::new(),
                 tip_passes: false,
@@ -205,7 +210,7 @@ pub(super) fn classify_failed_checks<
                 signature: root.signature.clone(),
                 why: format!(
                     "the job stopped in dependency-handoff step `{}`",
-                    super::super::jobs::failed_step(job)
+                    crate::executor::automation::vcs::checks::jobs::failed_step(job)
                 ),
                 excerpt: String::new(),
                 tip_passes: false,
@@ -265,7 +270,7 @@ pub(super) fn classify_failed_checks<
             }
         };
         if class == CheckFailureClass::Flaky
-            && super::super::suspect::has_matching_candidate_rerun(
+            && crate::executor::automation::vcs::checks::suspect::has_matching_candidate_rerun(
                 host,
                 std::slice::from_ref(&context.task_id),
                 head,
@@ -299,7 +304,7 @@ pub(super) fn classify_failed_checks<
             why = "base-suspect: the failed job is not a verified pull_request run for this pull request, so it cannot authorize a rerun or repair; waiting for an unchanged-head pull_request rerun with the same failure signature".into();
         }
         if class == CheckFailureClass::BaseSuspect {
-            super::super::suspect::record_base_suspect(
+            crate::executor::automation::vcs::checks::suspect::record_base_suspect(
                 host,
                 std::slice::from_ref(&context.task_id),
                 &crate::executor::automation::vcs::checks::suspect::base_suspect_record(
@@ -322,7 +327,7 @@ pub(super) fn classify_failed_checks<
             if matches!(
                 class,
                 CheckFailureClass::Candidate | CheckFailureClass::Inconclusive
-            ) && super::super::suspect::cites_changed_candidate(
+            ) && crate::executor::automation::vcs::checks::suspect::cites_changed_candidate(
                 &host.process_env(),
                 workspace,
                 head,
@@ -335,12 +340,7 @@ pub(super) fn classify_failed_checks<
                     job_id,
                     format!("the failure of '{label}' cites a file the head changed"),
                 );
-            } else if super::super::failure_ledger::failed_again_on_rerun(
-                history(),
-                head,
-                job,
-                &label,
-            ) {
+            } else if failure_ledger::failed_again_on_rerun(history(), head, job, &label) {
                 code.insert(
                     job_id,
                     format!("'{label}' failed again on the rerun of unchanged head {head}"),

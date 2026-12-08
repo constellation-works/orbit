@@ -4,8 +4,8 @@ use orbit_common::OrbitError;
 use orbit_types::plugin::is_full_commit_id;
 use std::path::Path;
 
-use super::super::git::{git_command_success, git_output};
-use super::super::pr_answers::PullRequestStatus;
+use crate::executor::automation::vcs::git::{git_command_success, git_output};
+use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
 
 /// A pull request the forge reports merged, and the head its stopped
 /// delivery published.
@@ -114,8 +114,12 @@ pub fn verify_refreshed_head_from_base(
     let has_remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])
         .unwrap_or(false);
     let landing_ref = if has_remote {
-        super::super::git::fetch_remote_base(process_env, workspace, base_branch)
-            .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
+        crate::executor::automation::vcs::git::fetch_remote_base(
+            process_env,
+            workspace,
+            base_branch,
+        )
+        .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
         format!("origin/{base_branch}")
     } else {
         base_branch.to_string()
@@ -195,7 +199,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     else {
         return Err(refuse("published delivery required".into()));
     };
-    super::super::pr_answers::DeliveryPin::pinned(
+    crate::executor::automation::vcs::pr_answers::DeliveryPin::pinned(
         &candidate.source_branch,
         &candidate.base_branch,
         &candidate.candidate.commit,
@@ -221,7 +225,11 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        super::super::git::fetch_remote_base(process_env, workspace, &candidate.landing_branch)?;
+        crate::executor::automation::vcs::git::fetch_remote_base(
+            process_env,
+            workspace,
+            &candidate.landing_branch,
+        )?;
         format!("origin/{}", candidate.landing_branch)
     } else {
         candidate.landing_branch.clone()
@@ -270,8 +278,8 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
         }
     }
     if matches!(
-        super::super::pr_answers::classify_pr_state(status),
-        super::super::pr_answers::PrMergeState::Merged
+        crate::executor::automation::vcs::pr_answers::classify_pr_state(status),
+        crate::executor::automation::vcs::pr_answers::PrMergeState::Merged
     ) {
         let merge = status
             .merge_commit
@@ -410,7 +418,11 @@ pub fn verify_merged_base_refresh(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        super::super::git::fetch_remote_base(process_env, workspace, refresh.landing_branch)?;
+        crate::executor::automation::vcs::git::fetch_remote_base(
+            process_env,
+            workspace,
+            refresh.landing_branch,
+        )?;
         fetch_provider_head(
             process_env,
             workspace,
