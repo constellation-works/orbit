@@ -44,7 +44,9 @@ pub(super) fn write(runtime: &OrbitRuntime, write: DashboardWrite) -> Result<Out
         ..
     } = write;
     let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), caller);
-    provenance.actor = Some(Box::new(runtime.local_record_actor()));
+    if !matches!(&action, DashboardAction::Propose(_)) {
+        provenance.actor = Some(Box::new(runtime.local_record_actor()));
+    }
     let applied = with_task_write_provenance(provenance, || apply(runtime, action, model))?;
     Ok(match applied {
         Applied::Outcome(outcome) => outcome,
