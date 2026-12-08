@@ -13,12 +13,18 @@
 //! review follows that run's selected review policy, which may be off.
 //!
 //! The requeue is admitted only while the publication is still what the run
-//! recorded and ready to land: the run's failure handoff (for failed runs) or
-//! task history (for cancelled, held, or succeeded runs) confirms the task
-//! specification did not change after publication (a pending edit carried by
-//! the candidate task counts as a change), the checkpoints authenticate
-//! the PR as open and unmerged at the recorded head, and every required check on
-//! that head has passed (or the repository configures no required check).
+//! recorded and ready to land. The failure-handoff receipt authenticates failed
+//! runs settled through that handoff. When final recovery already requeued a
+//! failed run's publication, such as after an expired `base_green` wait, the
+//! receipt is absent; exactly one trusted, system-authored schema-v1
+//! non-handoff preservation record for that run and its recorded `Requeued`
+//! outcome stand in for it, and task history must still show the unchanged
+//! specification. Task history also confirms the unchanged specification for
+//! cancelled, held, or succeeded runs. A pending edit carried by the candidate
+//! task counts as a change in every case. The checkpoints must authenticate the
+//! PR as open and unmerged at the recorded head, and every required check on
+//! that head must have passed (or the repository must confirm there are no
+//! required checks).
 
 use orbit_types::task::TaskDocumentKind;
 use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint, FailureHandoffDecision};

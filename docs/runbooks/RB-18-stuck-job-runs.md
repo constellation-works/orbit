@@ -1090,9 +1090,12 @@ in-run final recovery of the publishing run itself.
 A run can push and open its pull request through its own `push` and `pr_open`
 steps and then stop without landing in any of four terminal owner-local states:
 
-- `failed`, when its failure handoff kept that pull request open and unmerged
-  (`review_completion_failure` or `landing_review_failure`) and final recovery
-  escalated so the task stayed `blocked` with no `[BLOCKED]` pull request;
+- `failed` after final recovery recorded a publication-preserving requeue, such
+  as settling an expired wait for the base's required checks to turn green (the
+  failure handoff does not run); or when its failure handoff kept the pull
+  request open and unmerged (`review_completion_failure` or
+  `landing_review_failure`) and final recovery escalated so the task stayed
+  `blocked` with no `[BLOCKED]` pull request;
 - `cancelled` after pushing and opening the pull request (no failure-handoff
   receipt);
 - `held` for a before-landing review decision (`review_decision_pending`); or
@@ -1101,7 +1104,9 @@ steps and then stop without landing in any of four terminal owner-local states:
 
 Requeue can carry a green candidate (or one on a forge-confirmed
 zero-required-check base); explicit source repair can authorize repairs to that
-same publication under fresh operator policy.
+same publication under fresh operator policy. The admission rules below govern
+requeue only; source repair has the separate, stricter status and field
+prerequisites described after them.
 
 Once every required check has passed on the recorded head (or the forge
 positively confirms the base branch configures no required status checks):
@@ -1155,13 +1160,20 @@ request only when all of these hold, and otherwise refuses with nothing written:
   `success` state, or `held` for a before-landing review decision
   (`review_decision_pending`), still the task's newest execution, and its
   candidate was not discarded;
-- for a `failed` run (and any non-failed run that recorded a `pr_failure_handoff`
-  receipt naming itself), the failure handoff's receipt names this run and the
-  task, keeps the pull request (`review_completion_failure` or
-  `landing_review_failure`), and its recorded task specification still matches
-  the task; for a `cancelled`, `success`, or `review_decision_pending` `held`
-  run without such a receipt, task history records no `task_fields_updated` edit
-  to the task description or acceptance criteria at or after the run started;
+- for a `failed` run whose failure handoff ran (and any non-failed run that
+  recorded a `pr_failure_handoff` receipt naming itself), the receipt names
+  this run and the task, keeps the pull request
+  (`review_completion_failure` or `landing_review_failure`), and its recorded
+  task specification still matches the task. A failed run whose final recovery
+  already requeued the publication has no failure-handoff receipt; instead,
+  task history must contain exactly one trusted, system-authored schema-v1
+  non-handoff preservation for this run and record the final recovery outcome
+  as `Requeued`. The task specification must still match the run, with no later
+  edit to its description or acceptance criteria. The published-head identity
+  and required-check conditions below still apply. For a `cancelled`, `success`,
+  or `review_decision_pending` `held` run without such a receipt, task history
+  likewise records no `task_fields_updated` edit to the task description or
+  acceptance criteria at or after the run started;
 - the run's checkpoints authenticate the branch, and the pull request is open
   and unmerged at the authenticated published head: the recorded pushed head,
   followed through any recorded `pr_auto_fix_pushed` entries and, only for a
