@@ -16,6 +16,11 @@ what the candidate can show and return the criterion in the implementer output:
   "target": "p95 <= 150 ms", "candidate_evidence": "<what the candidate showed>"}]}
 ```
 
+Each entry is an object. `criterion` is the pilot's criterion number. Copy
+`host` and `command` from the pilot's `post_deploy` finding. `target` is the
+threshold the acceptance criterion states; the pilot's finding carries no
+target. `candidate_evidence` is optional. The entry has no status field.
+
 The implement step admits each entry against the pilot's finding, with the
 host it names, and fails the step for an owed criterion the pilot did not type.
 Every other unmet criterion fails as before. An owner run records the admitted

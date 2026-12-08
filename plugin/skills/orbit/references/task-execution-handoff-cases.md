@@ -133,6 +133,14 @@ non-empty and unique. The commit verifier also requires a clean worktree and
 the current HEAD to equal `tested_head`; otherwise reconcile the changes and
 rerun validation before attaching the evidence.
 
+Every required check must pass directly or be the gate of a
+[sanctioned deferral](#sanctioned-sandbox-deferral). For a deferred gate,
+include its exit-0 log in the no-diff report and return the deferral record at
+the top level: the claim host replays it. The in-worker skip alone is not
+evidence, and it is not a reason to block on `sandbox.seatbelt_unavailable`.
+Any other old, missing, failed or unavailable check rules this route out:
+report a validation blocker.
+
 ## Invalid review finding
 
 A review-filed bug (type `bug` tagged `code-review`, `delivery-code-review`,

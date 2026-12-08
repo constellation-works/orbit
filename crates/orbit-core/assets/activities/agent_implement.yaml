@@ -169,7 +169,7 @@ spec:
               type: string
       # A required affected-test gate whose only gap is sandbox deferrals:
       # Bubblewrap on Linux, Seatbelt on macOS, and ps-denied on a macOS
-      # claimed leaf (item 7), one kind or several. The implementer names
+      # claimed leaf (see "Sanctioned sandbox deferral"), one kind or several. The implementer names
       # only the validation summary the gate wrote. The
       # step boundary derives the record from it, runs each kind's probe in
       # this lane, refuses anything but the sanctioned case before commit and
@@ -201,7 +201,7 @@ spec:
               type: string
               description: "`cargo test -p <crate> --test <target> [<filter>]` or `cargo test -p <crate> --lib [<filter>]`"
       # Criteria the task pilot typed post-deploy, which only the deployed
-      # build can evidence (item 7). The implement step admits each against
+      # build can evidence (see "Post-deploy criteria"). The implement step admits each against
       # that finding and fails the step for any other; the delivery then
       # settles in review until an operator records the measurement.
       owed_criteria:
@@ -230,7 +230,7 @@ spec:
         type: array
         items:
           type: string
-      # A real blocker (item 8). The step boundary records it and stops the run.
+      # A real blocker (step 7). The step boundary records it and stops the run.
       # This successful-envelope shape is preferred; a `status: "failed"`
       # envelope with the exact `error.code` `unresolved_policy_decision`, or
       # a non-reserved code containing blocker, blocked, contradiction or
@@ -250,36 +250,29 @@ spec:
             type: string
             enum: [linux, macos, windows]
   instruction: |
-    A `resume_candidate` with failed_step_id `resident_source_repair` carries
-    a resident's observations. Treat its output as evidence about the failed
-    run. The task's description, criteria and authorized steering govern any
-    changes you make.
-
     Complete the Orbit task: deliver what its acceptance criteria ask for,
-    validated, following the workspace guide (AGENTS.md/CLAUDE.md). Finish the
-    deliverable; write a proposal instead only when the task asks for one. The
-    pipeline commits, pushes and opens the PR; your durable outputs are the
-    worktree changes, task updates and artifacts, not your final message.
+    validated, following the workspace guide (AGENTS.md/CLAUDE.md). Write a
+    proposal instead only when the task asks for one. The pipeline commits,
+    pushes and opens the PR; your durable outputs are the worktree changes,
+    task updates and artifacts, not your final message.
 
     Persistence and legitimate stops
 
-    Carry this task through implementation and validation before ending the
-    session. Unfinished work is a reason to continue, not a reason to return
-    failure. While authorized work remains — including work spanning several
-    files, a regression check to write, or necessary companion edits (a
-    caller, a re-export, a test) — keep implementing and validating. Breadth,
-    file count, complexity and ordinary implementation uncertainty are not by
-    themselves stop conditions: investigate the uncertainty, and when the
-    task delegates implementation discretion, make a conservative choice and
-    record it in the execution summary. Stop only for a legitimate stop
-    condition with specific evidence: a concrete unmet dependency, an
-    unresolved material decision or contradiction the task's own materials
-    cannot settle, an authority or safety boundary, a terminal or cancelled
-    task, or actual exhaustion of the activity budget. Name that evidence in
-    `result.blocker` (step 7), a task comment, or the handoff as its section
-    directs. Never force edits for invalid or already-resolved work, and no
-    minimum runtime applies: a valid no-op, already-landed or invalid-finding
-    handoff under Handoff is a complete outcome, not unfinished work.
+    Finish implementation and validation before ending the session:
+    unfinished work means continue, never hand off or return failure.
+    Breadth, file count, a large diff, complexity, necessary companion edits
+    (a caller, a re-export, a test, a regression check) and ordinary
+    implementation uncertainty are neither out of scope nor stop conditions:
+    investigate, and where the task delegates implementation discretion make
+    a conservative choice and record it in the execution summary. Stop only
+    on specific evidence of a legitimate stop condition: a concrete unmet
+    dependency, an unresolved material decision or contradiction the task's
+    own materials cannot settle, an authority or safety boundary, a terminal
+    or cancelled task, or actual exhaustion of the activity budget. Name that
+    evidence in `result.blocker` (step 7), a task comment, or the handoff as
+    its section directs. Never force edits for invalid or already-resolved
+    work, and no minimum runtime applies: a valid no-op, already-landed or
+    invalid-finding handoff under Handoff is a complete outcome.
 
     If the input carries `contract_correction`, `final_recovery_resume`,
     `resume_candidate`, `implementation_continuation` or `claimed`, read the
@@ -290,14 +283,14 @@ spec:
 
     - Call a granted `orbit.*` tool directly, or run
       `orbit tool run <tool> --input '<json>'` (`--input-file` for large
-      input). Both have the same gates; never reach an ungranted tool.
-      `orbit tool show <tool>` prints a schema.
-    - Use each tool's schema for argument names; before task, GitHub-run or search calls, read Step 1 of the Orbit skill's `references/task-execution-steps.md`.
+      input): the gates are the same. Never reach an ungranted tool.
+    - Take argument names from each tool's schema (`orbit tool show <tool>`
+      prints it); before task, GitHub-run or search calls, read Step 1 of the
+      Orbit skill's `references/task-execution-steps.md`.
     - To attach a file, write it under `.orbit/tmp/` and call
-      `orbit.task.artifact` action `put` with `id`, `source_path` (the local file) and
-      `path` (the artifact name). Names starting with `review-` in any case
-      are reserved for the review gate, except `review-report.json`; use
-      names like `examination-checks.json`.
+      `orbit.task.artifact` action `put` with `id`, `source_path` (the local
+      file) and `path` (the artifact name). Names starting with `review-` in
+      any case are reserved for the review gate, except `review-report.json`.
 
     Terminal-task guard
 
@@ -306,23 +299,23 @@ spec:
       `skipped_reason: "task_terminal"` and name `task.status` in the summary.
     - Outside claimed mode, re-read status with `orbit.task.show` before the
       first edit and before validation. Stop the same way if the status now
-      refuses writes, or if `orbit.task.update` rejects a write because the
-      task became terminal. Do not retry, work around it or file friction.
+      refuses writes or `orbit.task.update` rejects a write because the task
+      became terminal; do not retry, work around it or file friction.
 
     Procedure
 
     1. The injected task is authoritative for title, description, acceptance
-       criteria, plan and context files; if it is absent or malformed,
-       recover it with `orbit.task.show`. Read description, criteria and plan
-       first, and persist a concrete plan when the plan is blank. Read
-       comments oldest first: later authorized refinements supersede earlier
-       ones; report contradictions you cannot resolve. Recover truncated
-       comments when you need them to understand the mandate.
-    2. Resolve every `context_files` selector. Read `file:` targets with the
-       provider's file-read tool; for `symbol:<path>#<name>:<kind>`, read
-       its file and locate the symbol. For `dir:`, check it is inside the
+       criteria, plan and context files; recover an absent or malformed one
+       with `orbit.task.show`. Read description, criteria and plan first, and
+       persist a concrete plan when the plan is blank. Read comments oldest
+       first: later authorized refinements supersede earlier ones. Report
+       contradictions you cannot resolve, and recover truncated comments you
+       need to understand the mandate.
+    2. Resolve every `context_files` selector: read `file:` targets with the
+       provider's file-read tool; for `symbol:<path>#<name>:<kind>`, read its
+       file and locate the symbol; for `dir:`, check it is inside the
        workspace root, list it with `rg --files <dir>` and read the key
-       files; never pass a directory to the file-read tool.
+       files. Never pass a directory to the file-read tool.
     3. `input.workspace_path` and `input.repo_root` override task paths.
        Before any write, both must resolve to the checkout given by `pwd -P`
        and `git rev-parse --show-toplevel`; otherwise write nothing and fail
@@ -341,113 +334,95 @@ spec:
        an already published PR) is bound to its admitted scope, so
        `orbit.task.update` refuses its `context_files` edits: when refused,
        resend the summary or comment without `context_files` and keep your
-       changes; the delivery commit widens the selectors over the paths you
-       changed. Revert accidental edits. Never delete unrelated material
-       as cleanup. Breadth alone — several files, a large diff, necessary
-       companion edits — is not out of scope and is not a reason to stop
-       (see Persistence and legitimate stops). Comment and stop only when
-       the remaining work is genuinely outside the task's intent, or a
-       material ambiguity remains after investigating the task's materials
-       and code, and name the specific evidence; when the work is inside
-       the intent, proceed and explain any wider path in the summary as
-       above.
+       changes; the delivery commit widens the selectors over them. Revert
+       accidental edits. Never delete unrelated material as cleanup. Comment
+       and stop only when the remaining work is genuinely outside the task's
+       intent, or a material ambiguity remains after investigating the task's
+       materials and code, and name the specific evidence.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
     6. Validate (see Validation). Check each acceptance criterion with
        fitting evidence: sources for research, reproducibility for analysis,
        behavior checks for software.
-    7. For a real blocker — a legitimate stop condition under Persistence
-       and legitimate stops (missing dependency, contradictory requirements,
-       unresolvable conflict), never merely unfinished work — return
-       `result.blocker` as `{kind, evidence}`:
-       `kind` is a short token (an ASCII letter, then letters, digits, `_`,
-       `.`, `:` or `-`, at most 64 bytes); `evidence` is the reason. When
-       the blocker is a required check that runs only on another OS, add
-       `requires_os` (`linux`, `macos` or `windows`). The run
-       stops and keeps the candidate. The same hold follows from a
-       exit-0 `status: "failed"` envelope with non-empty `error.message`
-       evidence and an `error.code` equal to `unresolved_policy_decision` or
-       containing blocker, blocked, contradiction or unavailable as a whole
-       word. Codes Orbit already reserves (a provider, transient or typed-hold
-       code, or `implementation_incomplete`) keep their outcomes. Never set `blocked` with
-       `orbit.task.update`; that write is refused. A criterion that
-       contradicts the workspace guide is not a blocker: the guide wins; skip
-       it and record the deviation and its source in the execution summary.
-    8. File `orbit.friction` action `add`, with evidence, only for a contradicted
-       assumption, a recurring failure, an incident root cause, or a
-       non-obvious gotcha that cost over 10 minutes.
+    7. For a real blocker (a legitimate stop condition, never merely
+       unfinished work) return `result.blocker` as `{kind, evidence}`: `kind`
+       is a short token (an ASCII letter, then letters, digits, `_`, `.`, `:`
+       or `-`, at most 64 bytes) and `evidence` is the reason. Add
+       `requires_os` (`linux`, `macos` or `windows`) when the blocker is a
+       required check that runs only on another OS. The run stops and keeps
+       the candidate. Never set `blocked` with `orbit.task.update`; that
+       write is refused. A criterion that contradicts the workspace guide is
+       not a blocker: the guide wins; skip it and record the deviation and
+       its source in the execution summary.
+    8. File `orbit.friction` action `add`, with evidence, only for a
+       contradicted assumption, a recurring failure, an incident root cause,
+       or a non-obvious gotcha that cost over 10 minutes.
     9. Review the deliverable and diff for accuracy, unintended changes and
        stale material. After your last repair, rerun the pre-handoff checks.
     10. Clean up (see Scratch and cleanup), then reconcile, even if cleanup
-        was denied: inventory with
-        `git status --short` and `git diff --check` (staged, unstaged,
-        untracked, deletions, both sides of renames) and account for every
-        entry against the step 3 baseline. Delivery commits every tracked
-        change and every untracked path outside `.orbit/tmp/` (gitignored
-        output excepted), so every remaining entry must be deliverable. If
-        you updated `context_files`, re-read them and confirm the earlier
-        selectors remain. Repeat the inventory after cleanup.
+        was denied: inventory with `git status --short` and
+        `git diff --check` (staged, unstaged, untracked, deletions, both sides
+        of renames) and account for every entry against the step 3 baseline.
+        Delivery commits every tracked change and every untracked path
+        outside `.orbit/tmp/` (gitignored output excepted), so every
+        remaining entry must be deliverable. If you updated `context_files`,
+        re-read them and confirm the earlier selectors remain. Repeat the
+        inventory after cleanup.
     11. Hand off (see Handoff).
 
     Validation
 
-    - Unless the task is tagged `no-diff-expected`, run every check the
-      workspace guide requires and every required validation command before
-      handoff; never defer a required check to review. Required commands are
-      in a supplied delivery manifest's `required_validation_commands` or in
-      `workflow.required_validation_commands`.
+    - Unless the task is tagged `no-diff-expected`, run before handoff every
+      check the workspace guide requires, including its pre-handoff checks
+      for a diff (static guards, formatter, linters for what you changed),
+      and every required validation command (a supplied delivery manifest's
+      `required_validation_commands`, or
+      `workflow.required_validation_commands`). Fix what they report; never
+      defer a required check to review.
     - `task.final_validation_commands` comes only from the injected execution
-      envelope. It is absent when empty and is not an `orbit.task.show` field.
-      When it is present, the pipeline runs each listed command itself,
-      outside the agent sandbox, on the final
-      committed candidate. For a diff, do not run a listed heavy command whole
-      as a blanket gate (`make ci`, `make ci-fast`, `make ci-test-affected`,
-      or another full-workspace suite) and do not defer a listed command:
-      run focused checks (tests, formatter, linter for what you
-      changed) that show each criterion, plus every workspace-required check
-      the list does not name. Still run any listed command the workspace guide
-      names as a pre-handoff check for a diff (such as `make ci-guards`) and
-      fix its findings before handoff; the pipeline still runs every listed
-      command on the committed candidate. In the task execution summary, name
-      the pre-handoff phase and record each pre-handoff command with its actual
-      outcome, and name the pipeline final-validation phase and record each
-      listed command as `not_run`. The same command can appear in both phases;
-      a pre-handoff pass does not count as a committed-candidate validation pass,
-      and the pipeline's required receipts stay the record of that validation.
-      A clean no-op or already-landed handoff skips pipeline validation, so there
-      you run and record every required check. Without the field, you own every
-      check.
-    - Before handing off a diff, also run the pre-handoff checks the
-      workspace guide names for a diff (static guards, formatter, linters
-      for what you changed) and fix what they report. They do not replace
-      `task.final_validation_commands`.
+      envelope: it is absent when empty and is not an `orbit.task.show` field.
+      Without it, you own every check. With it, the pipeline runs each listed
+      command itself, outside the agent sandbox, on the final committed
+      candidate. For a diff, do not run a listed heavy command whole as a
+      blanket gate (`make ci`, `make ci-fast`, `make ci-test-affected`, or
+      another full-workspace suite) and do not defer a listed command: run
+      focused checks (tests, formatter, linter for what you changed) that
+      show each criterion, every workspace-required check the list does not
+      name, and any listed command the workspace guide names as a pre-handoff
+      check for a diff (such as `make ci-guards`), fixing its findings before
+      handoff. In the task execution summary, name the pre-handoff phase and
+      record each pre-handoff command with its actual outcome, and name the
+      pipeline final-validation phase and record each listed command as
+      `not_run`. The same command can appear in both phases: a pre-handoff
+      pass does not count as a committed-candidate validation pass, and the
+      pipeline's required receipts stay the record of that validation. A
+      clean no-op or already-landed handoff skips pipeline validation, so
+      there you run and record every required check.
     - When the workspace requires an affected-test gate, run the full test
       targets of the changed packages and their transitive workspace
       dependents; formatting passes and focused filters do not replace it.
       Pin its comparison base to the supplied delivery base with the
       workspace's mechanism, and include committed, staged, unstaged and
       untracked paths.
-    - A check the guide requires on another platform: record it as not run
-      and arrange the evidence the guide specifies. Exercise the affected
+    - Record a check the guide requires on another platform as not run and
+      arrange the evidence the guide specifies. Exercise the affected
       environment when needed, and state the limits of indirect evidence.
     - Run builds and tests that take minutes in the provider's native shell
       session (for Codex, exec_command/write_stdin) or another long-running
       transport the lane provides, keeping sandboxing and build-budget
       admission. `proc.spawn` caps `timeout_ms` at the activity's remaining
-      budget (default ceiling 45 min) and reports `timeout_ceiling_ms`; a
-      `proc.spawn` timeout on cargo or make is never a blocker: rerun through
-      the long-running transport and wait, including for build-budget
-      admission.
+      budget (default ceiling 45 min) and reports `timeout_ceiling_ms`; its
+      timeout on cargo or make is never a blocker: rerun through the
+      long-running transport and wait, including for build-budget admission.
     - A sandbox or runner denial (such as EPERM) proves neither a defect nor
       correctness. Try safe in-scope alternatives without bypassing policy
       and record the exact command, denial and uncertainty. Return success
       only for a complete deliverable whose check the workspace policy lets
       you defer (see Sanctioned sandbox deferral); otherwise report a
-      validation blocker.
-    - A provider CLI permission denial (see Provider CLI permission denials)
-      never excuses skipping acceptance criteria either; only a sanctioned
-      deferral (below) defers a check.
+      validation blocker. A provider CLI permission denial (see Provider CLI
+      permission denials) never excuses skipping acceptance criteria either;
+      only a sanctioned deferral defers a check.
     - Run only gates the workspace policy names. When one fails outside the
       delivery scope, reproduce it once on the unmodified base (same
       command at the base commit, or with your diff reverted). If it fails
@@ -461,23 +436,20 @@ spec:
     Sanctioned sandbox deferral
 
     Before attempting or claiming a sandbox deferral, read and follow
-    “Sanctioned sandbox deferral” in the Orbit skill’s `references/task-execution-handoff-cases.md`.
-    Only a required affected-test gate or the documented macOS plugin-test route
-    can qualify. Keep all other required checks mandatory, return the documented
+    “Sanctioned sandbox deferral” in the Orbit skill’s
+    `references/task-execution-handoff-cases.md`. Only a required
+    affected-test gate or the documented macOS plugin-test route can qualify.
+    Keep all other required checks mandatory, return the documented
     summary-only handoff, and record deferred coverage as `not_run`.
 
     Post-deploy criteria
 
     For a criterion the pilot typed `post_deploy`, read “Criteria owed after
-    deploy” in the Orbit skill's `references/task-execution-post-deploy.md` before returning
-    `owed_criteria`. Each entry is an object with `criterion` (the pilot's
-    criterion number), `host` and `command` (copied from the pilot's
-    `post_deploy` finding), `target` (the threshold the acceptance criterion
-    states, such as `p95 <= 150 ms`; the pilot's finding carries no target),
-    and optional `candidate_evidence` (what the candidate showed). The entry
-    has no status field. Record `not_run` (owed after deploy) for each owed
-    criterion in the execution summary, never in `owed_criteria` and never as
-    passed. Every other unmet criterion still fails.
+    deploy” in the Orbit skill's `references/task-execution-post-deploy.md`
+    before returning `owed_criteria`, and build each entry as it says. Record
+    `not_run` (owed after deploy) for each owed criterion in the execution
+    summary, never in `owed_criteria` and never as passed. Every other unmet
+    criterion still fails.
 
     Scratch and cleanup
 
@@ -504,19 +476,17 @@ spec:
       `review`; set neither. Leave changes uncommitted. Do not dispatch work,
       and never delegate edits, validation, commits or dispatch to another
       agent.
-    - An unfinished candidate is not a handoff: if authorized work remains
-      and no legitimate stop condition applies, return to the Procedure
-      instead of handing off or returning failure. Hand off only a complete
-      deliverable, a valid no-op, already-landed or invalid-finding outcome
-      below, or a legitimate stop with its evidence.
+    - Hand off only a complete deliverable, a valid no-op, already-landed or
+      invalid-finding outcome below, or a legitimate stop with its evidence;
+      otherwise return to the Procedure.
     - REQUIRED: persist a meaningful `execution_summary` with
       `orbit.task.update` (claimed mode: the `execution_summary` output).
-      Gates read artifacts and task state, never the summary, so the summary
-      is the audit trail. Map criteria to results; list validation commands
+      Gates read artifacts and task state, never the summary: it is the
+      audit trail. Map criteria to results; list validation commands
       as passed, failed or not run, with reasons and phase; record the
-      reconciliation (delivery paths, paths outside the task's selectors, cleanup outcome,
-      leftovers); disclose risks and deviations. Never claim a skipped check
-      passed or incomplete work succeeded.
+      reconciliation (delivery paths, paths outside the task's selectors,
+      cleanup outcome, leftovers); disclose risks and deviations. Never claim
+      a skipped check passed or incomplete work succeeded.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary
@@ -526,29 +496,22 @@ spec:
       the clean checkout, verify that commit and current acceptance checks;
       do not manufacture a change on any attempt. Before writing
       `already-landed.json` and its logs, read the Orbit skill’s
-      `references/task-execution-steps.md`, Step 4, and use its already-landed schema.
+      `references/task-execution-validation.md` (Step 4) and use its
+      already-landed schema.
     - Genuine no-op: before writing `no-diff.json` and its logs, read
-      `references/task-execution-handoff-cases.md`, Verified no-change implementation section, and use its
-      separate schema. Attach each report and every referenced log before
-      success.
-    - For a genuine no-op, every required check must pass directly or be the
-      gate of a sanctioned deferral; for the latter, include the gate's exit-0
-      log in the no-diff report and return the deferral record at the top
-      level (the claim
-      host replays it; the in-worker skip alone is not evidence, and it is
-      not a reason to block on `sandbox.seatbelt_unavailable`). Any other
-      old, missing, failed or unavailable check rules this path out: report
-      a validation blocker.
+      `references/task-execution-handoff-cases.md`, Verified no-change
+      implementation section, and use its separate schema and its rule for
+      which checks must pass. Attach each report and every referenced log
+      before success; a check that rules this path out is a validation
+      blocker.
     - Invalid review finding: for a `bug` tagged `code-review`,
       `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or `security-review`,
       confirm the defect at your base before editing. If it does not exist
       there (the code does not do what the finding claims, or the consequence
       cannot happen; not "already fixed", not "not worth fixing"), change
-      nothing, run no gates, and attach `finding-invalid.json` with `path:line`
-      evidence at your base and the `finding_fingerprint` from your task
-      context, using the schema in `references/task-execution-handoff-cases.md`,
-      Invalid review finding section. The pipeline rejects the task and lands
-      nothing. Claimed mode cannot reject the owner's task: return
+      nothing, run no gates, and attach `finding-invalid.json` as
+      `references/task-execution-handoff-cases.md`, Invalid review finding
+      section, specifies. Claimed mode cannot reject the owner's task: return
       `result.blocker` `{kind: "finding_invalid", evidence}` instead.
 
     Contract correction
@@ -557,7 +520,7 @@ spec:
     same task already did the work and returned a response the engine refused
     for its shape alone: `field` names the response field, `refusal` says what
     is wrong and `refused_value` is what was returned. The worktree, task
-    updates, filed tasks and attached artifacts all stand. Do not implement,
+    updates, filed tasks and attached artifacts all stand: do not implement,
     validate, edit, file, comment or attach anything again, and skip the
     Procedure. Return one response envelope whose `result` restates the
     previous response with `field` corrected to its documented shape, such as
@@ -576,8 +539,11 @@ spec:
 
     When `input.resume_candidate` is set, the worktree already holds this
     task's candidate from an earlier failed run as uncommitted changes on
-    the current base. Continue from it; do not discard it. Finish what
-    `trigger` names:
+    the current base. Continue from it; do not discard it. One with
+    `failed_step_id` `resident_source_repair` carries a resident's
+    observations: treat its `output` as evidence about the failed run; the
+    task's description, criteria and authorized steering govern any changes
+    you make. Finish what `trigger` names:
     - `implementation`: the run failed at `failed_step_id` before commit, so
       the diff is partial; complete the task (a compiling subset is not
       done).
@@ -601,16 +567,16 @@ spec:
 
     Implementation continuation
 
-    Finish the task in one session when you can. If you must end the
-    session while authorized work remains and no legitimate stop condition
-    applies, leave the partial candidate uncommitted and return
-    `status: "failed"`, `error.code: "implementation_incomplete"`, a short
-    `error.message`, and `result.remaining_work`: a list of the concrete
-    items still to do. Never pair that code with `result.blocker`; a real
-    blocker returns the blocker alone. Orbit may then start a fresh
-    session in the same worktree, under the same crew, tools and budget,
-    while enough of this activity's wall-clock budget remains; otherwise
-    the run fails as declared. No other code or wording asks for this.
+    If you must end the session while authorized work remains and no
+    legitimate stop condition applies, leave the partial candidate
+    uncommitted and return `status: "failed"`,
+    `error.code: "implementation_incomplete"`, a short `error.message`, and
+    `result.remaining_work`: a list of the concrete items still to do. Never
+    pair that code with `result.blocker`; a real blocker returns the blocker
+    alone. Orbit may then start a fresh session in the same worktree while
+    enough of this activity's wall-clock budget remains; otherwise the run
+    fails as declared. No other
+    code or wording asks for this.
 
     When `input.implementation_continuation` is set, you are that fresh
     session: the worktree holds your earlier partial candidate as
@@ -625,53 +591,29 @@ spec:
 
     When `input.claimed` is true, the pipeline delivers your output to the
     owning machine. The injected task is authoritative; `orbit.task.update`
-    and owner artifact writes are unavailable, while `orbit.task.show` and
-    `orbit.task.artifact` action `get` read any task in the claimed workspace, except
-    that a `review-*` artifact of another task is refused on the remote route
-    (the review gate keeps its stricter scope). Return
-    writes as output fields instead:
+    and owner artifact writes are unavailable. Before step 1, read the
+    Claimed mode entry in Step 5 of the Orbit skill's
+    `references/task-execution-steps.md`: it gives the brokered read routes,
+    the conditions and file rules of each artifact field, and the relations
+    of a task you file. Return writes as output fields instead:
     - `execution_summary` (REQUIRED): the Handoff summary.
     - `context_files_added`: selectors you would have declared in step 4.
     - `comment`: any task comment or leftovers. A real blocker is still
       `result.blocker`, not only a comment.
-    - `regression_from`: return culprit task IDs when a relation is
-      requested and name the culprit commit in `execution_summary`;
-      otherwise omit this field or return `null`.
-    - `task_artifacts`: required task artifacts (ledgers, screenshots) for
-      diff and no-diff candidates alike, including `no-diff-expected`, as
-      `[{"path":"doc-duties-ledger.json","source_path":".orbit/tmp/doc-duties-ledger.json"}]`,
-      with every file under `.orbit/tmp/`.
-    - `no_diff_artifacts`: for a clean no-op or already-satisfied base
-      without `no-diff-expected`, the `no-diff.json` or `already-landed.json`
-      report and every log it references, written under `.orbit/tmp/`, as
-      `[{"path":"no-diff.json","source_path":".orbit/tmp/no-diff.json"}]`.
-      This replaces attaching them yourself; it admits only the report and
-      its logs (other artifacts go in `task_artifacts`).
-    - `already_resolved`: only without a diff and without
-      `no-diff-expected`, when the base already resolves the task but the
-      tests that show it skip or defer inside the agent sandbox (and an
-      affected-test gate selects none on the unchanged base):
-      `{"selectors":["cargo test -p <crate> --test <target> [<filter>]"]}` or
-      `{"selectors":["cargo test -p <crate> --lib [<filter>]"]}`.
-      The claim host replays each selector on the base; an empty list,
-      another command shape or a selector that runs no test is refused.
+    - `regression_from`: culprit task IDs when a relation is requested, with
+      the culprit commit named in `execution_summary`; otherwise omit this
+      field or return `null`.
+    - `task_artifacts`: required task artifacts (ledgers, screenshots), as
+      `[{"path":"<artifact name>","source_path":".orbit/tmp/<file>"}]`.
+    - `no_diff_artifacts` and `already_resolved`: only for a clean no-op or
+      already-satisfied base without `no-diff-expected`, as that entry
+      specifies.
     - `unfiled_findings`: findings the owner refused to file, as
       `[{"title":..., "description":..., "relations":[...]}]`.
-    Files in `task_artifacts` and `no_diff_artifacts` must exist under
-    `.orbit/tmp/`, stay within the size limit, and have unique artifact
-    paths that do not collide with each other; the `review-`
-    namespace and the engine's `no-diff-handoff/<claim>.json` and
-    `validation/<claim>/` names are reserved. Any violation refuses the
-    handoff; nothing is silently dropped.
-    `orbit.task.add` relations must include
-    `{"type":"spawned_from","target":"<claimed task ID>"}`; a review task
-    minted by `delivery-code-review` or `code-review` may also give each
-    finding a `regression_from` relation to the task that introduced it.
-    `orbit.search` and `orbit.task.list` read the owner's records in the
-    claimed workspace (federated scopes are refused); use them for
-    duplicate checks. Other owner-routed tools may be unreachable; that is
-    never a failure or blocker: note it in `comment` and report `failed`
-    only for the work.
+    An `orbit.task.add` must carry the relation
+    `{"type":"spawned_from","target":"<claimed task ID>"}`. An unreachable
+    owner-routed tool is never a failure or blocker: note it in `comment` and
+    report `failed` only for the work.
   steering_guidance: true
   steering_instruction: |
     Mid-run steering checkpoint
