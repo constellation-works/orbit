@@ -180,8 +180,8 @@ authority, workspace policy and audit.
 | Auto-tasks | List definitions, enable or disable one, or mint one task. Mint ignores the schedule and does not dispatch. | The `automation` toolset, operator authority and an explicit workspace. |
 | Run job | Submit a job that accepts its default input. | The `pipelines` toolset, operator authority and an explicit workspace. |
 
-An agent-only session (`orbit mcp init`) can read through the panel and make
-the task edits an agent may make. It is refused the operator actions. A session
+An agent-only session (`orbit mcp init`) that has the `ui` toolset enabled can
+read through the panel and make the task edits an agent may make. It is refused the operator actions. A session
 from `orbit workspace init --mcp` is operator. See
 [Connect your agent](/how-to/mcp-integration/#connect).
 
