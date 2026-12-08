@@ -149,9 +149,8 @@ pub use loader::{
     definition_path,
 };
 pub use mint::{
-    AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal,
-    AutoTaskMintReport, UNCONDITIONAL_MINT_WARNING, auto_task_mint_command,
-    project_auto_task_mint_receipt, validate_auto_task_mint_admission,
+    AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal, AutoTaskMintReport,
+    UNCONDITIONAL_MINT_WARNING, project_auto_task_mint_receipt, validate_mint_acknowledgement,
 };
 pub use orbit_automation::auto_tasks::loader;
 pub use orbit_automation::auto_tasks::schedule;
@@ -364,7 +363,7 @@ impl App for AutoTaskApp {
                 let report = mint::auto_task_mint_command(
                     core,
                     &name,
-                    AutoTaskMintAdmission::Acknowledged(acknowledge_unconditional),
+                    mint::AutoTaskMintAdmission::Acknowledged(acknowledge_unconditional),
                 )?;
                 Outcome::Value(mint::project_auto_task_mint_receipt(
                     core,

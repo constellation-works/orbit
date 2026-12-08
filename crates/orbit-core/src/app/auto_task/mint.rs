@@ -19,7 +19,7 @@ enabled flag, and scheduler dedupe policy. It does not read or write the host-lo
 
 /// Whether manual mint requires an explicit unconditional acknowledgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AutoTaskMintAdmission {
+pub(super) enum AutoTaskMintAdmission {
     /// CLI and plain MCP: mint directly without requiring acknowledgement.
     Unconditional,
     /// Guarded MCP and HTTP: require `acknowledged == true` before minting.
@@ -97,14 +97,14 @@ impl From<AutoTaskMintError> for OrbitError {
     }
 }
 
-/// Check whether a manual mint surface has acknowledged unconditional minting.
-pub fn validate_auto_task_mint_admission(
-    admission: AutoTaskMintAdmission,
-) -> Result<(), AutoTaskMintRefusal> {
-    if matches!(admission, AutoTaskMintAdmission::Acknowledged(false)) {
-        return Err(AutoTaskMintRefusal::UnconditionalNotAcknowledged);
+/// Check whether a guarded manual mint request acknowledged unconditional
+/// minting. The HTTP surface runs this before dashboard authorization, so an
+/// unacknowledged request is refused the same way for every caller.
+pub fn validate_mint_acknowledgement(acknowledged: bool) -> Result<(), AutoTaskMintRefusal> {
+    if acknowledged {
+        return Ok(());
     }
-    Ok(())
+    Err(AutoTaskMintRefusal::UnconditionalNotAcknowledged)
 }
 
 /// Mint one task from `name` on demand under `admission`.
@@ -112,12 +112,16 @@ pub fn validate_auto_task_mint_admission(
 /// Refuses with [`AutoTaskMintRefusal::UnconditionalNotAcknowledged`] before
 /// touching the store when `admission` requires acknowledgement and did not
 /// receive `true`. Otherwise delegates to [`super::crud::auto_task_mint`].
-pub fn auto_task_mint_command(
+/// Only the auto-task app's `exec` flows call this; surfaces mint through
+/// [`super::Command`].
+pub(super) fn auto_task_mint_command(
     core: &Core,
     name: &str,
     admission: AutoTaskMintAdmission,
 ) -> Result<AutoTaskMintReport, AutoTaskMintError> {
-    validate_auto_task_mint_admission(admission)?;
+    if let AutoTaskMintAdmission::Acknowledged(acknowledged) = admission {
+        validate_mint_acknowledgement(acknowledged)?;
+    }
     let task = super::crud::auto_task_mint(core.runtime(), name)?;
     Ok(AutoTaskMintReport {
         name: name.to_string(),
