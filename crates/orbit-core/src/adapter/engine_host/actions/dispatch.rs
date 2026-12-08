@@ -166,13 +166,16 @@ pub(crate) fn run_deterministic(
             .run_task_publication()
             .map_err(|error| DispatchError::action_failed(action, error.to_string())),
         // The opt-in daily retention sweep: audit rows and blobs, then old
-        // terminal runs' pipeline state, under the configured windows.
+        // terminal runs' pipeline state, then settled applied journal rows,
+        // under the configured windows.
         CoreDeterministicAction::StoreGc => {
             let audit = gc::gc_audit(runtime, true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
             let runs = gc::gc_runs(runtime, true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-            Ok(serde_json::json!({ "audit": audit, "runs": runs }))
+            let journal = gc::gc_journal(runtime, true, None)
+                .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+            Ok(serde_json::json!({ "audit": audit, "runs": runs, "journal": journal }))
         }
         // Turn one host-collected CI evidence snapshot into ordinary backlog
         // bug tasks [ORB-11107]. All GitHub access already happened in the

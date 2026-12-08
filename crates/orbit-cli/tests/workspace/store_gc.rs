@@ -303,6 +303,8 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     let sweep = &shown["pipeline_state"]["pipeline"]["sweep"];
     assert_eq!(sweep["audit"]["apply"], true, "{sweep}");
     assert_eq!(sweep["runs"]["apply"], true, "{sweep}");
+    assert_eq!(sweep["journal"]["apply"], true, "{sweep}");
+    assert_eq!(sweep["journal"]["retention_days"], 14, "{sweep}");
     assert!(kept_path.is_file() && step_path.is_file() && pending_path.is_file());
 
     // Deterministic jobs still refuse an unknown configured crew.
