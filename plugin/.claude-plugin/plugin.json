@@ -1,6 +1,6 @@
 {
   "name": "orbit",
-  "version": "0.59.0",
+  "version": "0.59.1",
   "description": "Durable tasks, sandboxed parallel runs, and PR-gated delivery. Adds Orbit's MCP tools, workflow skills, and dashboard links for task and run IDs in Claude Code.",
   "author": {
     "name": "constellation-works",
