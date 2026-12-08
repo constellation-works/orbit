@@ -239,7 +239,7 @@ an escalation.
 |---|---|---|
 | `task: <id>` | That task is `done` | The `blocked_by` relation, as today |
 | `base_green` | The base branch's required checks pass | The cached base state the attention projection keeps; no forge call on a tick |
-| `provider: <name>` | The provider hold ends | The provider hold, as today |
+| `provider: <name>` | The provider hold ends and no live gating usage limit holds that provider | The provider hold and the host's live provider-limit gate |
 
 - **A machine names the wait where it can see it.** When the required check that failed on the
   candidate also fails on the base head, the block is `base_green` without asking the recovery

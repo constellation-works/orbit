@@ -38,7 +38,9 @@ opts out, which also turns off final recovery inside the delivery pipelines.
 A `requeue` decision can include an `after` condition to keep the task in the
 backlog until an observed condition clears: `task: <id>` waits for that blocked
 dependency to reach `done`, `base_green` waits for required checks on the base
-branch to pass, and `provider: <name>` waits for that provider hold to end.
+branch to pass, and `provider: <name>` waits until no provider hold or live
+gating usage limit holds that provider (a hold or outage lifts when it ends,
+whereas a live usage limit clears on its reset or a below-limit reading).
 
 While it stands, `orbit attention` reports the task as `final_recovery_wait`
 with the condition, reason and expiry. `workflow.final_recovery_wait_hours`

@@ -37,7 +37,9 @@ impl RecoveryWait {
             FinalRecoveryAfter::BaseGreen => {
                 format!("required checks on {} to pass", self.base_branch)
             }
-            FinalRecoveryAfter::Provider(name) => format!("the {name} provider hold to end"),
+            FinalRecoveryAfter::Provider(name) => {
+                format!("the {name} provider hold or live usage limit to clear")
+            }
         };
         format!("Final recovery waits for {condition}. {}", self.reason)
     }
