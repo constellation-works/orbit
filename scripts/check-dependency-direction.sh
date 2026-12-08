@@ -441,17 +441,23 @@ def code_tokens(source, token_re):
 
 
 def crate_module_parts(file_path):
-    """Module path of a Rust file relative to its crate `src/` directory."""
-    resolved = file_path.resolve()
-    for parent in resolved.parents:
-        if parent == repo_root_resolved or not parent.is_relative_to(repo_root_resolved):
-            break
-        if parent.name != "src":
-            continue
-        names = list(resolved.relative_to(parent).with_suffix("").parts)
-        if names and names[-1] == "mod":
-            names.pop()
-        return names
+    """Module path of a Rust file relative to its crate `src/` directory.
+
+    The logical path inside the repository decides first, so a source root
+    linked to a directory outside the checkout keeps its module path [ORB-33940].
+    Otherwise the resolved path decides, bounded to the repository so an
+    ancestor `src` above the checkout never counts [ORB-33918].
+    """
+    for path, root in ((file_path, repo_root_path), (file_path.resolve(), repo_root_resolved)):
+        for parent in path.parents:
+            if parent == root or not parent.is_relative_to(root):
+                break
+            if parent.name != "src":
+                continue
+            names = list(path.relative_to(parent).with_suffix("").parts)
+            if names and names[-1] == "mod":
+                names.pop()
+            return names
     return None
 
 
