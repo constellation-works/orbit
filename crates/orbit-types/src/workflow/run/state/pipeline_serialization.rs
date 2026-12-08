@@ -107,9 +107,17 @@ pub(super) fn decode_pipeline(value: Value) -> Result<Value, String> {
         .get("_orbit_zstd_pipeline_v1")
         .and_then(Value::as_str)
         .ok_or_else(|| "compressed pipeline has no payload".to_string())?;
+    let decoded = decode_terminal_pipeline_payload(encoded)?;
+    serde_json::from_slice(&decoded).map_err(|error| error.to_string())
+}
+
+/// Decode the compressed terminal-pipeline payload for a selective JSON reader.
+///
+/// `encoded` is the base64 value of `_orbit_zstd_pipeline_v1` in the persisted
+/// pipeline wrapper. The returned bytes contain the original pipeline JSON.
+pub fn decode_terminal_pipeline_payload(encoded: &str) -> Result<Vec<u8>, String> {
     let bytes = STANDARD
         .decode(encoded)
         .map_err(|error| error.to_string())?;
-    let decoded = zstd::stream::decode_all(bytes.as_slice()).map_err(|error| error.to_string())?;
-    serde_json::from_slice(&decoded).map_err(|error| error.to_string())
+    zstd::stream::decode_all(bytes.as_slice()).map_err(|error| error.to_string())
 }

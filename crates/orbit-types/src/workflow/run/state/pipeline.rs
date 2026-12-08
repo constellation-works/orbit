@@ -16,6 +16,15 @@ use crate::workflow::JobRunTrigger;
 use crate::workflow::ReviewGateAdmissionOutput;
 use crate::workflow::child_dispatch::{ChildCancellation, ChildDispatch, ChildDispatchPhase};
 
+macro_rules! pipeline_state_eq_field {
+    (terminal_pipeline_compressed, $left:expr, $right:expr) => {
+        true
+    };
+    ($field:ident, $left:expr, $right:expr) => {
+        $left.$field == $right.$field
+    };
+}
+
 // The wire form is decoded before constructing the public state. The marker
 // belongs to the state, not the user-controlled pipeline map.
 macro_rules! pipeline_state {
@@ -24,10 +33,16 @@ macro_rules! pipeline_state {
         ///
         /// Steps read accumulated state from `pipeline` and write recovery
         /// metadata back so retry and reconcile can resume from the snapshot.
-        #[derive(Debug, Clone, Deserialize, PartialEq)]
+        #[derive(Debug, Clone, Deserialize)]
         #[serde(try_from = "PipelineStateWire")]
         pub struct PipelineState {
             $( $(#[$attribute])* pub $field: $ty, )*
+        }
+
+        impl PartialEq for PipelineState {
+            fn eq(&self, other: &Self) -> bool {
+                true $(&& pipeline_state_eq_field!($field, self, other))*
+            }
         }
 
         #[derive(Deserialize)]
