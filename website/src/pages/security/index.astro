@@ -1,0 +1,62 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import {
+  SECURITY_POLICY_REPORT_URL,
+  loadSecurityAdvisories,
+} from '../../lib/securityAdvisories.mjs';
+
+const advisories = await loadSecurityAdvisories();
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Security advisories',
+    description:
+      'Published security advisories for Orbit and how to report a vulnerability privately.',
+    tableOfContents: false,
+    head: [
+      {
+        tag: 'link',
+        attrs: {
+          rel: 'alternate',
+          type: 'application/atom+xml',
+          title: 'Orbit Security Advisories',
+          href: '/security/advisories.atom',
+        },
+      },
+    ],
+  }}
+>
+  <p>
+    Published security advisories for Orbit, newest first.{' '}
+    <a href={SECURITY_POLICY_REPORT_URL}>Report a vulnerability privately on GitHub</a>{' '}
+    or subscribe to the <a href="/security/advisories.atom">Atom feed</a>.
+  </p>
+
+  <ul class="orbit-index orbit-advisory-index">
+    {
+      advisories.map((advisory) => (
+        <li>
+          <a href={`/security/${advisory.ghsaId}/`}>
+            <span class="orbit-advisory-head">
+              <span class="orbit-advisory-id">{advisory.ghsaId}</span>
+              {(advisory.publishedDate || advisory.severity) && (
+                <span class="orbit-advisory-meta">
+                  {advisory.publishedDate && (
+                    <time datetime={advisory.publishedAt ?? undefined}>
+                      {advisory.publishedDate}
+                    </time>
+                  )}
+                  {advisory.severity && (
+                    <span class="orbit-advisory-severity">{advisory.severity}</span>
+                  )}
+                </span>
+              )}
+            </span>
+            <span class="orbit-index-desc">{advisory.summary}</span>
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+</StarlightPage>

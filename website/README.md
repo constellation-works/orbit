@@ -15,10 +15,30 @@ npm run preview  # serve the built site
 
 ## Content
 
-Pages are authored by hand under `src/content/docs/`. Two routes under `src/pages/` are
-the exceptions: `/changelog/` renders the repository's `CHANGELOG.md`, and `/tasks/` is the
-landing for the task links Orbit mints into pull requests. Do not author pages in the
-reserved `src/content/docs/metrics/` directory.
+Pages are authored by hand under `src/content/docs/`. Three route groups under `src/pages/` are
+the exceptions: `/changelog/` renders the repository's `CHANGELOG.md`, `/tasks/` is the
+landing for the task links Orbit mints into pull requests, and `/security/` publishes security
+advisories from GitHub's repository security-advisories API alongside `/security/advisories.atom`.
+Do not author pages in the reserved `src/content/docs/metrics/` directory.
+
+### Security advisories
+
+`src/lib/securityAdvisories.mjs` fetches published advisories at build time from
+`https://api.github.com/repos/constellation-works/orbit/security-advisories?state=published`
+(unauthenticated, paginated via `Link` headers), filters out `withdrawn_at` entries, and
+generates `/security/`, `/security/<GHSA-id>/`, and `/security/advisories.atom`.
+
+If the GitHub API is unreachable, rate-limited, returns an unexpected payload, or returns zero
+advisories while the previous snapshot held advisories, the build falls back to the generated
+last-good snapshot at `src/data/security-advisories.json` with a one-line warning rather than
+publishing an empty or partial `/security/` section. If no valid snapshot is present either,
+the build fails with a one-line error. Never edit `src/data/security-advisories.json` by hand;
+refresh it from the live API with:
+
+```bash
+npm run fetch:advisories
+npm run test:security-advisories
+```
 
 When you remove, merge or move a page, add its old URL to `public/_redirects`. DESIGN.md
 lists the URLs and anchors that the repository README, CLI output and pull requests link to.

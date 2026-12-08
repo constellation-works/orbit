@@ -1,0 +1,234 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { loadSecurityAdvisories } from '../../lib/securityAdvisories.mjs';
+import type { SecurityAdvisory } from '../../lib/securityAdvisories.mjs';
+
+export async function getStaticPaths() {
+  const advisories = await loadSecurityAdvisories();
+  return advisories.map((advisory) => ({
+    params: { ghsa: advisory.ghsaId },
+    props: { advisory },
+  }));
+}
+
+interface Props {
+  advisory: SecurityAdvisory;
+}
+
+const { advisory } = Astro.props;
+
+function formatCvssLabel(advisory: SecurityAdvisory): string | null {
+  if (!advisory.cvss) return null;
+  const parts: string[] = [];
+  if (advisory.cvss.score !== null) {
+    parts.push(`CVSS ${advisory.cvss.score}`);
+  }
+  if (advisory.cvss.vectorString) {
+    parts.push(advisory.cvss.vectorString);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+const cvssLabel = formatCvssLabel(advisory);
+const showSeverityRow = Boolean(advisory.severity || cvssLabel);
+---
+
+<StarlightPage
+  frontmatter={{
+    title: advisory.ghsaId,
+    description: advisory.summary,
+    tableOfContents: false,
+    head: [
+      {
+        tag: 'link',
+        attrs: {
+          rel: 'alternate',
+          type: 'application/atom+xml',
+          title: 'Orbit Security Advisories',
+          href: '/security/advisories.atom',
+        },
+      },
+    ],
+  }}
+>
+  <p class="orbit-advisory-back">
+    <a href="/security/">← Security advisories</a>
+  </p>
+
+  <p class="orbit-advisory-summary">{advisory.summary}</p>
+
+  <table class="orbit-advisory-facts">
+    <tbody>
+      <tr>
+        <th scope="row">Advisory</th>
+        <td>
+          <span class="orbit-mono">{advisory.ghsaId}</span>
+        </td>
+      </tr>
+      {
+        advisory.cveId && (
+          <tr>
+            <th scope="row">CVE</th>
+            <td>
+              <span class="orbit-mono">{advisory.cveId}</span>
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.createdDate && (
+          <tr>
+            <th scope="row">Reported</th>
+            <td>
+              <time class="orbit-mono" datetime={advisory.createdAt ?? undefined}>
+                {advisory.createdDate}
+              </time>
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.publishedDate && (
+          <tr>
+            <th scope="row">Published</th>
+            <td>
+              <time class="orbit-mono" datetime={advisory.publishedAt ?? undefined}>
+                {advisory.publishedDate}
+              </time>
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.affectedComponent && (
+          <tr>
+            <th scope="row">Component</th>
+            <td>{advisory.affectedComponent}</td>
+          </tr>
+        )
+      }
+      {
+        advisory.packageNames.length > 0 && (
+          <tr>
+            <th scope="row">Package</th>
+            <td>
+              {advisory.packageNames.map((pkg, index) => (
+                <>
+                  {index > 0 && ', '}
+                  <code class="orbit-advisory-code">{pkg}</code>
+                </>
+              ))}
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.affectedVersions.length > 0 && (
+          <tr>
+            <th scope="row">Affected</th>
+            <td>
+              {advisory.affectedVersions.map((range, index) => (
+                <>
+                  {index > 0 && '; '}
+                  <code class="orbit-advisory-code-wrap">{range}</code>
+                </>
+              ))}
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.patchedVersions.length > 0 && (
+          <tr>
+            <th scope="row">Patched</th>
+            <td>
+              {advisory.patchedVersions.map((version, index) => (
+                <>
+                  {index > 0 && '; '}
+                  <code class="orbit-advisory-code-wrap">{version}</code>
+                </>
+              ))}
+            </td>
+          </tr>
+        )
+      }
+      {
+        showSeverityRow && (
+          <tr>
+            <th scope="row">Severity</th>
+            <td>
+              {advisory.severity && <span>{advisory.severity}</span>}
+              {advisory.severity && cvssLabel && ' '}
+              {cvssLabel && <span class="orbit-advisory-cvss">({cvssLabel})</span>}
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.cwes.length > 0 && (
+          <tr>
+            <th scope="row">CWE</th>
+            <td>
+              {advisory.cwes.map((cwe, index) => (
+                <>
+                  {index > 0 && ', '}
+                  <span class="orbit-mono">{cwe.id}</span>
+                  {cwe.name ? ` (${cwe.name})` : ''}
+                </>
+              ))}
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.references.length > 0 && (
+          <tr>
+            <th scope="row">References</th>
+            <td>
+              {advisory.references.length === 1 ? (
+                <a class="orbit-advisory-ref" href={advisory.references[0].url}>
+                  {advisory.references[0].label}
+                </a>
+              ) : (
+                <ul class="orbit-advisory-list">
+                  {advisory.references.map((ref) => (
+                    <li>
+                      <a class="orbit-advisory-ref" href={ref.url}>
+                        {ref.label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </td>
+          </tr>
+        )
+      }
+      {
+        advisory.credits.length > 0 && (
+          <tr>
+            <th scope="row">Credit</th>
+            <td>
+              {advisory.credits.map((credit, index) => (
+                <>
+                  {index > 0 && ', '}
+                  {credit.url ? <a href={credit.url}>{credit.name}</a> : credit.name}
+                  {credit.type ? ` (${credit.type})` : ''}
+                </>
+              ))}
+            </td>
+          </tr>
+        )
+      }
+    </tbody>
+  </table>
+
+  {
+    advisory.descriptionHtml && (
+      <section class="orbit-advisory-body" aria-labelledby="advisory-description">
+        <h2 id="advisory-description">Description</h2>
+        <Fragment set:html={advisory.descriptionHtml} />
+      </section>
+    )
+  }
+</StarlightPage>

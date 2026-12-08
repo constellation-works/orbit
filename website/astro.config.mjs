@@ -275,6 +275,7 @@ export default defineConfig({
           label: 'Project',
           items: [
             { label: 'Changelog', link: '/changelog/' },
+            { label: 'Security', link: '/security/' },
             { slug: 'contributing', label: 'Contributing' },
             { slug: 'privacy', label: 'Privacy' },
           ],

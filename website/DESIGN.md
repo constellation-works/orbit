@@ -31,7 +31,7 @@ The sidebar follows the reader from setup to lookup. Labels are short and name t
 | **Concepts** | Overview, Tasks, Agents and crews, Activities and jobs, Routines and auto-tasks | The model to hold in your head. |
 | **Guides** | Overview, then six sub-groups: Deliver, Interfaces, Improve, Multiple machines, Maintain, Extend | One job per page. |
 | **Reference** | CLI, Configuration, the YAML formats, Policies, Where state lives, Resident mandates | Lookup. |
-| **Project** | Changelog, Contributing, Privacy | About the project. |
+| **Project** | Changelog, Security, Contributing, Privacy | About the project. |
 
 Rules:
 
@@ -130,7 +130,7 @@ Documentation pages use Starlight's three columns: sidebar, a content column of 
 - Below 50rem the homepage shows a Menu disclosure (`HomeMenu.astro`) for the section links
   and theme; documentation pages keep Starlight's sidebar menu.
 - The footer is one line: the licence and telemetry statement, and links to GitHub,
-  Changelog, Contributing and Privacy.
+  Changelog, Security, Contributing and Privacy.
 
 ### 3.5 Components
 
@@ -206,9 +206,11 @@ Mechanics:
 - Links are site-relative with a trailing slash (`/how-to/dashboard/#tasks`).
 - Code fences always name a language. Asides (`:::note`, `:::tip`, `:::caution`) are for
   something the reader would be hurt by missing: at most one or two a page.
-- Pages are Markdown, written by hand. Two routes under `src/pages/` are the exceptions:
-  `/changelog/` renders the repository's `CHANGELOG.md`, and `/tasks/` is the landing for
-  the task links Orbit mints into pull requests.
+- Pages are Markdown, written by hand. Three route groups under `src/pages/` are the
+  exceptions: `/changelog/` renders the repository's `CHANGELOG.md`, `/tasks/` is the
+  landing for the task links Orbit mints into pull requests, and `/security/` renders
+  published security advisories (plus `/security/advisories.atom`) from GitHub's advisory
+  record at build time.
 
 ## 5. Stack
 
