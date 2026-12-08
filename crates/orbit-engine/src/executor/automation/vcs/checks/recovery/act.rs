@@ -7,23 +7,23 @@ use serde_json::json;
 use std::cell::OnceCell;
 use std::ops::ControlFlow;
 
-use super::super::super::operations;
-use super::super::super::pr_answers::PullRequestStatus;
-use super::super::base_update::contains;
-use super::super::jobs::describe;
-use super::super::suspect::green_base_proof;
 use super::classify::{ClassifiedFailures, LandingChecks, classify_failed_checks, task_history};
 use super::state::{CheckRecovery, CheckRecoveryStep};
 use crate::context::{
     HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::checks::base_update::contains;
 use crate::executor::automation::vcs::checks::classify::onto_passing_tip;
 use crate::executor::automation::vcs::checks::failure::{
     CheckFailureClass, FailedJob, unreadable_job_text,
 };
+use crate::executor::automation::vcs::checks::jobs::describe;
 use crate::executor::automation::vcs::checks::rerun::{
     CiRerunPlanInputs, CiRerunStep, RerunLanding, plan_ci_rerun, request_classification_rerun,
 };
+use crate::executor::automation::vcs::checks::suspect::green_base_proof;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::PullRequestStatus;
 
 /// The requeue evidence for a failure whose automatic repair is already spent.
 const REQUEUE_OUTCOME: &str = "the automatic repair is already spent, so the owner ends the claim \
@@ -220,7 +220,10 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                         | CheckFailureClass::Inconclusive
                 )
         })
-        && !super::super::failure_ledger::head_was_rerun(history(), head)
+        && !crate::executor::automation::vcs::checks::failure_ledger::head_was_rerun(
+            history(),
+            head,
+        )
     {
         match request_classification_rerun(
             host,
@@ -345,8 +348,10 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             match host.admit_handoff_base_update(&context.handoff_id, &request)? {
                 orbit_types::workflow::PrBaseUpdateAdmission::Reserved => {}
                 orbit_types::workflow::PrBaseUpdateAdmission::Observe(previous) => {
-                    super::super::super::completion_deadline::Deadline(previous.deadline_ms)
-                        .remaining()?;
+                    crate::executor::automation::vcs::completion_deadline::Deadline(
+                        previous.deadline_ms,
+                    )
+                    .remaining()?;
                     return Ok(CheckRecoveryStep::Wait);
                 }
                 // A spent budget waits out the deadline for the base itself to

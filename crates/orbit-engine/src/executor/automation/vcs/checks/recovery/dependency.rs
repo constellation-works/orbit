@@ -5,9 +5,9 @@ use orbit_types::workflow::CiDependencyEvidenceRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::super::operations;
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
+use crate::executor::automation::vcs::operations;
 
 /// What authenticating a waiter's dependency record reads through the
 /// provider adapter: the landing's host, checkout, candidate, PR, head and
@@ -169,11 +169,14 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         .map(|job| {
             // The planner authenticates a stopped job only as a transient root
             // carrying its conclusion signature; a log-classified job stays flaky.
-            let classification = if super::super::jobs::is_conclusion_signature(&job.signature) {
-                CheckFailureClass::Transient.as_str()
-            } else {
-                "flaky"
-            };
+            let classification =
+                if crate::executor::automation::vcs::checks::jobs::is_conclusion_signature(
+                    &job.signature,
+                ) {
+                    CheckFailureClass::Transient.as_str()
+                } else {
+                    "flaky"
+                };
             orbit_types::workflow::CiRerunRoot {
                 job_id: job.job_id,
                 check: job.label.clone(),

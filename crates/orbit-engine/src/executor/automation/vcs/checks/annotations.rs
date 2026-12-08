@@ -17,12 +17,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::operations;
-use super::super::pr_answers::{RequiredChecks, read_required_checks_observed};
 use super::changed_path::candidate_changed_paths;
 use super::failure::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::{RequiredChecks, read_required_checks_observed};
 
 /// Annotations an evidence text lists before it summarizes the rest.
 const MAX_LISTED: usize = 20;

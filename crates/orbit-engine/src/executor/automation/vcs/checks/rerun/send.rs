@@ -9,12 +9,13 @@ use orbit_types::workflow::{
 use serde_json::json;
 use std::path::Path;
 
-use super::super::super::operations;
 use super::conclusion::cancellation_timeout_reason;
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::history::{HistoryWrite, record_check_history};
 use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
+use crate::executor::automation::vcs::completion_deadline;
+use crate::executor::automation::vcs::operations;
 
 /// The route-specific meaning of spending the shared rerun budget.
 pub(super) enum RerunPurpose<'a> {
@@ -34,12 +35,7 @@ pub(super) fn admit_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
     plan: CiRerunPlan,
     purpose: RerunPurpose<'_>,
 ) -> Result<CiRerunStep, OrbitError> {
-    match host.admit_ci_rerun(
-        tasks,
-        handoff,
-        &plan,
-        crate::executor::automation::vcs::completion_deadline::now_ms()?,
-    )? {
+    match host.admit_ci_rerun(tasks, handoff, &plan, completion_deadline::now_ms()?)? {
         CiRerunAdmission::Backoff { not_before_ms } => {
             let reason = format!("infrastructure CI retry backs off until {not_before_ms} ms");
             let note =
@@ -135,8 +131,10 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
 ) -> Result<bool, OrbitError> {
     // The exact set and budget are durable now. A lost/error reply is
     // ambiguous; never retransmit. The next poll reads actual checks.
-    if !matches!(host.admit_ci_rerun(tasks,handoff,plan,super::super::super::completion_deadline::now_ms()?)?,CiRerunAdmission::Observe(previous) if *previous==*plan)
-    {
+    if !matches!(
+        host.admit_ci_rerun(tasks, handoff, plan, completion_deadline::now_ms()?)?,
+        CiRerunAdmission::Observe(previous) if *previous == *plan
+    ) {
         return Ok(false);
     }
     let run_id = plan.run_id;
@@ -215,7 +213,7 @@ pub(in crate::executor::automation::vcs::checks) fn infrastructure_backoff<
         return Ok(None);
     };
     let history = host.get_task_history(task)?;
-    let now = super::super::super::completion_deadline::now_ms()?;
+    let now = completion_deadline::now_ms()?;
     for entry in history
         .iter()
         .rev()

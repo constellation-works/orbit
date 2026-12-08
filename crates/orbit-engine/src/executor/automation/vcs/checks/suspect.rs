@@ -9,19 +9,17 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::super::ci::log_signature;
-use super::super::operations::{
-    CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobEvent, CiJobObservation,
-    CiJobStatus,
-};
-use super::super::{
-    git::{git_output, git_output_paths},
-    operations,
-};
 use super::changed_path::candidate_changed_paths;
 use super::history::{HistoryWrite, record_check_history};
 use super::jobs;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::ci::log_signature;
+use crate::executor::automation::vcs::git::{git_output, git_output_paths};
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::{
+    CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobEvent, CiJobObservation,
+    CiJobStatus,
+};
 
 /// Whether an untouched-path failure needs same-check base and PR-rerun evidence.
 pub(super) enum UntouchedBaseEvidence {

@@ -6,18 +6,18 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::super::super::ci::log_signature::error_signature;
-use super::super::git::git_output;
-use super::super::operations;
-use super::super::operations::{
-    CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
-};
 use super::base_update::contains;
 use super::jobs::{
     answers, commit_jobs, excerpt, failed_step, infrastructure_evidence, same_job, unsuccessful,
 };
 use super::log::{CheckReadGap, prerequisite_log};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::ci::log_signature::error_signature;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::operations::{
+    CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
+};
 
 /// Base commits, the starting one included, read for a job that ran to a
 /// result before the evidence counts as missing.
