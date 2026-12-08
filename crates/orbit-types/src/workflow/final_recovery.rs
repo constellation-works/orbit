@@ -275,6 +275,14 @@ impl FinalRecoveryDecision {
                 field: "fault_evidence",
             });
         }
+        if matches!(
+            &decision,
+            Self::Escalate { act: None, .. } | Self::FrictionReported { act: None, .. }
+        ) {
+            return Err(FinalRecoveryError::Malformed {
+                reason: "missing field `act`".to_string(),
+            });
+        }
         Ok((decision, FaultAttribution::new(fault, evidence)))
     }
 
