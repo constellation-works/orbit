@@ -180,16 +180,24 @@ observation. Attention, admission and the clock tick read that cache.
 including its condition, reason and expiry. A wait opens a decision only
 when the shared retry bound is spent or it reaches
 `workflow.final_recovery_wait_hours` (default 24, allowed 1–720) with its
-condition still outstanding. A seat with `answer_triage` can review the
-resulting reversible request, which carries the recent wait history. When the
-failed run published its own pull request, that request recommends keeping the
-task blocked: its requeue answer resumes the pull request, and is refused until
-every required check on the recorded head has passed. Once the base is green,
-rerun those checks and requeue, or discard the candidate with
-`orbit task requeue <id> --discard-candidate`. An escalation records `act = "reversible"` for an Orbit
-operation within the workspace seat's rights or `act = "authority"` for
-an act outside Orbit. Code records refused recovery steps and exhausted
-retry bounds as reversible.
+condition still outstanding. A seat with `answer_triage` can answer a
+final-recovery wait request only when it has no human action, the request and
+all answers are routine or reversible, and no answer archives, rejects or
+lands the task. The resident may choose only the recommended answer. The
+request carries the recent wait history.
+
+A published-PR wait review is different: it carries a human action, so an
+operator must answer it. A resident grant alone cannot settle either option.
+The recommended **Keep blocked** option leaves the task blocked and keeps its
+pull request. **Requeue — resume the pull request** returns the task to backlog
+so its next run resumes that pull request; requeue is refused until every
+required check on the pull request's recorded head has passed. Once the base is
+green, rerun the pull request's failed required checks, then have the operator
+answer `done` (or run `orbit task requeue <id>`). To start over instead, discard
+the candidate with `orbit task requeue <id> --discard-candidate`. An escalation
+records `act = "reversible"` for an Orbit operation within the workspace seat's
+rights or `act = "authority"` for an act outside Orbit. Code records refused
+recovery steps and exhausted retry bounds as reversible.
 
 The bound has no configuration key. Before it escalates, final recovery runs
 bounded mechanical steps (resume the run, rerun CI, requeue), and a
