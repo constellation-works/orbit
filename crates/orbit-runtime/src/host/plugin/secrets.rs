@@ -388,10 +388,10 @@ impl PluginSecretStore {
         // under a broader mode.
         atomic_write_private_text(&path, &body)
             .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
-        // Sync bottom-up through the directories this store created, so a
-        // concurrently created or previously unsynced one cannot leave the file
-        // unreachable.
-        for dir in &lock.sync_dirs {
+        // The durable atomic write already synced the store directory after
+        // rename. Sync only its ancestors here, so a concurrently created or
+        // previously unsynced one cannot leave the file unreachable.
+        for dir in lock.sync_dirs.iter().skip(1) {
             sync_store_dir(dir)?;
         }
         Ok(())

@@ -193,10 +193,11 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
             .push((path.to_path_buf(), observed_file.exists()));
     })));
 
+    let syncs_before_create = orbit_common::fs::io::durability_syncs_requested();
     let first = store.put("demo", "token", &value("secret")).expect("put");
     let create = events.replace(Vec::new());
-    // Bottom-up through the directories this write created, ending at the
-    // deepest one that already existed.
+    // The store directory comes first, followed by each new ancestor and the
+    // deepest one that already existed. The atomic helper syncs the first.
     let expected: Vec<_> = dir
         .ancestors()
         .take_while(|path| *path != global_root)
@@ -209,13 +210,20 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     );
     assert_eq!(
         create.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-        expected.iter().collect::<Vec<_>>()
+        expected.iter().skip(1).collect::<Vec<_>>(),
+        "the atomic helper syncs the store directory; the store syncs its new ancestors"
     );
     assert!(
         create.iter().all(|(_, exists)| *exists),
         "rename precedes directory syncs"
     );
+    assert_eq!(
+        orbit_common::fs::io::durability_syncs_requested() - syncs_before_create,
+        expected.len() as u64 + 1,
+        "the atomic helper syncs the staged file and store directory, then the store syncs each new ancestor"
+    );
 
+    let syncs_before_swap = orbit_common::fs::io::durability_syncs_requested();
     let swap = store
         .compare_and_swap("demo", "token", &value("rotated"), Some(&first))
         .expect("compare and swap");
@@ -225,15 +233,26 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     ));
     assert_eq!(
         events.replace(Vec::new()),
-        vec![(dir.clone(), true)],
-        "an existing store syncs only its own directory"
+        Vec::<(std::path::PathBuf, bool)>::new(),
+        "an existing store relies on the atomic helper's post-rename directory sync"
+    );
+    assert_eq!(
+        orbit_common::fs::io::durability_syncs_requested() - syncs_before_swap,
+        2,
+        "the atomic helper syncs the staged file and store directory once each"
     );
 
+    let syncs_before_remove = orbit_common::fs::io::durability_syncs_requested();
     assert!(store.remove("demo", "token").expect("remove"));
     assert_eq!(
         events.replace(Vec::new()),
         vec![(dir, false)],
         "unlink precedes directory sync"
+    );
+    assert_eq!(
+        orbit_common::fs::io::durability_syncs_requested() - syncs_before_remove,
+        1,
+        "last-secret removal syncs the directory containing the deleted file"
     );
     assert!(!store.remove("demo", "token").expect("absent removal"));
     assert!(events.borrow().is_empty());
@@ -288,13 +307,10 @@ fn first_noop_publishes_directories_before_later_put() {
             .collect();
         assert_eq!(
             events.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-            expected
-                .iter()
-                .chain(std::iter::once(&dir))
-                .collect::<Vec<_>>()
+            expected.iter().collect::<Vec<_>>()
         );
-        assert!(events[..expected.len()].iter().all(|(_, exists)| !exists));
-        assert!(events.last().expect("put sync").1);
+        assert!(events.iter().all(|(_, exists)| !exists));
+        assert!(file.exists(), "the later put publishes the secret file");
         drop(events);
         crate::host::plugin::secrets::observe_secret_syncs(None);
     }
