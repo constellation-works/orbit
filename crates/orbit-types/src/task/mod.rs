@@ -46,9 +46,9 @@ pub use artifacts::{
 };
 pub use context::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, CONTEXT_CREATION_GRANT_VERSION, CONTEXT_FILES_PRUNED_EVENT,
-    CONTEXT_FILES_WIDENED_EVENT, ContextCreationGrant, ContextCreationState, ContextFilesWidening,
-    ContextWideningStep, LegacyContextPruningRecord, MAX_CONTEXT_CREATION_SELECTORS,
-    context_files_sha256,
+    CONTEXT_FILES_WIDENED_EVENT, ContextCreationGrant, ContextCreationHistoryEvent,
+    ContextCreationState, ContextFilesWidening, ContextWideningStep, LegacyContextPruningRecord,
+    MAX_CONTEXT_CREATION_SELECTORS, context_files_sha256,
 };
 pub use decision::{
     ACCEPT_FINDINGS_ANSWER_ID, AGENT_DECISION_MAX_OPTIONS, AGENT_DECISION_MIN_OPTIONS,

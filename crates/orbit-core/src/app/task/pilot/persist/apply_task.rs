@@ -246,9 +246,7 @@ pub(in super::super) fn apply_task(
                 &current.context_files,
                 current.updated_at,
                 current.context_creation_sealed_at,
-                history
-                    .iter()
-                    .map(|entry| (entry.event.as_str(), entry.note.as_deref())),
+                history.iter(),
             )
             .identity();
             if creation_identity != snapshot.context_creation_identity {

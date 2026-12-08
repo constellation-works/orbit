@@ -9,8 +9,8 @@ use orbit_store::contract::{
 };
 use orbit_types::identity::OrbitId;
 use orbit_types::task::{
-    CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationState, TaskComplexity, TaskHistoryEntry,
-    TaskRelation, TaskRelationType,
+    CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationGrant, ContextCreationState, TaskComplexity,
+    TaskDecision, TaskHistoryEntry, TaskRelation, TaskRelationType,
 };
 use orbit_types::task::{CrewSource, ExternalRef, TaskPriority, TaskType};
 use serde::{Deserialize, Serialize};
@@ -127,10 +127,7 @@ fn creation_state(bundle: &Snapshot) -> ContextCreationState {
         &bundle.envelope.context_files,
         bundle.envelope.updated_at,
         bundle.envelope.context_creation_sealed_at,
-        bundle
-            .events
-            .iter()
-            .map(|event| (event.event_type.as_str(), event.note.as_deref())),
+        bundle.events.iter(),
     )
 }
 
@@ -402,6 +399,23 @@ fn maintained_document_edits_rebind_creation_intent_to_the_new_revision() {
     };
     let before = before_grant.identity();
     assert_eq!(grant_event_count(&id), 1);
+    let initial_grant_row = initial_snapshot
+        .events
+        .iter()
+        .rev()
+        .find(|event| event.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .expect("initial grant row");
+    assert_eq!(
+        initial_grant_row.decision,
+        Some(TaskDecision::ContextCreationAuthorized(
+            before_grant.clone()
+        )),
+        "create_task must persist typed TaskDecision alongside the compatibility note"
+    );
+    assert_eq!(
+        initial_grant_row.note.as_deref(),
+        Some(before_grant.to_note().as_str())
+    );
     assert_eq!(
         initial_snapshot.envelope.context_creation_sealed_at,
         Some(initial_snapshot.envelope.updated_at)
@@ -474,14 +488,122 @@ fn maintained_document_edits_rebind_creation_intent_to_the_new_revision() {
     );
 
     // Mutating `context_files` or authorizing/revoking a selector still
-    // appends exactly one `context_creation_authorized` row each time.
+    // appends exactly one `context_creation_authorized` row each time, with a
+    // typed decision and compatibility note.
     rescope(&store, &id, &[EXISTING, NEW, OTHER_NEW], &[OTHER_NEW]).expect("authorize selector");
     assert_eq!(grant_event_count(&id), 2);
     assert_eq!(state(&store, &id).selectors(), [NEW, OTHER_NEW]);
+    let rescope_snapshot = snapshot(&id);
+    let ContextCreationState::Current(rescope_grant) = creation_state(&rescope_snapshot) else {
+        panic!("rescope keeps grant current");
+    };
+    let rescope_row = rescope_snapshot
+        .events
+        .iter()
+        .rev()
+        .find(|event| event.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .expect("rescope grant row");
+    assert_eq!(
+        rescope_row.decision,
+        Some(TaskDecision::ContextCreationAuthorized(
+            rescope_grant.clone()
+        )),
+        "make_creation_grant must persist typed TaskDecision alongside the compatibility note"
+    );
+    assert_eq!(
+        rescope_row.note.as_deref(),
+        Some(rescope_grant.to_note().as_str())
+    );
+
+    // Stripping `note` keeps the typed grant current and preserves identity();
+    // stripping `decision` (pre-change note-only fixture) also resolves identically.
+    let events_path = bundle_path(&id).join(TASK_EVENTS_FILE_NAME);
+    let write_events = |rows: &[orbit_types::task::TaskEventRowV2]| {
+        let content = rows
+            .iter()
+            .map(|row| serde_json::to_string(row).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        std::fs::write(&events_path, content).unwrap();
+    };
+    let original_events = rescope_snapshot.events.clone();
+    let mut typed_only = original_events.clone();
+    typed_only
+        .iter_mut()
+        .rev()
+        .find(|row| row.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .unwrap()
+        .note = None;
+    write_events(&typed_only);
+    let typed_only_state = state(&store, &id);
+    assert_eq!(
+        typed_only_state,
+        ContextCreationState::Current(rescope_grant.clone())
+    );
+    assert_eq!(typed_only_state.identity(), Some(rescope_grant.identity()));
+
+    let mut legacy_note_only = original_events.clone();
+    legacy_note_only
+        .iter_mut()
+        .rev()
+        .find(|row| row.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .unwrap()
+        .decision = None;
+    write_events(&legacy_note_only);
+    let legacy_state = state(&store, &id);
+    assert_eq!(
+        legacy_state,
+        ContextCreationState::Current(rescope_grant.clone())
+    );
+    assert_eq!(legacy_state.identity(), Some(rescope_grant.identity()));
+
+    // Wrong decision variant, malformed legacy note, and mismatched task_id all fail closed.
+    let mut wrong_variant = original_events.clone();
+    wrong_variant
+        .iter_mut()
+        .rev()
+        .find(|row| row.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .unwrap()
+        .decision = Some(TaskDecision::DrainApprovalHeld {
+        classification: "other".to_string(),
+    });
+    write_events(&wrong_variant);
+    assert_eq!(state(&store, &id), ContextCreationState::Void);
+
+    let mut malformed_legacy = legacy_note_only.clone();
+    malformed_legacy
+        .iter_mut()
+        .rev()
+        .find(|row| row.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .unwrap()
+        .note = Some("not-json".to_string());
+    write_events(&malformed_legacy);
+    assert_eq!(state(&store, &id), ContextCreationState::Void);
+
+    let mut mismatched_task = original_events.clone();
+    let mut bad_grant = rescope_grant.clone();
+    bad_grant.task_id = "ORB-99999".to_string();
+    mismatched_task
+        .iter_mut()
+        .rev()
+        .find(|row| row.event_type == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        .unwrap()
+        .decision = Some(TaskDecision::ContextCreationAuthorized(bad_grant));
+    write_events(&mismatched_task);
+    assert_eq!(state(&store, &id), ContextCreationState::Void);
+
+    write_events(&original_events);
 
     rescope(&store, &id, &[EXISTING, NEW], &[]).expect("revoke selector");
     assert_eq!(grant_event_count(&id), 3);
     assert_eq!(state(&store, &id).selectors(), [NEW]);
+
+    // Also verify `ContextCreationGrant::from_note` compatibility remains intact.
+    assert_eq!(
+        ContextCreationGrant::from_note(&rescope_grant.to_note()),
+        Some(rescope_grant)
+    );
 }
 
 #[test]
