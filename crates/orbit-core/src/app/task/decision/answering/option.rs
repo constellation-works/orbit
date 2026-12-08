@@ -534,7 +534,7 @@ pub(super) fn triage_option_edit(
 /// Whether a block-triage option returns the blocked task to `backlog`.
 /// Reject, land and archive take another status and do not resume a
 /// published candidate.
-fn option_returns_blocked_task_to_backlog(action: &Option<DecisionAction>) -> bool {
+pub(crate) fn option_returns_blocked_task_to_backlog(action: &Option<DecisionAction>) -> bool {
     !matches!(
         action,
         Some(DecisionAction::Reject | DecisionAction::Land | DecisionAction::Archive)

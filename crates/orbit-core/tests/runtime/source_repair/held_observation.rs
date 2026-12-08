@@ -412,6 +412,87 @@ fn interrupted_decisions_keep_other_options() {
     );
 }
 
+/// A `Decide` on an interrupted published run offers only answers it can
+/// apply: a change of crew, a re-pilot or a split without a rewrite returns
+/// the task to backlog, which the run's candidate refuses, so each is
+/// stripped, `dismiss` is kept and the checkpoint resume is named.
+fn interrupted_decisions_strip_every_backlog_return_without_rewrite() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Change crew", "consequence": "Run on another crew",
+                 "action": {"kind": "change_crew", "crew": "haiku"}},
+                {"summary": "Re-pilot", "consequence": "Plan again",
+                 "action": {"kind": "re_pilot"}},
+                {"summary": "Split", "consequence": "File a follow-up",
+                 "action": {"kind": "split", "title": "Follow-up",
+                            "description": "The rest of the work",
+                            "acceptance_criteria": ["Follow-up is done"]}}
+            ],
+            "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|answer| answer.id.as_str())
+            .collect::<Vec<_>>(),
+        ["dismiss"]
+    );
+    assert!(request.answers[0].option.is_none());
+    assert_eq!(request.recommended.as_deref(), Some("dismiss"));
+    let action = request.human_action.as_deref().unwrap();
+    assert!(
+        action.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "the human action names the resume: {action}"
+    );
+    answer(&f, &request, "dismiss").unwrap();
+    assert_eq!(status(&f), TaskStatus::Blocked);
+}
+
+/// A backlog return the run's candidate refuses is stripped beside an option
+/// that does not return the task, which stays offered with the resume named.
+fn interrupted_decisions_keep_the_option_that_does_not_return_the_task() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Change crew", "consequence": "Run on another crew",
+                 "action": {"kind": "change_crew", "crew": "haiku"}},
+                {"summary": "Reject", "consequence": "Stop work",
+                 "action": {"kind": "reject"}}
+            ],
+            "recommended": 2
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|answer| answer.id.as_str())
+            .collect::<Vec<_>>(),
+        ["2"]
+    );
+    assert_eq!(request.recommended.as_deref(), Some("2"));
+    let action = request.human_action.as_deref().unwrap();
+    assert!(
+        action.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "the human action names the resume: {action}"
+    );
+}
+
 fn unpublished_interrupted_escalation_keeps_requeue() {
     let mut f = Fixture::new();
     f.replace_refs(Vec::new());
@@ -450,6 +531,8 @@ crate::scenario_table!(
     an_ordinary_escalation_keeps_its_requeue_answer,
     an_interrupted_publication_offers_an_applicable_answer,
     interrupted_decisions_keep_other_options,
+    interrupted_decisions_strip_every_backlog_return_without_rewrite,
+    interrupted_decisions_keep_the_option_that_does_not_return_the_task,
     unpublished_interrupted_escalation_keeps_requeue,
     interrupted_publication_cannot_be_automatically_requeued
 );

@@ -203,9 +203,11 @@ comes from the leaf's own input, not the adopting drain's `--allow-crew`. See
 [adopting a dead leaf's pull request](../runbooks/RB-18-stuck-job-runs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
 
 When final recovery parks an interrupted run, its decision keeps the task
-blocked instead of offering a requeue that cannot adopt an interrupted source.
-The decision names `orbit job resume <run>` after the original worker stops;
-the resume admission checks still apply.
+blocked and offers no answer that returns it to `backlog` without a rewrite
+(a requeue, a crew change, a re-pilot or a split), since none can adopt an
+interrupted source. When every answer is stripped, `dismiss` (keep blocked)
+is the only answer. The decision names `orbit job resume <run>` after the
+original worker stops; the resume admission checks still apply.
 
 An `--auto-fix` drain also repairs Orbit pull requests that no run is watching
 any more. When a task's newest delivery leaf ended `failed`, `timeout`,

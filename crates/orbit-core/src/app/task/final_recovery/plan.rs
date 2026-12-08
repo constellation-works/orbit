@@ -8,6 +8,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{FinalRecoveryDecision, TransientInfraBlock};
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
+use crate::app::task::decision::option_returns_blocked_task_to_backlog;
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
@@ -207,23 +208,20 @@ impl Plan {
         raise.human_action = Some(action);
     }
 
-    /// An interrupted record cannot be requeued as a published repair source,
-    /// even after its original worker exits. Keep the decision applicable and
-    /// direct the operator to the checkpoint resume after the worker stops.
+    /// An interrupted published run cannot be requeued as a repair source,
+    /// even after its original worker exits, so the answer refuses every
+    /// backlog return that carries no rewrite. Strip those options, keep
+    /// `dismiss` when none remain, and direct the operator to the checkpoint
+    /// resume after the worker stops.
     pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest) {
         let Some(raise) = self.raise.as_mut() else {
             return;
         };
-        let original_len = raise.answers.len();
         raise.answers.retain(|answer| {
             !answer.option.as_ref().is_some_and(|option| {
-                option.action == Some(DecisionAction::Requeue) && option.rewrite.is_none()
+                option.rewrite.is_none() && option_returns_blocked_task_to_backlog(&option.action)
             })
         });
-        if raise.answers.len() == original_len {
-            return;
-        }
-        let run_id = &request.run_id;
         if raise.answers.is_empty() {
             raise.answers = vec![DecisionAnswer {
                 risk_tier: Default::default(),
@@ -240,6 +238,7 @@ impl Plan {
         {
             raise.recommended = None;
         }
+        let run_id = &request.run_id;
         let earlier = raise.human_action.take().filter(|s| !s.trim().is_empty());
         let mut action = format!(
             "Run {run_id} is interrupted and its original worker may still be running. \
