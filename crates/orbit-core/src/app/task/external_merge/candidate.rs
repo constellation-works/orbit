@@ -361,7 +361,7 @@ pub(super) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt, &task, claims)?;
-    if let Some(owed) = settlement_hold(rt, &task.id, revoked.as_ref()) {
+    if let Some(owed) = settlement_hold(rt, &task.id, task.status, revoked.as_ref()) {
         return Err(owed);
     }
     build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
@@ -765,15 +765,17 @@ pub(super) fn stopped_publication_mismatch(
     Ok((!differs.is_empty()).then(|| differs.join(", ")))
 }
 
-/// Why a delivered task stays in review though its pull request merged, or
-/// `None` when nothing holds it: it still owes criteria after deploy, or its
-/// implementer handed off an acceptance criterion unmet or partly met. An
-/// unreadable history or unmet-criteria report holds it too. Approval, or a
-/// later handoff that reports every criterion met, releases an unclaimed task;
-/// a `handed_off` claim must be recovered instead.
+/// Why a delivered task stays in its status though its pull request merged,
+/// or `None` when nothing holds it: it still owes criteria after deploy, or
+/// its implementer handed off an acceptance criterion unmet or partly met. An
+/// unreadable history or unmet-criteria report holds it too. Approval (a
+/// `review` task only), or a later handoff that reports every criterion met,
+/// releases an unclaimed task; a blocked one must first move back to work; a
+/// `handed_off` claim must be recovered instead.
 pub(super) fn settlement_hold(
     rt: &OrbitRuntime,
     task_id: &str,
+    status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
 ) -> Option<String> {
     let owed = task::get_task(rt, task_id)
@@ -781,7 +783,7 @@ pub(super) fn settlement_hold(
         .err()
         .map(|error| error.to_string());
     owed.or_else(|| match task::get_task_history(rt, task_id) {
-        Ok(history) => unmet_criteria_hold(&history, revoked),
+        Ok(history) => unmet_criteria_hold(&history, task_id, status, revoked),
         Err(error) => Some(match revoked {
             Some(revoked) => format!(
                 "held for review: unreadable task history: {error}; {}",
@@ -804,9 +806,13 @@ fn recover_handed_off_claim_hint(claim_id: &str, primary_status: &str, detail: &
 ///
 /// An active `handed_off` claim (`revoked.is_some()`) rejects ordinary
 /// approval and cannot receive a later handoff until recovered, so the
-/// suggested remedy names `orbit task recover-claim` in that state.
+/// suggested remedy names `orbit task recover-claim` in that state. An
+/// unclaimed `blocked` task cannot be approved, so its remedy is to move it
+/// back to work.
 fn unmet_criteria_hold(
     history: &[TaskHistoryEntry],
+    task_id: &str,
+    status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
 ) -> Option<String> {
     match UnmetCriteriaReport::current(history) {
@@ -822,6 +828,14 @@ fn unmet_criteria_hold(
                     "to accept the shortfall, or use `--status blocked` or `--status backlog` \
                      to follow it up",
                 ),
+            ),
+            None if status == TaskStatus::Blocked => format!(
+                "held: the implementer of run {} handed off {}; the task stays blocked, and \
+                 approval applies only to a review task, so move it back to work with \
+                 `orbit task update {task_id} --status in-progress` (or `--status backlog`) \
+                 and have a later handoff report every criterion met",
+                report.run_id,
+                report.summary(),
             ),
             None => format!(
                 "held for review: the implementer of run {} handed off {}; approve the task or \
