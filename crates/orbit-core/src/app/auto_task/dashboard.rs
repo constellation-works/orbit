@@ -11,11 +11,11 @@ use orbit_types::workflow::auto_task_tag;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::mint::AutoTaskMintAdmission;
 use super::projection::AutoTaskListingProfile;
 use super::{
-    AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintRefusal, AutoTaskScheduleError,
-    AutoTaskScheduleOutcome, AutoTaskScheduleProfile, AutoTaskToggleError, AutoTaskToggleOutcome,
-    AutoTaskToggleProfile,
+    AutoTaskMintError, AutoTaskMintRefusal, AutoTaskScheduleError, AutoTaskScheduleOutcome,
+    AutoTaskScheduleProfile, AutoTaskToggleError, AutoTaskToggleOutcome, AutoTaskToggleProfile,
 };
 use super::{DashboardWrite, DashboardWritten, Listing, operation};
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
