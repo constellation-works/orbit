@@ -1,13 +1,13 @@
 ---
 type: design
-summary: "Spec: the task-pilot instruction reduced to its core — what the pilot judges stays in prose under a byte budget; machine-checkable rules move to prepare and apply, mode rules load on demand, cases become fixtures"
+summary: "Spec: the task-pilot instruction reduced to its core — what the pilot judges stays in prose under a byte budget; machine-checkable rules move to prepare and apply, mode rules load on demand, cases become fixtures, and a rule is removed when no pilot crew's fixture needs it"
 last_validated: 2026-12-07
 title: Spec — Pilot instruction core
 owner: claude
 status: Draft
 feature: task-pilot
 tags: [task-pilot, spec]
-related_features: [task-pilot, pilot-notes, eval-harness, activity-job]
+related_features: [task-pilot, pilot-notes, eval-harness, activity-job, 0-orbit]
 related_artifacts: [ORB-33786]
 last_updated: 2026-12-07
 ---
@@ -19,6 +19,12 @@ in prepare or apply. A fact about the implementing lane is one row of one table.
 mode or one kind of task reaches the pilot only with a partition that needs it. A case that once
 went wrong is a fixture, not a paragraph. The always-loaded instruction has a byte budget that CI
 enforces.
+
+This is the first place Orbit holds a change to its own instructions to the loop its
+[vision](../../0-orbit/3_vision.md#1-the-outcome) sets for every change it makes to itself:
+proposed, tested against what happened, recorded, and removed when it no longer changes a
+result. Automation already proposes pilot fixes. What has been missing is the test, the record
+and the removal ([The standing loop](#the-standing-loop)).
 
 **Status.** Proposed on 2026-12-07 at the operator's request; nothing here is built. It waits on
 the operator's approval ([ORB-33786]). Every number is measured at `48960ebe0a` (agent-main,
@@ -284,6 +290,38 @@ the `pilot-block-patterns` auto-task. This rule is recorded as a decision
 ([4_decisions.md](../4_decisions.md#a-pilot-fix-lands-in-code-or-a-fixture-before-prose)); the
 budget makes it bite, because a fix that adds prose must remove prose.
 
+## The standing loop
+
+The sections above reduce the instruction once. These three rules keep it reduced, and keep it
+fitted as the pilot crews' models change. All three use one tool, the
+[origin-case fixture suite](#origin-case-fixtures).
+
+| When | What runs | What it decides |
+|---|---|---|
+| The instruction or a section changes, by a person or by automation | The suite on the old and the new text, every pilot crew | The change lands only with no regression |
+| A pilot crew is added, or a crew's model changes | The suite on that crew | A result for each case, recorded for the operator. The pool stays the operator's to set |
+| The same event, afterwards | Each prose rule's case, run on every crew with the rule removed | A rule whose case passes without it in all three runs on every crew is removed |
+
+**Removal.** The third row is what the instruction has never had. A better model needs fewer
+rules, so the instruction should shrink when a model improves, and today it can only grow. A
+rule removed this way keeps its fixture; if a later model fails the case, the suite says so and
+the rule returns by the [order of a fix](#size-budget-and-the-order-of-a-fix).
+
+**The record.** Each suite run is stored as an artifact on the task that made the change: the
+instruction's digest, the result of each case for each crew, and the prompt bytes and tokens of
+each run. Each fixture names the rule it guards and the task that first reported the case. For
+any line of the instruction, the record then answers three questions: which case it is there
+for, which crews still need it, and what it costs to send.
+
+**Who proposes.** Today a person, the friction-curation brief or the `pilot-block-patterns`
+auto-task proposes a pilot fix, and nothing tests it. Under this design every proposer passes
+the same suite, and the change lands through the ordinary task loop. Automation that proposes a
+removal, or runs the third row unprompted when a model changes, is a later step and is not
+designed here.
+
+The removal rule is recorded as a decision
+([4_decisions.md](../4_decisions.md#a-pilot-rule-stays-only-while-a-fixture-needs-it)).
+
 ## Evidence
 
 The brief for this design proposed replaying past pilot verdicts through both instructions. This
@@ -359,6 +397,9 @@ ran under, so recall and agreement are used instead.
   dropped; the rest is moved or compressed.
 - **Evidence.** The paired run doubles pilot spend for about six days, and the fixture suite is
   about 720 pilot runs each time the instruction changes.
+- **Standing loop.** A crew added or changed costs one suite run on that crew (about 120 runs)
+  and one removal pass: three runs a crew for each rule that still has prose. The number of such
+  rules is not known until the core is rewritten.
 - **Build.** A fixture runner, a validate-only path in apply, the section mechanism in prepare
   and the host, three candidate derivations and one size gate.
 - **Expected gain, unproven.** Fewer prompt tokens is arithmetic. That cheap pilot crews judge
@@ -371,12 +412,13 @@ Each step lands and is seen stable before the next is filed.
 
 1. The fixture suite and its runner; baseline the current instruction.
 2. The moves to code, one task each. The instruction loses only the lines each replaces.
-3. Conditional sections, moved verbatim, on step 1 of the
-   [instruction sections build order](../../activity-job/specs/instruction-sections.md#7-build-order).
+3. Conditional sections, moved verbatim, on the
+   [instruction sections mechanism](../../activity-job/specs/instruction-sections.md#4-first-user-the-task-pilot).
    The fixtures decide.
 4. The core rewritten to the forms above, under the budget. Fixtures, then the paired run, then
    the switch.
 5. The size gate, and the order-of-a-fix rule in the two automation briefs.
+6. The removal pass, run by hand at the next change of a pilot crew's model.
 
 ## Not checked
 
@@ -389,6 +431,9 @@ Each step lands and is seen stable before the next is filed.
 - Blame names the last commit to touch a line. An origin in a table may be a later edit of an
   older rule.
 - The instruction also serves other workspaces; every measurement here is ws_orbit's.
+- How often a pilot crew's model changes, and whether a past change made any rule unnecessary.
+  The removal rule rests on the vision's premise, not on a measured case.
+- Whether three passes in three runs is a safe bar for removing a rule that guards a rare case.
 
 ## Task References
 

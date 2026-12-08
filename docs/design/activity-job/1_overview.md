@@ -31,8 +31,8 @@ auto-sequence lifecycle is introduced; ordinary ordering and `when` skips remain
 
 **Instruction sections (proposed).** [Instruction sections](./specs/instruction-sections.md)
 proposes that an agent activity declare named sections of instruction text, each appended only
-for a run whose host-derived facts match its condition ([ORB-33786]). Nothing is built; it waits
-on the operator's approval.
+for a run whose input and tasks match its condition, with the task pilot as the first user
+([ORB-33786]). Nothing is built; it waits on the operator's approval.
 
 > **Release scope.** Orbit executes agent activities through the CLI agent path only. The `backend: http | cli | auto` selector and the engine-driven HTTP agent loop were removed in [ORB-10801]; see [specs/backend-resolution.md](./specs/backend-resolution.md) for the migration.
 

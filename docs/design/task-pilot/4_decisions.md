@@ -7,7 +7,7 @@ status: Draft
 feature: task-pilot
 doc_role: decisions
 type: design
-summary: "Decisions: a pilot fix lands in code or a fixture before instruction prose"
+summary: "Decisions: a pilot fix lands in code or a fixture before instruction prose; a pilot rule stays only while a fixture needs it"
 tags: [task-pilot]
 ---
 
@@ -47,6 +47,39 @@ briefs that file pilot fixes.
   has no standing to stay.
 - Cost: a pilot fix takes longer to land, and a case no machine can see and no fixture reproduces
   has no cheap home; it waits for a budgeted line of prose and may stay unfixed meanwhile.
+
+## A pilot rule stays only while a fixture needs it
+
+**Recorded:** 2026-12 · [ORB-33786]
+
+*Proposed with the [instruction core spec](./specs/instruction-core.md#the-standing-loop); it
+binds once the operator approves that spec.*
+
+### Context
+
+Rules entered the pilot instruction and none left, because nothing could show that a rule was
+no longer needed. The pilot crews' models are replaced often, and a rule written for one
+model's mistake stays in the prompt of a model that does not make it. Orbit's
+[vision](../0-orbit/3_vision.md#1-the-outcome) says a rule that no longer changes a result is
+removed. The alternatives were to remove by judgment at a periodic rewrite, which was tried and
+regrew, or never to remove.
+
+### Decision
+
+Every prose rule in the pilot instruction has a fixture that names it. When a pilot crew is
+added or its model changes, each rule's case is run on every crew without the rule, and a rule
+whose case passes without it in all three runs on every crew is removed. Its fixture
+stays. A rule comes back only by the order of a fix. A later instruction that adopts fixtures
+takes the same rule.
+
+### Consequences
+
+- The instruction shrinks when models improve, and each line of it has a case and a crew that
+  still needs it.
+- A removed rule is still guarded: the suite fails if a later model needs it again.
+- Cost: suite spend at every model change; and a rule that guards a rare case can pass by
+  chance, be removed, and let the case through until the suite next runs on the crew that
+  needs it.
 
 ## Task References
 

@@ -1964,37 +1964,10 @@ condition, before any new block is wired into the prompt.
 ### Consequences
 
 - The prompts one activity can produce are countable: one variant a section. A fixture suite
-  and an experiment can name each.
+  can name each.
 - The audit row names what a run read.
 - Cost: text that differs by one word between two cases becomes two sections that repeat the
   rest, and a rule that depends on two facts at once needs a section for the combination.
-
----
-
-## A section the host cannot decide is loaded
-
-**Recorded:** 2026-12-07 · [ORB-33786]
-
-*Proposed with the [instruction sections spec](./specs/instruction-sections.md); it binds once
-the operator approves that spec.*
-
-### Context
-
-Some conditions read what a run examines: changed paths and the tasks that produced them. The
-host can fail to derive these (a missing range, a Git error). The run could be refused, could
-proceed without the sections, or could proceed with them.
-
-### Decision
-
-When a fact a condition reads is unavailable, the section is appended and the audit row marks
-the facts partial. This holds for every later fact: an undecidable condition counts as matched.
-
-### Consequences
-
-- The fallback is the behaviour before sections existed: the run reads everything.
-- A domain rule is never dropped without a trace.
-- Cost: such a run spends tokens on sections that may not apply, and its `matched` flags are
-  not usable as a segment key, so a readout must exclude runs marked partial.
 
 ---
 
