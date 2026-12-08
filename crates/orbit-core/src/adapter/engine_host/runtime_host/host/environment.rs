@@ -32,6 +32,7 @@ impl HostEnvironment for EngineHost<'_> {
         run_id: &str,
         owed: &[orbit_types::workflow::OwedCriterion],
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         validation::admit_owed_criteria(self.runtime, task_id, run_id, owed)
     }
 

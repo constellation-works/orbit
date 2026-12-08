@@ -924,3 +924,174 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         );
     }
 }
+
+#[test]
+fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
+    use orbit_engine::{PrAutoFixRequest, ReviewGate};
+    use orbit_types::workflow::{
+        CiRerunAdmission, CiRerunPlan, CiRerunRoot, OwedCriterion, PrAutoFixBlocker,
+        PrBaseUpdateAdmission, PrBaseUpdateReservation, PrInfrastructureAdmission,
+        PrInfrastructureEvidence,
+    };
+
+    let evidence: PrInfrastructureEvidence = serde_json::from_value(json!({
+        "repository": "owner/repository",
+        "repository_id": 500,
+        "pr_number": "42",
+        "head_sha": "a".repeat(40),
+        "head_branch": "candidate",
+        "base_branch": "main",
+        "base_sha": "b".repeat(40),
+        "required": [{"context": "protected", "app_id": 900}],
+        "missing": {"context": "protected", "app_id": 900},
+        "app_id": 900,
+        "workflow_id": 600,
+        "workflow_path": ".github/workflows/ci.yml",
+        "workflow_source": "jobs: {}",
+        "workflow_blob": "c".repeat(40),
+        "workflow_job": "protected",
+        "prerequisite": "state",
+        "prerequisite_job_id": 1000,
+        "run_id": 700,
+        "run_attempt": 1,
+        "event": "pull_request",
+        "policy": {"effective_rules": []},
+        "provider": {},
+        "run": {"id": 700},
+        "jobs": {"total_count": 1},
+        "log": "gh: Service Unavailable (HTTP 503)"
+    }))
+    .unwrap();
+    let base_update = PrBaseUpdateReservation {
+        execution: "fence-run".into(),
+        repository: "owner/repository".into(),
+        pr_number: "42".into(),
+        head_sha: "a".repeat(40),
+        head_branch: "candidate".into(),
+        base_branch: "main".into(),
+        base_sha: "b".repeat(40),
+        deadline_ms: 12345,
+        evidence: json!({"policy":"frozen","cause":"absent"}),
+    };
+    let rerun = CiRerunPlan {
+        schema_version: 1,
+        repository: "owner/repository".into(),
+        repository_id: 1,
+        pr_number: "42".into(),
+        head_sha: "a".repeat(40),
+        head_branch: "candidate".into(),
+        base_branch: "main".into(),
+        accepted_base: "b".repeat(40),
+        run_id: 700,
+        run_attempt: 1,
+        workflow_id: 600,
+        roots: vec![CiRerunRoot {
+            job_id: 1000,
+            check: "test".into(),
+            classification: "flaky".into(),
+            signature: "observed failure".into(),
+        }],
+        failed_jobs: vec![json!({"id":1000})],
+        authentication: json!({"fixture":"provider authenticated by engine"}),
+    };
+    let owed = [OwedCriterion {
+        criterion: 1,
+        host: "host".into(),
+        command: "command".into(),
+        target: "p95 <= 150 ms".into(),
+        candidate_evidence: "evidence".into(),
+    }];
+
+    for terminal_state in [JobRunState::Interrupted, JobRunState::Cancelled] {
+        let fx = FenceFixture::new(None);
+        let run = fx
+            .jobs
+            .insert_job_run(
+                JOB_NAME,
+                1,
+                Utc::now(),
+                Some(json!({ "task_ids": [fx.task_id] })),
+                None,
+            )
+            .unwrap();
+        fx.jobs
+            .mark_job_run_running(&run.run_id, Utc::now(), 999_999_999)
+            .unwrap();
+        let state = PipelineState::new(run.run_id.clone(), JOB_NAME.to_string(), json!({}));
+        fx.jobs.write_run_state(&run.run_id, &state).unwrap();
+        let host = EngineHost::new(&fx.runtime).with_run_id(&run.run_id);
+        let ids = [fx.task_id.clone()];
+
+        // Live control: a non-terminal bound run keeps reserving.
+        assert!(matches!(
+            host.admit_pr_infrastructure("live-run", &ids, &evidence)
+                .unwrap(),
+            PrInfrastructureAdmission::Reserved(_)
+        ));
+        assert!(matches!(
+            host.admit_pr_base_update(&ids, &base_update).unwrap(),
+            PrBaseUpdateAdmission::Reserved
+        ));
+        assert!(matches!(
+            host.admit_ci_rerun(&ids, None, &rerun, 1_000).unwrap(),
+            CiRerunAdmission::Reserved
+        ));
+
+        assert!(
+            fx.jobs
+                .finalize_job_run(&run.run_id, terminal_state, Utc::now(), Some(50))
+                .unwrap()
+        );
+        let before = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let assert_fenced = |label: &str, result: Result<(), orbit_common::OrbitError>| {
+            let err = result.expect_err(&format!("{terminal_state} {label} must be refused"));
+            assert!(
+                err.to_string()
+                    .contains("a terminal run admits no further work"),
+                "{terminal_state} {label}: unexpected error: {err}"
+            );
+        };
+
+        assert_fenced(
+            "admit_pr_auto_fix",
+            host.admit_pr_auto_fix(&PrAutoFixRequest {
+                run_id: run.run_id.clone(),
+                task_ids: ids.to_vec(),
+                pr_number: "42".into(),
+                head_sha: "a".repeat(40),
+                blocker: PrAutoFixBlocker::FailedChecks,
+                allowed_crews: json!(null),
+            })
+            .map(drop),
+        );
+        assert_fenced(
+            "admit_handoff_base_update",
+            host.admit_handoff_base_update("handoff", &base_update)
+                .map(drop),
+        );
+        assert_fenced(
+            "admit_pr_base_update",
+            host.admit_pr_base_update(&ids, &base_update).map(drop),
+        );
+        assert_fenced(
+            "admit_ci_rerun",
+            host.admit_ci_rerun(&ids, None, &rerun, 2_000).map(drop),
+        );
+        assert_fenced(
+            "admit_pr_infrastructure",
+            host.admit_pr_infrastructure("late-run", &ids, &evidence)
+                .map(drop),
+        );
+        assert_fenced(
+            "admit_owed_criteria",
+            host.admit_owed_criteria(&fx.task_id, &run.run_id, &owed),
+        );
+
+        let after = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        assert_eq!(
+            before.len(),
+            after.len(),
+            "{terminal_state}: refused admissions must leave task history unchanged"
+        );
+    }
+}

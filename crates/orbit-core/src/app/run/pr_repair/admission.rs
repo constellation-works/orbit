@@ -28,6 +28,15 @@ use crate::application::contracts::EngineHostPort;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, complexity_crews_key, random_crew_ticket};
 
+/// The host a reservation write goes through: bound to the executing run when
+/// there is one, so a run that turned terminal cannot append to the ledger.
+fn host_for_run<'a, P: EngineHostPort>(port: &'a P, bound_run_id: Option<&str>) -> P::Host<'a> {
+    match bound_run_id {
+        Some(run_id) => port.engine_host_for_run(run_id),
+        None => port.engine_host(),
+    }
+}
+
 /// Decide one auto-fix repair, recording it when admitted.
 ///
 /// The crew is drawn first, through the same frozen per-run draw the
@@ -36,6 +45,7 @@ use crate::unit::crew_pool::{self, complexity_crews_key, random_crew_ticket};
 /// cannot serve refuses the repair; nothing escalates to another pool.
 pub(crate) fn admit_pr_auto_fix(
     rt: &OrbitRuntime,
+    bound_run_id: Option<&str>,
     request: &PrAutoFixRequest,
 ) -> Result<PrAutoFixAdmission, OrbitError> {
     // A claimed worker writes its owner's record only through the typed
@@ -122,7 +132,7 @@ pub(crate) fn admit_pr_auto_fix(
             let note = serde_json::to_string(attempt).map_err(|error| {
                 OrbitError::Execution(format!("auto-fix attempt could not be recorded: {error}"))
             })?;
-            rt.engine_host().apply_task_automation_update(
+            host_for_run(rt, bound_run_id).apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
                     append_history: vec![
@@ -148,6 +158,7 @@ pub(crate) fn admit_pr_auto_fix(
 /// Reserve infrastructure recovery without drawing or invoking a crew.
 pub(crate) fn admit_pr_infrastructure(
     rt: &OrbitRuntime,
+    bound_run_id: Option<&str>,
     execution: &str,
     task_ids: &[String],
     evidence: &orbit_types::workflow::PrInfrastructureEvidence,
@@ -172,7 +183,7 @@ pub(crate) fn admit_pr_infrastructure(
         if let PrInfrastructureAdmission::Reserved(reservation) = &admitted {
             let note = serde_json::to_string(reservation)
                 .map_err(|error| OrbitError::Execution(error.to_string()))?;
-            rt.engine_host().apply_task_automation_update(
+            host_for_run(rt, bound_run_id).apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
                     append_history: vec![
@@ -199,10 +210,11 @@ pub(crate) fn admit_pr_infrastructure(
 /// for inherited failures and missing workflow emission.
 pub(crate) fn admit_pr_base_update(
     rt: &OrbitRuntime,
+    bound_run_id: Option<&str>,
     task_ids: &[String],
     request: &orbit_types::workflow::PrBaseUpdateReservation,
 ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
-    reserve_pr_base_update(rt, task_ids, request)
+    reserve_pr_base_update(rt, bound_run_id, task_ids, request)
 }
 
 pub(crate) fn admit_handoff_base_update(
@@ -278,6 +290,7 @@ pub(crate) fn admit_handoff_base_update(
 
 fn reserve_pr_base_update(
     rt: &OrbitRuntime,
+    bound_run_id: Option<&str>,
     task_ids: &[String],
     request: &orbit_types::workflow::PrBaseUpdateReservation,
 ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
@@ -298,7 +311,7 @@ fn reserve_pr_base_update(
     rt.stores().tasks().with_task_write_lock(primary, &mut || {
         let admitted = decide_pr_base_update(&task::get_task_history(rt, primary)?, request);
         if matches!(admitted, PrBaseUpdateAdmission::Reserved) {
-            rt.engine_host().apply_task_automation_update(
+            host_for_run(rt, bound_run_id).apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
                     append_history: vec![
@@ -323,6 +336,7 @@ fn reserve_pr_base_update(
 /// Reserve the shared retry while holding owner/claim admission.
 pub(crate) fn admit_ci_rerun(
     rt: &OrbitRuntime,
+    bound_run_id: Option<&str>,
     task_ids: &[String],
     handoff_id: Option<&str>,
     plan: &orbit_types::workflow::CiRerunPlan,
@@ -426,7 +440,7 @@ pub(crate) fn admit_ci_rerun(
             now_ms,
         );
         if matches!(admitted, CiRerunAdmission::Reserved) {
-            rt.engine_host().apply_task_automation_update(
+            host_for_run(rt, bound_run_id).apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
                     append_history: vec![
