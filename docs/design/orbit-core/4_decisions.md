@@ -345,7 +345,7 @@ sync [ORB-27881]).
 
 ### Context
 
-[STD-02@8 §R7](../../standards/STD-02-architecture-and-errors/STD-02.md)
+[STD-02@8 §R7](../../standards/STD-02-architecture-and-errors/rust/rules.md)
 defines the v6 CLI boundary: the CLI crate holds argument declarations, the
 mapping from arguments to one operation, rendering and `main`, and depends on
 exactly one internal crate. Composition, adapters for external systems,
@@ -456,7 +456,7 @@ do not trigger a relocation.
 
 ### Context
 
-[STD-02@10 §R51](../../standards/STD-02-architecture-and-errors/STD-02.md)
+[STD-02@10 §R51](../../standards/STD-02-architecture-and-errors/rust/rules.md)
 requires that functions take at most seven parameters (receiver counted), forbids
 `#[allow]` or `#[expect]` of `clippy::too_many_arguments`, and requires new and
 changed functions to meet the rule while existing offenders run as a count that
