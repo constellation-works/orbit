@@ -16,6 +16,8 @@ pub(super) struct PublicationIdentity<'a> {
     /// The unpublished tip the source's certified chases carried `head` to:
     /// the only other local branch tip binding accepts.
     pub(super) certified_tip: Option<&'a super::certified_rebase::CertifiedRebaseTip>,
+    /// An unpublished local completion-repair commit awaiting re-review.
+    pub(super) completion_repair_tip: Option<&'a super::publication::CompletionRepairTip>,
     /// The preserved non-accept before-landing reviewer commit on a durable ref.
     pub(super) preserved_review_tip: Option<&'a super::publication::PreservedReviewTip>,
 }
@@ -38,6 +40,7 @@ pub(super) fn bind_source_publication_with(
         allow_missing_branch,
         allow_base_only_merge,
         certified_tip,
+        completion_repair_tip,
         preserved_review_tip,
     } = identity;
     let repo = &rt.paths().repo_root;
@@ -85,60 +88,78 @@ pub(super) fn bind_source_publication_with(
     // source proves the tip with its own `commit` checkpoint; the remote
     // and PR stay bound to P below. Anything else keeps the refusal, so an
     // empty or divergent commit still refuses.
-    let (candidate_head, preserved_review, pre_authenticated_merge) = if held_same_tree_tip {
-        (None, None, None)
-    } else {
-        match &local_lookup {
-            Ok(Some(oid)) if oid.to_string() == head => (None, preserved_review_tip, None),
-            // The published head P stays the remote and PR identity below;
-            // the local tip T is adopted only as the end of the source's
-            // certified chase chain from P, and only while it still contains
-            // the base the last chase landed it on.
-            Ok(Some(oid)) if certified_tip.is_some_and(|tip| oid.to_string() == tip.head) => {
-                (certified_tip, None, None)
-            }
-            Ok(Some(oid))
-                if preserved_review_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
-            {
-                (None, preserved_review_tip, None)
-            }
-            Err(error) if allow_missing_branch && error.code() == git2::ErrorCode::NotFound => {
-                (None, preserved_review_tip, None)
-            }
-            Ok(Some(oid))
-                if allow_base_only_merge
-                    && certified_tip.is_none()
-                    && preserved_review_tip.is_none() =>
-            {
-                let local_sha = oid.to_string();
-                let remote_head = read_remote_head().ok().flatten();
-                if remote_head.as_deref() == Some(local_sha.as_str()) {
-                    let history = crate::app::task::get_task_history(rt, &task.id)?;
-                    let proof = base_only_merge::authenticate_base_only_merge(
-                        repo,
-                        &source,
-                        &task,
-                        &state,
-                        &history,
-                        &base_only_merge::BaseOnlyMergeCandidate {
-                            branch,
-                            published_head: head,
-                            base_sha,
-                            base_branch,
-                            remote_head: &local_sha,
-                        },
-                    )?;
-                    (None, None, Some((local_sha, proof)))
-                } else {
-                    return Err(refuse_operator_decision("retained local branch moved"));
+    let (candidate_head, completion_repair, preserved_review, pre_authenticated_merge) =
+        if held_same_tree_tip {
+            (None, None, None, None)
+        } else {
+            match &local_lookup {
+                Ok(Some(oid)) if oid.to_string() == head => {
+                    (None, None, preserved_review_tip, None)
                 }
+                // The published head P stays the remote and PR identity below;
+                // the local tip T is adopted only as the end of the source's
+                // certified chase chain from P, and only while it still contains
+                // the base the last chase landed it on.
+                Ok(Some(oid)) if certified_tip.is_some_and(|tip| oid.to_string() == tip.head) => {
+                    (certified_tip, None, None, None)
+                }
+                // An unpublished local completion repair (auto-fix check repair
+                // or conflict rebase) validated before re-review left the local
+                // branch on its attested repair commit while origin and PR stay at P.
+                Ok(Some(oid))
+                    if completion_repair_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
+                {
+                    (None, completion_repair_tip, None, None)
+                }
+                Ok(Some(oid))
+                    if preserved_review_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
+                {
+                    (None, None, preserved_review_tip, None)
+                }
+                Err(error) if allow_missing_branch && error.code() == git2::ErrorCode::NotFound => {
+                    (None, None, preserved_review_tip, None)
+                }
+                Ok(Some(oid))
+                    if allow_base_only_merge
+                        && certified_tip.is_none()
+                        && completion_repair_tip.is_none()
+                        && preserved_review_tip.is_none() =>
+                {
+                    let local_sha = oid.to_string();
+                    let remote_head = read_remote_head().ok().flatten();
+                    if remote_head.as_deref() == Some(local_sha.as_str()) {
+                        let history = crate::app::task::get_task_history(rt, &task.id)?;
+                        let proof = base_only_merge::authenticate_base_only_merge(
+                            repo,
+                            &source,
+                            &task,
+                            &state,
+                            &history,
+                            &base_only_merge::BaseOnlyMergeCandidate {
+                                branch,
+                                published_head: head,
+                                base_sha,
+                                base_branch,
+                                remote_head: &local_sha,
+                            },
+                        )?;
+                        (None, None, None, Some((local_sha, proof)))
+                    } else {
+                        return Err(refuse_operator_decision("retained local branch moved"));
+                    }
+                }
+                _ => return Err(refuse_operator_decision("retained local branch moved")),
             }
-            _ => return Err(refuse_operator_decision("retained local branch moved")),
-        }
-    };
+        };
     if let Some(tip) = candidate_head
         && (!observation::resolves_to_commit(repo, &tip.head)?
             || !observation::is_git_ancestor(repo, &tip.target_base, &tip.head)?)
+    {
+        return Err(refuse_operator_decision("retained local branch moved"));
+    }
+    if let Some(tip) = completion_repair
+        && (!observation::resolves_to_commit(repo, &tip.head)?
+            || !observation::is_git_ancestor(repo, &tip.ancestor, &tip.head)?)
     {
         return Err(refuse_operator_decision("retained local branch moved"));
     }
@@ -156,6 +177,7 @@ pub(super) fn bind_source_publication_with(
                 (head.to_string(), None)
             } else if allow_base_only_merge
                 && candidate_head.is_none()
+                && completion_repair.is_none()
                 && preserved_review.is_none()
                 && let Some(remote_head) = remote_head
             {
@@ -212,6 +234,7 @@ pub(super) fn bind_source_publication_with(
     } else {
         candidate_head
             .map(|tip| tip.head.clone())
+            .or_else(|| completion_repair.map(|tip| tip.head.clone()))
             .or_else(|| preserved_review.map(|tip| tip.head.clone()))
     };
     let binding = SourceRepairBinding {

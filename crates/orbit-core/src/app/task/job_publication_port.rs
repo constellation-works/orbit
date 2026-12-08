@@ -146,4 +146,18 @@ pub(crate) trait TaskPublicationPort {
 
     /// The PR a final-recovery requeue preserved from the task's bound owner run.
     fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError>;
+
+    /// Whether `task`'s newest delivery run is a stopped held completion-retry
+    /// successor of `task.job_run_id` that kept the bound run's pipeline
+    /// publication (through `pr_failure_handoff` or a review-decision hold).
+    fn held_completion_retry_keeps_publication(&self, task: &Task) -> Result<bool, OrbitError>;
+
+    /// Operator guidance naming the run and command when `final_recovery` on
+    /// `run_id` is raising a decision for a pipeline-published task whose
+    /// non-rewrite backlog return is locally refused; `None` when applicable.
+    fn unrequeueable_published_recovery_action(
+        &self,
+        task: &Task,
+        run_id: &str,
+    ) -> Result<Option<String>, OrbitError>;
 }

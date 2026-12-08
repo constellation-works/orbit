@@ -63,10 +63,10 @@ pub(crate) fn write_candidate_requeue(
     // preserved publication, and every reader takes the newest decision
     // for a run as its outcome. Without a preservation record nothing is
     // resumed, so the run's recorded escalation stands.
-    let decided = task
-        .job_run_id
+    let decided = requeue
+        .preserved
         .as_ref()
-        .filter(|_| requeue.preserved.is_some())
+        .and_then(|entry| super::preserved_source_run_id(entry).or_else(|| task.job_run_id.clone()))
         .map(|run_id| {
             TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, FINAL_RECOVERY_DECIDED_EVENT)
                 .with_note(Some(format!(

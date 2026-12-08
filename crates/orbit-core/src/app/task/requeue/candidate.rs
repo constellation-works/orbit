@@ -468,8 +468,8 @@ fn stopped_run_held_candidate_with(
     Ok(Some((held, entry.at)))
 }
 
-/// Whether `task`'s current run pushed its own pull request and the
-/// failure handoff kept that publication (`candidate_preserved`).
+/// Whether `task`'s current run pushed its own pull request and either its
+/// failure handoff or a held completion-retry successor kept that publication.
 fn pipeline_publication_kept(rt: &OrbitRuntime, task: &Task) -> Result<bool, OrbitError> {
     if !run_published_through_pipeline(rt, task)? {
         return Ok(false);
@@ -477,15 +477,17 @@ fn pipeline_publication_kept(rt: &OrbitRuntime, task: &Task) -> Result<bool, Orb
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(false);
     };
-    let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)? else {
-        return Ok(false);
-    };
-    let Some(checkpoint) = state.failure_activity_checkpoint.as_ref() else {
-        return Ok(false);
-    };
-    let output = &checkpoint.output;
-    Ok(checkpoint.activity_name == "pr_failure_handoff"
-        && FailureHandoffDecision::from_output(output)
-            .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
-        && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true))
+    if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(run_id)?
+        && let Some(checkpoint) = state.failure_activity_checkpoint.as_ref()
+    {
+        let output = &checkpoint.output;
+        if checkpoint.activity_name == "pr_failure_handoff"
+            && FailureHandoffDecision::from_output(output)
+                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
+            && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true)
+        {
+            return Ok(true);
+        }
+    }
+    crate::app::port::TaskJob(rt).held_completion_retry_keeps_publication(task)
 }

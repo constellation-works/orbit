@@ -26,6 +26,8 @@ pub(crate) struct NativePublicationProof {
     pub(super) adopted: Option<SourceRepairBinding>,
     /// The unpublished tip the source's certified chases carried `head` to.
     pub(super) certified_tip: Option<super::certified_rebase::CertifiedRebaseTip>,
+    /// The unpublished local completion-repair commit awaiting re-review.
+    pub(super) completion_repair_tip: Option<super::publication::CompletionRepairTip>,
     /// The preserved landing-review fix commit carried to a durable ref.
     pub(super) preserved_review_tip: Option<super::publication::PreservedReviewTip>,
 }
@@ -458,6 +460,15 @@ pub(super) fn authenticate_publication_chain_with(
     // branch past `head` without publishing it. Binding still checks the
     // remote and the pull request against `head` exactly.
     let certified_tip = certified_rebase_tip(rt, source_id, state, head)?;
+    let completion_repair_tip = publication::unpublished_completion_repair_tip(
+        job,
+        state,
+        source.state,
+        branch,
+        base_branch,
+        head,
+        &rt.paths().repo_root,
+    )?;
     let preserved_review_tip = publication::preserved_landing_review_head(
         job,
         state,
@@ -476,6 +487,7 @@ pub(super) fn authenticate_publication_chain_with(
             .transpose()?,
         adopted,
         certified_tip,
+        completion_repair_tip,
         preserved_review_tip,
     })
 }

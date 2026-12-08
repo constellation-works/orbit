@@ -21,6 +21,17 @@ pub(super) struct PreservedReviewTip {
     pub(super) durable_ref: String,
 }
 
+/// An unpublished local repair commit recorded by `complete_pr` for re-review
+/// (`re_review_required: true`) when `re_push` has not published it yet.
+#[derive(Clone, Debug)]
+pub(super) struct CompletionRepairTip {
+    pub(super) head: String,
+    /// Commit `head` must descend from: the published head when
+    /// `rewritten == false` (a fast-forward check repair), or `rebased.base_sha`
+    /// when `rewritten == true` (a conflict/base rebase).
+    pub(super) ancestor: String,
+}
+
 /// The settlement, revalidation and publication step ids of one review layer.
 fn review_steps(landing: bool) -> (&'static str, &'static str, &'static str) {
     if landing {
@@ -179,25 +190,22 @@ fn require_input(job: &JobV2, id: &str, key: &str, expected: &str) -> Result<(),
     Ok(())
 }
 
-/// Whether `landing_push` ran and left a record. A step its `when:` skipped
-/// (for instance under review policy `none` or when a review made no fix) is
-/// checkpointed as `Success` with `Value::Null` and listed in `skipped_steps`,
-/// and terminal compaction clears `skipped_steps` on `success` and `cancelled`.
-/// Either shape means nothing was published; a `Success` step whose output is
-/// missing altogether or non-null still counts as recorded so tampering or
-/// unauthenticated later publications stay refused.
-fn landing_push_recorded(job: &JobV2, state: &PipelineState) -> bool {
-    if state
-        .pipeline
-        .get("landing_push")
-        .is_some_and(|v| !v.is_null())
-    {
+/// Whether `step_id` (such as `landing_push` or `re_push`) ran and left a
+/// record. A step its `when:` skipped (for instance under review policy `none`
+/// or when a review made no fix) is checkpointed as `Success` with
+/// `Value::Null` and listed in `skipped_steps`, and terminal compaction clears
+/// `skipped_steps` on `success` and `cancelled`. Either shape means nothing
+/// was published; a `Success` step whose output is missing altogether or
+/// non-null still counts as recorded so tampering or unauthenticated later
+/// publications stay refused.
+fn step_publication_recorded(job: &JobV2, state: &PipelineState, step_id: &str) -> bool {
+    if state.pipeline.get(step_id).is_some_and(|v| !v.is_null()) {
         return true;
     }
     let Some(index) = job
         .steps
         .iter()
-        .position(|step| step.id == "landing_push")
+        .position(|step| step.id == step_id)
         .map(|idx| idx as u32)
     else {
         return false;
@@ -212,8 +220,12 @@ fn landing_push_recorded(job: &JobV2, state: &PipelineState) -> bool {
         return false;
     }
     let null_skip = state.step_output(index) == Some(&Value::Null)
-        || state.pipeline.get("landing_push") == Some(&Value::Null);
+        || state.pipeline.get(step_id) == Some(&Value::Null);
     !null_skip
+}
+
+fn landing_push_recorded(job: &JobV2, state: &PipelineState) -> bool {
+    step_publication_recorded(job, state, "landing_push")
 }
 
 pub(super) fn published_head<'a>(
@@ -531,4 +543,115 @@ pub(super) fn preserved_landing_review_head(
         head: commit_sha.to_string(),
         durable_ref: durable_ref.to_string(),
     }))
+}
+
+/// Authenticate an unpublished local completion-repair commit recorded by
+/// `complete_pr` for re-review (`re_review_required: true`) when `re_push`
+/// has not published it yet.
+///
+/// An out-of-run auto-fix check repair or conflict rebase on a reviewed head
+/// leaves the local branch at the validated repair commit while `origin` and
+/// the PR stay at `published`. When the re-review rejects it and holds the run,
+/// this authenticates that exact local commit so source repair or requeue can
+/// carry it forward without pushing an unreviewed head.
+pub(super) fn unpublished_completion_repair_tip(
+    job: &JobV2,
+    state: &PipelineState,
+    source_state: JobRunState,
+    branch: &str,
+    base_branch: &str,
+    published: &str,
+    repo: &std::path::Path,
+) -> Result<Option<CompletionRepairTip>, OrbitError> {
+    if source_state == JobRunState::Success {
+        return Ok(None);
+    }
+    let Some(raw) = state
+        .pipeline
+        .get("complete_pr")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    if raw.get("re_review_required").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    if step_publication_recorded(job, state, "re_push") {
+        return Ok(None);
+    }
+    let complete = observation::authenticated_checkpoint(job, state, "complete_pr", "pr_complete")?;
+    let disagrees = |what: &str| {
+        refuse_operator_decision(format!(
+            "the completion re-review checkpoint disagrees ({what}); the local repair head is \
+             not an attested completion repair of the published head"
+        ))
+    };
+    let Some(rebased) = complete.get("rebased").filter(|value| value.is_object()) else {
+        return Err(disagrees("missing rebased payload"));
+    };
+    let tip = rebased
+        .get("head_sha")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let rebased_base = rebased
+        .get("base_sha")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if complete.get("phase").and_then(Value::as_str) != Some("complete")
+        || rebased.get("head").and_then(Value::as_str) != Some(branch)
+        || rebased.get("base").and_then(Value::as_str) != Some(base_branch)
+        || rebased.get("head_sha_before").and_then(Value::as_str) != Some(published)
+        || rebased.get("remote_sha_before").and_then(Value::as_str) != Some(published)
+        || !observation::is_exact_sha(tip)
+        || tip == published
+        || !observation::is_exact_sha(rebased_base)
+        || !observation::resolves_to_commit(repo, tip)?
+        || !observation::resolves_to_commit(repo, rebased_base)?
+    {
+        return Err(disagrees(
+            "rebased identity does not bind this branch and published head",
+        ));
+    }
+    let ancestor = match rebased.get("rewritten").and_then(Value::as_bool) {
+        Some(false) => {
+            if !observation::is_git_ancestor(repo, published, tip)? {
+                return Err(disagrees(
+                    "non-rewritten repair does not descend from published head",
+                ));
+            }
+            published.to_string()
+        }
+        Some(true) => {
+            if !observation::is_git_ancestor(repo, rebased_base, tip)? {
+                return Err(disagrees(
+                    "rewritten repair does not descend from rebased base",
+                ));
+            }
+            rebased_base.to_string()
+        }
+        None => return Err(disagrees("missing rewritten flag")),
+    };
+    Ok(Some(CompletionRepairTip {
+        head: tip.to_string(),
+        ancestor,
+    }))
+}
+
+/// The unpublished local completion-repair head recorded on `state` when
+/// `complete_pr` requested re-review and `re_push` never recorded output.
+/// Diagnostic only (for refusal messages); admission authenticates it in full.
+pub(super) fn recorded_unpublished_completion_head(state: &PipelineState) -> Option<String> {
+    if state.pipeline.get("re_push").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    let complete = state.pipeline.get("complete_pr")?;
+    if complete.get("re_review_required").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    complete
+        .get("rebased")?
+        .get("head_sha")?
+        .as_str()
+        .filter(|sha| observation::is_exact_sha(sha))
+        .map(str::to_string)
 }

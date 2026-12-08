@@ -7,6 +7,7 @@ use orbit_common::security::release::sha256_hex;
 use orbit_common::{OrbitError, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal};
 use orbit_engine::TaskAutomationUpdate;
 use orbit_engine::{HostEnvironment, RunLifecycle};
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{
@@ -627,12 +628,21 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<ConflictSourceRepairRoute, OrbitError> {
-    let Some(source_id) = task.job_run_id.as_deref() else {
+    let Some(bound_id) = task.job_run_id.as_deref() else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
     };
-    let Some(source) = crate::app::run::get_job_run_backend(rt, source_id)? else {
-        return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
+    let (source_id, source) = match crate::app::run::TaskPort(rt)
+        .held_review_decision_completion_retry(task, bound_id)?
+    {
+        Some((retry_id, retry, _)) => (retry_id, retry),
+        None => {
+            let Some(source) = crate::app::run::get_job_run_backend(rt, bound_id)? else {
+                return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
+            };
+            (bound_id.to_string(), source)
+        }
     };
+    let source_id = source_id.as_str();
     let source_state = Some(source.state);
     let Some(state) = crate::app::run::read_run_state(rt, source_id)? else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
@@ -1114,7 +1124,7 @@ fn observe_source_repair(
     let mut held_retry_lineage = None;
     if source.state == JobRunState::Held {
         if task.job_run_id.as_deref() != Some(source_id) {
-            held_retry_lineage = held_completion_retry_lineage(rt, &source, &task)?;
+            held_retry_lineage = held_completion_retry_lineage(rt, &source, &task, None)?;
             if held_retry_lineage.is_none() {
                 return Err(refuse("held publication is no longer the task's bound run"));
             }
@@ -1126,6 +1136,38 @@ fn observe_source_repair(
             source_id,
             &task::get_task_history(rt, task_id)?,
         )?;
+    } else if task.job_run_id.as_deref() == Some(source_id)
+        && !(source.state == JobRunState::Failed
+            && crate::app::run::read_run_state(rt, source_id)?
+                .as_ref()
+                .is_some_and(super::inline_publication::kept_inline_publication))
+    {
+        // When a held completion-retry successor (such as an out-of-run
+        // auto-fix hold) follows the bound publisher, that held successor owns
+        // source repair; refuse the bound run with the same direction
+        // `require_current_requeue_source` gives.
+        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+            task_id: Some(task.id.clone()),
+            limit: Some(1),
+            include_steps: false,
+            ..Default::default()
+        })?;
+        if let Some(listed) = newest
+            .first()
+            .filter(|run| run.run_id != source_id && run.state == JobRunState::Held)
+            && let Some(held) = crate::app::run::get_job_run_backend(rt, &listed.run_id)?
+            && (held.retry_source_run_id.as_deref() == Some(source_id)
+                || held_completion_retry_lineage(rt, &held, &task, Some(source_id))?.is_some())
+        {
+            require_current_requeue_source(
+                rt,
+                &task,
+                &source,
+                source_id,
+                &task::get_task_history(rt, task_id)?,
+            )?;
+        }
     }
     // A generic resume leaves the task bound to the checkpoint owner, so a
     // resumed source is that owner's continuation. Any other binding,
@@ -1187,6 +1229,7 @@ fn observe_source_repair(
             PublicationMode::Explicit {
                 allow_base_only_merge,
             },
+            None,
         )?,
     };
     if binding.base_only_merge.is_some()

@@ -124,8 +124,25 @@ impl TaskPublicationPort for TaskPort<'_> {
 
     fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError> {
         Ok(crate::app::run::published_resume(self.0, task)?
-            .filter(|resume| task.job_run_id.as_deref() == Some(resume.source_run_id.as_str()))
+            .filter(|resume| {
+                task.job_run_id.as_deref() == Some(resume.source_run_id.as_str())
+                    || self
+                        .held_completion_retry_keeps_publication_impl(task)
+                        .unwrap_or(false)
+            })
             .and_then(|resume| resume.pull_request)
             .and_then(|number| number.parse().ok()))
+    }
+
+    fn held_completion_retry_keeps_publication(&self, task: &Task) -> Result<bool, OrbitError> {
+        self.held_completion_retry_keeps_publication_impl(task)
+    }
+
+    fn unrequeueable_published_recovery_action(
+        &self,
+        task: &Task,
+        run_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.unrequeueable_published_recovery_action_impl(task, run_id)
     }
 }

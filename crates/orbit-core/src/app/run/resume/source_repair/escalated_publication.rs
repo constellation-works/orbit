@@ -20,10 +20,152 @@
 //! that head has passed (or the repository configures no required check).
 
 use orbit_types::task::TaskDocumentKind;
-use orbit_types::workflow::{FailureActivityCheckpoint, FailureHandoffDecision};
+use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint, FailureHandoffDecision};
 
 use super::*;
 use crate::app::task;
+
+impl crate::app::run::TaskPort<'_> {
+    /// Whether `task`'s newest `task_pr_pipeline` run is a conclusively stopped
+    /// held completion-retry successor of `task.job_run_id` that kept the bound
+    /// run's pipeline publication (through `pr_failure_handoff` or a review
+    /// decision hold), so a specification rewrite discards that publication
+    /// instead of stranding on an ambiguity refusal.
+    pub(crate) fn held_completion_retry_keeps_publication_impl(
+        &self,
+        task: &Task,
+    ) -> Result<bool, OrbitError> {
+        let rt = self.0;
+        if !rt.task_run_is_local(task) {
+            return Ok(false);
+        }
+        let Some(bound_id) = task.job_run_id.as_deref() else {
+            return Ok(false);
+        };
+        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
+            task_id: Some(task.id.clone()),
+            limit: Some(1),
+            include_steps: false,
+            ..Default::default()
+        })?;
+        let Some(listed) = newest
+            .first()
+            .filter(|run| run.run_id != bound_id && run.state == JobRunState::Held)
+        else {
+            return Ok(false);
+        };
+        let Some(held) = crate::app::run::get_job_run_backend(rt, &listed.run_id)? else {
+            return Ok(false);
+        };
+        if held_completion_retry_lineage(rt, &held, task, Some(bound_id))?.is_none() {
+            return Ok(false);
+        }
+        if super::published_owner::held_for_review_decision(&held) {
+            return Ok(true);
+        }
+        let Some(state) = crate::app::run::read_run_state(rt, &held.run_id)? else {
+            return Ok(false);
+        };
+        let Some(receipt) = state.failure_activity_checkpoint.as_ref() else {
+            return Ok(false);
+        };
+        let output = &receipt.output;
+        Ok(receipt.activity_name == "pr_failure_handoff"
+            && FailureHandoffDecision::from_output(output)
+                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
+            && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true))
+    }
+
+    /// Operator guidance when `final_recovery` on `run_id` is raising a decision
+    /// for a task with a pipeline publication whose non-rewrite backlog return is
+    /// already guaranteed to be refused locally (for instance, a terminal non-review
+    /// hold such as `delivery_repair_dispatched` or `delivery_check_evidence_inconclusive`,
+    /// or a run outside the bound publication lineage). Returns `None` when the
+    /// run is still running in the bound lineage or when local requeue checks pass.
+    pub(crate) fn unrequeueable_published_recovery_action_impl(
+        &self,
+        task: &Task,
+        run_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        let rt = self.0;
+        if !rt.task_run_is_local(task) {
+            return Ok(None);
+        }
+        let Some(bound_id) = task.job_run_id.as_deref() else {
+            return Ok(None);
+        };
+        let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+            return Ok(None);
+        };
+        if run.state == JobRunState::Held {
+            let Err(error) = escalated_publication_local_gate(rt, task) else {
+                return Ok(None);
+            };
+            let in_lineage = bound_id == run_id
+                || held_completion_retry_lineage(rt, &run, task, Some(bound_id))
+                    .ok()
+                    .flatten()
+                    .is_some();
+            let code = run.steps.last().and_then(|step| step.error_code.as_deref());
+            let local_repair = crate::app::run::read_run_state(rt, run_id)?
+                .and_then(|state| super::publication::recorded_unpublished_completion_head(&state))
+                .map(|head| format!(" (holding unpublished local repair `{head}`)"))
+                .unwrap_or_default();
+            let resumable_hold = matches!(
+                code,
+                Some(c)
+                    if c == DeliveryRefusal::CheckEvidenceInconclusive.error_code()
+                        || c == DeliveryRefusal::ForgeObservationUnavailable.error_code()
+            );
+            let action = if in_lineage && resumable_hold {
+                format!(
+                    "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
+                     Resume it with `orbit job resume {run_id}`, or discard the candidate with \
+                     `orbit task requeue {} --discard-candidate`.",
+                    task.id
+                )
+            } else if in_lineage {
+                format!(
+                    "Run `{run_id}` is held{local_repair} and cannot be requeued directly ({error}). \
+                     Run explicit source repair on `{run_id}` (`orbit.run` action `resume` with \
+                     `source_repair`), or discard the candidate with `orbit task requeue {} \
+                     --discard-candidate`.",
+                    task.id
+                )
+            } else {
+                format!(
+                    "Run `{run_id}` is held outside the task's bound publication `{bound_id}` \
+                     ({error}). Discard the candidate with `orbit task requeue {} --discard-candidate` \
+                     so a fresh delivery can start.",
+                    task.id
+                )
+            };
+            return Ok(Some(action));
+        }
+        if run.state == JobRunState::Running && bound_id != run_id {
+            let same_owner = run.retry_source_run_id.is_some()
+                && crate::app::run::read_run_state(rt, run_id)?.is_some_and(|state| {
+                    state
+                        .pipeline
+                        .get("worktree")
+                        .and_then(|v| v.get("job_run_id"))
+                        .and_then(Value::as_str)
+                        == Some(bound_id)
+                });
+            if !same_owner {
+                return Ok(Some(format!(
+                    "Run `{run_id}` does not descend from bound publication owner `{bound_id}`, so \
+                     a requeue cannot adopt its candidate. Wait for `{run_id}` to stop (or cancel \
+                     it with `orbit run cancel {run_id} --confirm`), then discard with `orbit task \
+                     requeue {} --discard-candidate`.",
+                    task.id
+                )));
+            }
+        }
+        Ok(None)
+    }
+}
 
 /// Check local escalated/pipeline publication requeue preconditions without
 /// contacting remotes or the forge.
@@ -31,7 +173,8 @@ pub(crate) fn escalated_publication_local_gate(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<(String, JobRun), OrbitError> {
-    escalated_publication_local_gate_with(rt, task, None, false)
+    let (source_id, source, _) = escalated_publication_local_gate_with(rt, task, None, false)?;
+    Ok((source_id, source))
 }
 
 pub(crate) fn escalated_publication_local_gate_with(
@@ -39,14 +182,31 @@ pub(crate) fn escalated_publication_local_gate_with(
     task: &Task,
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
-) -> Result<(String, JobRun), OrbitError> {
-    let (source_id, source) = stopped_failed_requeue_source_with(
+) -> Result<(String, JobRun, Option<Vec<String>>), OrbitError> {
+    let (bound_id, bound_source) = stopped_failed_requeue_source_with(
         rt,
         task,
         "the task's publication belongs to another machine",
         "the task has no run whose publication it could resume",
         observational,
     )?;
+    // When a held review-decision completion-retry successor (such as an
+    // out-of-run auto-fix whose re-review rejected and raised a decision)
+    // follows the bound publisher, the task remains bound to `bound_id` while
+    // the held successor owns the newest state and any unpublished local repair.
+    let (source_id, source, lineage, discard_since) = match crate::app::run::TaskPort(rt)
+        .held_review_decision_completion_retry(task, &bound_id)?
+    {
+        Some((retry_id, retry, lineage)) => {
+            super::published_owner::owner_source_identity_with(rt, &retry, task, observational)?;
+            let since = bound_source.created_at.min(retry.created_at);
+            (retry_id, retry, Some(lineage), since)
+        }
+        None => {
+            let since = bound_source.created_at;
+            (bound_id, bound_source, None, since)
+        }
+    };
     super::published_owner::require_stopped_published_requeue_source(&source)?;
     let loaded_entries;
     let entries = match history {
@@ -56,6 +216,12 @@ pub(crate) fn escalated_publication_local_gate_with(
             &loaded_entries
         }
     };
+    if entries
+        .iter()
+        .any(|e| e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= discard_since)
+    {
+        return Err(refuse("an operator discarded this run's candidate"));
+    }
     require_current_requeue_source(rt, task, &source, &source_id, entries)?;
     let state = crate::app::run::read_run_state(rt, &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
@@ -82,7 +248,7 @@ pub(crate) fn escalated_publication_local_gate_with(
         };
         if stored.spec_digest() != task.spec_digest()
             || entries.iter().any(|entry| {
-                entry.at >= source.created_at
+                entry.at >= discard_since
                     && entry.updated_documents().is_some_and(|documents| {
                         documents.iter().any(|document| {
                             matches!(
@@ -100,7 +266,7 @@ pub(crate) fn escalated_publication_local_gate_with(
             )));
         }
     }
-    Ok((source_id, source))
+    Ok((source_id, source, lineage))
 }
 
 /// Authenticate the PR `task`'s current run published through its own
@@ -113,10 +279,16 @@ pub(crate) fn escalated_publication_requeue_record_with(
     history: Option<&[TaskHistoryEntry]>,
     observational: bool,
 ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-    let (source_id, source) =
+    let (source_id, source, lineage) =
         escalated_publication_local_gate_with(rt, task, history, observational)?;
-    let (_, _, binding) =
-        observe_escalated_publication_with(rt, source, task.clone(), history, observational)?;
+    let (_, _, binding) = observe_escalated_publication_with(
+        rt,
+        source,
+        task.clone(),
+        lineage.as_deref(),
+        history,
+        observational,
+    )?;
     require_green_required_checks(rt, &binding)?;
     let entry = published_owner_requeue_record_with(rt, task, &source_id, observational)?
         .ok_or_else(|| refuse("the run's publication cannot be preserved"))?;
@@ -158,15 +330,28 @@ fn require_green_required_checks(
             "pull request #{number} conflicts with its base"
         )));
     }
+    let unpublished_note = binding
+        .candidate_head_sha
+        .as_deref()
+        .filter(|sha| *sha != binding.head_sha)
+        .map(|local_head| {
+            format!(
+                "; run `{}` holds unpublished local repair `{local_head}` — carry it forward \
+                 with explicit source repair (`orbit.run` action `resume` on `{}` with \
+                 `source_repair`)",
+                binding.source_run_id, binding.source_run_id
+            )
+        })
+        .unwrap_or_default();
     if !blockers.failed_required_checks.is_empty() {
         return Err(refuse(format!(
-            "required checks failed on the recorded head: {}",
+            "required checks failed on the recorded head: {}{unpublished_note}",
             blockers.failed_required_checks.join(", ")
         )));
     }
     if !blockers.pending_required_checks.is_empty() {
         return Err(refuse(format!(
-            "required checks have not finished on the recorded head: {}",
+            "required checks have not finished on the recorded head: {}{unpublished_note}",
             blockers.pending_required_checks.join(", ")
         )));
     }
@@ -175,13 +360,13 @@ fn require_green_required_checks(
     }
     if blockers.passed_required_checks.is_empty() && blockers.requires_status_checks != Some(false)
     {
-        return Err(refuse(
-            "the recorded head reports no required check, so none has passed",
-        ));
+        return Err(refuse(format!(
+            "the recorded head reports no required check, so none has passed{unpublished_note}"
+        )));
     }
     if !blockers.unreported_required_checks.is_empty() {
         return Err(refuse(format!(
-            "required checks have not reported on the recorded head: {}",
+            "required checks have not reported on the recorded head: {}{unpublished_note}",
             blockers.unreported_required_checks.join(", ")
         )));
     }

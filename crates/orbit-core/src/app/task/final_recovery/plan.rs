@@ -214,6 +214,25 @@ impl Plan {
     /// `dismiss` when none remain, and direct the operator to the checkpoint
     /// resume after the worker stops.
     pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest, task: &Task) {
+        let run_id = &request.run_id;
+        let action = format!(
+            "Run {run_id} is interrupted and its original worker may still be running. \
+             Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
+             its checkpoints. A requeue cannot repair an interrupted published source."
+        );
+        self.strip_unrequeueable_backlog_options(task, action);
+    }
+
+    /// A published run whose non-rewrite backlog return is locally refused
+    /// (such as a terminal non-review hold or a run outside the bound
+    /// publication lineage) must not raise options that would be refused on
+    /// apply. Strip those options, keep `dismiss` when none remain, and record
+    /// `action` naming the run and operator command.
+    pub(super) fn unrequeueable_publication(&mut self, task: &Task, action: String) {
+        self.strip_unrequeueable_backlog_options(task, action);
+    }
+
+    fn strip_unrequeueable_backlog_options(&mut self, task: &Task, mut action: String) {
         let Some(raise) = self.raise.as_mut() else {
             return;
         };
@@ -247,13 +266,7 @@ impl Plan {
         {
             raise.recommended = None;
         }
-        let run_id = &request.run_id;
         let earlier = raise.human_action.take().filter(|s| !s.trim().is_empty());
-        let mut action = format!(
-            "Run {run_id} is interrupted and its original worker may still be running. \
-             Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
-             its checkpoints. A requeue cannot repair an interrupted published source."
-        );
         if let Some(earlier) = earlier {
             action.push(' ');
             action.push_str(&earlier);

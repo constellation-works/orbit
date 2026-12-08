@@ -408,6 +408,7 @@ pub(super) fn observe_handoff_publication_with(
             allow_missing_branch: true,
             allow_base_only_merge: false,
             certified_tip: None,
+            completion_repair_tip: None,
             preserved_review_tip: None,
         },
         observational,
