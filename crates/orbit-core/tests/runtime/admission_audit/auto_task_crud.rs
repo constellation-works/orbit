@@ -338,3 +338,131 @@ crate::scenario_table!(
     show_and_mint_refuse_symlinked_definition_file,
     show_and_mint_refuse_symlinked_auto_tasks_directory
 );
+
+#[test]
+fn shared_mint_admission_refusal_and_receipt_profiles() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "shared_mint_admission_refusal_and_receipt_profiles",
+    ) {
+        return;
+    }
+
+    use orbit_core::app::auto_task::{
+        AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal,
+        Command, auto_task_mint_command, exec, project_auto_task_mint_receipt,
+    };
+    use serde_json::json;
+
+    let runtime = runtime();
+    orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("mint-shared", 60))
+        .expect("add definition");
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+
+    let expected_refusal =
+        "mint requires acknowledgement that schedule, enabled and dedupe are ignored";
+    let refused = auto_task_mint_command(
+        &core,
+        "mint-shared",
+        AutoTaskMintAdmission::Acknowledged(false),
+    );
+    let err = refused.expect_err("false acknowledgement must be refused");
+    assert!(
+        matches!(
+            err,
+            AutoTaskMintError::Refusal(AutoTaskMintRefusal::UnconditionalNotAcknowledged)
+        ),
+        "expected typed refusal, got {err:?}"
+    );
+    let mapped = OrbitError::from(err);
+    assert!(
+        matches!(&mapped, OrbitError::InvalidInput(message) if message == expected_refusal),
+        "unexpected OrbitError conversion: {mapped:?}"
+    );
+    assert_eq!(task_count(&runtime), 0);
+
+    let report = auto_task_mint_command(&core, "mint-shared", AutoTaskMintAdmission::Unconditional)
+        .expect("unconditional mint succeeds");
+    assert_eq!(report.name, "mint-shared");
+
+    let tool_receipt = project_auto_task_mint_receipt(&core, &report, AutoTaskMintProfile::Tool)
+        .expect("tool receipt");
+    assert_eq!(tool_receipt["id"], report.task.id);
+    assert_eq!(tool_receipt["title"], report.task.title);
+    assert_eq!(tool_receipt["status"], json!(report.task.status));
+
+    let acknowledged_receipt = project_auto_task_mint_receipt(
+        &core,
+        &report,
+        AutoTaskMintProfile::Acknowledged {
+            workspace: "ws_shared",
+        },
+    )
+    .expect("acknowledged receipt");
+    assert_eq!(
+        acknowledged_receipt,
+        json!({
+            "task_id": report.task.id,
+            "schema_version": 1,
+            "workspace": "ws_shared",
+            "action": "mint",
+            "kind": "auto_task",
+            "name": "mint-shared",
+        })
+    );
+
+    let http_receipt = project_auto_task_mint_receipt(&core, &report, AutoTaskMintProfile::Http)
+        .expect("http receipt");
+    assert_eq!(
+        http_receipt,
+        json!({
+            "name": "mint-shared",
+            "task_id": report.task.id,
+            "status": report.task.status,
+            "message": format!("Minted {} ({})", report.task.id, report.task.status),
+        })
+    );
+
+    let exec_refused = exec(
+        &core,
+        Command::AcknowledgedMint {
+            name: "mint-shared".into(),
+            workspace: "ws_shared".into(),
+            acknowledge_unconditional: false,
+        },
+    )
+    .map(orbit_core::app::auto_task::Outcome::into_value);
+    assert!(
+        matches!(
+            exec_refused,
+            Err(OrbitError::InvalidInput(ref message)) if message == expected_refusal
+        ),
+        "exec refusal mismatch: {exec_refused:?}"
+    );
+    assert_eq!(task_count(&runtime), 1);
+
+    let exec_ok = exec(
+        &core,
+        Command::AcknowledgedMint {
+            name: "mint-shared".into(),
+            workspace: "ws_shared".into(),
+            acknowledge_unconditional: true,
+        },
+    )
+    .expect("acknowledged exec mint")
+    .into_value();
+    let minted_id = exec_ok["task_id"].as_str().expect("task_id");
+    assert_ne!(minted_id, report.task.id);
+    assert_eq!(
+        exec_ok,
+        json!({
+            "task_id": minted_id,
+            "schema_version": 1,
+            "workspace": "ws_shared",
+            "action": "mint",
+            "kind": "auto_task",
+            "name": "mint-shared",
+        })
+    );
+    assert_eq!(task_count(&runtime), 2);
+}

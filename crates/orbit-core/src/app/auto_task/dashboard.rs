@@ -13,8 +13,9 @@ use std::collections::BTreeMap;
 
 use super::projection::AutoTaskListingProfile;
 use super::{
-    AutoTaskScheduleError, AutoTaskScheduleOutcome, AutoTaskScheduleProfile, AutoTaskToggleError,
-    AutoTaskToggleOutcome, AutoTaskToggleProfile,
+    AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintRefusal, AutoTaskScheduleError,
+    AutoTaskScheduleOutcome, AutoTaskScheduleProfile, AutoTaskToggleError, AutoTaskToggleOutcome,
+    AutoTaskToggleProfile,
 };
 use super::{DashboardWrite, DashboardWritten, Listing, operation};
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
@@ -110,10 +111,13 @@ pub(super) fn operation(origin: &DashboardOrigin, write: &DashboardWrite) -> Ope
             name.clone(),
             json!({"expected_enabled": expected_enabled, "enabled": enabled}),
         ),
-        DashboardWrite::Mint { name } => (
+        DashboardWrite::Mint {
+            name,
+            acknowledge_unconditional,
+        } => (
             &DASHBOARD_AUTO_TASK_MINT,
             name.clone(),
-            json!({"acknowledge_unconditional": true}),
+            json!({"acknowledge_unconditional": acknowledge_unconditional}),
         ),
         DashboardWrite::Schedule { name, schedule, .. } => (
             &DASHBOARD_AUTO_TASK_SCHEDULE,
@@ -153,9 +157,17 @@ pub(super) fn write(core: &Core, write: DashboardWrite) -> Result<DashboardWritt
             enabled,
             AutoTaskToggleProfile::Observed { expected_enabled },
         )),
-        DashboardWrite::Mint { name } => {
-            DashboardWritten::Minted(super::crud::auto_task_mint(runtime, &name).map(Box::new))
-        }
+        DashboardWrite::Mint {
+            name,
+            acknowledge_unconditional,
+        } => DashboardWritten::Minted(
+            super::mint::auto_task_mint_command(
+                core,
+                &name,
+                AutoTaskMintAdmission::Acknowledged(acknowledge_unconditional),
+            )
+            .map(Box::new),
+        ),
         DashboardWrite::Schedule {
             name,
             expected_schedule,
@@ -197,11 +209,14 @@ fn recorded(written: &DashboardWritten, mut arguments: Value) -> Option<Dashboar
         DashboardWritten::Toggled(_)
         | DashboardWritten::Scheduled(_)
         | DashboardWritten::ScheduleAdmitted => return None,
-        DashboardWritten::Minted(Ok(task)) => {
-            arguments["task_id"] = json!(task.id.to_string());
+        DashboardWritten::Minted(Ok(report)) => {
+            arguments["task_id"] = json!(report.task.id.to_string());
             None
         }
-        DashboardWritten::Minted(Err(error)) => Some(error.to_string()),
+        DashboardWritten::Minted(Err(AutoTaskMintError::Refusal(
+            AutoTaskMintRefusal::UnconditionalNotAcknowledged,
+        ))) => return None,
+        DashboardWritten::Minted(Err(AutoTaskMintError::Other(error))) => Some(error.to_string()),
         DashboardWritten::Deleted(Ok(report)) => {
             target = Some(report.name.clone());
             None

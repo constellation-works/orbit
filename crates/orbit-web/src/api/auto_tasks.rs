@@ -13,8 +13,10 @@ use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
 use orbit_core::app::auto_task::{
     AutoTaskDeleteError, AutoTaskDeleteParams, AutoTaskDeleteProfile, AutoTaskDeleteRefusal,
-    AutoTaskToggleError, AutoTaskToggleOutcome, Command, DashboardWrite, DashboardWritten, Listing,
-    Outcome, exec, project_auto_task_delete_receipt,
+    AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal, AutoTaskToggleError,
+    AutoTaskToggleOutcome, Command, DashboardWrite, DashboardWritten, Listing, Outcome,
+    UNCONDITIONAL_MINT_WARNING, exec, project_auto_task_delete_receipt,
+    project_auto_task_mint_receipt,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -27,9 +29,6 @@ use super::routines::{
 };
 use super::{bad_request, blocking};
 use crate::state::DashboardState;
-
-const UNCONDITIONAL_MINT_WARNING: &str = "Manual mint ignores this definition's schedule, \
-enabled flag, and scheduler dedupe policy. It does not read or write the host-local cursor.";
 
 #[derive(Debug, Deserialize)]
 pub(super) struct AutoTaskCreateRequest {
@@ -264,38 +263,26 @@ pub(super) async fn mint_auto_task(
         Ok(core) => core,
         Err(response) => return *response,
     };
-    if !body.acknowledge_unconditional {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({
-                "error": UNCONDITIONAL_MINT_WARNING,
-                "code": "unconditional_mint_not_acknowledged",
-            })),
-        )
-            .into_response();
-    }
     let written = auto_task_write(
         "auto-task mint",
-        core,
+        Arc::clone(&core),
         dashboard_caller(&state, Some(&workspace), ""),
         DashboardWrite::Mint {
             name: body.name.clone(),
+            acknowledge_unconditional: body.acknowledge_unconditional,
         },
     )
     .await;
-    let minted = match written {
-        Ok(DashboardWritten::Minted(Ok(task))) => task,
-        Ok(DashboardWritten::Minted(Err(error))) => return auto_task_control_error(error),
+    let report = match written {
+        Ok(DashboardWritten::Minted(Ok(report))) => report,
+        Ok(DashboardWritten::Minted(Err(error))) => return mint_refusal(error),
         Ok(_) => return unexpected_outcome("auto-task mint"),
         Err(response) => return *response,
     };
-    Json(json!({
-        "name": body.name,
-        "task_id": minted.id.to_string(),
-        "status": minted.status,
-        "message": format!("Minted {} ({})", minted.id, minted.status),
-    }))
-    .into_response()
+    match project_auto_task_mint_receipt(&core, &report, AutoTaskMintProfile::Http) {
+        Ok(receipt) => Json(receipt).into_response(),
+        Err(error) => map_runtime_error(error),
+    }
 }
 
 /// `POST /api/auto-tasks/delete` — remove one definition, its scheduler cursor
@@ -363,6 +350,20 @@ fn trimmed_delete_reason(reason: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|reason| !reason.is_empty())
         .map(ToOwned::to_owned)
+}
+
+fn mint_refusal(error: AutoTaskMintError) -> Response {
+    match error {
+        AutoTaskMintError::Refusal(AutoTaskMintRefusal::UnconditionalNotAcknowledged) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": UNCONDITIONAL_MINT_WARNING,
+                "code": "unconditional_mint_not_acknowledged",
+            })),
+        )
+            .into_response(),
+        AutoTaskMintError::Other(error) => auto_task_control_error(error),
+    }
 }
 
 fn delete_refusal(name: &str, error: AutoTaskDeleteError) -> Response {
