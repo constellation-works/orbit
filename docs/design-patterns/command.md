@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "Command Pattern"
-last_validated: 2026-11-28
+last_validated: 2026-12-08
 ---
 # Command Pattern
 
