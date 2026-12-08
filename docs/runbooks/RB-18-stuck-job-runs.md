@@ -641,11 +641,14 @@ merge, and do not ship the same task again. See
 [distributed-drain setup](./RB-07-distributed-drain.md).
 
 When final recovery of a claimed leaf escalated an exhausted review budget,
-the task comment names the owner host and the exact `orbit task requeue`
-command, with `--root` (the owner's Orbit data directory) and `--workspace`
-(the registered workspace), so it selects the checkout from any working
-directory. Run it on the owner. The task's next claim continues the candidate
-the failed claim kept, under a new admission with its own review budget.
+the escalation's open decision request names the owner host and the exact
+`orbit task requeue` command in its `human_action` (read it with
+`orbit task show <task> --json` under `open_decisions[]`). The command has
+`--root` (the owner's Orbit data directory) and `--workspace` (the registered
+workspace), so it selects the checkout from any working directory. Run it on
+the owner. The task's next claim continues the candidate the failed claim
+kept, or implements the task afresh when that claim kept none, under a new
+admission with its own review budget.
 
 Resume starts a new linked run with `attempt + 1` and `retry_source_run_id` set.
 Checkpointed steps are skipped and their outputs are replayed into the pipeline.

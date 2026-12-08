@@ -1060,17 +1060,22 @@ Identify the failed step from `orbit run show`, then act:
   copies it to the owner. A claim is one attempt and keys its own lineage, so
   its budget is not reset and the leaf is not resumed. The gate's refusal names
   `orbit task requeue` instead of a reset. When final recovery escalates a
-  `review_budget_exhausted` lineage, the task comment's `human_action` names the
-  owner host and the exact
-  `ORBIT_OPERATOR=1 orbit --root <owner-global> --workspace <owner-workspace> task requeue <task-id> --reason ...`
-  command. The operator runs it as written, from their own shell in any working
+  `review_budget_exhausted` lineage, the escalation's open decision request
+  holds the owner's requeue command in its `human_action`, and that text names
+  the owner host. Read it with `orbit task show <task-id> --json` under
+  `open_decisions[]`. The task comment records the escalation's outcome and
+  diagnosis and a `decision: <id>` line that names the request. The command has
+  this form:
+  `ORBIT_OPERATOR=1 orbit --root <owner-global> --workspace <owner-workspace> task requeue <task-id> --reason ...`.
+  The operator runs it as written, from their own shell in any working
   directory; Orbit ignores `ORBIT_OPERATOR` inside an agent or managed run. `--root` is the
   owner's Orbit data directory and `--workspace` is the registered workspace id;
   `--root` alone does not select a checkout. Run it on the owner, not on a
   replica: a replica does not hold the task, and it refuses control-plane
-  writes. The task's next claim continues the kept candidate under a new
-  admission with a review budget of its own. `orbit job resume` of the held
-  leaf stays refused.
+  writes. The task's next claim continues the candidate the failed claim kept,
+  or, when that claim kept no candidate, implements the task afresh. Either way
+  it runs under a new admission with a review budget of its own.
+  `orbit job resume` of the held leaf stays refused.
 
 - **A claimed reviewer reported `incomplete` because its manifest or report
   call was refused** (distributed drain follower): the reviewer's
