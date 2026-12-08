@@ -80,7 +80,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [State Compatibility](./state-compatibility/1_overview.md) | — | claude |
 | [Task Artifacts](./task-artifacts/1_overview.md) | — | codex |
 | [Task Migration](./task-migration/1_overview.md) | — | claude |
-| [Task Pilot](./task-pilot/1_overview.md) | — | orbit |
+| [Task Pilot](./task-pilot/1_overview.md) | Operator approval of the instruction-core design; then its fixture suite [ORB-33786] | orbit |
 | [Task Publication](./task-publication/1_overview.md) | — | codex |
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
