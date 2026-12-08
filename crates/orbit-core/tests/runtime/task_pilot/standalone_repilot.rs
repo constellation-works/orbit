@@ -2,7 +2,10 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+use orbit_types::task::{
+    TASK_FIELDS_UPDATED_EVENT, TaskDecision, TaskDocumentKind, TaskHistoryEntry,
+    task_fields_updated_note,
+};
 
 use super::admission::append_history;
 use super::freshness::apply_explicit_pilot_assessment;
@@ -105,16 +108,59 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 )
                 .unwrap();
             assert_eq!(discover(&workspace)["task_ids"], json!([]));
+            // An envelope-only update writes empty typed documents and does not release the hold.
+            workspace
+                .runtime
+                .run_tool(
+                    "orbit.task.update",
+                    json!({
+                        "id": task.id, "model": "codex", "priority": "low"
+                    }),
+                )
+                .unwrap();
+            assert_eq!(discover(&workspace)["task_ids"], json!([]));
             let mut edit = json!({"id": task.id, "model": "codex"});
-            if malformed_partition {
+            let expected_spec_doc = if malformed_partition {
                 edit["acceptance_criteria"] = json!(["Revised criterion."]);
+                TaskDocumentKind::AcceptanceCriteria
             } else {
                 edit["description"] = json!("Requirements changed again.");
-            }
+                TaskDocumentKind::Description
+            };
             workspace
                 .runtime
                 .run_tool("orbit.task.update", edit)
                 .unwrap();
+            let updated_entries: Vec<_> = task::get_task_history(&workspace.runtime, &task.id)
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.event == TASK_FIELDS_UPDATED_EVENT)
+                .collect();
+            let tail = &updated_entries[updated_entries.len() - 3..];
+            assert_eq!(
+                tail[0].decision,
+                Some(TaskDecision::FieldsUpdated {
+                    documents: vec![TaskDocumentKind::Plan],
+                })
+            );
+            assert_eq!(tail[0].note.as_deref(), Some("task fields updated: plan"));
+            assert_eq!(
+                tail[1].decision,
+                Some(TaskDecision::FieldsUpdated {
+                    documents: Vec::new(),
+                })
+            );
+            assert_eq!(tail[1].note.as_deref(), Some("task fields updated"));
+            assert_eq!(
+                tail[2].decision,
+                Some(TaskDecision::FieldsUpdated {
+                    documents: vec![expected_spec_doc],
+                })
+            );
+            assert_eq!(
+                tail[2].note.as_deref(),
+                Some(TaskDocumentKind::updated_note(&[expected_spec_doc]).as_str())
+            );
             let retried = discover(&workspace);
             assert_eq!(retried["task_ids"], json!([task.id]));
             let applied = workspace.action(
@@ -242,9 +288,68 @@ fn a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run() {
     assert_eq!(discover(&workspace)["task_ids"], json!([]));
 }
 
+/// Pre-change note-only `updated` entries (`decision: None`) keep the same
+/// repilot hold semantics: envelope-only and plan-only updates do not release
+/// a failed repilot hold, while description and acceptance_criteria updates do.
+fn legacy_note_only_updated_entries_preserve_repilot_hold_semantics() {
+    for spec_doc in ["description", "acceptance_criteria"] {
+        let workspace = Workspace::new();
+        let task = stale_task(&workspace, TaskStatus::Proposed);
+        let run_id = workspace.live_run();
+        let prepared = workspace.prepare_in_run(&run_id, &[]);
+        assert_eq!(prepared["task_ids"], json!([task.id]));
+        let mut input = apply_input(&workspace, &prepared);
+        input["run_id"] = json!(run_id);
+        input["results"][0]["tasks"][0]["context_files_after"] = json!(["file:missing.rs"]);
+        let failed = workspace.action("apply_task_pilot_results", input);
+        assert_eq!(failed["status"], "failed", "{failed}");
+        finish_failed_run(&workspace, &run_id);
+        assert_eq!(discover(&workspace)["task_ids"], json!([]));
+
+        let legacy_updated = |offset_secs: i64, note: String| {
+            append_history(
+                &workspace,
+                &task,
+                TaskHistoryEntry {
+                    at: Utc::now() + chrono::Duration::seconds(offset_secs),
+                    by: "codex".into(),
+                    event: TASK_FIELDS_UPDATED_EVENT.into(),
+                    note: Some(note),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision: None,
+                    surface: None,
+                    caller: None,
+                },
+            );
+        };
+
+        legacy_updated(1, task_fields_updated_note(&[]));
+        assert_eq!(
+            discover(&workspace)["task_ids"],
+            json!([]),
+            "legacy envelope-only update must not release hold"
+        );
+        legacy_updated(2, task_fields_updated_note(&["plan"]));
+        assert_eq!(
+            discover(&workspace)["task_ids"],
+            json!([]),
+            "legacy plan-only update must not release hold"
+        );
+        legacy_updated(3, task_fields_updated_note(&[spec_doc]));
+        assert_eq!(
+            discover(&workspace)["task_ids"],
+            json!([task.id]),
+            "legacy {spec_doc} update must release hold"
+        );
+    }
+}
+
 crate::scenario_table!(
     standalone_failed_repilot_scenarios,
     a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run,
+    legacy_note_only_updated_entries_preserve_repilot_hold_semantics,
     standalone_task_dependent_failures_hold_proposed_and_backlog_repilots,
     standalone_partition_failure_holds_only_task_dependent_repilots
 );

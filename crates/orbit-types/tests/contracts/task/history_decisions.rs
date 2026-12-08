@@ -402,7 +402,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
 fn a_task_revision_request_stays_superseded_after_the_task_is_restored() {
     use orbit_types::task::{
         DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-        TASK_FIELDS_UPDATED_EVENT, TaskStatus, decision_requests_from_history,
+        TASK_FIELDS_UPDATED_EVENT, TaskDocumentKind, TaskStatus, decision_requests_from_history,
         task_fields_updated_note,
     };
     let raised_at = chrono::DateTime::parse_from_rfc3339("2026-10-25T00:00:00Z")
@@ -425,56 +425,162 @@ fn a_task_revision_request_stays_superseded_after_the_task_is_restored() {
     let state = |history: &[TaskHistoryEntry]| {
         decision_requests_from_history(&task, history, None, raised_at)[0].state
     };
-    let later =
-        |event: &str, note: Option<String>, from: Option<TaskStatus>, to: Option<TaskStatus>| {
-            let mut entry = entry(event, String::new(), None);
-            entry.at = raised_at + chrono::Duration::seconds(1);
-            entry.note = note;
-            entry.from_status = from;
-            entry.to_status = to;
-            entry
-        };
+    let later = |event: &str,
+                 note: Option<String>,
+                 decision: Option<TaskDecision>,
+                 from: Option<TaskStatus>,
+                 to: Option<TaskStatus>| {
+        let mut entry = entry(event, String::new(), decision);
+        entry.at = raised_at + chrono::Duration::seconds(1);
+        entry.note = note;
+        entry.from_status = from;
+        entry.to_status = to;
+        entry
+    };
     let raise = request.history_entry("digest");
     assert_eq!(
         state(std::slice::from_ref(&raise)),
         DecisionRequestState::Open
     );
 
-    // Bookkeeping that does not change what the request rendered is harmless.
-    let bookkeeping = later(
-        TASK_FIELDS_UPDATED_EVENT,
-        Some(task_fields_updated_note(&["plan"])),
-        None,
-        None,
-    );
-    assert_eq!(
-        state(&[raise.clone(), bookkeeping]),
-        DecisionRequestState::Open
-    );
+    // Bookkeeping that does not change what the request rendered is harmless,
+    // both on typed decisions and on pre-change note-only entries.
+    for (case, bookkeeping) in [
+        (
+            "typed plan-only",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(TaskDocumentKind::updated_note(&[TaskDocumentKind::Plan])),
+                Some(TaskDecision::FieldsUpdated {
+                    documents: vec![TaskDocumentKind::Plan],
+                }),
+                None,
+                None,
+            ),
+        ),
+        (
+            "typed execution_summary-only",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(TaskDocumentKind::updated_note(&[
+                    TaskDocumentKind::ExecutionSummary,
+                ])),
+                Some(TaskDecision::FieldsUpdated {
+                    documents: vec![TaskDocumentKind::ExecutionSummary],
+                }),
+                None,
+                None,
+            ),
+        ),
+        (
+            "typed envelope-only",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(TaskDocumentKind::updated_note(&[])),
+                Some(TaskDecision::FieldsUpdated {
+                    documents: Vec::new(),
+                }),
+                None,
+                None,
+            ),
+        ),
+        (
+            "legacy plan-only",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(task_fields_updated_note(&["plan"])),
+                None,
+                None,
+                None,
+            ),
+        ),
+        (
+            "legacy envelope-only",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(task_fields_updated_note(&[])),
+                None,
+                None,
+                None,
+            ),
+        ),
+    ] {
+        assert_eq!(
+            state(&[raise.clone(), bookkeeping]),
+            DecisionRequestState::Open,
+            "{case}"
+        );
+    }
 
-    // A spec edit supersedes it permanently although the task now reads as
-    // it did when raised.
-    let edit = later(
-        TASK_FIELDS_UPDATED_EVENT,
-        Some(task_fields_updated_note(&["description"])),
-        None,
-        None,
-    );
-    assert_eq!(
-        state(&[raise.clone(), edit]),
-        DecisionRequestState::Superseded
-    );
+    // A description or acceptance_criteria edit supersedes it permanently
+    // although the task now reads as it did when raised, both typed and legacy.
+    for (case, edit) in [
+        (
+            "typed description",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(TaskDocumentKind::updated_note(&[
+                    TaskDocumentKind::Description,
+                ])),
+                Some(TaskDecision::FieldsUpdated {
+                    documents: vec![TaskDocumentKind::Description],
+                }),
+                None,
+                None,
+            ),
+        ),
+        (
+            "typed acceptance_criteria without note",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                None,
+                Some(TaskDecision::FieldsUpdated {
+                    documents: vec![TaskDocumentKind::AcceptanceCriteria],
+                }),
+                None,
+                None,
+            ),
+        ),
+        (
+            "legacy description",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(task_fields_updated_note(&["description"])),
+                None,
+                None,
+                None,
+            ),
+        ),
+        (
+            "legacy acceptance_criteria",
+            later(
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(task_fields_updated_note(&["acceptance_criteria"])),
+                None,
+                None,
+                None,
+            ),
+        ),
+    ] {
+        assert_eq!(
+            state(&[raise.clone(), edit]),
+            DecisionRequestState::Superseded,
+            "{case}"
+        );
+    }
 
     // So does leaving the status and coming back.
     let moves = [
         later(
             "status_changed",
             None,
+            None,
             Some(TaskStatus::Proposed),
             Some(TaskStatus::Backlog),
         ),
         later(
             "status_changed",
+            None,
             None,
             Some(TaskStatus::Backlog),
             Some(TaskStatus::Proposed),
@@ -949,4 +1055,125 @@ fn external_merge_settlement_evidence_reads_typed_decision_and_legacy_notes() {
             "{case}"
         );
     }
+}
+
+/// `TaskDecision::FieldsUpdated` roundtrips with snake_case `TaskDocumentKind`
+/// values (including empty `documents` for envelope-only updates), and
+/// `TaskHistoryEntry::updated_documents` prefers the typed decision while
+/// falling back to legacy notes only when `decision.is_none()`, ignoring
+/// unknown legacy tokens without error.
+#[test]
+fn fields_updated_decision_roundtrip_and_legacy_fallback() {
+    use orbit_types::task::{
+        TASK_FIELDS_UPDATED_EVENT, TaskDocumentKind, task_fields_updated_note,
+    };
+
+    let all_docs = vec![
+        TaskDocumentKind::Description,
+        TaskDocumentKind::AcceptanceCriteria,
+        TaskDocumentKind::Plan,
+        TaskDocumentKind::ExecutionSummary,
+    ];
+    let expected_note =
+        "task fields updated: description, acceptance_criteria, plan, execution_summary";
+    assert_eq!(TaskDocumentKind::updated_note(&all_docs), expected_note);
+    assert_eq!(TaskDocumentKind::updated_note(&[]), "task fields updated");
+
+    let typed = entry(
+        TASK_FIELDS_UPDATED_EVENT,
+        expected_note.into(),
+        Some(TaskDecision::FieldsUpdated {
+            documents: all_docs.clone(),
+        }),
+    );
+    let stored = serde_json::to_value(&typed).unwrap();
+    assert_eq!(stored["decision"]["kind"], "fields_updated");
+    assert_eq!(
+        stored["decision"]["documents"],
+        json!([
+            "description",
+            "acceptance_criteria",
+            "plan",
+            "execution_summary"
+        ])
+    );
+    assert_eq!(stored["note"], expected_note);
+    let restored: TaskHistoryEntry = serde_json::from_value(stored).unwrap();
+    assert_eq!(restored, typed);
+    assert_eq!(
+        restored.updated_documents().as_deref(),
+        Some(all_docs.as_slice())
+    );
+
+    // Envelope-only typed update carries empty documents and overrides any note text.
+    let envelope_only = entry(
+        TASK_FIELDS_UPDATED_EVENT,
+        "task fields updated: description".into(),
+        Some(TaskDecision::FieldsUpdated {
+            documents: Vec::new(),
+        }),
+    );
+    let stored_empty = serde_json::to_value(&envelope_only).unwrap();
+    assert_eq!(stored_empty["decision"]["kind"], "fields_updated");
+    assert_eq!(stored_empty["decision"]["documents"], json!([]));
+    assert_eq!(envelope_only.updated_documents().as_deref(), Some(&[][..]));
+
+    // Unrelated decision never falls back to parsing the note.
+    let unrelated = entry(
+        TASK_FIELDS_UPDATED_EVENT,
+        task_fields_updated_note(&["description"]),
+        Some(TaskDecision::DrainApprovalHeld {
+            classification: "other".into(),
+        }),
+    );
+    assert_eq!(unrelated.updated_documents(), None);
+
+    // Non-updated events return None even with a matching decision or note.
+    let wrong_event = entry(
+        "status_changed",
+        task_fields_updated_note(&["description"]),
+        Some(TaskDecision::FieldsUpdated {
+            documents: vec![TaskDocumentKind::Description],
+        }),
+    );
+    assert_eq!(wrong_event.updated_documents(), None);
+
+    // Pre-change note-only entries fall back to parsing note and ignore unknown tokens.
+    let legacy_known = entry(
+        TASK_FIELDS_UPDATED_EVENT,
+        task_fields_updated_note(&["description", "acceptance_criteria"]),
+        None,
+    );
+    assert_eq!(
+        legacy_known.updated_documents().as_deref(),
+        Some(
+            &[
+                TaskDocumentKind::Description,
+                TaskDocumentKind::AcceptanceCriteria,
+            ][..]
+        )
+    );
+    let legacy_with_unknown = entry(
+        TASK_FIELDS_UPDATED_EVENT,
+        "task fields updated: description, future_doc, plan, bogus".into(),
+        None,
+    );
+    assert_eq!(
+        legacy_with_unknown.updated_documents().as_deref(),
+        Some(&[TaskDocumentKind::Description, TaskDocumentKind::Plan][..])
+    );
+    let legacy_envelope = entry(
+        TASK_FIELDS_UPDATED_EVENT,
+        "task fields updated".into(),
+        None,
+    );
+    assert_eq!(
+        legacy_envelope.updated_documents().as_deref(),
+        Some(&[][..])
+    );
+    let legacy_no_note = TaskHistoryEntry {
+        note: None,
+        ..legacy_envelope
+    };
+    assert_eq!(legacy_no_note.updated_documents().as_deref(), Some(&[][..]));
 }

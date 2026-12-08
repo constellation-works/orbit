@@ -9,7 +9,7 @@ use super::{
     DesktopMutationReceipt, PilotAdmissionVerdict, PublicationSettlingObservation,
     RecordedCrewAssignment, RecordedFinalRecovery,
 };
-use crate::task::{ContextFilesWidening, RegressionRiskMarks, TagsChanged};
+use crate::task::{ContextFilesWidening, RegressionRiskMarks, TagsChanged, TaskDocumentKind};
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
@@ -199,6 +199,19 @@ pub enum TaskDecision {
     /// through [`ExternalMergeSettlementEvidence::from_history_entry`], which
     /// decodes legacy notes only when no decision is recorded.
     ExternalMergeSettled(ExternalMergeSettlementEvidence),
+    /// The body documents changed by an `updated`
+    /// ([`TASK_FIELDS_UPDATED_EVENT`]) task field write; empty when only
+    /// envelope fields changed. Read it through
+    /// [`TaskHistoryEntry::updated_documents`], which decodes legacy notes only
+    /// when no decision is recorded.
+    ///
+    /// [`TASK_FIELDS_UPDATED_EVENT`]: crate::task::TASK_FIELDS_UPDATED_EVENT
+    /// [`TaskHistoryEntry::updated_documents`]: crate::task::TaskHistoryEntry::updated_documents
+    FieldsUpdated {
+        /// The changed body documents, in canonical order.
+        #[serde(default)]
+        documents: Vec<TaskDocumentKind>,
+    },
 }
 
 /// Creation receipt of a task an auto-task job step minted.

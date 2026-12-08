@@ -86,7 +86,8 @@ pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_ro
 pub use error::TaskError;
 pub use fields_updated::{
     ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, EXECUTION_SUMMARY_DOCUMENT, PLAN_DOCUMENT,
-    TASK_FIELDS_UPDATED_EVENT, task_fields_updated_documents, task_fields_updated_note,
+    TASK_FIELDS_UPDATED_EVENT, TaskDocumentKind, task_fields_updated_documents,
+    task_fields_updated_note,
 };
 pub use granted_tools::{
     GRANTED_TOOLS_CHANGED_EVENT, GRANTED_TOOLS_FIELD, TOOL_NAMES_MIGRATED_EVENT,
