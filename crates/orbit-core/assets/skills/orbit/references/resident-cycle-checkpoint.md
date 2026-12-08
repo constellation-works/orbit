@@ -29,12 +29,14 @@ stops, resumes or releases the mandate, Orbit writes that line itself.
 
 **A warn for each thing that needs the operator.** A blocker or issue only
 the operator can clear gets one `warn` notice, never an `incident` (that kind
-means something is broken) and never a line in the status notice:
+means something is broken) and never a line in the status notice. A `warn` is
+for an act that needs a right this cycle lacks:
 
 - The title names the exact ask: "Decide: retry or drop the stuck delivery",
   "Fix the GitHub credential on the build host", "Merge #412".
 - One warn per blocker. Give `linked_task` when a task is the blocker and let
-  the key derive, or pass `dedupe_key` `resident:<mandate>:warn:<blocker>` (for
+  the key derive, or pass `dedupe_key`
+  `resident:<mandate id, lowercase>:warn:<blocker>` (for
   example `…:warn:pr-412`). Posting the same key again updates that warn, so a
   repeat cycle never opens a duplicate.
 - When the ask is a choice between options, raise it with `orbit.decision`
@@ -42,13 +44,25 @@ means something is broken) and never a line in the status notice:
   `{"type": "decision", "value": "<decision request id>"}` only when that
   raise returned the id, so the answer lands in task history. A warn with no
   returned id is not a pending decision. Do not post decision evidence for a
-  cap refusal or any other raise that returned no id.
+  cap refusal or any other raise that returned no id. A warn never carries a
+  choice alone.
 - A warn lasts 72 hours from its last post. Re-post one that still stands when
   its ask changes and at least once a day; one you stop re-posting lapses.
 - Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches
   `done` closes itself.
+
+Today a `warn` is read on the dashboard, in `orbit attention`, and in the
+decision digest's `notices` list. The operator reads that list with
+`orbit decision digest --channel <name>` on an enabled decision channel, and it
+holds only warns that have stood `notice_after`. None of these is a delivery: a
+person has to open one.
+
+Automatic delivery needs a standing-notice transport, which is not built, so a
+registered decision channel does not send one. Once a transport exists, a
+channel sends a `warn` to the human after it has stood `notice_after`;
+`notice_after = "off"` selects none, so none is sent and the digest lists none.
 
 The brief lists the notices in scope, your own included: check it for warns
 you opened before posting or closing. The cap is 10 open non-status notices
@@ -90,14 +104,10 @@ record. Submit the complete checkpoint record:
     mandate is the human's call.
   - `ended` — the mandate was stopped or taken over for good.
 
-Keep standing state in structured fields such as `requests[]` and `decisions[]`,
-carrying it forward without retelling it in prose. Also carry forward every
-`open-request-cap` entry in `actions[]` until that human-crew task's raise
-returns an id: the task id is in its `subject` when no request id exists.
-
-Put operator asks in
-`requests[]` and a warn notice, never a "FOR THE OPERATOR" paragraph in notes. Notes are the cycle's delta, not a recurring status report.
-The brief has no older-notes tail; read task state when you need older detail.
+The cycle's instruction says how to carry standing state, `open-request-cap`
+entries and operator asks. Notes are the cycle's delta, not a recurring status
+report. The brief has no older-notes tail; read task state when you need older
+detail.
 
 A checkpoint requires the mandate's live, unexpired cycle and matching `run_id`,
 and returns `{task_id, checkpoint}`. Observed authority in the record grants no
@@ -109,13 +119,6 @@ checkpoint from the ledger, so the next cycle recovers rather than repeats — b
 a synthesized checkpoint carries no decisions or notes, so write your own
 whenever you can.
 
-Exactly one checkpoint can be accepted per cycle. A `resident_record_invalid`
-refusal is a validation failure before any checkpoint write: correct the invalid
-field and retry the complete record only while the same cycle and run are still
-live and no checkpoint has been accepted for that cycle.
-
-Do not retry `resident_cycle_stale` (the cycle or run no longer owns a live
-cycle) or `resident_checkpoint_exists` (a checkpoint was already accepted). For
-an ambiguous tool or transport failure, check the cycle's checkpoint history
-before retrying; if you cannot confirm that no checkpoint was written, do not
-risk a duplicate.
+Exactly one checkpoint can be accepted per cycle. The cycle's instruction says
+which refusal permits a retry (`resident_record_invalid`) and which never do
+(`resident_cycle_stale`, `resident_checkpoint_exists`).

@@ -176,7 +176,8 @@ several tags the strictest list applies.
 
 With none, the decision requires leader approval. A no-approval decision records
 the recommended option in the cycle's checkpoint and appears in the resident
-digest.
+digest. The leader reads these under `decisions_awaiting_veto` in
+`orbit.resident.digest`.
 
 Use `orbit.decision.answer` on an addressed request with its `id`, an offered
 `answer` id and `checked` records containing `id` and `confirmed`. Include
