@@ -24,6 +24,7 @@ require_bin() {
 
 require_bin node
 require_bin openssl
+require_bin python3
 require_bin tar
 
 target_name() {
@@ -218,9 +219,9 @@ expect_shell_signal_exit() {
   local pid status=0 polls=0
 
   mkdir -p "$tmp_dir"
-  # Job control gives the background installer default signal dispositions. A
-  # plain background job inherits SIGINT as ignored, and no trap can replace it.
-  set -m
+  # ci-guardrails starts self-tests as background jobs, so SIGINT can reach
+  # this test ignored. Reset signal dispositions before exec: a shell cannot
+  # trap a signal that was ignored when it started.
   env ORBIT_INSTALL_BASE_URL="file://$release_dir" \
     ORBIT_INSTALL_DIR="$install_dir" \
     ORBIT_RELEASE_TRUSTED_KEYS_FILE="$TRUSTED_KEYS_FILE" \
@@ -228,9 +229,12 @@ expect_shell_signal_exit() {
     ORBIT_TEST_CLOCK_STARTED="$clock_started" \
     ORBIT_TEST_CLOCK_RELEASE="$clock_release" \
     TMPDIR="$tmp_dir" \
-    sh "$ROOT/install.sh" > "$log_file" 2>&1 &
+    python3 -c 'import os, signal, sys
+for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(sig, signal.SIG_DFL)
+os.execv("/bin/sh", ["/bin/sh", sys.argv[1]])' "$ROOT/install.sh" \
+    > "$log_file" 2>&1 &
   pid=$!
-  set +m
 
   while [ ! -e "$clock_started" ]; do
     polls=$((polls + 1))
