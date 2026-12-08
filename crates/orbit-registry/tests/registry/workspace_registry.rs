@@ -162,6 +162,54 @@ fn a_deleted_checkout_is_found_by_a_path_spelled_through_a_symlinked_ancestor() 
     assert!(find_checkout_by_path(&registry, &linked.join("elsewhere")).is_none());
 }
 
+/// A stale checkout path may later be occupied by a symlink loop. The loop
+/// cannot be followed, but the symlinked ancestor above it still resolves, so
+/// the recorded checkout is found by the ancestor rather than lost to the raw
+/// spelling.
+#[cfg(unix)]
+#[test]
+fn a_looped_tail_keeps_the_resolved_ancestor_for_checkout_lookup() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let real = temp.path().join("real");
+    std::fs::create_dir_all(real.join("stale")).expect("checkout directory");
+    let linked = temp.path().join("linked");
+    std::os::unix::fs::symlink(&real, &linked).expect("link the checkout parent");
+    let recorded = linked
+        .join("stale")
+        .canonicalize()
+        .expect("resolve the checkout");
+    let registry = WorkspaceRegistry {
+        workspaces: vec![logical_workspace("ws_looped", None)],
+        checkouts: vec![WorkspaceCheckout::owner(
+            "ws_looped".to_string(),
+            recorded.clone(),
+            recorded.join(".orbit"),
+        )],
+        ..Default::default()
+    };
+    std::fs::remove_dir_all(real.join("stale")).expect("delete the checkout");
+
+    // Ordinary missing tail, before the loop exists.
+    assert_eq!(
+        find_checkout_by_path(&registry, &linked.join("stale/src"))
+            .map(|checkout| checkout.workspace_id.as_str()),
+        Some("ws_looped")
+    );
+
+    std::os::unix::fs::symlink(real.join("stale"), real.join("stale")).expect("loop at checkout");
+    for spelled in [linked.join("stale"), linked.join("stale/src")] {
+        assert_eq!(
+            find_checkout_by_path(&registry, &spelled)
+                .map(|checkout| checkout.workspace_id.as_str()),
+            Some("ws_looped"),
+            "{} names the checkout recorded at {}",
+            spelled.display(),
+            recorded.display()
+        );
+    }
+    assert!(find_checkout_by_path(&registry, &linked.join("elsewhere/src")).is_none());
+}
+
 #[test]
 fn exact_id_lookup_survives_a_name_that_matches_another_workspace_id() {
     let mut registry = WorkspaceRegistry {
