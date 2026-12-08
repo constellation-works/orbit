@@ -321,7 +321,20 @@ Promote the tagged commit, never the `agent-main` tip. The tag is the commit tha
 
 Why a merge commit: `main`'s ruleset requires a pull request and refuses non-fast-forward pushes, so a direct push cannot move `main`. The merge commit keeps the tagged commit reachable from `main` as the PR's second parent. Squash and rebase merges rewrite the SHA, so they drop that link; never use them for a promotion. `agent-main` never receives the merge, so it needs no back-merge and keeps its no-merge-commits ruleset. Restoring fast-forward promotion needs a ruleset and history change by a repository admin. Until that happens, this is the flow.
 
-If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
+If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. Version-line conflicts left by a hotfix are the exception: see [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix). A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
+
+#### Promoting the first release after a hotfix
+
+After a hotfix release, the gate's merge-tree step conflicts even when the hotfix bookkeeping is already back-ported. The three-way base is the previous promotion, and since then `main` moved to the hotfix version while the tag moved to the new one, on the same version and CHANGELOG lines. First confirm that only those files differ: `git diff --name-only "$release" "$(git merge-tree --write-tree origin/main "$release" | sed -n '1p')"` lists only the version files, the lockfiles and `CHANGELOG.md`, and the tag's CHANGELOG already holds the hotfix section. Then build the promotion branch from the tag with one `ours` merge of `main`, which keeps the tag's tree exactly:
+
+```sh
+git switch -c "promote/${tag}" "$release" &&
+git merge -s ours origin/main -m "Merge main into promote/${tag}, keeping ${tag}'s tree" &&
+git diff --quiet "$release" HEAD &&
+git push origin "promote/${tag}"
+```
+
+Any other file in that list means `main` holds content the release lacks: stop and back-port it instead. Merge the PR with **Create a merge commit** as usual. In 10c the promoted commit is then this `ours` merge, which is not on `agent-main`, so take `promoted` from `origin/main^2^1`, the tag.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
@@ -335,7 +348,7 @@ git diff --quiet "$promoted" origin/main &&
 echo "promoted $promoted"
 ```
 
-`origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/${tag}^{commit}"`. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
+`origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/${tag}^{commit}"`. After a hotfix promoted through an `ours` merge, run the check with `promoted=$(git rev-parse --verify 'origin/main^2^1')`: the `ours` merge is not on `agent-main`, and its first parent must equal the tag. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
 
 Nothing printed means `main` holds content the promoted commit lacks, possibly hotfix release bookkeeping or, in the main-first exception, the fix itself. Don't revert `main` or force-push either branch. Complete the appropriate back-port to `agent-main` ([hotfix flow](#hotfix-flow), step 4). The next promotion's gate refuses until that lands.
 
