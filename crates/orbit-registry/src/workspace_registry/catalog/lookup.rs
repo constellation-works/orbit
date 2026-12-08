@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Result of resolving a logical workspace selector, carrying whether it
 /// matched a retired display name rather than the workspace's live id or name.
@@ -179,7 +179,7 @@ pub fn find_checkout_by_path<'a>(
     registry: &'a WorkspaceRegistry,
     cwd: &Path,
 ) -> Option<&'a WorkspaceCheckout> {
-    let resolved = resolve_with_missing_tail(cwd);
+    let resolved = orbit_common::fs::physical::canonicalize_existing_prefix(cwd);
     let mut best_match: Option<(&WorkspaceCheckout, usize)> = None;
 
     for checkout in &registry.checkouts {
@@ -195,29 +195,6 @@ pub fn find_checkout_by_path<'a>(
     }
 
     best_match.map(|(checkout, _)| checkout)
-}
-
-/// `path` with its deepest existing ancestor resolved by the filesystem and
-/// the names below it kept as spelled. A path with no resolvable ancestor is
-/// returned unchanged.
-fn resolve_with_missing_tail(path: &Path) -> PathBuf {
-    let mut missing = Vec::new();
-    let mut current = path;
-    loop {
-        if let Ok(resolved) = current.canonicalize() {
-            return missing
-                .iter()
-                .rev()
-                .fold(resolved, |resolved, name| resolved.join(name));
-        }
-        match (current.file_name(), current.parent()) {
-            (Some(name), Some(parent)) => {
-                missing.push(name);
-                current = parent;
-            }
-            _ => return path.to_path_buf(),
-        }
-    }
 }
 
 /// Finds the logical workspace for a path, but only through a machine-local
