@@ -9,7 +9,8 @@ use crate::task::{TaskHistoryEntry, TaskStatus};
 use crate::workflow::activity_job::ScriptGrantRequest;
 use crate::workflow::{
     ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusDispute,
-    ConsensusElection, ConsensusList, ConsensusVerdict, ResidentGrantRequest,
+    ConsensusElection, ConsensusList, ConsensusVerdict, ELECTION_KEPT_PROVENANCE,
+    ResidentGrantRequest,
 };
 
 /// History event that raises a [`DecisionRequest`].
@@ -215,6 +216,21 @@ pub struct ModelAnswerConfirmation {
     pub confirmed_by: String,
 }
 
+/// How a consensus settlement on a [`DecisionResolution`] was produced.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConsensusResolutionSource {
+    /// Settled by a single resident seat (leader verdict or no-approval decision).
+    Seat {
+        /// Resident seat that settled the request.
+        seat: String,
+    },
+    /// Settled by a quorum panel reaching its vote threshold.
+    QuorumPanel,
+    /// Derived settlement when an election closed short of a quorum and kept the incumbent.
+    ElectionIncumbentKept,
+}
+
 /// What an applied answer recorded on a [`DecisionRequest`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionResolution {
@@ -231,6 +247,10 @@ pub struct DecisionResolution {
     /// Channel provenance, when the answer arrived through a channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<String>,
+    /// Typed origin of a consensus settlement; absent on non-consensus and
+    /// pre-change resolutions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consensus_source: Option<ConsensusResolutionSource>,
     /// Free-text note kept with the answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -260,6 +280,28 @@ impl DecisionResolution {
     pub fn is_automation_answer(&self) -> bool {
         let actor = self.answered_by.trim();
         actor == PRECEDENT_ACTOR || crate::identity::is_automation_actor(actor)
+    }
+
+    /// Typed consensus settlement source, preferring [`Self::consensus_source`]
+    /// and falling back to legacy [`Self::provenance`] text only on pre-change
+    /// records where `consensus_source` is absent.
+    pub fn consensus_resolution_source(&self) -> Option<ConsensusResolutionSource> {
+        if let Some(source) = &self.consensus_source {
+            return Some(source.clone());
+        }
+        let provenance = self.provenance.as_deref()?;
+        if provenance == "quorum panel" {
+            Some(ConsensusResolutionSource::QuorumPanel)
+        } else if provenance == ELECTION_KEPT_PROVENANCE {
+            Some(ConsensusResolutionSource::ElectionIncumbentKept)
+        } else {
+            provenance
+                .strip_prefix("seat ")
+                .filter(|seat| !seat.trim().is_empty())
+                .map(|seat| ConsensusResolutionSource::Seat {
+                    seat: seat.to_string(),
+                })
+        }
     }
 }
 

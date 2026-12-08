@@ -4,8 +4,9 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_config::ConsensusSettings;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    DecisionResolution, TaskHistoryEntry, agent_decision_answers, normalize_agent_decision_topic,
+    ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DecisionBinding, DecisionGate,
+    DecisionRequest, DecisionRequestState, DecisionResolution, TaskHistoryEntry,
+    agent_decision_answers, normalize_agent_decision_topic,
 };
 use orbit_types::workflow::{
     CONSENSUS_ELECTION_TAG, CONSENSUS_PEER_ACTOR, CONSENSUS_TAG_ADDED_EVENT, ConsensusDecision,
@@ -155,6 +156,7 @@ impl ConsensusReader<'_> {
                     answer_id: recommended,
                     answered_by: CONSENSUS_PEER_ACTOR.into(),
                     provenance: Some(format!("seat {seat}")),
+                    consensus_source: Some(ConsensusResolutionSource::Seat { seat: seat.clone() }),
                     note: None,
                     answered_at: now,
                     precedent: None,

@@ -379,6 +379,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         answer_id: "clear".into(),
         answered_by: "human:fixture".into(),
         provenance: None,
+        consensus_source: None,
         note: None,
         answered_at: now,
         precedent: None,
@@ -719,6 +720,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
         answer_id: "accept".into(),
         answered_by: "daniel".into(),
         provenance: Some("dashboard".into()),
+        consensus_source: None,
         note: None,
         answered_at: now,
         precedent: None,
@@ -1176,4 +1178,179 @@ fn fields_updated_decision_roundtrip_and_legacy_fallback() {
         ..legacy_envelope
     };
     assert_eq!(legacy_no_note.updated_documents().as_deref(), Some(&[][..]));
+}
+
+/// `ConsensusResolutionSource` serializes with a tagged `kind` discriminator,
+/// is omitted when `None`, takes precedence over legacy `provenance` text,
+/// and falls back to parsing legacy `provenance` only on pre-change records
+/// where `consensus_source` is absent.
+#[test]
+fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
+    use orbit_types::task::{
+        ConsensusResolutionSource, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+        DecisionRequestState, DecisionResolution, decision_requests_from_history,
+    };
+    use orbit_types::workflow::{
+        CONSENSUS_ELECTION_TAG, CONSENSUS_PEER_ACTOR, ConsensusCallRoute, ConsensusDecision,
+        ConsensusElection, ConsensusList, ConsensusPanel, ConsensusReaderRoute,
+        ELECTION_KEPT_PROVENANCE,
+    };
+
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-08T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    // Tagged serde round-trip for every variant.
+    for (source, expected) in [
+        (
+            ConsensusResolutionSource::Seat {
+                seat: "alpha".into(),
+            },
+            json!({"kind": "seat", "seat": "alpha"}),
+        ),
+        (
+            ConsensusResolutionSource::QuorumPanel,
+            json!({"kind": "quorum_panel"}),
+        ),
+        (
+            ConsensusResolutionSource::ElectionIncumbentKept,
+            json!({"kind": "election_incumbent_kept"}),
+        ),
+    ] {
+        let encoded = serde_json::to_value(&source).unwrap();
+        assert_eq!(encoded, expected);
+        let decoded: ConsensusResolutionSource = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, source);
+    }
+
+    // Non-consensus resolution omits `consensus_source` on serialization.
+    let operator = DecisionResolution {
+        request_id: "dr-op".into(),
+        answer_id: "approve".into(),
+        answered_by: "human:daniel".into(),
+        provenance: Some("dashboard".into()),
+        consensus_source: None,
+        note: None,
+        answered_at: now,
+        precedent: None,
+        model: None,
+        confirmation: None,
+        apply: None,
+    };
+    let encoded_op = serde_json::to_value(&operator).unwrap();
+    assert!(encoded_op.get("consensus_source").is_none());
+    assert_eq!(operator.consensus_resolution_source(), None);
+
+    // Pre-change persisted fixtures without `consensus_source` deserialize
+    // via `#[serde(default)]` and resolve through legacy `provenance`.
+    for (provenance, expected) in [
+        (
+            Some("seat alpha"),
+            Some(ConsensusResolutionSource::Seat {
+                seat: "alpha".into(),
+            }),
+        ),
+        (
+            Some("quorum panel"),
+            Some(ConsensusResolutionSource::QuorumPanel),
+        ),
+        (
+            Some(ELECTION_KEPT_PROVENANCE),
+            Some(ConsensusResolutionSource::ElectionIncumbentKept),
+        ),
+        (Some("seat "), None),
+        (Some("dashboard"), None),
+        (None, None),
+    ] {
+        let mut raw = json!({
+            "request_id": "dr-legacy",
+            "answer_id": "approve",
+            "answered_by": CONSENSUS_PEER_ACTOR,
+            "answered_at": now,
+        });
+        if let Some(provenance) = provenance {
+            raw["provenance"] = json!(provenance);
+        }
+        let legacy: DecisionResolution = serde_json::from_value(raw).unwrap();
+        assert_eq!(legacy.consensus_source, None);
+        assert_eq!(legacy.consensus_resolution_source(), expected);
+    }
+
+    // Typed `consensus_source` takes precedence over `provenance` text.
+    let typed_override = DecisionResolution {
+        provenance: Some("seat stale".into()),
+        consensus_source: Some(ConsensusResolutionSource::QuorumPanel),
+        ..operator
+    };
+    assert_eq!(
+        typed_override.consensus_resolution_source(),
+        Some(ConsensusResolutionSource::QuorumPanel)
+    );
+
+    // Derived election incumbent-kept settlement sets both typed `consensus_source`
+    // and legacy `provenance`.
+    let task: orbit_types::task::Task = serde_json::from_value(json!({
+        "id": "ORB-1", "title": "Mandate", "description": "Fixture.",
+        "context_files": [], "status": "in-progress", "priority": "medium",
+        "task_type": "chore", "created_at": now, "updated_at": now,
+    }))
+    .unwrap();
+    let mut election = DecisionRequest::new(
+        "ORB-1".into(),
+        DecisionGate::ConsensusDecision,
+        vec![
+            DecisionAnswer::plain("alpha", "alpha", "Seat alpha leads"),
+            DecisionAnswer::plain("beta", "beta", "Seat beta leads"),
+        ],
+        DecisionBinding::ResidentAuthority { revision: 0 },
+        "consensus_decision".into(),
+        now,
+    );
+    election.consensus_decision = Some(Box::new(ConsensusDecision {
+        tags: vec![CONSENSUS_ELECTION_TAG.into()],
+        cycle: "rcy-1".into(),
+        route: ConsensusCallRoute {
+            list: ConsensusList::QuorumApproval,
+            decided_by: CONSENSUS_ELECTION_TAG.into(),
+            leader_term: None,
+            to_operator: false,
+            reader: Some(ConsensusReaderRoute {
+                requester: "gamma".into(),
+                requester_family: None,
+                shadow: false,
+            }),
+            panel: Some(ConsensusPanel {
+                seats: vec!["alpha".into(), "beta".into()],
+                required: 2,
+                opened_at: now,
+                ballots: Vec::new(),
+                tally: Default::default(),
+            }),
+        },
+        verdicts: Vec::new(),
+        disputes: Vec::new(),
+        election: Some(ConsensusElection {
+            incumbent: Some("alpha".into()),
+            cites: vec!["dr-disputed".into()],
+            reason: "Fixture election.".into(),
+        }),
+    }));
+    let folded = decision_requests_from_history(
+        &task,
+        &[election.history_entry("gamma")],
+        None,
+        now + chrono::Duration::hours(3),
+    );
+    assert_eq!(folded[0].state, DecisionRequestState::Answered);
+    let kept = folded[0].resolution.as_ref().unwrap();
+    assert_eq!(kept.answer_id, "alpha");
+    assert_eq!(kept.provenance.as_deref(), Some(ELECTION_KEPT_PROVENANCE));
+    assert_eq!(
+        kept.consensus_source,
+        Some(ConsensusResolutionSource::ElectionIncumbentKept)
+    );
+    assert_eq!(
+        kept.consensus_resolution_source(),
+        Some(ConsensusResolutionSource::ElectionIncumbentKept)
+    );
 }

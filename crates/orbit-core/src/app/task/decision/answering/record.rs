@@ -254,6 +254,7 @@ pub(super) fn answer_decision_request_admitted(
             answer_id: answer_id.to_string(),
             answered_by: actor_label.clone(),
             provenance: provenance.clone(),
+            consensus_source: None,
             note: note.clone(),
             answered_at: now,
             precedent: None,

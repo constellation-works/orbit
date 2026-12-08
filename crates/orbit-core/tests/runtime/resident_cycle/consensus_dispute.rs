@@ -2,7 +2,8 @@
 
 use orbit_engine::RunLifecycle as _;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionRequestState, TaskHistoryEntry,
+    ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT,
+    DecisionRequestState, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
     CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, CONSENSUS_TAG_ADDED_EVENT, ConsensusCallRoute,
@@ -274,6 +275,10 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     let kept = split.resolution.as_ref().unwrap();
     assert_eq!(kept.answer_id, home_seat);
     assert_eq!(kept.provenance.as_deref(), Some(ELECTION_KEPT_PROVENANCE));
+    assert_eq!(
+        kept.consensus_source,
+        Some(ConsensusResolutionSource::ElectionIncumbentKept)
+    );
     let lease = store.consensus_lease().unwrap().unwrap();
     assert_eq!(
         (lease.seat.as_str(), lease.term),
@@ -292,13 +297,143 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     fx.append_history(&swing, DECISION_REQUESTED_EVENT, silent.to_string());
     let silent = request(&peers[1], "dr-silent-election-fixture");
     assert_eq!(silent.state, DecisionRequestState::Answered);
-    assert_eq!(silent.resolution.unwrap().answer_id, home_seat);
+    let silent_kept = silent.resolution.as_ref().unwrap();
+    assert_eq!(silent_kept.answer_id, home_seat);
+    assert_eq!(
+        silent_kept.consensus_source,
+        Some(ConsensusResolutionSource::ElectionIncumbentKept)
+    );
 
-    // The operator cannot reverse an incumbent-kept election, split or
-    // timed out: there is no stored answer to re-open, so the call is
-    // refused and writes no reversal history [ORB-33606].
+    // Persisted incumbent-kept fixtures — both pre-change (provenance-only,
+    // no `consensus_source`) and typed-only (no `provenance`) — cannot be
+    // disputed, re-installed on ballot retry, or reversed.
+    let fixture_at = Utc::now();
+    for (suffix, answer_note) in [
+        (
+            "legacy",
+            json!({
+                "answer_id": "resting",
+                "answered_by": CONSENSUS_PEER_ACTOR,
+                "provenance": ELECTION_KEPT_PROVENANCE,
+                "answered_at": fixture_at,
+            }),
+        ),
+        (
+            "typed",
+            json!({
+                "answer_id": "resting",
+                "answered_by": CONSENSUS_PEER_ACTOR,
+                "consensus_source": {"kind": "election_incumbent_kept"},
+                "answered_at": fixture_at,
+            }),
+        ),
+    ] {
+        // 1) Non-election consensus decision with incumbent-kept resolution:
+        //    reaches `dispute.rs`'s `peer_settled` guard (refused) and cannot
+        //    be reversed.
+        let non_election_id = format!("dr-kept-non-election-{suffix}");
+        let mut non_election = serde_json::to_value(&split).unwrap();
+        non_election["id"] = json!(non_election_id);
+        non_election["state"] = json!("open");
+        non_election["resolution"] = Value::Null;
+        non_election["consensus_decision"]["election"] = Value::Null;
+        non_election["consensus_decision"]["route"]["panel"]["opened_at"] = json!(fixture_at);
+        let mut non_election_answer = answer_note.clone();
+        non_election_answer["request_id"] = json!(non_election_id);
+        fx.append_history(&swing, DECISION_REQUESTED_EVENT, non_election.to_string());
+        fx.append_history(
+            &swing,
+            DECISION_ANSWERED_EVENT,
+            non_election_answer.to_string(),
+        );
+        fx.as_brokered_cycle(&swing, &swing_run, || {
+            let refused =
+                call(&fx, &non_election_id, "dispute", Some("Try disputing.")).unwrap_err();
+            assert!(
+                refused.contains("consensus_dispute_refused")
+                    && refused.contains("only a request settled by a seat can be disputed"),
+                "{refused}"
+            );
+        });
+
+        // 2) Election request with a resting-voted ballot at the live term:
+        //    retrying resting's ballot runs `install_winner`, which must skip
+        //    installation because `consensus_resolution_source()` is
+        //    `ElectionIncumbentKept`.
+        let election_fixture_id = format!("dr-kept-election-{suffix}");
+        let mut kept_election = serde_json::to_value(&split).unwrap();
+        kept_election["id"] = json!(election_fixture_id);
+        kept_election["state"] = json!("open");
+        kept_election["resolution"] = Value::Null;
+        kept_election["consensus_decision"]["route"]["panel"]["opened_at"] = json!(fixture_at);
+        let mut election_answer = answer_note;
+        election_answer["request_id"] = json!(election_fixture_id);
+        fx.append_history(&swing, DECISION_REQUESTED_EVENT, kept_election.to_string());
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                &swing,
+                orbit_engine::TaskAutomationUpdate {
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            fixture_at,
+                            CONSENSUS_PEER_ACTOR,
+                            CONSENSUS_BALLOT_EVENT,
+                        )
+                        .with_operation_id(Some(election_fixture_id.clone()))
+                        .with_note(Some(
+                            json!({
+                                "request_id": election_fixture_id,
+                                "reader": "resting",
+                                "answer_id": "resting",
+                                "checked": [{"id": pending_id, "confirmed": "Fixture."}],
+                                "lease_term": term,
+                                "at": fixture_at,
+                            })
+                            .to_string(),
+                        )),
+                        TaskHistoryEntry::new(
+                            fixture_at,
+                            CONSENSUS_PEER_ACTOR,
+                            DECISION_ANSWERED_EVENT,
+                        )
+                        .with_operation_id(Some(election_fixture_id.clone()))
+                        .with_note(Some(election_answer.to_string())),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        select_workspace(&mut fx, peers[2].clone());
+        fx.as_brokered_cycle(&resting, &resting_run, || {
+            let retried = fx
+                .agent_call(
+                    "orbit.decision.answer",
+                    ballot(&election_fixture_id, "other"),
+                )
+                .unwrap();
+            assert_eq!(retried["state"], "answered", "{retried}");
+        });
+        assert_eq!(
+            store.consensus_lease().unwrap().unwrap(),
+            lease,
+            "install_winner must not install an ElectionIncumbentKept ({suffix}) resolution"
+        );
+        select_workspace(&mut fx, peers[1].clone());
+    }
+
+    // The operator cannot reverse an incumbent-kept election, split,
+    // timed out, or persisted (legacy or typed): there is no stored
+    // reversible answer to re-open, so the call is refused and writes
+    // no reversal history [ORB-33606].
     let operator = fixture_operator(&fx);
-    for id in [election.as_str(), "dr-silent-election-fixture"] {
+    for (id, expected_answer) in [
+        (election.as_str(), home_seat.as_str()),
+        ("dr-silent-election-fixture", home_seat.as_str()),
+        ("dr-kept-non-election-legacy", "resting"),
+        ("dr-kept-non-election-typed", "resting"),
+        ("dr-kept-election-legacy", "resting"),
+        ("dr-kept-election-typed", "resting"),
+    ] {
         let task_id = request(&peers[1], id).task_id;
         let history_before = task::get_task_history(&peers[1], &task_id).unwrap().len();
         let refused = task::reverse_decision_answer(&operator, id, "human:fixture")
@@ -310,7 +445,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         assert_eq!(history_after, history_before);
         let after = request(&peers[1], id);
         assert_eq!(after.state, DecisionRequestState::Answered);
-        assert_eq!(after.resolution.unwrap().answer_id, home_seat);
+        assert_eq!(after.resolution.unwrap().answer_id, expected_answer);
     }
 
     fx.as_brokered_cycle(&swing, &swing_run, || {
