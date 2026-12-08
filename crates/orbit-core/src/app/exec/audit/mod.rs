@@ -7,7 +7,9 @@
 //!   then marks the row as recorded so the scope writes no second one.
 //! - A session is owed the row its command declares, or none: the
 //!   `dashboard.operations` row of a governed dashboard write ([`dashboard`]),
-//!   or the writer an app supplies (the task app's `task.mutation` row).
+//!   the writer an app supplies (the task app's `task.mutation` row), or both
+//!   (an authorization denial is recorded once on `dashboard.operations`, and
+//!   an admitted outcome runs both).
 //! - A tool call is owed none: the generic tool entry audited it.
 
 mod dashboard;
@@ -37,8 +39,10 @@ pub(crate) type SessionAudit<O> = Box<dyn FnOnce(&Core, &Result<O, Error>)>;
 pub(super) enum Audit<A: App> {
     None,
     Invocation(Box<AuditGuard>),
-    Dashboard(Box<DashboardAudit>),
-    Session(SessionAudit<A::Outcome>),
+    Session {
+        dashboard: Option<Box<DashboardAudit>>,
+        session: Option<SessionAudit<A::Outcome>>,
+    },
 }
 
 impl<A: App> Audit<A> {
@@ -50,8 +54,19 @@ impl<A: App> Audit<A> {
                 Ok(outcome) => defer_or_finish(*guard, A::exit_code(outcome)),
                 Err(error) => guard.failed(error),
             },
-            Self::Dashboard(audit) => audit.finish::<A>(core, result),
-            Self::Session(write) => write(core, result),
+            Self::Session { dashboard, session } => {
+                // When a command declares a dashboard row, a refused session is
+                // recorded once on `dashboard.operations`; an admitted outcome
+                // runs `A::dashboard_row` and any app `session_audit`.
+                let denied_by_dashboard_row = dashboard.is_some()
+                    && matches!(result, Err(OrbitError::AuthorizationDenied(_)));
+                if let Some(audit) = dashboard {
+                    audit.finish::<A>(core, result);
+                }
+                if !denied_by_dashboard_row && let Some(write) = session {
+                    write(core, result);
+                }
+            }
         }
     }
 }
@@ -64,10 +79,21 @@ pub(super) fn start<A: App>(core: &Core, operation: &Operation, command: &A::Com
             Audit::Invocation(Box::new(AuditGuard::start(core, operation.clone())))
         }
         Caller::CommandLine => Audit::None,
-        Caller::Session(session) => match &operation.dashboard_row {
-            Some(row) => Audit::Dashboard(Box::new(DashboardAudit::start(session, row.clone()))),
-            None => A::session_audit(command).map_or(Audit::None, Audit::Session),
-        },
+        Caller::Session(session) => {
+            let dashboard = operation
+                .dashboard_row
+                .as_ref()
+                .map(|row| Box::new(DashboardAudit::start(session, row.clone())));
+            let session_audit = A::session_audit(command);
+            if dashboard.is_none() && session_audit.is_none() {
+                Audit::None
+            } else {
+                Audit::Session {
+                    dashboard,
+                    session: session_audit,
+                }
+            }
+        }
     }
 }
 
