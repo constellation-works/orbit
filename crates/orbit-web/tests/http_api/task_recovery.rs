@@ -5,7 +5,19 @@ use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
 
-use super::support::{Fixture, error_code, isolated};
+use super::support::{Fixture, Server, error_code, isolated, sent};
+
+fn send_raw_json(server: &Server, path: &str, body: &str) -> reqwest::blocking::Response {
+    sent(
+        "POST",
+        path,
+        server
+            .request("POST", path)
+            .header("origin", &server.origin)
+            .header("content-type", "application/json")
+            .body(body.to_string()),
+    )
+}
 
 fn dashboard_denials(
     fixture: &Fixture,
@@ -268,6 +280,58 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
                 dashboard_audits_total(&fixture),
                 dashboard_audits_before_operator
             );
+        },
+    );
+}
+
+#[test]
+fn malformed_requeue_bodies_are_authorized_before_json_rejection() {
+    isolated(
+        "task_recovery::malformed_requeue_bodies_are_authorized_before_json_rejection",
+        || {
+            let fixture = Fixture::new();
+            let id = blocked(&fixture, "malformed requeue body");
+            let path = format!("/api/tasks/{id}/requeue?workspace=ws_http_fixture");
+            let cases = [
+                ("{", "malformed JSON"),
+                (r#"{"discard_candidate":"yes"}"#, "wrong field type"),
+            ];
+
+            let anon = fixture.server(false);
+            for (body, case) in cases {
+                let before = dashboard_denials(&fixture, "task.requeue").len();
+                let denied = error_code(
+                    send_raw_json(&anon, &path, body),
+                    403,
+                    "authorization_denied",
+                );
+                assert_eq!(
+                    denied["operation"],
+                    json!("task.requeue"),
+                    "{case}: {denied}"
+                );
+                let rows = dashboard_denials(&fixture, "task.requeue");
+                assert_eq!(rows.len(), before + 1, "{case}: {rows:?}");
+                assert_eq!(rows.last().unwrap().target_id.as_deref(), Some(id.as_str()));
+                assert!(rows.last().unwrap().error_message.is_some());
+            }
+            assert_eq!(dashboard_denials(&fixture, "task.requeue").len(), 2);
+            assert!(task_mutation_audits(&fixture, "requeue", AuditEventStatus::Denied).is_empty());
+
+            let operator = fixture.server(true);
+            for (body, case) in cases {
+                let before = dashboard_denials(&fixture, "task.requeue").len();
+                assert_eq!(
+                    send_raw_json(&operator, &path, body).status().as_u16(),
+                    400,
+                    "{case}"
+                );
+                assert_eq!(
+                    dashboard_denials(&fixture, "task.requeue").len(),
+                    before,
+                    "operator {case} added a Denied dashboard.operations row"
+                );
+            }
         },
     );
 }

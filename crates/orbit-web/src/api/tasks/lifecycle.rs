@@ -103,8 +103,21 @@ pub(in crate::api) async fn requeue_task_action(
     caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
-    OptionalJson(body): OptionalJson<RequeueBody>,
+    body: Result<OptionalJson<RequeueBody>, Response>,
 ) -> Response {
+    let OptionalJson(body) = match body {
+        Ok(body) => body,
+        Err(response) => {
+            return writes::governed_bad_request(
+                &state,
+                &core,
+                DashboardOperation::Requeue,
+                &id,
+                response,
+            )
+            .await;
+        }
+    };
     let id = match validate_id(&id) {
         Ok(id) => id.to_string(),
         Err(message) => {

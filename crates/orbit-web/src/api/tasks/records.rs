@@ -38,8 +38,21 @@ pub(in crate::api) async fn pilot_admission_task_action(
     caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
-    OptionalJson(body): OptionalJson<PilotAdmissionBody>,
+    body: Result<OptionalJson<PilotAdmissionBody>, Response>,
 ) -> Response {
+    let OptionalJson(body) = match body {
+        Ok(body) => body,
+        Err(response) => {
+            return governed_bad_request(
+                &state,
+                &core,
+                DashboardOperation::PilotAdmission,
+                &id,
+                response,
+            )
+            .await;
+        }
+    };
     let id = match validate_id(&id) {
         Ok(id) => id.to_string(),
         Err(message) => {
@@ -225,8 +238,21 @@ pub(in crate::api) async fn post_deploy_task_action(
     caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
-    OptionalJson(body): OptionalJson<PostDeployBody>,
+    body: Result<OptionalJson<PostDeployBody>, Response>,
 ) -> Response {
+    let OptionalJson(body) = match body {
+        Ok(body) => body,
+        Err(response) => {
+            return governed_bad_request(
+                &state,
+                &core,
+                DashboardOperation::PostDeploy,
+                &id,
+                response,
+            )
+            .await;
+        }
+    };
     record_post_deploy_met(
         state,
         caller,
@@ -245,8 +271,21 @@ pub(in crate::api) async fn post_deploy_met_task_action(
     caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path((id, criterion)): Path<(String, String)>,
-    OptionalJson(body): OptionalJson<PostDeployBody>,
+    body: Result<OptionalJson<PostDeployBody>, Response>,
 ) -> Response {
+    let OptionalJson(body) = match body {
+        Ok(body) => body,
+        Err(response) => {
+            return governed_bad_request(
+                &state,
+                &core,
+                DashboardOperation::PostDeploy,
+                &id,
+                response,
+            )
+            .await;
+        }
+    };
     // Parsed here rather than by the extractor, so the operator check runs
     // before a malformed index is refused.
     record_post_deploy_met(
