@@ -1,4 +1,5 @@
-use orbit_common::{OrbitError, security::release::sha256_hex};
+use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::{
     FLAKY_VALIDATION_EVENT, FlakyValidation, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
     MissingSectionPolicy, PrSectionGap, PrSectionGapPublication,
@@ -6,22 +7,25 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::super::input::{input_string_field, required_input_string};
-use super::super::super::base::obsolescence::ensure_base_can_still_land;
-use super::super::super::forge_text;
-use super::super::super::freshness::branch_freshness_against_ref;
-use super::super::super::git::git_output;
-use super::super::super::handoff::{
+use super::{evidence, lookup, superseded, template};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
+use crate::executor::automation::vcs::candidate_resume::source_repair;
+use crate::executor::automation::vcs::forge_text;
+use crate::executor::automation::vcs::freshness::branch_freshness_against_ref;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::handoff::{
     FailedHandoffPhase, HandoffContext, ensure_executing_run_not_terminal, load_handoff_context,
     record_failed_handoff,
 };
-use super::super::super::operations;
-use super::super::body::{
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::body::{
     BodyInputs, GITHUB_PR_BODY_BYTE_LIMIT, bound_pr_body, build_batch_pr_body, pr_title,
-    render_known_red_section,
+    render_flaky_section, render_known_red_section,
 };
-use super::{evidence, lookup, superseded, template};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::pr::{draft_recovery, labels, screenshots, source_identity};
+use crate::executor::automation::vcs::remote_probe;
 
 pub(in crate::executor::automation) fn pr_open<
     H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,
@@ -32,7 +36,7 @@ pub(in crate::executor::automation) fn pr_open<
     let context = load_handoff_context(host, input, "pr_open")?;
     match open_or_reuse_pr(host, input, &context) {
         Ok(mut output) => {
-            super::super::labels::apply_task_labels(host, &context, &mut output);
+            labels::apply_task_labels(host, &context, &mut output);
             output["superseded_pull_request"] = superseded::supersede_prior_pull_request(
                 host,
                 &context.workspace_path,
@@ -138,11 +142,10 @@ fn open_or_reuse_pr<
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
 
-    let publication =
-        super::super::super::candidate_resume::source_repair::publication_admission(host, input)
-            .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
+    let publication = source_repair::publication_admission(host, input)
+        .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
     if let Some(binding) = &publication {
-        super::super::source_identity::verify_publication(host, context, binding, head, base)
+        source_identity::verify_publication(host, context, binding, head, base)
             .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
     }
 
@@ -174,7 +177,7 @@ fn open_or_reuse_pr<
                 .map_err(|error| Box::new((FailedHandoffPhase::PrBody, error)))?;
                 // The evidence commit is pushed before the body is built, so
                 // every image link can pin its sha.
-                let screenshots = super::super::screenshots::publish_screenshots(
+                let screenshots = screenshots::publish_screenshots(
                     host,
                     &context.workspace_path,
                     &context.tasks,
@@ -266,14 +269,14 @@ fn open_or_reuse_pr<
             valid: record.valid(),
         },
     );
-    let body = evidence::append_section(body, super::super::body::render_flaky_section(&flaky));
+    let body = evidence::append_section(body, render_flaky_section(&flaky));
     let body = bound_pr_body(evidence::with_review_fixes(body, input), &context.tasks);
     if let Some(binding) = &publication {
         // Reusing a published PR never publishes this gap body.
         record_gap(None)?;
         let (_, _, pr) = lookup::view_pr(host, &context.workspace_path, &binding.pull_request)
             .map_err(|e| Box::new((FailedHandoffPhase::PrView, e)))?;
-        super::super::draft_recovery::recover_section_gap_draft(
+        draft_recovery::recover_section_gap_draft(
             host,
             context,
             &pr,
@@ -306,7 +309,7 @@ fn open_or_reuse_pr<
                 if !gap_recorded {
                     record_gap(None)?;
                 }
-                super::super::draft_recovery::recover_section_gap_draft(
+                draft_recovery::recover_section_gap_draft(
                     host,
                     context,
                     &pr,
@@ -370,9 +373,7 @@ fn open_or_reuse_pr<
                             head,
                             "reconciling pull request creation after a transient GitHub failure"
                         );
-                        super::super::super::remote_probe::fixed_wait(
-                            operations::GITHUB_TRANSIENT_RETRY_DELAY,
-                        );
+                        remote_probe::fixed_wait(operations::GITHUB_TRANSIENT_RETRY_DELAY);
                         attempt += 1;
                         continue;
                     }

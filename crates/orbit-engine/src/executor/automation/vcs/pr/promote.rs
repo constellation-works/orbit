@@ -2,17 +2,19 @@ use orbit_common::OrbitError;
 use orbit_types::task::{ExternalRef, NO_DIFF_EXPECTED_TAG, TaskStatus};
 use serde_json::{Value, json};
 
-use super::super::super::input::{input_string_field, required_input_string};
-use super::super::base::obsolescence::ensure_base_can_still_land;
-use super::super::commit::{verified_clean_tree_checkpoint, verify_clean_tree_handoff};
-use super::super::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
-};
 use super::attribution::pr_review_attribution;
 use crate::context::{
     HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::vcs::base::obsolescence::ensure_base_can_still_land;
+use crate::executor::automation::vcs::commit::{
+    verified_clean_tree_checkpoint, verify_clean_tree_handoff,
+};
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
+};
 
 pub(in crate::executor::automation) fn pr_promote<
     H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,

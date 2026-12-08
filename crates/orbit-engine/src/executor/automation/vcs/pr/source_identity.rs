@@ -1,31 +1,31 @@
 //! Exact publication predicates and bounded evidence for refused provider reads.
 
 use chrono::{DateTime, Utc};
-use orbit_common::{OrbitError, SourceRepairAuthorityRefusal, security::release::sha256_hex};
-use orbit_types::{
-    task::{
-        PublicationProofValue, PublicationPushCheckpoint, PublicationPushDecision,
-        PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
-        TaskDecision, TaskHistoryEntry,
-    },
-    workflow::{JobRunState, SourceRepairBinding},
+use orbit_common::security::release::sha256_hex;
+use orbit_common::{OrbitError, SourceRepairAuthorityRefusal};
+use orbit_types::task::{
+    PublicationProofValue, PublicationPushCheckpoint, PublicationPushDecision,
+    PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
+    TaskDecision, TaskHistoryEntry,
 };
+use orbit_types::workflow::{JobRunState, SourceRepairBinding};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::path::Path;
+use std::time::Duration;
 
-use super::super::pr_answers::identity;
-use super::super::{
-    candidate_resume::source_repair::publication_admission,
-    git::git_output,
-    handoff::HandoffContext,
-    operations,
-    remote_probe::{exact_remote_ref_sha, fixed_wait, remote_ref_output},
-};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::vcs::candidate_resume::source_repair::publication_admission;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::identity;
 use crate::executor::automation::vcs::pr_answers::identity::mismatches;
+use crate::executor::automation::vcs::remote_probe::{
+    exact_remote_ref_sha, fixed_wait, remote_ref_output,
+};
 
 const OBSERVED: &str = "source_repair_publication_observed";
 
