@@ -4,10 +4,12 @@ use assert_cmd::Command as AssertCommand;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command as StdCommand;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,19 +28,15 @@ macro_rules! contract_rows {
     ($( $(#[$meta:meta])* $check:ident ),+ $(,)?) => {
         for (name, check) in [$( $(#[$meta])* (stringify!($check), $check as fn()),)+] {
             tracing::info!(case = name, "CLI contract row");
-            assert!(
-                std::panic::catch_unwind(check).is_ok(),
-                "CLI contract row {name} failed"
-            );
+            assert!(std::panic::catch_unwind(check).is_ok(), "CLI contract row {name} failed");
         }
     };
 }
 
-/// Upper bound on one `orbit` child, so a wedged command fails the test
-/// instead of hanging it.
+/// Upper bound on one `orbit` child, so a wedged command fails instead of hanging.
 const ORBIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// One private home and checkout per scenario; no registry or state is shared between rows.
+/// One private home and checkout per scenario; no state is shared between rows.
 struct Fixture {
     temp: tempfile::TempDir,
     home: PathBuf,
@@ -49,8 +47,7 @@ impl Fixture {
     fn new(repo_name: &str) -> Self {
         let temp = tempdir().expect("fixture");
         let base = fs::canonicalize(temp.path()).expect("canonical fixture");
-        let home = base.join("home");
-        let repo = base.join(repo_name);
+        let (home, repo) = (base.join("home"), base.join(repo_name));
         mkdir(&home);
         mkdir(&repo);
         Self { temp, home, repo }
@@ -86,7 +83,23 @@ impl Fixture {
     }
 
     fn init(&self, repo: &Path) {
-        self.success(repo, &["workspace", "init"]);
+        self.ok(repo, "workspace init");
+    }
+
+    fn add_task(&self, repo: &Path, title: &str, description: &str) {
+        self.success(
+            repo,
+            &[
+                "task",
+                "add",
+                "--title",
+                title,
+                "--description",
+                description,
+                "--complexity",
+                "low",
+            ],
+        );
     }
 
     fn command(&self, cwd: &Path, args: &[&str]) -> AssertCommand {
@@ -97,48 +110,51 @@ impl Fixture {
         self.command(cwd, args).assert().success();
     }
 
-    fn json(&self, cwd: &Path, args: &[&str]) -> Value {
-        self.json_with_root(cwd, args, None)
+    fn ok(&self, cwd: &Path, cmd: &str) {
+        let args: Vec<&str> = cmd.split_whitespace().collect();
+        self.success(cwd, &args);
     }
 
-    fn json_with_root(&self, cwd: &Path, args: &[&str], root: Option<&Path>) -> Value {
-        let assert = orbit_command(cwd, &self.home, args, root)
-            .assert()
-            .success();
-        serde_json::from_slice(&assert.get_output().stdout).expect("orbit json output")
+    fn json(&self, cwd: &Path, args: &[&str]) -> Value {
+        let out = self.command(cwd, args).assert().success();
+        serde_json::from_slice(&out.get_output().stdout).expect("orbit json output")
+    }
+
+    fn jv(&self, cwd: &Path, cmd: &str) -> Value {
+        let args: Vec<&str> = cmd.split_whitespace().collect();
+        self.json(cwd, &args)
     }
 
     fn output(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
-        self.output_with_root(cwd, args, None)
+        self.output_root(cwd, args, None)
     }
 
-    fn output_with_root(
-        &self,
-        cwd: &Path,
-        args: &[&str],
-        root: Option<&Path>,
-    ) -> std::process::Output {
+    fn out(&self, cwd: &Path, cmd: &str) -> std::process::Output {
+        let args: Vec<&str> = cmd.split_whitespace().collect();
+        self.output(cwd, &args)
+    }
+
+    fn output_root(&self, cwd: &Path, args: &[&str], root: Option<&Path>) -> std::process::Output {
         orbit_command(cwd, &self.home, args, root)
             .output()
             .expect("run orbit")
     }
 
-    fn assert_workspace_commands_use_named_id(&self, repo: &Path, data_dir: &Path, id: &str) {
-        let data_dir_arg = arg(data_dir);
-        let root: &[&str] = &["--root", &data_dir_arg];
-        let listed = self.json(
-            repo,
-            &[root, &["workspace", "list", "--format", "json"]].concat(),
-        );
+    fn output_env(&self, cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
+        let mut command = self.command(cwd, args);
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().expect("run orbit")
+    }
+
+    fn assert_refused(&self, cwd: &Path, args: &[&str], needles: &[&str], case: &str) {
+        let output = self.output(cwd, args);
+        let stderr = stderr_of(&output);
+        assert!(!output.status.success(), "{case} must refuse: {stderr}");
         assert!(
-            json_rows(&listed)
-                .iter()
-                .any(|workspace| workspace["id"].as_str() == Some(id)),
-            "workspace list missing {id}: {listed}"
-        );
-        self.json(
-            repo,
-            &[root, &["auto-task", "list", "--format", "json"]].concat(),
+            needles.iter().any(|needle| stderr.contains(needle)),
+            "{case}: expected {needles:?}: {stderr}"
         );
     }
 
@@ -146,104 +162,87 @@ impl Fixture {
         self.json(cwd, &["auto-task", "show", name, "--json"])
     }
 
-    fn selected_auto_task(&self, cwd: &Path, selector: &str) -> Value {
-        self.json(
+    fn auto_tasks(&self, cwd: &Path, all: bool) -> Value {
+        self.jv(
             cwd,
-            &[
-                "--workspace",
-                selector,
-                "auto-task",
-                "show",
-                "candidate-probe",
-                "--json",
-            ],
+            if all {
+                "auto-task list --format json --all"
+            } else {
+                "auto-task list --format json"
+            },
         )
     }
 
-    fn auto_tasks(&self, cwd: &Path, all: bool) -> Value {
-        let mut args = vec!["auto-task", "list", "--format", "json"];
-        if all {
-            args.push("--all");
-        }
-        self.json(cwd, &args)
-    }
-
     fn config_show(&self, cwd: &Path) -> Value {
-        self.json(cwd, &["config", "show", "--json"])
+        self.jv(cwd, "config show --json")
     }
 
     fn workspace_list(&self, cwd: &Path) -> Value {
-        self.json(cwd, &["workspace", "list", "--format", "json"])
+        self.jv(cwd, "workspace list --format json")
     }
 
-    fn first_workspace_name(&self, cwd: &Path) -> String {
+    fn first_workspace_field(&self, cwd: &Path, field: &str) -> String {
         let listed = self.workspace_list(cwd);
         listed
             .as_array()
             .and_then(|rows| rows.first())
-            .and_then(|row| row["name"].as_str())
-            .unwrap_or_else(|| panic!("registered workspace name in {listed}"))
+            .and_then(|row| row[field].as_str())
+            .unwrap_or_else(|| panic!("registered workspace {field} in {listed}"))
             .to_string()
     }
 
     fn auto_task_add(
         &self,
-        cwd: &Path,
-        selector: &str,
+        prefix: &[&str],
         name: &str,
         title: &str,
-        description: Option<&str>,
-    ) -> Value {
-        let mut args = vec![
-            "--workspace",
-            selector,
-            "auto-task",
-            "add",
-            "--name",
-            name,
-            "--every-minutes",
-            "60",
-            "--title",
-            title,
-        ];
-        if let Some(description) = description {
-            args.extend(["--description", description]);
+        desc: Option<&str>,
+    ) -> Vec<String> {
+        let mut args: Vec<String> = prefix.iter().map(|part| (*part).to_string()).collect();
+        args.extend(
+            [
+                "auto-task",
+                "add",
+                "--name",
+                name,
+                "--every-minutes",
+                "60",
+                "--title",
+                title,
+            ]
+            .map(String::from),
+        );
+        if let Some(desc) = desc {
+            args.extend(["--description".to_string(), desc.to_string()]);
         }
-        args.push("--json");
-        self.json(cwd, &args)
+        args
     }
 
-    fn first_workspace_id(&self, cwd: &Path) -> String {
-        let listed = self.workspace_list(cwd);
-        listed
-            .as_array()
-            .and_then(|rows| rows.first())
-            .and_then(|row| row["id"].as_str())
-            .unwrap_or_else(|| panic!("registered workspace ID in {listed}"))
-            .to_string()
+    fn auto_task_add_json(
+        &self,
+        cwd: &Path,
+        sel: &str,
+        name: &str,
+        title: &str,
+        desc: Option<&str>,
+    ) -> Value {
+        let mut args = self.auto_task_add(&["--workspace", sel], name, title, desc);
+        args.push("--json".to_string());
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.json(cwd, &refs)
     }
 
-    fn set_base_branch(&self, cwd: &Path, value: &str, fresh: bool) {
-        let mut args = vec!["config", "set"];
+    fn set_base_branch(&self, cwd: &Path, ws: Option<&str>, value: &str, fresh: bool) {
+        let mut args = Vec::new();
+        if let Some(selector) = ws {
+            args.extend(["--workspace", selector]);
+        }
+        args.extend(["config", "set"]);
         if fresh {
             args.push("--fresh");
         }
         args.extend(["workflow.base_branch", value]);
         self.success(cwd, &args);
-    }
-
-    fn set_base_branch_selected(&self, cwd: &Path, id: &str, value: &str) {
-        self.success(
-            cwd,
-            &[
-                "--workspace",
-                id,
-                "config",
-                "set",
-                "workflow.base_branch",
-                value,
-            ],
-        );
     }
 
     /// Every local-write verb must refuse with one of `needles` in stderr.
@@ -252,15 +251,35 @@ impl Fixture {
         cwd: &Path,
         needles: &[&str],
         case: &str,
-        description: &str,
+        desc: &str,
         reason: &str,
     ) {
-        for args in local_write_commands(description, reason) {
-            let mut command = self.command(cwd, &args);
-            if args[1] == "reset" {
-                command.env("ORBIT_OPERATOR", "1");
-            }
-            let refused = command.output().expect("local write lookup");
+        for args in [
+            vec!["auto-task", "mint", "candidate-probe"],
+            vec![
+                "auto-task",
+                "update",
+                "candidate-probe",
+                "--description",
+                desc,
+            ],
+            vec!["auto-task", "toggle", "candidate-probe", "on"],
+            vec![
+                "auto-task",
+                "recover",
+                "candidate-probe",
+                "--adopt-settings",
+                "--reason",
+                reason,
+            ],
+            vec!["auto-task", "reset", "candidate-probe", "--reason", reason],
+        ] {
+            let envs: &[(&str, &str)] = if args[1] == "reset" {
+                &[("ORBIT_OPERATOR", "1")]
+            } else {
+                &[]
+            };
+            let refused = self.output_env(cwd, &args, envs);
             assert!(
                 !refused.status.success(),
                 "{case}: write must refuse: {args:?}"
@@ -270,6 +289,31 @@ impl Fixture {
                 needles.iter().any(|needle| message.contains(needle)),
                 "{case}: local lookup must refuse {args:?} with {needles:?}: {message}"
             );
+        }
+    }
+}
+
+/// Seeded main checkout plus an initialized linked worktree.
+struct LinkedFixture {
+    fixture: Fixture,
+    main_repo: PathBuf,
+    linked: PathBuf,
+    main_orbit: PathBuf,
+    linked_orbit: PathBuf,
+}
+
+impl LinkedFixture {
+    fn new(name: &str, branch: Option<&str>) -> Self {
+        let fixture = Fixture::seeded("repo");
+        let main_repo = fixture.repo.clone();
+        let linked = fixture.init_worktree(name, branch);
+        let (main_orbit, linked_orbit) = (main_repo.join(".orbit"), linked.join(".orbit"));
+        Self {
+            fixture,
+            main_repo,
+            linked,
+            main_orbit,
+            linked_orbit,
         }
     }
 }
@@ -314,17 +358,6 @@ struct ConfigStamp {
     modified: std::time::SystemTime,
 }
 
-/// Seeded main checkout plus an initialized linked worktree:
-/// `(fixture, main_repo, linked, main_orbit, linked_orbit)`.
-fn linked_scenario(name: &str, branch: &str) -> (Fixture, PathBuf, PathBuf, PathBuf, PathBuf) {
-    let fixture = Fixture::seeded("repo");
-    let main_repo = fixture.repo.clone();
-    let linked = fixture.init_worktree(name, Some(branch));
-    let main_orbit = main_repo.join(".orbit");
-    let linked_orbit = linked.join(".orbit");
-    (fixture, main_repo, linked, main_orbit, linked_orbit)
-}
-
 fn arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -357,6 +390,36 @@ fn not_exists(path: &Path, case: &str) {
     assert!(!path.exists(), "{case}: {}", path.display());
 }
 
+fn doctor_row<'a>(report: &'a Value, check: &str) -> &'a Value {
+    json_rows(report)
+        .iter()
+        .find(|row| row["check"] == check)
+        .unwrap_or_else(|| panic!("{check} row missing: {report}"))
+}
+
+fn assert_doctor_ok(report: &Value, check: &str, case: &str) {
+    assert!(
+        json_rows(report)
+            .iter()
+            .any(|row| row["check"] == check && row["status"] == "ok"),
+        "{case}: {report}"
+    );
+}
+
+fn assert_orphan_repair_ok(fixture: &Fixture, cwd: &Path, require_zero_exit: bool) {
+    let cmd = "doctor --fix-orphan-task-stores --confirm --json";
+    let report = if require_zero_exit {
+        fixture.jv(cwd, cmd)
+    } else {
+        serde_json::from_slice(&fixture.out(cwd, cmd).stdout).expect("doctor JSON report")
+    };
+    assert_doctor_ok(
+        &report,
+        "fix-orphan-task-stores",
+        "confirmed repair reports outcome",
+    );
+}
+
 fn write_settings(orbit: &Path, priority: &str) {
     write(
         &orbit.join("auto_tasks/.orbit-auto-task-settings.json"),
@@ -364,10 +427,6 @@ fn write_settings(orbit: &Path, priority: &str) {
             "{{\"schemaVersion\":1,\"definitions\":{{\"candidate-probe\":{{\"priority\":\"{priority}\"}}}}}}"
         ),
     );
-}
-
-fn assert_config(fixture: &Fixture, cwd: &Path, shared: &Path, local: &Path) {
-    assert_root_fields(&fixture.config_show(cwd), shared, local);
 }
 
 /// A local entry must shadow any shared definition: show refuses, list hides it.
@@ -381,11 +440,21 @@ fn assert_selected(
     fixture: &Fixture,
     case: &str,
     cwd: &Path,
-    selector: &str,
+    sel: &str,
     expected: &str,
     root: Option<&Path>,
 ) {
-    let shown = fixture.selected_auto_task(cwd, selector);
+    let shown = fixture.json(
+        cwd,
+        &[
+            "--workspace",
+            sel,
+            "auto-task",
+            "show",
+            "candidate-probe",
+            "--json",
+        ],
+    );
     assert_eq!(shown["description"], expected, "{case}");
     if let Some(root) = root {
         assert_definition_source(&shown, root, &root.join("auto_tasks/candidate-probe.yaml"));
@@ -405,15 +474,10 @@ fn refusal_code(output: &std::process::Output, case: &str) -> Value {
 
 fn tool_run_explicit_workspace_resolves_from_home_and_temp_directory() {
     let fixture = Fixture::seeded("repo");
-    let home = fixture.home.as_path();
-    let repo = fixture.repo.as_path();
-    mkdir(&home.join(".orbit"));
-    write(
-        &home.join(".orbit/config.toml"),
-        "[machine]\nid = \"hm_cli_tool\"\nname = \"cli-tool\"\ntask_prefix = \"ORB\"\n",
-    );
+    let (home, repo) = (fixture.home.as_path(), fixture.repo.as_path());
+    write_machine_identity(home, "hm_cli_tool", "cli-tool");
     fixture.init(repo);
-    let workspace_id = fixture.first_workspace_id(repo);
+    let workspace_id = fixture.first_workspace_field(repo, "id");
     let temp_dir = std::env::temp_dir();
     for cwd in [home, temp_dir.as_path()] {
         for (case, input, flagged) in [
@@ -429,23 +493,17 @@ fn tool_run_explicit_workspace_resolves_from_home_and_temp_directory() {
             ),
             (
                 "flagged list",
-                serde_json::json!({"limit":1,"model":"codex"}),
+                serde_json::json!({"limit": 1, "model": "codex"}),
                 true,
             ),
         ] {
             let input = input.to_string();
-            let mut args = vec!["tool", "run", "orbit.task.list", "--input", &input];
-            if flagged {
-                args = vec![
-                    "--workspace",
-                    &workspace_id,
-                    "tool",
-                    "run",
-                    "orbit.task.list",
-                    "--input",
-                    &input,
-                ];
-            }
+            let mut args = if flagged {
+                vec!["--workspace", &workspace_id]
+            } else {
+                vec![]
+            };
+            args.extend(["tool", "run", "orbit.task.list", "--input", &input]);
             let listed = fixture.json(cwd, &args);
             assert!(
                 listed["tasks"].is_array(),
@@ -454,25 +512,16 @@ fn tool_run_explicit_workspace_resolves_from_home_and_temp_directory() {
             );
         }
     }
-    let foreign = serde_json::json!({"workspace": format!("hm_other/{workspace_id}"), "limit": 1, "model": "codex"});
-    let mut command = cargo_bin_cmd!("orbit");
-    command
-        .current_dir(home)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .args([
-            "tool",
-            "run",
-            "orbit.task.list",
-            "--input",
-            &foreign.to_string(),
-        ]);
-    clear_inherited_authority_env(&mut command);
-    set_orbit_root_env(&mut command, None);
-    let failure = command.assert().failure();
-    contains(
-        &stderr_of(failure.get_output()),
-        "hm_other",
+    let foreign = serde_json::json!({
+        "workspace": format!("hm_other/{workspace_id}"),
+        "limit": 1,
+        "model": "codex"
+    })
+    .to_string();
+    fixture.assert_refused(
+        home,
+        &["tool", "run", "orbit.task.list", "--input", &foreign],
+        &["hm_other"],
         "foreign host must be named",
     );
 }
@@ -489,7 +538,6 @@ fn submodule_roots_remain_independent_when_git_is_unavailable() {
 fn check_submodule_roots(without_git: bool) {
     for initialize_superproject in [false, true] {
         let fixture = Fixture::new("superproject");
-        let home = fixture.home.as_path();
         let superproject = fixture.repo.as_path();
         let submodule = init_submodule_fixture(superproject);
         let nested = submodule.join("nested");
@@ -500,7 +548,7 @@ fn check_submodule_roots(without_git: bool) {
         let run = |args: &[&str]| {
             let mut command = fixture.command(&nested, args);
             if without_git {
-                command.env("PATH", home.join("stub-bin"));
+                command.env("PATH", fixture.home.join("stub-bin"));
             }
             command
         };
@@ -523,14 +571,13 @@ fn check_submodule_roots(without_git: bool) {
 
 fn submodule_runtime_respects_its_registered_data_directory() {
     let fixture = Fixture::new("superproject");
-    let home = fixture.home.as_path();
     let superproject = fixture.repo.as_path();
     let submodule = init_submodule_fixture(superproject);
     fixture.init(superproject);
     let data_dir = canonicalize_or_original(fixture.temp.path()).join("submodule-data");
     fixture.init(&submodule);
     fs::rename(submodule.join(".orbit"), &data_dir).expect("relocate state");
-    let registry_path = home.join(".orbit/workspaces.json");
+    let registry_path = fixture.home.join(".orbit/workspaces.json");
     let mut registry: Value =
         serde_json::from_slice(&fs::read(&registry_path).expect("registry")).expect("registry");
     let checkout = registry["checkouts"]
@@ -544,7 +591,7 @@ fn submodule_runtime_respects_its_registered_data_directory() {
         &registry_path,
         serde_json::to_vec(&registry).expect("registry JSON"),
     );
-    fixture.success(&submodule, &["workspace", "init", "--force"]);
+    fixture.ok(&submodule, "workspace init --force");
     assert_root_fields(&fixture.config_show(&submodule), &data_dir, &data_dir);
     not_exists(
         &submodule.join(".orbit"),
@@ -554,39 +601,34 @@ fn submodule_runtime_respects_its_registered_data_directory() {
 
 #[cfg(unix)]
 fn linked_worktree_gitfile_fallback_checks_the_common_directory() {
-    let fixture = Fixture::seeded("repo");
-    let home = fixture.home.as_path();
-    let main_repo = fixture.repo.as_path();
-    let linked = fixture.init_worktree("linked", None);
-    let main_orbit = main_repo.join(".orbit");
-    let local_orbit = linked.join(".orbit");
-    let nested = linked.join("nested");
+    let lf = LinkedFixture::new("linked", None);
+    let nested = lf.linked.join("nested");
     mkdir(&nested);
     let show_stubbed = || {
-        let mut command = fixture.command(&nested, &["config", "show", "--json"]);
-        command.env("PATH", home.join("stub-bin"));
+        let mut command = lf.fixture.command(&nested, &["config", "show", "--json"]);
+        command.env("PATH", lf.fixture.home.join("stub-bin"));
         let output = command.assert().success();
         serde_json::from_slice(&output.get_output().stdout).expect("config")
     };
-    let absolute_gitfile = read_str(&linked.join(".git"));
+    let absolute_gitfile = read_str(&lf.linked.join(".git"));
     for gitfile in [
         absolute_gitfile.as_str(),
         "gitdir: ../repo/.git/worktrees/linked\n",
     ] {
-        write(&linked.join(".git"), gitfile);
-        assert_root_fields(&show_stubbed(), &main_orbit, &local_orbit);
-        not_exists(&local_orbit, "fallback must not create local state");
+        write(&lf.linked.join(".git"), gitfile);
+        assert_root_fields(&show_stubbed(), &lf.main_orbit, &lf.linked_orbit);
+        not_exists(&lf.linked_orbit, "fallback must not create local state");
     }
-    mkdir(&local_orbit);
-    write(&local_orbit.join("config.toml"), "");
-    let commondir = main_repo.join(".git/worktrees/linked/commondir");
-    mkdir(&main_repo.join("other.git"));
+    mkdir(&lf.linked_orbit);
+    write(&lf.linked_orbit.join("config.toml"), "");
+    let commondir = lf.main_repo.join(".git/worktrees/linked/commondir");
+    mkdir(&lf.main_repo.join("other.git"));
     for invalid in [None, Some(""), Some("../../../other.git")] {
         match invalid {
             None => fs::remove_file(&commondir).expect("missing commondir"),
             Some(value) => write(&commondir, value),
         }
-        assert_root_fields(&show_stubbed(), &local_orbit, &local_orbit);
+        assert_root_fields(&show_stubbed(), &lf.linked_orbit, &lf.linked_orbit);
     }
 }
 
@@ -616,8 +658,8 @@ fn init_submodule_fixture(superproject: &Path) -> PathBuf {
 fn restore_permissions_guard_restores_the_mode_when_the_test_panics() {
     let temp = tempdir().expect("fixture");
     let dir = temp.path().join("locked");
-    fs::create_dir_all(&dir).expect("dir");
-    fs::write(dir.join("file"), "x").expect("file");
+    mkdir(&dir);
+    write(&dir.join("file"), "x");
     let before = fs::metadata(&dir).expect("metadata").permissions().mode();
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _restore = RestorePermissions::set_mode(&dir, 0o555);
@@ -638,10 +680,9 @@ fn restore_permissions_guard_restores_the_mode_when_the_test_panics() {
 #[cfg(unix)]
 fn workspace_list_reads_without_the_registry_lock_or_persisting_validation() {
     let fixture = Fixture::seeded("repo");
-    let home = fixture.home.as_path();
     let repo = fixture.repo.as_path();
     fixture.init(repo);
-    let global = home.join(".orbit");
+    let global = fixture.home.join(".orbit");
     let lock = global.join(".workspaces.json.lock");
     if lock.exists() {
         fs::remove_file(&lock).expect("remove fixture lock");
@@ -652,23 +693,13 @@ fn workspace_list_reads_without_the_registry_lock_or_persisting_validation() {
     let _restore_global = RestorePermissions::set_mode(&global, 0o555);
     assert_eq!(fixture.workspace_list(repo), listed);
     not_exists(&lock, "read-only list must not create a lock");
-    let moved_repo = fixture.temp.path().join("moved-repo");
-    fs::rename(repo, &moved_repo).expect("make registered checkout missing");
+    fs::rename(repo, fixture.temp.path().join("moved-repo"))
+        .expect("make registered checkout missing");
     let unrelated = fixture.temp.path().join("unrelated");
     crate::git_repo::seal_lookup_boundary(&unrelated);
     let registry = global.join("workspaces.json");
     let before = fs::read(&registry).expect("registry before failure");
-    let mut command = cargo_bin_cmd!("orbit");
-    command
-        .current_dir(&unrelated)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .args(["workspace", "list", "--format", "json"]);
-    clear_inherited_authority_env(&mut command);
-    set_orbit_root_env(&mut command, None);
-    let validated = command.assert().success();
-    let validated: Value =
-        serde_json::from_slice(&validated.get_output().stdout).expect("workspace list JSON");
+    let validated = fixture.workspace_list(&unrelated);
     assert_eq!(
         validated[0]["status"], "invalid",
         "the listing reports the validated status without saving it"
@@ -683,14 +714,10 @@ fn workspace_list_reads_without_the_registry_lock_or_persisting_validation() {
     write(&lock, b"");
     let _restore_global = RestorePermissions::set_mode(&global, 0o555);
     let selector = listed[0]["id"].as_str().expect("registered workspace id");
-    let failed = fixture
-        .command(&unrelated, &[])
-        .args(["--workspace", selector, "workspace", "show", "--json"])
-        .assert()
-        .failure();
-    contains(
-        &stderr_of(failed.get_output()),
-        "is invalid on this machine",
+    fixture.assert_refused(
+        &unrelated,
+        &["--workspace", selector, "workspace", "show", "--json"],
+        &["is invalid on this machine"],
         "selector must use validated status despite failed save",
     );
     assert_eq!(
@@ -701,10 +728,12 @@ fn workspace_list_reads_without_the_registry_lock_or_persisting_validation() {
 }
 
 fn auto_task_show_keeps_alternate_extension_candidates_local() {
-    let (fixture, _main_repo, linked, main_orbit, _linked_orbit) =
-        linked_scenario("candidate", "candidate");
-    let shared = fs::canonicalize(main_orbit).unwrap();
-    let local = fs::canonicalize(&linked).unwrap().join(".orbit");
+    let lf = LinkedFixture::new("candidate", Some("candidate"));
+    let fx = &lf.fixture;
+    let (shared, local) = (
+        fs::canonicalize(&lf.main_orbit).unwrap(),
+        fs::canonicalize(&lf.linked).unwrap().join(".orbit"),
+    );
     write_auto_task_fixture(&shared, "Shared enabled body");
     let shared_path = shared.join("auto_tasks/candidate-probe.yaml");
     let shared_bytes = read_str(&shared_path).replace("enabled: false", "enabled: true");
@@ -716,12 +745,12 @@ fn auto_task_show_keeps_alternate_extension_candidates_local() {
         let alternate = canonical.with_extension(extension);
         fs::rename(&canonical, &alternate).unwrap();
         write_settings(&local, "high");
-        let shown = fixture.auto_task(&linked, "candidate-probe");
+        let shown = fx.auto_task(&lf.linked, "candidate-probe");
         assert_eq!(shown["description"], "Local disabled body", "{case}");
         assert_eq!(shown["enabled"], false, "{case}");
         assert_definition_source(&shown, &local, &alternate);
         assert_eq!(shown["layering"]["settings"]["priority"], "high", "{case}");
-        let listed = fixture.auto_tasks(&linked, false);
+        let listed = fx.auto_tasks(&lf.linked, false);
         let rows: Vec<_> = json_rows(&listed)
             .iter()
             .filter(|row| row["name"] == "candidate-probe")
@@ -729,8 +758,8 @@ fn auto_task_show_keeps_alternate_extension_candidates_local() {
         assert_eq!(rows.len(), 1, "{case}");
         assert_eq!(rows[0]["description"], shown["description"], "{case}");
         assert_eq!(rows[0]["enabled"], false, "{case}");
-        fixture.assert_local_writes_refused(
-            &linked,
+        fx.assert_local_writes_refused(
+            &lf.linked,
             &[
                 "no such auto-task",
                 "must be stored at its canonical .yaml path",
@@ -744,19 +773,19 @@ fn auto_task_show_keeps_alternate_extension_candidates_local() {
             &alternate,
             format!("# provenance: plugin:absent-probe@1.0.0\n{body}"),
         );
-        assert_inactive_plugin(&fixture, &linked, "candidate-probe", &alternate);
+        assert_inactive_plugin(fx, &lf.linked, "candidate-probe", &alternate);
         write_auto_task_fixture(&local, "Ambiguous canonical body");
-        let duplicate =
-            fixture.output(&linked, &["auto-task", "show", "candidate-probe", "--json"]);
-        refusal_code(&duplicate, &format!("{case} duplicate"));
+        refusal_code(
+            &fx.out(&lf.linked, "auto-task show candidate-probe --json"),
+            &format!("{case} duplicate"),
+        );
         fs::remove_file(&canonical).unwrap();
         write(&alternate, "name: [malformed");
-        let malformed =
-            fixture.output(&linked, &["auto-task", "show", "candidate-probe", "--json"]);
+        let malformed = fx.out(&lf.linked, "auto-task show candidate-probe --json");
         assert!(!malformed.status.success(), "{case} malformed must shadow");
         refusal_code(&malformed, &format!("{case} malformed"));
         assert_auto_task_hidden(
-            &fixture.auto_tasks(&linked, false),
+            &fx.auto_tasks(&lf.linked, false),
             "candidate-probe",
             "list must not reveal the shared body either",
         );
@@ -767,49 +796,46 @@ fn auto_task_show_keeps_alternate_extension_candidates_local() {
 }
 
 fn auto_task_show_reports_and_honors_the_selected_definition_source() {
-    let f = Fixture::seeded("repo");
-    let repo = f.repo.as_path();
-    let linked = f.init_worktree("repo-candidate", Some("orbit-auto-task-candidate"));
-    let mo = repo.join(".orbit");
-    let lo = linked.join(".orbit");
-    write_auto_task_fixture(&mo, "Primary checkout definition");
+    let lf = LinkedFixture::new("repo-candidate", Some("orbit-auto-task-candidate"));
+    let fx = &lf.fixture;
+    let (repo, linked, mo, lo) = (
+        lf.main_repo.as_path(),
+        lf.linked.as_path(),
+        lf.main_orbit.as_path(),
+        lf.linked_orbit.as_path(),
+    );
+    write_auto_task_fixture(mo, "Primary checkout definition");
     mkdir(&lo.join("auto_tasks"));
     let primary_path = mo.join("auto_tasks/candidate-probe.yaml");
     let primary_bytes = fs::read(&primary_path).expect("primary definition");
-    write_settings(&mo, "high");
-    let shown = f.auto_task(&linked, "candidate-probe");
+    write_settings(mo, "high");
+    let shown = fx.auto_task(linked, "candidate-probe");
     assert_eq!(shown["description"], "Primary checkout definition");
     assert_eq!(shown["template"]["priority"], "high");
     assert_eq!(shown["layering"]["settings"]["priority"], "high");
     assert_eq!(shown["enabled"], false, "disabled remains inspectable");
-    assert_definition_source(&shown, &mo, &primary_path);
-    for args in [
-        vec!["auto-task", "list", "--format", "json"],
-        vec![
-            "tool",
-            "run",
-            "orbit.auto_task",
-            "--input",
-            r#"{"action":"list"}"#,
-        ],
+    assert_definition_source(&shown, mo, &primary_path);
+    for cmd in [
+        "auto-task list --format json",
+        r#"tool run orbit.auto_task --input {"action":"list"}"#,
     ] {
-        let listed = f.json(&linked, &args);
+        let listed = fx.jv(linked, cmd);
         assert!(
-            json_rows(&listed).iter().any(|row| {
-                row["name"] == "candidate-probe"
-                    && row["description"] == "Primary checkout definition"
-            }),
+            json_rows(&listed)
+                .iter()
+                .any(|row| row["name"] == "candidate-probe"
+                    && row["description"] == "Primary checkout definition"),
             "workspace definition missing from {listed}"
         );
     }
-    let missing = f.output(&linked, &["auto-task", "show", "absent-probe", "--json"]);
+    let missing = fx.out(linked, "auto-task show absent-probe --json");
     let refusal = refusal_code(&missing, "missing auto-task");
     let error = refusal["error"].as_str().expect("refusal message");
-    contains(error, &arg(&mo), "searched workspace root");
-    contains(error, &arg(&lo), "searched candidate root");
+    contains(error, &arg(mo), "searched workspace root");
+    contains(error, &arg(lo), "searched candidate root");
     contains(error, "orbit auto-task list", "scope discovery command");
-    f.assert_local_writes_refused(
-        &linked,
+    fx.assert_local_writes_refused(
+        linked,
         &["no such auto-task"],
         "shared inspection must not widen write scope",
         "must stay local",
@@ -823,15 +849,15 @@ fn auto_task_show_reports_and_honors_the_selected_definition_source() {
             .is_none(),
         "reads and refused mint must not create local definitions"
     );
-    write_auto_task_fixture(&lo, "Linked candidate definition");
-    write_settings(&lo, "low");
+    write_auto_task_fixture(lo, "Linked candidate definition");
+    write_settings(lo, "low");
     write(
         &mo.join("auto_tasks/workspace-only.yaml"),
         String::from_utf8(primary_bytes.clone())
             .expect("definition text")
             .replace("candidate-probe", "workspace-only"),
     );
-    let union = f.auto_tasks(&linked, false);
+    let union = fx.auto_tasks(linked, false);
     let rows = json_rows(&union);
     let candidates: Vec<_> = rows
         .iter()
@@ -844,78 +870,50 @@ fn auto_task_show_reports_and_honors_the_selected_definition_source() {
         rows.iter().any(|row| row["name"] == "workspace-only"),
         "a local candidate must not hide other shared names"
     );
-    let workspace_id = f.first_workspace_id(repo);
-    let wid = workspace_id.as_str();
-    let linked_selector = arg(&linked);
-    assert_selected(
-        &f,
-        "logical in worktree",
-        &linked,
-        wid,
-        "Linked candidate definition",
-        Some(&lo),
-    );
-    assert_selected(
-        &f,
-        "logical in primary",
-        repo,
-        wid,
-        "Primary checkout definition",
-        Some(&mo),
-    );
-    assert_selected(
-        &f,
-        "explicit linked",
-        repo,
-        linked_selector.as_str(),
-        "Linked candidate definition",
-        Some(&lo),
-    );
+    let workspace_id = fx.first_workspace_field(repo, "id");
+    let (wid, lsel) = (workspace_id.as_str(), arg(linked));
+    let (lk_def, pr_def) = ("Linked candidate definition", "Primary checkout definition");
+    let up_def = "Primary definition updated through authoritative routing";
+    for (case, cwd, sel, desc, root) in [
+        ("logical in worktree", linked, wid, lk_def, Some(lo)),
+        ("logical in primary", repo, wid, pr_def, Some(mo)),
+        ("explicit linked", repo, lsel.as_str(), lk_def, Some(lo)),
+    ] {
+        assert_selected(fx, case, cwd, sel, desc, root);
+    }
     not_exists(
         &lo.join("tasks"),
         "candidate inspection must not create store",
     );
-    f.success(
+    fx.success(
         repo,
         &[
             "--workspace",
-            &linked_selector,
+            &lsel,
             "auto-task",
             "update",
             "candidate-probe",
             "--description",
-            "Primary definition updated through authoritative routing",
+            up_def,
         ],
     );
-    assert_selected(
-        &f,
-        "primary after update",
-        repo,
-        wid,
-        "Primary definition updated through authoritative routing",
-        None,
-    );
-    assert_selected(
-        &f,
-        "logical from linked keeps YAML",
-        &linked,
-        wid,
-        "Linked candidate definition",
-        None,
-    );
-    assert_selected(
-        &f,
-        "explicit linked not retargeted",
-        repo,
-        linked_selector.as_str(),
-        "Linked candidate definition",
-        None,
-    );
+    for (case, cwd, sel, desc) in [
+        ("primary after update", repo, wid, up_def),
+        ("logical from linked keeps YAML", linked, wid, lk_def),
+        (
+            "explicit linked not retargeted",
+            repo,
+            lsel.as_str(),
+            lk_def,
+        ),
+    ] {
+        assert_selected(fx, case, cwd, sel, desc, None);
+    }
     not_exists(&lo.join("tasks"), "writable routing must not create store");
     write(&lo.join("auto_tasks/candidate-probe.yaml"), "invalid: [");
     assert_shadowed(
-        &f,
-        &linked,
+        fx,
+        linked,
         "candidate-probe",
         "broken local must shadow shared",
     );
@@ -926,7 +924,7 @@ fn auto_task_show_reports_and_honors_the_selected_definition_source() {
         &mo.join("auto_tasks/plugin-probe.yaml"),
         format!("# provenance: plugin:absent-probe@1.0.0\n{plugin_body}"),
     );
-    assert_inactive_plugin(&f, &linked, "plugin-probe", &mo);
+    assert_inactive_plugin(fx, linked, "plugin-probe", mo);
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(
@@ -935,27 +933,25 @@ fn auto_task_show_reports_and_honors_the_selected_definition_source() {
         )
         .expect("symlink candidate");
         assert_shadowed(
-            &f,
-            &linked,
+            fx,
+            linked,
             "workspace-only",
             "symlinked local must not expose shared",
         );
     }
     write(&mo.join("auto_tasks/shared-fault.yaml"), "invalid: [");
-    let doctor = f.output(&linked, &["doctor", "--json"]);
-    let checks: Vec<Value> = serde_json::from_slice(&doctor.stdout).expect("doctor rows");
-    let auto_tasks = checks
-        .iter()
-        .find(|row| row["check"] == "artifacts-auto-tasks")
-        .expect("auto-task health");
+    let checks: Value =
+        serde_json::from_slice(&fx.out(linked, "doctor --json").stdout).expect("doctor rows");
     contains(
-        auto_tasks["remediation"].as_str().expect("remediation"),
+        doctor_row(&checks, "artifacts-auto-tasks")["remediation"]
+            .as_str()
+            .expect("remediation"),
         &arg(&mo.join("auto_tasks/shared-fault.yaml")),
         "worktree diagnostics must inspect shared catalog",
     );
-    let outside_checkout = arg(f.temp.path());
+    let outside_checkout = arg(fx.temp.path());
     for rejected in ["no-such-workspace", outside_checkout.as_str()] {
-        let mut command = f.command(
+        fx.assert_refused(
             repo,
             &[
                 "--workspace",
@@ -965,45 +961,41 @@ fn auto_task_show_reports_and_honors_the_selected_definition_source() {
                 "candidate-probe",
                 "--json",
             ],
-        );
-        let assert = command.assert().failure();
-        contains(
-            &stderr_of(assert.get_output()),
-            "unknown workspace selector",
+            &["unknown workspace selector"],
             &format!("rejected selector {rejected}"),
         );
     }
 }
 
 fn auto_task_crud_from_linked_worktree_writes_definition_yaml_to_local_root() {
-    let fixture = Fixture::seeded("repo");
-    let main_repo = fixture.repo.as_path();
-    let elsewhere = fixture.temp.path().join("elsewhere");
+    let lf = LinkedFixture::new("repo-jrun", Some("orbit-auto-task-worktree-write"));
+    let fx = &lf.fixture;
+    let elsewhere = fx.temp.path().join("elsewhere");
     mkdir(&elsewhere);
-    let linked_worktree =
-        fixture.init_worktree("repo-jrun", Some("orbit-auto-task-worktree-write"));
-    let main_orbit = main_repo.join(".orbit");
-    let linked_orbit = linked_worktree.join(".orbit");
-    let workspace_id = fixture.first_workspace_id(main_repo);
-    let workspace_name = fixture.first_workspace_name(main_repo);
-    let added = fixture.auto_task_add(
-        &linked_worktree,
-        &workspace_id,
+    let (ws_id, ws_name) = (
+        fx.first_workspace_field(&lf.main_repo, "id"),
+        fx.first_workspace_field(&lf.main_repo, "name"),
+    );
+    let added = fx.auto_task_add_json(
+        &lf.linked,
+        &ws_id,
         "worktree-crud",
         "Worktree CRUD",
         Some("Written from the linked worktree"),
     );
     assert_eq!(added["name"], "worktree-crud");
-    let worktree_yaml = linked_orbit.join("auto_tasks/worktree-crud.yaml");
-    let primary_yaml = main_orbit.join("auto_tasks/worktree-crud.yaml");
-    assert!(worktree_yaml.is_file(), "add must write worktree YAML");
-    not_exists(&primary_yaml, "add must not write primary checkout");
-    not_exists(&linked_orbit.join("tasks"), "must not invent task store");
-    fixture.success(
-        &linked_worktree,
+    let (wt_yaml, main_yaml) = (
+        lf.linked_orbit.join("auto_tasks/worktree-crud.yaml"),
+        lf.main_orbit.join("auto_tasks/worktree-crud.yaml"),
+    );
+    assert!(wt_yaml.is_file(), "add must write worktree YAML");
+    not_exists(&main_yaml, "add must not write primary checkout");
+    not_exists(&lf.linked_orbit.join("tasks"), "must not invent task store");
+    fx.success(
+        &lf.linked,
         &[
             "--workspace",
-            &workspace_name,
+            &ws_name,
             "auto-task",
             "update",
             "worktree-crud",
@@ -1011,94 +1003,84 @@ fn auto_task_crud_from_linked_worktree_writes_definition_yaml_to_local_root() {
             "Updated in the worktree",
         ],
     );
-    fixture.success(
-        &linked_worktree,
+    fx.success(
+        &lf.linked,
         &[
             "--workspace",
-            &workspace_id,
+            &ws_id,
             "auto-task",
             "toggle",
             "worktree-crud",
             "off",
         ],
     );
-    let yaml = read_str(&worktree_yaml);
+    let yaml = read_str(&wt_yaml);
     contains(&yaml, "Updated in the worktree", "update rewrites YAML");
     contains(&yaml, "enabled: false", "toggle rewrites YAML");
-    not_exists(&primary_yaml, "update/toggle must not create primary YAML");
-    let from_elsewhere = fixture.auto_task_add(
+    not_exists(&main_yaml, "update/toggle must not create primary YAML");
+    let from_elsewhere = fx.auto_task_add_json(
         &elsewhere,
-        &workspace_id,
+        &ws_id,
         "primary-from-elsewhere",
         "Primary from elsewhere",
         None,
     );
     assert_eq!(from_elsewhere["name"], "primary-from-elsewhere");
     assert!(
-        main_orbit
+        lf.main_orbit
             .join("auto_tasks/primary-from-elsewhere.yaml")
             .is_file(),
         "logical selector from non-linked cwd writes the primary"
     );
     not_exists(
-        &linked_orbit.join("auto_tasks/primary-from-elsewhere.yaml"),
+        &lf.linked_orbit
+            .join("auto_tasks/primary-from-elsewhere.yaml"),
         "elsewhere add must not write linked YAML",
     );
-    let worktree_root = arg(&linked_orbit);
-    let mut shadowed = fixture.command(
-        &linked_worktree,
+    let worktree_root = arg(&lf.linked_orbit);
+    let shadow_args = fx.auto_task_add(
+        &["--root", &worktree_root],
+        "shadow-store",
+        "Shadow store",
+        None,
+    );
+    let shadow_refs: Vec<&str> = shadow_args.iter().map(String::as_str).collect();
+    fx.assert_refused(
+        &lf.linked,
+        &shadow_refs,
         &[
-            "--root",
-            &worktree_root,
-            "auto-task",
-            "add",
-            "--name",
-            "shadow-store",
-            "--every-minutes",
-            "60",
-            "--title",
-            "Shadow store",
+            "not an Orbit workspace",
+            "unknown workspace selector",
+            "workspaces.json",
+        ],
+        "--root at worktree .orbit must be refused as shadow",
+    );
+    let mut managed_args = fx.auto_task_add(&[], "managed-envelope", "Managed envelope", None);
+    managed_args.push("--json".to_string());
+    let managed_refs: Vec<&str> = managed_args.iter().map(String::as_str).collect();
+    let managed = fx.output_env(
+        &lf.linked,
+        &managed_refs,
+        &[
+            ("ORBIT_WORKSPACE", &ws_id),
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_RUN_ID", "jrun-auto-task-worktree"),
         ],
     );
-    let assert = shadowed.assert().failure();
-    let stderr = stderr_of(assert.get_output());
+    assert!(managed.status.success(), "{}", stderr_of(&managed));
+    serde_json::from_slice::<Value>(&managed.stdout).expect("managed add");
     assert!(
-        stderr.contains("not an Orbit workspace")
-            || stderr.contains("unknown workspace selector")
-            || stderr.contains("workspaces.json"),
-        "--root at worktree .orbit must be refused as shadow: {stderr}"
-    );
-    let mut managed = fixture.command(
-        &linked_worktree,
-        &[
-            "auto-task",
-            "add",
-            "--name",
-            "managed-envelope",
-            "--every-minutes",
-            "60",
-            "--title",
-            "Managed envelope",
-            "--json",
-        ],
-    );
-    managed.env("ORBIT_WORKSPACE", &workspace_id);
-    managed.env("ORBIT_MANAGED_RUN_CONTEXT", "1");
-    managed.env("ORBIT_RUN_ID", "jrun-auto-task-worktree");
-    let managed_assert = managed.assert().success();
-    serde_json::from_slice::<Value>(&managed_assert.get_output().stdout).expect("managed add");
-    assert!(
-        linked_orbit
+        lf.linked_orbit
             .join("auto_tasks/managed-envelope.yaml")
             .is_file(),
         "ORBIT_WORKSPACE from linked worktree must write worktree YAML"
     );
     not_exists(
-        &main_orbit.join("auto_tasks/managed-envelope.yaml"),
+        &lf.main_orbit.join("auto_tasks/managed-envelope.yaml"),
         "managed envelope must not write primary",
     );
     not_exists(
-        &linked_orbit.join("tasks"),
+        &lf.linked_orbit.join("tasks"),
         "managed envelope must not invent task store",
     );
 }
@@ -1113,7 +1095,7 @@ fn detached_worker_bootstraps_and_claims_while_registry_writer_is_held() {
     let root_arg = arg(&custom_root);
     fixture.success(repo, &["--root", &root_arg, "workspace", "init"]);
     pin_default_crew_for_isolated_root(&custom_root);
-    let registry_path = custom_root.join("tasks").join("index.sqlite");
+    let registry_path = custom_root.join("tasks/index.sqlite");
     assert!(registry_path.is_file(), "init must create task registry");
     let registry_writer = rusqlite::Connection::open_with_flags(
         &registry_path,
@@ -1139,9 +1121,8 @@ fn detached_worker_bootstraps_and_claims_while_registry_writer_is_held() {
         .to_string();
     assert_eq!(submitted["state"].as_str(), Some("submitted"));
     let shown = wait_for_run_terminal_state(&custom_root, &run_id);
-    let state = shown["run"]["state"].as_str().unwrap_or("missing");
     assert_eq!(
-        state,
+        shown["run"]["state"].as_str().unwrap_or("missing"),
         "success",
         "{}",
         detached_worker_diagnostic(&custom_root, &run_id, &shown)
@@ -1156,22 +1137,22 @@ fn detached_worker_bootstraps_and_claims_while_registry_writer_is_held() {
 }
 
 fn doctor_graph_cleanup_uses_split_roots_and_keeps_json_stdout_clean() {
-    let fixture = Fixture::seeded("repo");
-    let main_repo = fixture.repo.as_path();
-    let linked_worktree = fixture.init_worktree("repo-doctor", Some("orbit-worktree-doctor"));
-    let local_marker = linked_worktree.join(".orbit/graph/local.db");
-    let shared_marker = main_repo.join(".orbit/knowledge/graph/shared.db");
+    let lf = LinkedFixture::new("repo-doctor", Some("orbit-worktree-doctor"));
+    let (local_marker, shared_marker) = (
+        lf.linked.join(".orbit/graph/local.db"),
+        lf.main_repo.join(".orbit/knowledge/graph/shared.db"),
+    );
     for marker in [&local_marker, &shared_marker] {
         mkdir(marker.parent().expect("graph parent"));
         write(marker, b"retired");
     }
     // Doctor audits stores a writable command created; it never creates them.
-    fixture.json(&linked_worktree, &["task", "list", "--json"]);
-    for (case, args, exists) in [
-        ("ordinary", vec!["doctor", "--json"], true),
-        ("cleaned", vec!["doctor", "--remove-graph", "--json"], false),
+    lf.fixture.jv(&lf.linked, "task list --json");
+    for (case, cmd, exists) in [
+        ("ordinary", "doctor --json", true),
+        ("cleaned", "doctor --remove-graph --json", false),
     ] {
-        let shown = fixture.json(&linked_worktree, &args);
+        let shown = lf.fixture.jv(&lf.linked, cmd);
         assert_eq!(local_marker.exists(), exists, "{case} local marker");
         assert_eq!(shared_marker.exists(), exists, "{case} shared marker");
         assert!(
@@ -1181,74 +1162,51 @@ fn doctor_graph_cleanup_uses_split_roots_and_keeps_json_stdout_clean() {
             "{case}: no graph-index row"
         );
     }
-    fixture.json(&linked_worktree, &["doctor", "--remove-graph", "--json"]);
+    lf.fixture.jv(&lf.linked, "doctor --remove-graph --json");
 }
 
 #[test]
 fn remove_guides_repair_when_checkout_parent_is_missing() {
     isolated!("worktree_resolution::remove_guides_repair_when_checkout_parent_is_missing");
     let fixture = Fixture::new("live");
-    write_machine_identity(&fixture.home);
+    write_machine_identity(
+        &fixture.home,
+        "hm_worktree_resolution",
+        "worktree-resolution",
+    );
     Fixture::seed_repo(&fixture.repo);
     fixture.init(&fixture.repo);
     let missing_parent = fixture.temp.path().join("removed-mount");
     let checkout = missing_parent.join("project");
     Fixture::seed_repo(&checkout);
-    fixture.success(
-        &checkout,
-        &["workspace", "init", "--name", "removed-project"],
-    );
-    fixture.success(
-        &checkout,
-        &[
-            "task",
-            "add",
-            "--title",
-            "preserved task",
-            "--description",
-            "seed a bundle",
-            "--complexity",
-            "low",
-        ],
-    );
+    fixture.ok(&checkout, "workspace init --name removed-project");
+    fixture.add_task(&checkout, "preserved task", "seed a bundle");
     let partitions = fixture.home.join(".orbit/tasks/workspaces");
     let before = task_store_partitions(&partitions);
     assert!(before.values().any(|bundles| !bundles.is_empty()));
     fs::remove_dir_all(&missing_parent).expect("remove checkout and parent");
-    let output = fixture
-        .command(&fixture.repo, &["workspace", "remove", "removed-project"])
-        .env("ORBIT_OPERATOR", "1")
-        .output()
-        .expect("remove workspace");
+    let output = fixture.output_env(
+        &fixture.repo,
+        &["workspace", "remove", "removed-project"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
     assert!(output.status.success(), "{}", stderr_of(&output));
     let guidance = stdout_of(&output);
-    contains(
-        &guidance,
-        "populated, readable immediate parent",
-        "repair requires positive absence evidence",
-    );
-    contains(
-        &guidance,
-        "unreachable",
-        "missing parent preserves the partition",
-    );
-    contains(
-        &guidance,
-        "--fix-orphan-task-stores --confirm",
-        "confirmed repair is named",
-    );
+    for (needle, reason) in [
+        (
+            "populated, readable immediate parent",
+            "repair requires positive absence evidence",
+        ),
+        ("unreachable", "missing parent preserves the partition"),
+        (
+            "--fix-orphan-task-stores --confirm",
+            "confirmed repair is named",
+        ),
+    ] {
+        contains(&guidance, needle, reason);
+    }
     // Doctor's aggregate exit status also reflects unrelated host checks.
-    let repaired = fixture.output(
-        &fixture.repo,
-        &["doctor", "--fix-orphan-task-stores", "--confirm", "--json"],
-    );
-    let report: Value = serde_json::from_slice(&repaired.stdout).expect("doctor JSON report");
-    assert!(
-        json_rows(&report)
-            .iter()
-            .any(|row| row["check"] == "fix-orphan-task-stores" && row["status"] == "ok"),
-        "confirmed repair must succeed: {report}"
-    );
+    assert_orphan_repair_ok(&fixture, &fixture.repo, false);
     let after = task_store_partitions(&partitions);
     for (partition, bundles) in before {
         assert_eq!(
@@ -1270,83 +1228,35 @@ fn remove_guides_repair_when_checkout_parent_is_missing() {
 /// live claims with readable tasks.
 #[test]
 fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
-    const TEST: &str = "worktree_resolution::doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts";
-    const CHILD: &str = "ORBIT_TEST_ORPHAN_TASK_STORE_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let home = tempdir().expect("isolated child home");
-        let mut command = StdCommand::new(std::env::current_exe().expect("test binary"));
-        test_env::clear_inherited_authority(|name| {
-            command.env_remove(name);
-        });
-        let output = command
-            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
-            .env(CHILD, "1")
-            .env("HOME", home.path())
-            .env("USERPROFILE", home.path())
-            .current_dir(home.path())
-            .output()
-            .expect("isolated task-store repair fixture");
-        test_env::assert_child_test_passed(TEST, output.status, &output.stdout, &output.stderr);
-        return;
-    }
-    let fixture = Fixture::new("live");
-    let home = fixture.home.as_path();
-    write_machine_identity(home);
-    plant_agent_cli_stub(home, "claude");
-    let partitions = home.join(".orbit/tasks/workspaces");
-    let deleted_volume = fixture.temp.path().join("deleted-volume");
-    let file_volume = fixture.temp.path().join("file-volume");
-    let empty_mount = fixture.temp.path().join("empty-mount");
-    let removed_mount = fixture.temp.path().join("removed-mount");
-    let offline_backing = fixture.temp.path().join("offline-backing");
-    mkdir(&offline_backing);
+    isolated!(
+        "worktree_resolution::doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts"
+    );
+    let (fx, home, partitions) = orphan_store_fixture();
+    let base = fx.temp.path();
+    let (deleted_vol, file_vol, empty_mnt, removed_mnt, offline) = (
+        base.join("deleted-volume"),
+        base.join("file-volume"),
+        base.join("empty-mount"),
+        base.join("removed-mount"),
+        base.join("offline-backing"),
+    );
+    mkdir(&offline);
     #[cfg(unix)]
-    let dangling_parent = fixture.temp.path().join("dangling-parent");
-    let mut partition_of = std::collections::BTreeMap::new();
-    let checkouts = vec![
-        ("live", fixture.temp.path().join("live")),
-        ("gone", deleted_volume.join("gone")),
-        ("unreachable", file_volume.join("unreachable")),
-        ("empty-mount", empty_mount.join("proj")),
-        ("removed-mount", removed_mount.join("proj")),
+    let dangling_parent = base.join("dangling-parent");
+    let mut checkouts = vec![
+        ("live", base.join("live")),
+        ("gone", deleted_vol.join("gone")),
+        ("unreachable", file_vol.join("unreachable")),
+        ("empty-mount", empty_mnt.join("proj")),
+        ("removed-mount", removed_mnt.join("proj")),
     ];
     #[cfg(unix)]
-    let checkouts = {
-        let mut checkouts = checkouts;
-        checkouts.push(("dangling-parent", dangling_parent.join("proj")));
-        checkouts
-    };
-    for (name, repo) in checkouts {
-        Fixture::seed_repo(&repo);
-        let before = task_store_partitions(&partitions);
-        fixture.success(&repo, &["workspace", "init", "--name", name]);
-        let title = format!("{name} task");
-        fixture.success(
-            &repo,
-            &[
-                "task",
-                "add",
-                "--title",
-                &title,
-                "--description",
-                "seed a task bundle",
-                "--complexity",
-                "low",
-            ],
-        );
-        let created = task_store_partitions(&partitions)
-            .into_keys()
-            .filter(|partition| !before.contains_key(partition))
-            .collect::<Vec<_>>();
-        let [partition] = created.as_slice() else {
-            panic!("{name} must create exactly one partition: {created:?}");
-        };
-        partition_of.insert(name, partition.clone());
-    }
+    checkouts.push(("dangling-parent", dangling_parent.join("proj")));
+    let partition_of = seed_partitioned_checkouts(&fx, &partitions, checkouts);
     mkdir(&partitions.join("ws_residue"));
     mkdir(&partitions.join("ws_unowned/ORB-00077"));
     let before = task_store_partitions(&partitions);
-    let mut bundle_yaml_before = std::collections::BTreeMap::new();
+    let mut bundle_yaml_before = BTreeMap::new();
     for (&name, partition) in &partition_of {
         let bundles = &before[partition];
         assert_eq!(
@@ -1360,22 +1270,23 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
         bundle_yaml_before.insert(name, (task_id, yaml));
     }
     // Demonstrably deleted checkout: absent beneath a populated, readable immediate parent.
-    fs::remove_dir_all(deleted_volume.join("gone")).expect("delete checkout");
-    write(&deleted_volume.join("sibling"), b"still mounted");
+    fs::remove_dir_all(deleted_vol.join("gone")).expect("delete checkout");
+    write(&deleted_vol.join("sibling"), b"still mounted");
     // Non-directory parent (ENOTDIR).
-    fs::remove_dir_all(&file_volume).expect("remove volume");
-    write(&file_volume, b"not a directory");
+    fs::remove_dir_all(&file_vol).expect("remove volume");
+    write(&file_vol, b"not a directory");
     // Offline live checkouts moved aside to simulate an empty mount directory
     // and a vanished mount point while the bound checkouts remain intact.
-    let offline_empty_mount_proj = offline_backing.join("empty-mount-proj");
-    let offline_removed_mount = offline_backing.join("removed-mount");
-    fs::rename(empty_mount.join("proj"), &offline_empty_mount_proj)
-        .expect("unmount empty-mount checkout");
-    fs::rename(&removed_mount, &offline_removed_mount).expect("unmount removed-mount directory");
+    let (offline_empty_proj, offline_removed_mnt) = (
+        offline.join("empty-mount-proj"),
+        offline.join("removed-mount"),
+    );
+    fs::rename(empty_mnt.join("proj"), &offline_empty_proj).expect("unmount empty-mount checkout");
+    fs::rename(&removed_mnt, &offline_removed_mnt).expect("unmount removed-mount directory");
     #[cfg(unix)]
     {
         fs::remove_dir_all(&dangling_parent).expect("remove symlink parent checkout");
-        std::os::unix::fs::symlink(fixture.temp.path().join("offline-volume"), &dangling_parent)
+        std::os::unix::fs::symlink(base.join("offline-volume"), &dangling_parent)
             .expect("create dangling parent symlink");
         assert!(fs::symlink_metadata(&dangling_parent).is_ok());
         assert_eq!(
@@ -1390,63 +1301,40 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
         );
     }
     let global_root = home.join(".orbit");
-    let classified = orbit_cmd::task_store::inspect_task_store_partitions(&global_root)
-        .expect("inspect partition classifications")
-        .expect("partitions exist");
-    let stale: Vec<_> = classified
-        .stale
-        .iter()
-        .map(|partition| partition.path.clone())
-        .collect();
-    assert_eq!(
-        stale,
-        vec![partitions.join(&partition_of["gone"])],
-        "ORB-29342: only a checkout absent beneath a populated, readable immediate parent is stale: {classified:?}"
-    );
-    let unreachable_names = partition_of
+    let unreachable_names: Vec<_> = partition_of
         .keys()
         .copied()
         .filter(|name| !matches!(*name, "live" | "gone"))
-        .collect::<Vec<_>>();
-    for name in &unreachable_names {
-        assert!(
-            classified
-                .unreachable
-                .iter()
-                .any(|p| p.partition.path == partitions.join(&partition_of[name])),
-            "ORB-29342: {name} must stay unreachable: {classified:?}"
-        );
-    }
-    let live = fixture.temp.path().join("live");
-    let diagnosed = fixture.json(&live, &["doctor", "--json"]);
-    let orphan_row = json_rows(&diagnosed)
-        .iter()
-        .find(|row| row["check"] == "orphan-task-stores")
-        .unwrap_or_else(|| panic!("orphan-task-stores row missing: {diagnosed}"));
+        .collect();
+    assert_orphan_classification(
+        &global_root,
+        &partitions,
+        &partition_of,
+        "gone",
+        &unreachable_names,
+        "ORB-29342",
+    );
+    let live = base.join("live");
+    let diagnosed = fx.jv(&live, "doctor --json");
+    let orphan_row = doctor_row(&diagnosed, "orphan-task-stores");
     assert_eq!(orphan_row["status"], "warning", "{orphan_row}");
     let diagnosis_message = orphan_row["message"].as_str().expect("diagnosis message");
+    for (name, reason) in [
+        ("empty-mount", "doctor reports empty-mount as unreachable"),
+        (
+            "removed-mount",
+            "doctor reports removed-mount as unreachable",
+        ),
+        ("gone", "doctor reports gone as stale"),
+    ] {
+        contains(diagnosis_message, &partition_of[name], reason);
+    }
     contains(
-        diagnosis_message,
-        &partition_of["empty-mount"],
-        "doctor reports empty-mount as unreachable",
-    );
-    contains(
-        diagnosis_message,
-        &partition_of["removed-mount"],
-        "doctor reports removed-mount as unreachable",
-    );
-    contains(
-        diagnosis_message,
-        &partition_of["gone"],
-        "doctor reports gone as stale",
-    );
-    let remediation = orphan_row["remediation"].as_str().expect("remediation");
-    contains(
-        remediation,
+        orphan_row["remediation"].as_str().expect("remediation"),
         "populated, readable immediate parent",
         "doctor CLI explains evidence required before deleting task bundles",
     );
-    let refused = fixture.output(&live, &["doctor", "--fix-orphan-task-stores", "--json"]);
+    let refused = fx.out(&live, "doctor --fix-orphan-task-stores --json");
     assert!(
         !refused.status.success(),
         "unconfirmed repair must refuse: {}",
@@ -1457,16 +1345,7 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
         before,
         "unconfirmed repair must not delete anything"
     );
-    let repaired = fixture.json(
-        &live,
-        &["doctor", "--fix-orphan-task-stores", "--confirm", "--json"],
-    );
-    assert!(
-        json_rows(&repaired)
-            .iter()
-            .any(|row| row["check"] == "fix-orphan-task-stores" && row["status"] == "ok"),
-        "confirmed repair reports outcome: {repaired}"
-    );
+    assert_orphan_repair_ok(&fx, &live, true);
     let mut expected = before;
     expected.remove(&partition_of["gone"]);
     expected.remove("ws_residue");
@@ -1502,12 +1381,11 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     }
     // Remount the offline live checkouts: each becomes a live claim again and
     // its seeded task remains readable through the CLI.
-    fs::rename(&offline_empty_mount_proj, empty_mount.join("proj"))
-        .expect("remount empty-mount checkout");
-    fs::rename(&offline_removed_mount, &removed_mount).expect("remount removed-mount directory");
+    fs::rename(&offline_empty_proj, empty_mnt.join("proj")).expect("remount empty-mount checkout");
+    fs::rename(&offline_removed_mnt, &removed_mnt).expect("remount removed-mount directory");
     #[cfg(unix)]
     {
-        let target = fixture.temp.path().join("offline-volume");
+        let target = base.join("offline-volume");
         mkdir(&target.join("proj"));
         fs::remove_file(&dangling_parent).expect("remove dangling parent symlink");
         std::os::unix::fs::symlink(&target, &dangling_parent)
@@ -1516,30 +1394,25 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     let restored = orbit_cmd::task_store::inspect_task_store_partitions(&global_root)
         .expect("inspect restored checkouts")
         .expect("partitions exist");
-    for name in ["empty-mount", "removed-mount"] {
+    let mut remounted = vec!["empty-mount", "removed-mount"];
+    #[cfg(unix)]
+    remounted.push("dangling-parent");
+    for name in remounted {
         let path = partitions.join(&partition_of[name]);
         assert!(
             restored
                 .unreachable
                 .iter()
-                .all(|p| p.partition.path != path)
-                && restored.stale.iter().all(|p| p.path != path),
+                .all(|part| part.partition.path != path)
+                && restored.stale.iter().all(|part| part.path != path),
             "ORB-29342: remounted {name} must become a live claim: {restored:?}"
         );
     }
-    #[cfg(unix)]
-    assert!(
-        restored
-            .unreachable
-            .iter()
-            .all(|p| p.partition.path != partitions.join(&partition_of["dangling-parent"])),
-        "restored dangling-parent must become a live claim"
-    );
     for (name, repo) in [
-        ("empty-mount", empty_mount.join("proj")),
-        ("removed-mount", removed_mount.join("proj")),
+        ("empty-mount", empty_mnt.join("proj")),
+        ("removed-mount", removed_mnt.join("proj")),
     ] {
-        let listed = fixture.json(&repo, &["task", "list", "--json"]);
+        let listed = fx.jv(&repo, "task list --json");
         let tasks = listed
             .as_array()
             .unwrap_or_else(|| panic!("{name} tasks array: {listed}"));
@@ -1571,48 +1444,20 @@ fn doctor_orphan_store_perm_denied_keeps_partition() {
         }
         return;
     }
-    let fixture = Fixture::new("live");
-    let home = fixture.home.as_path();
-    write_machine_identity(home);
-    plant_agent_cli_stub(home, "claude");
-    let partitions = home.join(".orbit/tasks/workspaces");
-    let locked_volume = fixture.temp.path().join("locked-volume");
-    let mut partition_of = std::collections::BTreeMap::new();
-    for (name, repo) in [
-        ("live", fixture.temp.path().join("live")),
-        ("gone", fixture.temp.path().join("deleted").join("gone")),
-        ("locked", locked_volume.join("proj")),
-    ] {
-        Fixture::seed_repo(&repo);
-        let before = task_store_partitions(&partitions);
-        fixture.success(&repo, &["workspace", "init", "--name", name]);
-        fixture.success(
-            &repo,
-            &[
-                "task",
-                "add",
-                "--title",
-                &format!("{name} task"),
-                "--description",
-                "seed a task bundle",
-                "--complexity",
-                "low",
-            ],
-        );
-        let created: Vec<_> = task_store_partitions(&partitions)
-            .into_keys()
-            .filter(|partition| !before.contains_key(partition))
-            .collect();
-        let [partition] = created.as_slice() else {
-            panic!("{name} must create exactly one partition: {created:?}");
-        };
-        partition_of.insert(name, partition.clone());
-    }
-    fs::remove_dir_all(fixture.temp.path().join("deleted").join("gone")).expect("delete checkout");
-    write(
-        &fixture.temp.path().join("deleted").join("sibling"),
-        b"still mounted",
+    let (fx, home, partitions) = orphan_store_fixture();
+    let base = fx.temp.path();
+    let locked_volume = base.join("locked-volume");
+    let partition_of = seed_partitioned_checkouts(
+        &fx,
+        &partitions,
+        vec![
+            ("live", base.join("live")),
+            ("gone", base.join("deleted/gone")),
+            ("locked", locked_volume.join("proj")),
+        ],
     );
+    fs::remove_dir_all(base.join("deleted/gone")).expect("delete checkout");
+    write(&base.join("deleted/sibling"), b"still mounted");
     let _restore = RestorePermissions::set_mode(&locked_volume, 0o000);
     assert_eq!(
         fs::metadata(locked_volume.join("proj"))
@@ -1621,39 +1466,18 @@ fn doctor_orphan_store_perm_denied_keeps_partition() {
         std::io::ErrorKind::PermissionDenied
     );
     let global_root = home.join(".orbit");
-    let classified = orbit_cmd::task_store::inspect_task_store_partitions(&global_root)
-        .expect("inspect partition classifications")
-        .expect("partitions exist");
-    assert_eq!(
-        classified
-            .stale
-            .iter()
-            .map(|partition| partition.path.clone())
-            .collect::<Vec<_>>(),
-        vec![partitions.join(&partition_of["gone"])],
-        "ORB-29113: the plain-absent checkout is stale: {classified:?}"
+    assert_orphan_classification(
+        &global_root,
+        &partitions,
+        &partition_of,
+        "gone",
+        &["locked"],
+        "ORB-29113",
     );
-    assert!(
-        classified
-            .unreachable
-            .iter()
-            .any(|partition| partition.partition.path == partitions.join(&partition_of["locked"])),
-        "ORB-29113: the permission-denied checkout must stay unreachable: {classified:?}"
-    );
-    let live = fixture.temp.path().join("live");
-    let repaired = fixture.json(
-        &live,
-        &["doctor", "--fix-orphan-task-stores", "--confirm", "--json"],
-    );
-    assert!(
-        json_rows(&repaired)
-            .iter()
-            .any(|row| row["check"] == "fix-orphan-task-stores" && row["status"] == "ok"),
-        "confirmed repair reports outcome: {repaired}"
-    );
-    assert!(
-        !partitions.join(&partition_of["gone"]).exists(),
-        "the confirmed-absent partition must go"
+    assert_orphan_repair_ok(&fx, &base.join("live"), true);
+    not_exists(
+        &partitions.join(&partition_of["gone"]),
+        "the confirmed-absent partition must go",
     );
     assert!(
         partitions.join(&partition_of["locked"]).is_dir(),
@@ -1676,9 +1500,11 @@ fn doctor_stale_lock_repair_keeps_locks_a_live_process_holds() {
     fixture.init(repo);
     let state_dir = repo.join(".orbit/state");
     let dead_pid = reaped_child_pid();
-    let dead_lock = state_dir.join(".crashed-op.lock");
-    let live_lock = state_dir.join(".live-op.lock");
-    let held_lock = state_dir.join(".held-op.lock");
+    let (dead_lock, live_lock, held_lock) = (
+        state_dir.join(".crashed-op.lock"),
+        state_dir.join(".live-op.lock"),
+        state_dir.join(".held-op.lock"),
+    );
     write_lock_holder(&dead_lock, dead_pid, "crashed op");
     write_lock_holder(&live_lock, std::process::id(), "live op");
     write_lock_holder(&held_lock, dead_pid, "stale metadata");
@@ -1688,14 +1514,9 @@ fn doctor_stale_lock_repair_keeps_locks_a_live_process_holds() {
         .open(&held_lock)
         .expect("open held lock");
     held.lock().expect("hold the lock");
-    let rows = fixture.json(repo, &["doctor", "--fix-stale-locks", "--json"]);
+    let rows = fixture.jv(repo, "doctor --fix-stale-locks --json");
     held.unlock().expect("release the lock");
-    assert!(
-        json_rows(&rows)
-            .iter()
-            .any(|row| row["check"] == "fix-stale-locks" && row["status"] == "ok"),
-        "the repair reports its outcome: {rows}"
-    );
+    assert_doctor_ok(&rows, "fix-stale-locks", "the repair reports its outcome");
     assert_eq!(
         fs::read(&dead_lock).expect("dead holder's lock file remains"),
         b"",
@@ -1721,21 +1542,18 @@ fn doctor_graph_cleanup_never_deletes_through_symlinks() {
     let fixture = Fixture::seeded("repo");
     let repo = fixture.repo.as_path();
     fixture.init(repo);
-    let orbit_dir = repo.join(".orbit");
     let outside = fixture.temp.path().join("outside");
-    mkdir(&outside);
-    let outside_marker = outside.join("keep.db");
-    write(&outside_marker, b"keep");
-    let external_graph = outside.join("graph");
-    mkdir(&external_graph);
+    let (outside_marker, external_graph) = (outside.join("keep.db"), outside.join("graph"));
     let external_graph_marker = external_graph.join("keep.db");
+    mkdir(&external_graph);
+    write(&outside_marker, b"keep");
     write(&external_graph_marker, b"keep");
-    let knowledge_link = orbit_dir.join("knowledge");
+    let knowledge_link = repo.join(".orbit/knowledge");
     if knowledge_link.exists() {
         fs::remove_dir_all(&knowledge_link).expect("clear knowledge");
     }
     std::os::unix::fs::symlink(&outside, &knowledge_link).expect("link knowledge");
-    let refused = fixture.output(repo, &["doctor", "--remove-graph", "--json"]);
+    let refused = fixture.out(repo, "doctor --remove-graph --json");
     assert!(
         !refused.status.success(),
         "symlinked ancestor refused: {}",
@@ -1763,88 +1581,75 @@ fn doctor_graph_cleanup_never_deletes_through_symlinks() {
 fn root_resolution_precedence() {
     let fixture = Fixture::seeded("main");
     let base = fs::canonicalize(fixture.temp.path()).expect("canonical tempdir");
-    let home = fixture.home.as_path();
-    let main_repo = fixture.repo.as_path();
-    let other_repo = base.join("other");
-    let linked = base.join("main-linked");
-    let outside = base.join("outside");
-    let uninitialized = base.join("uninitialized");
-    for dir in [home, main_repo, &other_repo, &outside, &uninitialized] {
+    let mr = fixture.repo.as_path();
+    let (or, lk, os, un) = (
+        base.join("other"),
+        base.join("main-linked"),
+        base.join("outside"),
+        base.join("uninitialized"),
+    );
+    for dir in [fixture.home.as_path(), mr, &or, &os, &un] {
         mkdir(dir);
     }
-    Fixture::seed_repo(&other_repo);
-    fixture.linked_worktree(&linked, Some("root-precedence"));
-    fixture.success(main_repo, &["workspace", "init", "--name", "main"]);
-    fixture.success(&other_repo, &["workspace", "init", "--name", "other"]);
-    let subdirectory = main_repo.join("src/nested");
-    mkdir(&subdirectory);
-    let main_orbit = main_repo.join(".orbit");
-    let other_orbit = other_repo.join(".orbit");
-    let linked_orbit = linked.join(".orbit");
-    let (m, o) = (&main_orbit, &other_orbit);
+    Fixture::seed_repo(&or);
+    fixture.linked_worktree(&lk, Some("root-precedence"));
+    fixture.ok(mr, "workspace init --name main");
+    fixture.ok(&or, "workspace init --name other");
+    let sd = mr.join("src/nested");
+    mkdir(&sd);
+    let (mo_dir, oo_dir, lo_dir) = (mr.join(".orbit"), or.join(".orbit"), lk.join(".orbit"));
+    let (mo, oo, lo, un_p) = (
+        mo_dir.as_path(),
+        oo_dir.as_path(),
+        lo_dir.as_path(),
+        un.as_path(),
+    );
     let case =
         |name, cwd, root, env, ws, exp| assert_root_case(&fixture, name, cwd, root, env, ws, exp);
-    case("from main", main_repo, None, None, None, Some((m, m)));
+    case("from main", mr, None, None, None, Some((mo, mo)));
     case(
         "--root beats env+linked",
-        &linked,
-        Some(m),
-        Some(o),
+        &lk,
+        Some(mo),
+        Some(oo),
         None,
-        Some((m, m)),
+        Some((mo, mo)),
     );
     case(
         "ORBIT_ROOT beats linked",
-        &linked,
+        &lk,
         None,
-        Some(o),
+        Some(oo),
         None,
-        Some((o, o)),
+        Some((oo, oo)),
     );
-    case(
-        "linked shares main",
-        &linked,
-        None,
-        None,
-        None,
-        Some((m, &linked_orbit)),
-    );
+    case("linked shares main", &lk, None, None, None, Some((mo, lo)));
     case(
         "subdirectory walks up",
-        &subdirectory,
+        &sd,
         None,
         None,
         None,
-        Some((m, m)),
+        Some((mo, mo)),
     );
     case(
         "--workspace from outside",
-        &outside,
+        &os,
         None,
         None,
         Some("other"),
-        Some((o, o)),
+        Some((oo, oo)),
     );
     case(
         "--root must be initialized",
-        main_repo,
-        Some(&uninitialized),
+        mr,
+        Some(un_p),
         None,
         None,
         None,
     );
-    case(
-        "ORBIT_ROOT must be init",
-        main_repo,
-        None,
-        Some(&uninitialized),
-        None,
-        None,
-    );
-    not_exists(
-        &linked_orbit,
-        "resolution must not materialize linked .orbit",
-    );
+    case("ORBIT_ROOT must be init", mr, None, Some(un_p), None, None);
+    not_exists(&lo_dir, "resolution must not materialize linked .orbit");
 }
 
 /// Verify config reports the shared store and checkout-local roots without
@@ -1866,43 +1671,28 @@ fn assert_root_case(
         args.extend(["--workspace".to_string(), workspace.to_string()]);
     }
     args.extend(["config", "show", "--json"].map(String::from));
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let output = fixture.output_with_root(cwd, &args, env_root);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = fixture.output_root(cwd, &refs, env_root);
     match expected {
         Some((shared, local)) => {
             assert!(output.status.success(), "{name}: {}", stderr_of(&output));
             let value: Value = serde_json::from_slice(&output.stdout).expect("config");
             assert_root_fields(&value, shared, local);
-            assert_eq!(
-                (
-                    string_field(&value, "shared_root"),
-                    string_field(&value, "local_root")
-                ),
-                (arg(shared).as_str(), arg(local).as_str()),
-                "{name}"
-            );
         }
         None => assert!(!output.status.success(), "{name}: {}", stdout_of(&output)),
     }
 }
 
 fn assert_root_fields(value: &Value, shared_root: &Path, local_root: &Path) {
-    let shared = shared_root.to_string_lossy();
-    let local = local_root.to_string_lossy();
+    let (shared, local) = (shared_root.to_string_lossy(), local_root.to_string_lossy());
     assert_eq!(string_field(value, "shared_root"), shared.as_ref());
     assert_eq!(string_field(value, "local_root"), local.as_ref());
-    assert!(
-        value.get("workspace_root").is_none(),
-        "legacy `workspace_root` alias must be removed from `config show --json` output (use `shared_root`)"
-    );
-    assert!(
-        value.get("root").is_none(),
-        "legacy `root` alias must be removed from `config show --json` output (use `shared_root`)"
-    );
-    assert!(
-        value.get("selected_root").is_none(),
-        "legacy `selected_root` alias must be removed from `config show --json` output (use `shared_root`)"
-    );
+    for legacy in ["workspace_root", "root", "selected_root"] {
+        assert!(
+            value.get(legacy).is_none(),
+            "legacy `{legacy}` alias must be removed from `config show --json` output (use `shared_root`)"
+        );
+    }
 }
 
 fn wait_for_run_terminal_state(custom_root: &Path, run_id: &str) -> Value {
@@ -1948,14 +1738,12 @@ fn detached_worker_diagnostic(custom_root: &Path, run_id: &str, last: &Value) ->
     let worker_log_text = fs::read_to_string(&worker_log)
         .unwrap_or_else(|error| format!("<missing worker log {}: {error}>", worker_log.display()));
     let config = fs::read_to_string(custom_root.join("config.toml")).unwrap_or_default();
-    let state = last["run"]["state"].as_str().unwrap_or("missing");
-    let pid = last["run"]["pid"].clone();
-    let started_at = last["run"]["started_at"].clone();
     format!(
-        "run {run_id} stayed non-terminal under --root {}; \
-         state={state} pid={pid} started_at={started_at}; last show={last}; \
-         config.toml:\n{config}\nworker log:\n{worker_log_text}",
-        custom_root.display()
+        "run {run_id} stayed non-terminal under --root {}; state={} pid={} started_at={}; last show={last}; config.toml:\n{config}\nworker log:\n{worker_log_text}",
+        custom_root.display(),
+        last["run"]["state"].as_str().unwrap_or("missing"),
+        last["run"]["pid"],
+        last["run"]["started_at"]
     )
 }
 
@@ -1999,24 +1787,93 @@ fn orbit_command(
         .env("USERPROFILE", home)
         .timeout(ORBIT_COMMAND_TIMEOUT)
         .args(args);
-    clear_inherited_authority_env(&mut command);
-    set_orbit_root_env(&mut command, orbit_root);
+    // Prevent ambient managed-run authority from changing child behavior (ORB-11300).
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command.env_remove("LLVM_PROFILE_FILE");
+    match orbit_root {
+        Some(path) => command.env("ORBIT_ROOT", path),
+        None => command.env_remove("ORBIT_ROOT"),
+    };
     command
 }
 
-fn write_machine_identity(home: &Path) {
+fn write_machine_identity(home: &Path, id: &str, name: &str) {
     mkdir(&home.join(".orbit"));
     write(
         &home.join(".orbit/config.toml"),
-        "[machine]\nid = \"hm_worktree_resolution\"\nname = \"worktree-resolution\"\ntask_prefix = \"ORB\"\n",
+        format!("[machine]\nid = \"{id}\"\nname = \"{name}\"\ntask_prefix = \"ORB\"\n"),
     );
+}
+
+fn orphan_store_fixture() -> (Fixture, PathBuf, PathBuf) {
+    let fixture = Fixture::new("live");
+    let home = fixture.home.clone();
+    write_machine_identity(&home, "hm_worktree_resolution", "worktree-resolution");
+    plant_agent_cli_stub(&home, "claude");
+    let partitions = home.join(".orbit/tasks/workspaces");
+    (fixture, home, partitions)
+}
+
+fn seed_partitioned_checkouts<'a>(
+    fixture: &Fixture,
+    partitions: &Path,
+    checkouts: Vec<(&'a str, PathBuf)>,
+) -> BTreeMap<&'a str, String> {
+    let mut partition_of = BTreeMap::new();
+    for (name, repo) in checkouts {
+        Fixture::seed_repo(&repo);
+        let before = task_store_partitions(partitions);
+        fixture.success(&repo, &["workspace", "init", "--name", name]);
+        fixture.add_task(&repo, &format!("{name} task"), "seed a task bundle");
+        let created: Vec<_> = task_store_partitions(partitions)
+            .into_keys()
+            .filter(|partition| !before.contains_key(partition))
+            .collect();
+        let [partition] = created.as_slice() else {
+            panic!("{name} must create exactly one partition: {created:?}");
+        };
+        partition_of.insert(name, partition.clone());
+    }
+    partition_of
+}
+
+fn assert_orphan_classification(
+    global_root: &Path,
+    partitions: &Path,
+    partition_of: &BTreeMap<&str, String>,
+    stale_name: &str,
+    unreachable_names: &[&str],
+    issue: &str,
+) {
+    let classified = orbit_cmd::task_store::inspect_task_store_partitions(global_root)
+        .expect("inspect partition classifications")
+        .expect("partitions exist");
+    let stale: Vec<_> = classified
+        .stale
+        .iter()
+        .map(|partition| partition.path.clone())
+        .collect();
+    assert_eq!(
+        stale,
+        vec![partitions.join(&partition_of[stale_name])],
+        "{issue}: only a checkout absent beneath a populated, readable immediate parent is stale: {classified:?}"
+    );
+    for name in unreachable_names {
+        assert!(
+            classified
+                .unreachable
+                .iter()
+                .any(|part| part.partition.path == partitions.join(&partition_of[name])),
+            "{issue}: {name} must stay unreachable: {classified:?}"
+        );
+    }
 }
 
 /// Every task-store partition under `partitions`, mapped to the task bundles
 /// (subdirectories) it holds.
-fn task_store_partitions(
-    partitions: &Path,
-) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+fn task_store_partitions(partitions: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let directory_names = |dir: &Path| {
         fs::read_dir(dir)
             .into_iter()
@@ -2024,19 +1881,20 @@ fn task_store_partitions(
             .flatten()
             .filter(|entry| entry.path().is_dir())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect::<std::collections::BTreeSet<_>>()
+            .collect::<BTreeSet<_>>()
     };
     directory_names(partitions)
         .into_iter()
         .map(|partition| {
-            let bundles = directory_names(&partitions.join(&partition));
-            (partition, bundles)
+            (
+                partition.clone(),
+                directory_names(&partitions.join(&partition)),
+            )
         })
         .collect()
 }
 
-/// PID of a child that has already exited and been reaped: a holder that is
-/// certainly dead.
+/// PID of a child that has already exited and been reaped: a holder that is certainly dead.
 #[cfg(unix)]
 fn reaped_child_pid() -> u32 {
     let mut child = StdCommand::new("true").spawn().expect("spawn child");
@@ -2049,31 +1907,11 @@ fn reaped_child_pid() -> u32 {
 #[cfg(unix)]
 fn write_lock_holder(path: &Path, pid: u32, label: &str) {
     mkdir(path.parent().expect("lock parent"));
-    let holder =
-        serde_json::json!({"pid": pid, "acquired_at": "2026-10-03T00:00:00Z", "label": label});
-    write(path, holder.to_string());
-}
-
-/// Prevent ambient managed-run authority from changing child command
-/// behavior — or, worse, routing its writes (ORB-11300). `orbit_command`
-/// applies this before `set_orbit_root_env`, so an explicit fixture root still
-/// wins.
-fn clear_inherited_authority_env(command: &mut AssertCommand) {
-    test_env::clear_inherited_authority(|name| {
-        command.env_remove(name);
-    });
-    command.env_remove("LLVM_PROFILE_FILE");
-}
-
-fn set_orbit_root_env(command: &mut AssertCommand, orbit_root: Option<&Path>) {
-    match orbit_root {
-        Some(path) => {
-            command.env("ORBIT_ROOT", path);
-        }
-        None => {
-            command.env_remove("ORBIT_ROOT");
-        }
-    }
+    write(
+        path,
+        serde_json::json!({"pid": pid, "acquired_at": "2026-10-03T00:00:00Z", "label": label})
+            .to_string(),
+    );
 }
 
 /// Executable no-op in `<home>/stub-bin` so `workspace init` crew seeding
@@ -2084,11 +1922,8 @@ fn plant_agent_cli_stub(home: &Path, name: &str) -> PathBuf {
     let stub = bin.join(name);
     write(&stub, "#!/bin/sh\nexit 0\n");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))
-            .expect("mark the stub agent CLI executable");
-    }
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))
+        .expect("mark the stub agent CLI executable");
     bin
 }
 
@@ -2109,11 +1944,15 @@ fn assert_inactive_plugin(fixture: &Fixture, cwd: &Path, name: &str, source: &Pa
         &arg(source),
         "inactive reason must name supplying catalog",
     );
-    let visible = fixture.auto_tasks(cwd, false);
-    assert_auto_task_hidden(&visible, name, "inactive plugin definitions stay hidden");
+    assert_auto_task_hidden(
+        &fixture.auto_tasks(cwd, false),
+        name,
+        "inactive plugin definitions stay hidden",
+    );
     let all = fixture.auto_tasks(cwd, true);
-    assert!(json_rows(&all).iter().any(|row| row["name"] == name
-        && row["inactive_plugin"]["namespace"] == "absent-probe"));
+    assert!(json_rows(&all).iter().any(|row| {
+        row["name"] == name && row["inactive_plugin"]["namespace"] == "absent-probe"
+    }));
 }
 
 fn json_rows(value: &Value) -> &[Value] {
@@ -2127,29 +1966,6 @@ fn assert_auto_task_hidden(listed: &Value, name: &str, reason: &str) {
         !json_rows(listed).iter().any(|row| row["name"] == name),
         "{reason}: {name}: {listed}"
     );
-}
-
-fn local_write_commands<'a>(description: &'a str, reason: &'a str) -> [Vec<&'a str>; 5] {
-    [
-        vec!["auto-task", "mint", "candidate-probe"],
-        vec![
-            "auto-task",
-            "update",
-            "candidate-probe",
-            "--description",
-            description,
-        ],
-        vec!["auto-task", "toggle", "candidate-probe", "on"],
-        vec![
-            "auto-task",
-            "recover",
-            "candidate-probe",
-            "--adopt-settings",
-            "--reason",
-            reason,
-        ],
-        vec!["auto-task", "reset", "candidate-probe", "--reason", reason],
-    ]
 }
 
 fn assert_definition_source(shown: &Value, root: &Path, path: &Path) {
@@ -2182,36 +1998,34 @@ fn workspace_init_force_rebinds_synthetic_data_dir_checkout() {
 
 fn check_data_dir_checkout(setup: DataDirSetup) {
     let fixture = Fixture::seeded("qa-ws");
-    let home = fixture.home.as_path();
-    let repo = fixture.repo.as_path();
-    let data_dir = fixture.temp.path().join("qa-root");
+    let (home, repo, data_dir) = (
+        fixture.home.as_path(),
+        fixture.repo.as_path(),
+        fixture.temp.path().join("qa-root"),
+    );
     mkdir(&data_dir);
     let data_dir_arg = arg(&data_dir);
     let from_home = !matches!(setup, DataDirSetup::Clean);
+    let root_flag: &[&str] = &["--root", &data_dir_arg];
     fixture.success(
         if from_home { home } else { repo },
         &[
-            "init",
-            "--non-interactive",
-            "--machine-name",
-            "qa",
-            "--task-prefix",
-            "QAZ",
-            "--root",
-            &data_dir_arg,
-        ],
+            &[
+                "init",
+                "--non-interactive",
+                "--machine-name",
+                "qa",
+                "--task-prefix",
+                "QAZ",
+            ],
+            root_flag,
+        ]
+        .concat(),
     );
     if from_home {
         fixture.success(
             home,
-            &[
-                "--root",
-                &data_dir_arg,
-                "doctor",
-                "providers",
-                "--format",
-                "json",
-            ],
+            &[root_flag, &["doctor", "providers", "--format", "json"]].concat(),
         );
     }
     match setup {
@@ -2235,9 +2049,11 @@ fn check_data_dir_checkout(setup: DataDirSetup) {
     bind.extend(["--format", "json"]);
     fixture.success(repo, &bind);
     if matches!(setup, DataDirSetup::SyntheticCheckout) {
-        let repo_canon = canonicalize_or_original(repo);
-        let data_canon = canonicalize_or_original(&data_dir);
-        let bindings = checkout_bindings(&data_dir);
+        let (repo_canon, data_canon, bindings) = (
+            canonicalize_or_original(repo),
+            canonicalize_or_original(&data_dir),
+            checkout_bindings(&data_dir),
+        );
         assert!(
             bindings.iter().any(|(workspace_id, repo_root, orbit_dir)| {
                 workspace_id == "ws_qa"
@@ -2254,11 +2070,24 @@ fn check_data_dir_checkout(setup: DataDirSetup) {
             "synthetic tmp-* row must not keep the data dir: {bindings:?}"
         );
     }
-    fixture.assert_workspace_commands_use_named_id(repo, &data_dir, "ws_qa");
+    let listed = fixture.json(
+        repo,
+        &[root_flag, &["workspace", "list", "--format", "json"]].concat(),
+    );
+    assert!(
+        json_rows(&listed)
+            .iter()
+            .any(|workspace| workspace["id"].as_str() == Some("ws_qa")),
+        "workspace list missing ws_qa: {listed}"
+    );
+    fixture.json(
+        repo,
+        &[root_flag, &["auto-task", "list", "--format", "json"]].concat(),
+    );
 }
 
 fn checkout_bindings(data_dir: &Path) -> Vec<(String, String, String)> {
-    let db = data_dir.join("tasks").join("index.sqlite");
+    let db = data_dir.join("tasks/index.sqlite");
     if !db.is_file() {
         return Vec::new();
     }
@@ -2280,22 +2109,18 @@ fn checkout_bindings(data_dir: &Path) -> Vec<(String, String, String)> {
 }
 
 fn seed_synthetic_data_dir_checkout(data_dir: &Path) {
-    let db = data_dir.join("tasks").join("index.sqlite");
+    let db = data_dir.join("tasks/index.sqlite");
     let now = "2026-08-22T00:00:00+00:00";
     let parent = canonicalize_or_original(data_dir.parent().expect("data dir parent"));
     let data_canon = canonicalize_or_original(data_dir);
     let conn = rusqlite::Connection::open(&db).expect("open task registry");
     conn.execute(
-        "INSERT INTO workspace_bindings (
-            workspace_id, slug, repo_fingerprint, created_at, updated_at
-        ) VALUES (?1, ?2, NULL, ?3, ?3)",
+        "INSERT INTO workspace_bindings (workspace_id, slug, repo_fingerprint, created_at, updated_at) VALUES (?1, ?2, NULL, ?3, ?3)",
         rusqlite::params!["tmp-5b7149", "tmp", now],
     )
     .expect("insert synthetic workspace");
     conn.execute(
-        "INSERT INTO workspace_checkout_bindings (
-            workspace_id, repo_root, workspace_path, orbit_dir, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO workspace_checkout_bindings (workspace_id, repo_root, workspace_path, orbit_dir, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
         rusqlite::params![
             "tmp-5b7149",
             parent.to_string_lossy().as_ref(),
@@ -2380,37 +2205,34 @@ fn empty_nested_orbit_in_linked_worktree_does_not_rewrite_main_workspace() {
     isolated!(
         "worktree_resolution::empty_nested_orbit_in_linked_worktree_does_not_rewrite_main_workspace"
     );
-    let fixture = Fixture::seeded("repo");
-    let main_repo = fixture.repo.as_path();
-    let linked = fixture.init_worktree("repo-worktree", Some("orbit-empty-nested-orbit"));
-    let main_orbit = main_repo.join(".orbit");
-    let main_config = main_orbit.join("config.toml");
-    fixture.set_base_branch(main_repo, "agent-main", true);
+    let lf = LinkedFixture::new("repo-worktree", Some("orbit-empty-nested-orbit"));
+    let fx = &lf.fixture;
+    let main_config = lf.main_orbit.join("config.toml");
+    fx.set_base_branch(&lf.main_repo, None, "agent-main", true);
     let stamp = config_stamp(&main_config);
     let unchanged = |label: &str| assert_config_unchanged(&main_config, &stamp, label);
-    let work = linked.join("scratch").join("work");
+    let work = lf.linked.join("scratch/work");
     mkdir(&work.join(".orbit"));
-    let init_force = fixture.output(&work, &["workspace", "init", "--force"]);
-    assert_indirect_workspace_refusal(&init_force, &main_orbit, &work);
+    assert_indirect_workspace_refusal(
+        &fx.out(&work, "workspace init --force"),
+        &lf.main_orbit,
+        &work,
+    );
     unchanged("workspace init --force");
     not_exists(
         &work.join(".orbit/config.toml"),
         "refused init must not initialize empty fixture",
     );
-    let config_set = fixture.output(&work, &["config", "set", "workflow.base_branch", "main"]);
-    assert_indirect_workspace_refusal(&config_set, &main_orbit, &work);
-    unchanged("config set");
-    let orbit_init = fixture.output(
+    assert_indirect_workspace_refusal(
+        &fx.out(&work, "config set workflow.base_branch main"),
+        &lf.main_orbit,
         &work,
-        &[
-            "init",
-            "--non-interactive",
-            "--skip-host-prerequisites",
-            "--machine-name",
-            "empty-nested",
-            "--task-prefix",
-            "ENX",
-        ],
+    );
+    unchanged("config set");
+    let orbit_init = fx.out(
+        &work,
+        "init --non-interactive --skip-host-prerequisites \
+         --machine-name empty-nested --task-prefix ENX",
     );
     assert!(
         orbit_init.status.success(),
@@ -2422,58 +2244,59 @@ fn empty_nested_orbit_in_linked_worktree_does_not_rewrite_main_workspace() {
         &work.join(".orbit/config.toml"),
         "orbit init must not write empty fixture config",
     );
-    assert_config(&fixture, &work, &main_orbit, &linked.join(".orbit"));
+    assert_root_fields(&fx.config_show(&work), &lf.main_orbit, &lf.linked_orbit);
     unchanged("config show from empty fixture");
-    let with_config = linked.join("scratch").join("with-config");
+    let with_config = lf.linked.join("scratch/with-config");
     mkdir(&with_config);
     let with_orbit = with_config.join(".orbit");
     let with_orbit_arg = arg(&with_orbit);
-    fixture.success(
+    fx.success(
         &with_config,
         &["--root", &with_orbit_arg, "workspace", "init"],
     );
     unchanged("explicit --root workspace init");
-    assert_root_fields(&fixture.config_show(&with_config), &with_orbit, &with_orbit);
+    assert_root_fields(&fx.config_show(&with_config), &with_orbit, &with_orbit);
     unchanged("config show from initialized nested fixture");
-    let from_env = fixture.json_with_root(&work, &["config", "show", "--json"], Some(&main_orbit));
-    assert_root_fields(&from_env, &main_orbit, &main_orbit);
+    let env_show = fx.output_root(&work, &["config", "show", "--json"], Some(&lf.main_orbit));
+    assert!(env_show.status.success(), "{}", stderr_of(&env_show));
+    let from_env: Value = serde_json::from_slice(&env_show.stdout).expect("config");
+    assert_root_fields(&from_env, &lf.main_orbit, &lf.main_orbit);
     unchanged("ORBIT_ROOT config show");
-    let bare = fixture.temp.path().join("bare-orbit");
+    let bare = fx.temp.path().join("bare-orbit");
     mkdir(&bare);
-    let uninitialized = fixture.output_with_root(&work, &["config", "show", "--json"], Some(&bare));
-    let uninitialized_stderr = stderr_of(&uninitialized);
+    let uninit = fx.output_root(&work, &["config", "show", "--json"], Some(&bare));
+    let uninit_stderr = stderr_of(&uninit);
     assert!(
-        !uninitialized.status.success(),
-        "uninitialized explicit root must fail: {uninitialized_stderr}"
+        !uninit.status.success(),
+        "uninitialized explicit root must fail: {uninit_stderr}"
     );
     contains(
-        &uninitialized_stderr,
+        &uninit_stderr,
         "not an Orbit workspace",
         "uninitialized explicit root refusal",
     );
     unchanged("uninitialized explicit root");
-    let fresh = fixture.temp.path().join("fresh");
+    let fresh = fx.temp.path().join("fresh");
     Fixture::seed_repo(&fresh);
-    fixture.success(&fresh, &["workspace", "init"]);
+    fx.ok(&fresh, "workspace init");
     assert!(
         fresh.join(".orbit/config.yaml").is_file(),
         "fresh project init must bootstrap its .orbit"
     );
     unchanged("fresh project workspace init");
     assert_root_fields(
-        &fixture.config_show(&linked),
-        &main_orbit,
-        &linked.join(".orbit"),
+        &fx.config_show(&lf.linked),
+        &lf.main_orbit,
+        &lf.linked_orbit,
     );
     unchanged("config show from linked worktree");
-    mkdir(&fixture.home.join(".git"));
-    let from_home = fixture.output(&fixture.home, &["workspace", "init"]);
-    let home_stderr = stderr_of(&from_home);
-    assert!(
-        !from_home.status.success(),
-        "global home must be refused: {home_stderr}"
+    mkdir(&fx.home.join(".git"));
+    fx.assert_refused(
+        &fx.home,
+        &["workspace", "init"],
+        &["global Orbit root"],
+        "global home refusal",
     );
-    contains(&home_stderr, "global Orbit root", "global home refusal");
     unchanged("global home workspace init");
 }
 
@@ -2489,24 +2312,24 @@ fn config_set_explicit_workspace_selector_bypasses_indirect_refusal() {
     let fixture = Fixture::seeded("repo");
     let main_repo = fixture.repo.as_path();
     fixture.init(main_repo);
-    fixture.set_base_branch(main_repo, "agent-main", true);
+    fixture.set_base_branch(main_repo, None, "agent-main", true);
     let repo_b = canonicalize_or_original(&fixture.temp.path().join("repo-b"));
     Fixture::seed_repo(&repo_b);
     fixture.init(&repo_b);
-    fixture.set_base_branch(&repo_b, "b-before", true);
-    let id_a = registered_workspace_id(&fixture, main_repo);
-    let id_b = registered_workspace_id(&fixture, &repo_b);
-    let config_a = main_repo.join(".orbit/config.toml");
-    let config_b = repo_b.join(".orbit/config.toml");
+    fixture.set_base_branch(&repo_b, None, "b-before", true);
+    let (id_a, id_b) = (
+        registered_workspace_id(&fixture, main_repo),
+        registered_workspace_id(&fixture, &repo_b),
+    );
+    let (config_a, config_b) = (
+        main_repo.join(".orbit/config.toml"),
+        repo_b.join(".orbit/config.toml"),
+    );
     let nested = main_repo.join("nested");
     mkdir(&nested.join(".orbit"));
-    let stamp_a = config_stamp(&config_a);
-    let stamp_b = config_stamp(&config_b);
+    let (stamp_a, stamp_b) = (config_stamp(&config_a), config_stamp(&config_b));
     let implicit_refused = |label: &str| {
-        let implicit = fixture.output(
-            &nested,
-            &["config", "set", "workflow.base_branch", "implicit"],
-        );
+        let implicit = fixture.out(&nested, "config set workflow.base_branch implicit");
         assert!(
             !implicit.status.success(),
             "{label}: implicit set must be refused: {}",
@@ -2516,7 +2339,7 @@ fn config_set_explicit_workspace_selector_bypasses_indirect_refusal() {
     implicit_refused("empty nested .orbit");
     assert_config_unchanged(&config_a, &stamp_a, "implicit config set");
     assert_config_unchanged(&config_b, &stamp_b, "implicit config set");
-    fixture.set_base_branch_selected(&nested, &id_a, "explicit-a");
+    fixture.set_base_branch(&nested, Some(&id_a), "explicit-a", false);
     contains(
         &read_str(&config_a),
         "explicit-a",
@@ -2528,7 +2351,7 @@ fn config_set_explicit_workspace_selector_bypasses_indirect_refusal() {
         "[workflow\nbase_branch = [",
     );
     let stamp_a = config_stamp(&config_a);
-    fixture.set_base_branch_selected(&nested, &id_b, "explicit-b");
+    fixture.set_base_branch(&nested, Some(&id_b), "explicit-b", false);
     contains(
         &read_str(&config_b),
         "explicit-b",
