@@ -2632,9 +2632,11 @@ A task settles only when all of these hold:
   record. Merging the pull request does not discharge that measurement;
 - its newest unmet-criteria report, if any, names no unmet or partly met
   criterion and is readable. A report that names one, or cannot be read, keeps
-  the merged task in `review`. Approval releases the hold (`--approve` is refused
-  while a local run still lists the task), and so does a later implementer
-  handoff that reports every criterion met. See
+  the merged task in `review`. Approving an unclaimed `review` task releases the
+  hold: `--approve` is refused while a local run still lists the task, or while
+  an execution claim still protects it (a revoked handoff does; see
+  [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). A later
+  implementer handoff that reports every criterion met also releases it. See
   [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
 The settlement records an `external_merge_settled` history entry from the old
