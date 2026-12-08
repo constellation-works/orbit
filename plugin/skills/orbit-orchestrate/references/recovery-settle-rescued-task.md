@@ -38,9 +38,14 @@ criteria.
 
 Run `orbit task settle-merged <task-id>` to see the reason on a held task. The
 owner auto-landing pass skips a held task without recording a new
-`landing_follow_up` for the hold. Approving the task
-(`orbit task update <task-id> --approve`) releases the hold unless a local run
-still lists it; so does a later handoff that reports every criterion met.
+`landing_follow_up` for the hold.
+
+Approving an unclaimed `review` task (`orbit task update <task-id> --approve`)
+releases the hold, subject to the usual completion gates (an owed post-deploy
+met record, applied mutation proposals). Approval is refused while a local run
+still lists the task, and while an execution claim still protects it: a
+handed-off claim, including a revoked one (see below), keeps the task's write
+lock. A later handoff that reports every criterion met also releases the hold.
 
 A claimed handoff whose completion authority an operator revoked keeps its claim
 `handed_off` and task in `review`; Approve is refused and revocation is final.

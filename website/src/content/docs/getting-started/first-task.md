@@ -75,6 +75,8 @@ ways:
   reported an acceptance criterion unmet or only partly met, or left a report
   Orbit cannot read: it stays in `review` after the merge until you approve it
   after reading the reasons, or a later handoff reports every criterion met.
+  Approve refuses a task that a local run or an execution claim still holds,
+  including a handoff whose authority you revoked.
 
 Neither route merges anything for you. Merging stays your decision unless you
 [let runs merge](/getting-started/workflows/#completing-work-with---complete).
