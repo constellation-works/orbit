@@ -191,7 +191,7 @@ impl GuardedModes for TaskVerb {
             }
             TaskVerb::ResumeDelivery => managed_run_refusal(
                 ctx,
-                "managed runs cannot resume deliveries; an operator runs `orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it",
+                "managed runs cannot resume deliveries; an operator runs `orbit.task.recover` with `action: \"resume_delivery\"`, or a resident cycle holding `recover` calls it",
             ),
             TaskVerb::Show
             | TaskVerb::List

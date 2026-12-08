@@ -153,7 +153,7 @@ impl RuntimeKernel {
                     format!("{denial}: managed agents cannot requeue blocked tasks")
                 } else if operation.id == TASK_RESUME_DELIVERY_OPERATION_ID {
                     format!(
-                        "{denial}: an operator runs `orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it"
+                        "{denial}: an operator runs `orbit.task.recover` with `action: \"resume_delivery\"`, or a resident cycle holding `recover` calls it"
                     )
                 } else {
                     denial.to_string()
