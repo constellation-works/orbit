@@ -177,6 +177,27 @@ it — see [friction.md](friction.md). Then:
       description}` objects (plain strings fail the implement step before
       anything is committed or pushed); the handoff attaches it to the claimed
       task as `unfiled-findings.json`.
+  - Return required task artifacts (ledgers, screenshots) as `task_artifacts`,
+    for diff and no-diff candidates alike, including `no-diff-expected`:
+    `[{"path":"doc-duties-ledger.json","source_path":".orbit/tmp/doc-duties-ledger.json"}]`.
+  - For a clean no-op or already-satisfied base without `no-diff-expected`,
+    return the `no-diff.json` or `already-landed.json` report and every log it
+    references as `no_diff_artifacts`, in the `task_artifacts` shape. This
+    replaces attaching them yourself; it admits only the report and its logs
+    (other artifacts go in `task_artifacts`).
+  - Return `already_resolved` only without a diff and without
+    `no-diff-expected`, when the base already resolves the task but the tests
+    that show it skip or defer inside the agent sandbox (and an affected-test
+    gate selects none on the unchanged base):
+    `{"selectors":["cargo test -p <crate> --test <target> [<filter>]"]}` or
+    `{"selectors":["cargo test -p <crate> --lib [<filter>]"]}`.
+    - The claim host replays each selector on the base; an empty list, another
+      command shape or a selector that runs no test is refused.
+  - Files in `task_artifacts` and `no_diff_artifacts` must exist under
+    `.orbit/tmp/`, stay within the size limit, and have unique artifact paths
+    that do not collide with each other. The `review-` namespace and the
+    engine's `no-diff-handoff/<claim>.json` and `validation/<claim>/` names are
+    reserved. Any violation refuses the handoff; nothing is silently dropped.
 - **Direct execution** (no envelope): persist the summary *and* move to `review`
   via `orbit.task.update`.
 
