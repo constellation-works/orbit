@@ -332,21 +332,27 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(jobs_dir.join("snapshot_fixture.yaml"), SNAPSHOT_YAML).unwrap();
     crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let routine_trigger = JobRunTrigger::routine("snapshot", "2026-11-01T00:00:00Z");
     let admitted = crate::app::run::submit_automation_pipeline_run(
         &runtime,
         "snapshot_fixture",
         json!({}),
         "action",
-        JobRunTrigger::cli(),
+        routine_trigger.clone(),
     )
     .unwrap();
+    let trigger = crate::app::run::read_run_state(&runtime, &admitted.run_id)
+        .unwrap()
+        .unwrap()
+        .trigger
+        .expect("new automation admission has a trigger");
+    assert_eq!(trigger.kind, routine_trigger.kind);
+    let actor = trigger.actor.expect("admission must persist its starter");
     assert_eq!(
-        crate::app::run::read_run_state(&runtime, &admitted.run_id)
-            .unwrap()
-            .unwrap()
-            .trigger,
-        Some(JobRunTrigger::cli())
+        actor.actor_kind,
+        orbit_types::identity::RecordActorKind::Routine
     );
+    assert_eq!(actor.routine.as_deref(), Some("snapshot"));
     let jobs = runtime.stores().jobs();
     let orbit_store::contract::KeyedJobRunAdmission::Admitted(run) = jobs
         .insert_automation_job_run("snapshot_fixture", json!({"guard": true}), "repeat-action")

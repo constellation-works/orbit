@@ -168,6 +168,10 @@ impl Opening {
         self.map(|runtime| runtime.with_opened_registered_workspace(identity))
     }
 
+    pub fn with_unregistered_write_owner(self, owner: Option<String>) -> Self {
+        self.map(|runtime| runtime.with_unregistered_write_owner(owner))
+    }
+
     pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {
         self.map(|runtime| runtime.with_workspace_forward_warning(warning))
     }
@@ -199,6 +203,11 @@ impl Opening {
         transport: Arc<dyn orbit_tools::DrainOwnerTransport>,
     ) -> Self {
         self.map(|runtime| runtime.with_drain_owner_transport(transport))
+    }
+
+    /// The process environment used to open this workspace.
+    pub fn env(&self) -> &Env {
+        self.runtime.env()
     }
 
     /// The opened checkout's repository root.

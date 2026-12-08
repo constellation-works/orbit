@@ -323,6 +323,7 @@ pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostProcessEnvironm
                         .to_string()
                 }),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: FAILED_HANDOFF_ACTOR.to_string(),
                     message: message.clone(),

@@ -53,6 +53,7 @@ pub(crate) fn make_creation_grant(
         grant.generation = Some(event_id.clone());
     }
     let event = TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id,
         at,

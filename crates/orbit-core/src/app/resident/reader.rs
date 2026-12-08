@@ -709,6 +709,7 @@ fn verdict_history(verdict: ConsensusVerdict) -> Vec<TaskHistoryEntry> {
     let mut entries = vec![entry(CONSENSUS_VERDICT_EVENT, json!(verdict))];
     if !verdict.shadow {
         let resolution = DecisionResolution {
+            actor: None,
             request_id: verdict.request_id.clone(),
             answer_id: verdict.answer_id,
             answered_by: CONSENSUS_PEER_ACTOR.to_string(),
@@ -767,6 +768,7 @@ fn ballot_history(
             >= panel.required
     {
         let resolution = DecisionResolution {
+            actor: None,
             request_id: id.clone(),
             answer_id: ballot.answer_id,
             answered_by: CONSENSUS_PEER_ACTOR.to_string(),

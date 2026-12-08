@@ -287,6 +287,7 @@ fn the_held_resume_is_not_offered_without_its_prerequisites() {
             &f.task,
             orbit_engine::TaskAutomationUpdate {
                 append_history: vec![orbit_types::task::TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: CANDIDATE_DISCARDED_EVENT.into(),

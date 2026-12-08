@@ -103,6 +103,7 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
     })
     .to_string();
     let entry = |event: &str, note: &str| TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: event.into(),
@@ -116,6 +117,7 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
     };
     // A fixed past year pins the cross-year short form and the full UTC machine value.
     let dated = TaskHistoryEntry {
+        actor: None,
         at: "2020-03-04T05:06:07Z".parse::<DateTime<Utc>>().unwrap(),
         ..entry("fixture_dated_event", "dated note")
     };
@@ -932,6 +934,7 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
             &id,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: "ci_infrastructure_retry_exhausted".into(),

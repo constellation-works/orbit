@@ -81,6 +81,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
             TaskRecordUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: CANDIDATE_HELD_EVENT.into(),

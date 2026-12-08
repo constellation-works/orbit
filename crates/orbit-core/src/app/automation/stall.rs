@@ -161,6 +161,7 @@ fn file(
     let stored = frictions.add_or_reuse_with_key(
         key,
         FrictionAddParams {
+            actor: Some(Box::new(runtime.automated_record_actor(None))),
             model: "system".to_string(),
             title: Some(title),
             body,

@@ -446,6 +446,7 @@ impl Fixture {
                 task,
                 TaskAutomationUpdate {
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: chrono::Utc::now(),
                         by: "task-pilot".to_string(),
                         message: format!("operation_id={}\n{audit}", "a".repeat(64)),
@@ -510,6 +511,7 @@ impl Fixture {
             task_spec_digest: task::get_task(&self.runtime, task).unwrap().spec_digest(),
         };
         let entry = TaskHistoryEntry {
+            actor: None,
             at: chrono::Utc::now(),
             by: "system".to_string(),
             event: CANDIDATE_HELD_EVENT.to_string(),

@@ -5,6 +5,7 @@
 // request: an open one is answered on its task, so only closed ones are
 // listed, and an earlier answer is shown as evidence with no authority.
 
+import { recordActorText } from './record-actor.js';
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
   isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
@@ -622,7 +623,7 @@ function textValue(text) {
 }
 
 function answeredText(resolution) {
-  const by = resolution.answered_by || "unknown";
+  const by = recordActorText(resolution.actor, resolution.answered_by || "unknown");
   const via = resolution.provenance ? ` through ${resolution.provenance}` : "";
   return `${by}${via} · ${formatDateTime(resolution.answered_at)}`;
 }
@@ -716,7 +717,7 @@ function paintRequest(container, detail) {
 
   const rows = [
     metaRow("task relation", "Task", el("span", { class: "value task-delivery-relations" }, [taskLink(request.task_id)])),
-    metaRow("raised", "Raised", textValue(`${request.filer || request.raised_by || "unknown"} · ${formatDateTime(request.raised_at)}`)),
+    metaRow("raised", "Raised", textValue(`${recordActorText(request.actor, request.filer || request.raised_by || "unknown")} · ${formatDateTime(request.raised_at)}`)),
   ];
   if (resolution) rows.push(metaRow("answered", "Answered", textValue(answeredText(resolution))));
 

@@ -201,6 +201,7 @@ fn record_forge_hold<H: RunLifecycle + ?Sized>(
             &task.id,
             TaskAutomationUpdate {
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: FAILED_HANDOFF_ACTOR.to_string(),
                     message: message.clone(),

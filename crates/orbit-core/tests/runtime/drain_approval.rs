@@ -1855,6 +1855,7 @@ fn append_history(
     )
     .unwrap();
     let entry = orbit_types::task::TaskHistoryEntry {
+        actor: None,
         at,
         by: actor.into(),
         event: event.into(),

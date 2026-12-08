@@ -146,6 +146,10 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.with_opened_registered_workspace(identity))
     }
 
+    pub(crate) fn with_unregistered_write_owner(self, owner: Option<String>) -> Self {
+        Self::from_kernel(self.kernel.with_unregistered_write_owner(owner))
+    }
+
     pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {
         Self::from_kernel(self.kernel.with_workspace_forward_warning(warning))
     }

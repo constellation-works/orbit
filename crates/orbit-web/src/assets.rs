@@ -116,6 +116,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/common.js"),
     ),
     (
+        "/static/js/record-actor.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/record-actor.js"),
+    ),
+    (
         "/static/js/progress-strip.js",
         JS,
         include_bytes!("../assets/dashboard/js/progress-strip.js"),

@@ -187,6 +187,7 @@ pub use driver::file::policy_def_store::PolicyDefDirs;
 pub use driver::file::session_log_store::SessionLogDir;
 pub use driver::file::task_bundle::bundle_io::is_unpublished_stub;
 pub use driver::file::workspace_binding::workspace_id_for_orbit_dir;
+pub use driver::formation::formation_session_seat;
 pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
 pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};

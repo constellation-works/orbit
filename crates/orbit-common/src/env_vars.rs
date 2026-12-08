@@ -58,6 +58,10 @@ macro_rules! env_vars {
 }
 
 env_vars! {
+    const ANTIGRAVITY_CONVERSATION_ID: antigravity_conversation_id = (
+        "Native Antigravity conversation identifier used for record attribution.",
+        "Unset.",
+    );
     const CARGO_DENY_DB_PATH: cargo_deny_db_path = (
         "Primary advisory database location for `scripts/cargo-deny.sh`; a non-empty value takes precedence over `ORBIT_CARGO_DENY_DB_PATH`. Orbit sets it for a sandboxed worker that may write.",
         "If unset or empty, the wrapper uses `ORBIT_CARGO_DENY_DB_PATH`; if both are unset or empty, cargo-deny uses its own default location.",
@@ -74,6 +78,10 @@ env_vars! {
         "Claude Code's configuration and state directory.",
         "`~/.claude` where Orbit derives the directory.",
     );
+    const CLAUDE_CODE_SESSION_ID: claude_code_session_id = (
+        "Native Claude Code session identifier used for record attribution.",
+        "Unset.",
+    );
     const CLICOLOR_FORCE: clicolor_force = (
         "Terminal color preference. It cannot enable color on non-terminals or bypass `NO_COLOR` or `TERM=dumb`.",
         "Unset.",
@@ -85,6 +93,10 @@ env_vars! {
     const CODEX_HOME: codex_home = (
         "Codex configuration and state directory.",
         "`~/.codex` where Orbit derives the directory.",
+    );
+    const CODEX_THREAD_ID: codex_thread_id = (
+        "Native Codex thread identifier used for record attribution.",
+        "Unset.",
     );
     const COLUMNS: columns = (
         "Preferred terminal width in columns.",
@@ -101,6 +113,10 @@ env_vars! {
     const DBUS_SESSION_BUS_ADDRESS: dbus_session_bus_address = (
         "Session bus address forwarded to GitHub CLI for access to the login keyring.",
         "Unset.",
+    );
+    const FORMATION_HOME: formation_home = (
+        "Formation state directory used to look up a local session seat.",
+        "The user’s ~/.formation directory.",
     );
     const GH_CONFIG_DIR: gh_config_dir = (
         "GitHub CLI configuration directory forwarded to governed GitHub CLI processes.",
@@ -247,6 +263,10 @@ env_vars! {
         "Model label stamped for agent attribution.",
         "Unset.",
         "Explicit attribution flags such as `orbit tool run --model` take precedence.",
+    );
+    const ORBIT_AGENT_CREW: orbit_agent_crew = (
+        "Resolved activity crew stamped by Orbit for managed record attribution.",
+        "Unset.",
     );
     const ORBIT_AGENT_NAME: orbit_agent_name = (
         "Agent or provider label stamped for agent attribution.",

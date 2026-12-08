@@ -43,6 +43,7 @@ pub(super) struct RoutedSessionKey {
     pub(super) origin_session_id: Option<String>,
     pub(super) origin_client_name: Option<String>,
     pub(super) self_reported_actor: Option<String>,
+    pub(super) agent_session: Option<orbit_types::tool::AgentSessionMetadata>,
     pub(super) write_surface: Option<orbit_types::task::TaskWriteSurface>,
     pub(super) write_caller: Option<String>,
     pub(super) line_cap: Option<u64>,

@@ -505,6 +505,7 @@ fn a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe() {
 fn transient_requeues_are_bounded_per_publication() {
     let (mut f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::LockBusy));
     let spent = TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: TRANSIENT_INFRA_REQUEUED_EVENT.into(),
@@ -761,6 +762,7 @@ fn a_refused_publication_is_recorded_once() {
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: orbit_types::task::CANDIDATE_DISCARDED_EVENT.into(),

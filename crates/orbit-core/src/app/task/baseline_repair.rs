@@ -151,6 +151,7 @@ fn link_held_task(
                     actor: "system".into(),
                     relations: Some(relations),
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         message: format!(

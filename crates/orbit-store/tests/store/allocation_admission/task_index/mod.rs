@@ -1149,6 +1149,7 @@ fn observation_fences_a_committed_decision_whose_lease_was_lost() {
             task_id: task_id.clone(),
             actor: "test".into(),
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "test".into(),
                 event: "lost_lease_observation_probe".into(),

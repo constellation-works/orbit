@@ -80,6 +80,7 @@ fn run(state: JobRunState) -> JobRun {
 
 fn attempt_history(blocker: &str) -> Vec<TaskHistoryEntry> {
     vec![TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".to_string(),
         event: "pr_auto_fix_admitted".to_string(),

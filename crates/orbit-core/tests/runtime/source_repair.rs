@@ -819,6 +819,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
                     append_history: entries
                         .into_iter()
                         .map(|(event, note)| TaskHistoryEntry {
+                            actor: None,
                             at: Utc::now(),
                             by: "system".into(),
                             event: event.into(),

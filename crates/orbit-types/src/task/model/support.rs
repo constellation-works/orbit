@@ -13,6 +13,8 @@ pub const GITHUB_PR_EXTERNAL_REF_SYSTEM: &str = "github-pr";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TaskComment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub at: DateTime<Utc>,
     pub by: String,
     pub message: String,
@@ -61,10 +63,12 @@ impl FromStr for TaskWriteSurface {
     }
 }
 
-/// Surface and optional caller identifier carried by an operator/human task
-/// mutation so persisted history events name how the write arrived.
+/// Write attribution resolved at the calling boundary. History carries the
+/// structured actor alongside the existing surface and caller fields.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TaskWriteProvenance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<TaskWriteSurface>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +78,7 @@ pub struct TaskWriteProvenance {
 impl TaskWriteProvenance {
     pub fn new(surface: Option<TaskWriteSurface>, caller: Option<String>) -> Self {
         Self {
+            actor: None,
             surface,
             caller: caller
                 .as_deref()
@@ -86,6 +91,8 @@ impl TaskWriteProvenance {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TaskHistoryEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub at: DateTime<Utc>,
     pub by: String,
     pub event: String,
@@ -113,6 +120,7 @@ pub struct TaskHistoryEntry {
 impl TaskHistoryEntry {
     pub fn new(at: DateTime<Utc>, by: impl Into<String>, event: impl Into<String>) -> Self {
         Self {
+            actor: None,
             at,
             by: by.into(),
             event: event.into(),

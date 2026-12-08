@@ -295,6 +295,7 @@ pub(in super::super) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_
     let path = dir.join(TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&path).unwrap().lines().count();
     let row = TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", rows + 1),
         at,
@@ -820,6 +821,7 @@ pub(in super::super) fn pilot_receipt_with(
             "assessment_sha256": digest, "operation_id": operation_id});
     }
     let row = TaskCommentRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         comment_id: format!("C-{:04}", rows + 1),
         at,

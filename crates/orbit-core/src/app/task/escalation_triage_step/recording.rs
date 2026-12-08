@@ -235,6 +235,7 @@ fn write_pilot_warning_triage(
             .to_string(),
         ));
     let append_comments = vec![TaskComment {
+        actor: None,
         at: now,
         by: SYSTEM_ACTOR_LABEL.to_string(),
         message: comment.to_string(),

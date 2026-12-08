@@ -539,5 +539,27 @@ pub(crate) fn log_best_effort<T>(
     }
 }
 
+pub(crate) fn stamp_run_starter(
+    trigger: &mut orbit_types::workflow::JobRunTrigger,
+    local_actor: impl FnOnce() -> orbit_types::identity::RecordActor,
+) {
+    use orbit_types::identity::{RecordActor, RecordActorKind};
+    use orbit_types::workflow::JobRunTriggerKind;
+
+    if trigger.actor.is_some() || trigger.kind == JobRunTriggerKind::Child {
+        return;
+    }
+    let actor = if let Some(name) = &trigger.routine {
+        let mut actor = RecordActor::new(RecordActorKind::Routine, name);
+        actor.routine = Some(name.clone());
+        Box::new(actor)
+    } else {
+        crate::app::task::current_task_write_provenance()
+            .and_then(|provenance| provenance.actor)
+            .unwrap_or_else(|| Box::new(local_actor()))
+    };
+    trigger.actor = Some(actor);
+}
+
 #[cfg(test)]
 mod tests;

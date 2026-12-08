@@ -132,6 +132,7 @@ fn a_history_read_settles_an_interrupted_commit_or_write_first() {
     append_jsonl_rows(
         &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
         &[TaskCommentRowV2 {
+            actor: None,
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
             comment_id: "uncommitted".into(),
             at: chrono::Utc::now(),

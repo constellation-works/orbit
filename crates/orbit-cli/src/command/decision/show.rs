@@ -25,6 +25,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         text(&value["risk_tier"]),
         text(&value["category"]),
     );
+    if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
+        let _ = write!(out, "\nrequester: {actor}");
+    }
     for (index, answer) in value["answers"]
         .as_array()
         .into_iter()
@@ -98,6 +101,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             text(&resolution["answered_by"]),
             text(&resolution["answered_at"]),
         );
+        if let Some(actor) = crate::output::common::record_actor::read_actor(&resolution["actor"]) {
+            let _ = write!(out, "\nanswerer: {actor}");
+        }
         if let Some(note) = resolution["note"].as_str() {
             let _ = write!(out, "\nnote: {note}");
         }

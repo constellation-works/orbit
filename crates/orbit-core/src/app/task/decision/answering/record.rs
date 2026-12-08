@@ -120,15 +120,27 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
             ),
         ));
     }
-    answer_decision_request_admitted(
-        rt,
-        request_id,
-        answer_id,
-        note,
-        actor_label,
-        provenance,
-        (|_| Ok(()), after_commit),
-    )
+    let mut write = task::current_task_write_provenance().unwrap_or_default();
+    if write.actor.is_none()
+        && matches!(actor_label.as_str(), "human" | "operator")
+        && let Some(label) = rt.actor().named_human(rt.env())
+    {
+        write.actor = Some(Box::new(orbit_types::identity::RecordActor::new(
+            orbit_types::identity::RecordActorKind::Human,
+            label,
+        )));
+    }
+    task::with_task_write_provenance(write, || {
+        answer_decision_request_admitted(
+            rt,
+            request_id,
+            answer_id,
+            note,
+            actor_label,
+            provenance,
+            (|_| Ok(()), after_commit),
+        )
+    })
 }
 
 /// Answer `request_id` with `answer_id` as the resident cycle whose run
@@ -250,6 +262,7 @@ pub(super) fn answer_decision_request_admitted(
     let compose = |request_id: &str, apply: Option<DecisionApplyRecord>| {
         let now = chrono::Utc::now();
         let resolution = DecisionResolution {
+            actor: None,
             request_id: request_id.to_string(),
             answer_id: answer_id.to_string(),
             answered_by: actor_label.clone(),

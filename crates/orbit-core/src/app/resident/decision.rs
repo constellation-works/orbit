@@ -151,6 +151,7 @@ impl ConsensusReader<'_> {
             let mut entries = vec![request.history_entry(&seat)];
             if list == ConsensusList::NoApproval {
                 let resolution = DecisionResolution {
+                    actor: None,
                     request_id: request.id.clone(),
                     answer_id: recommended,
                     answered_by: CONSENSUS_PEER_ACTOR.into(),

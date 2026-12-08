@@ -79,6 +79,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
         let mut append_comments = Vec::new();
         if !already {
             append_comments.push(TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -528,6 +529,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 run_id: run_id.to_string(),
             }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(

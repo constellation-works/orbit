@@ -354,6 +354,7 @@ fn task_update_and_add_accept_valid_context_selectors(workspace: &TestWorkspace)
 fn lint_sweep_reports_the_surface_a_restoration_leaves(workspace: &TestWorkspace) {
     let pruned_history = || {
         vec![TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: "context_files_pruned".into(),

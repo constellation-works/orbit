@@ -358,6 +358,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
             TaskRecordUpdateParams {
                 actor: "system".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: chrono::Utc::now(),
                     by: "system".into(),
                     message: message.clone(),

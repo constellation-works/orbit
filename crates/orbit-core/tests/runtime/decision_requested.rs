@@ -440,10 +440,12 @@ fn an_active_member_settles_when_its_request_is_answered() {
         &task,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "human:operator".into(),
                 event: orbit_types::task::DECISION_ANSWERED_EVENT.into(),
                 note: serde_json::to_string(&orbit_types::task::DecisionResolution {
+                    actor: None,
                     request_id: request.id.clone(),
                     answer_id: "1".into(),
                     answered_by: "human:operator".into(),

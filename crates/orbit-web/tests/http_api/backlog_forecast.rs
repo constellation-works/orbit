@@ -607,6 +607,7 @@ pub(super) fn comment_on_task(fixture: &Fixture, id: &str) {
             TaskHistoryUpdateParams {
                 actor: "fixture".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "fixture".into(),
                     message: "Delivery evidence recorded after completion".into(),

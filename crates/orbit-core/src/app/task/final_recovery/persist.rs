@@ -31,6 +31,7 @@ pub(super) fn write_plan(
     plan: &Plan,
 ) -> Result<(), OrbitError> {
     let mut comment = TaskComment {
+        actor: None,
         at: Utc::now(),
         by: SYSTEM_ACTOR_LABEL.to_string(),
         message: plan.comment.clone(),

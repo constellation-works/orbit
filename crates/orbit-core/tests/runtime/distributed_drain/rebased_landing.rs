@@ -232,6 +232,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         &accepted.handoff.task_id,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "system".into(),
                 event: "unscoped-test-event".into(),

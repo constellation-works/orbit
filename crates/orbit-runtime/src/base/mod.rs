@@ -72,6 +72,7 @@ pub struct Base {
     /// open. The outer `None` means the open carried no registry; the inner
     /// `None` is a recorded miss (an unregistered checkout).
     pub(crate) opened_registered_workspace: Option<Option<(String, String)>>,
+    pub(crate) unregistered_write_owner: Option<String>,
     /// Warning text when this runtime was opened via a retired workspace name
     /// that forwarded to the workspace's current name.
     pub(crate) workspace_forward_warning: Option<String>,
@@ -112,6 +113,7 @@ impl Base {
             role,
             workspace_explicitly_selected: false,
             opened_registered_workspace: None,
+            unregistered_write_owner: None,
             workspace_forward_warning: None,
             composition_snapshot: None,
             ci_failure_time: None,

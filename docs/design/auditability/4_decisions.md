@@ -625,6 +625,37 @@ Deprecate `agent` as a normal tool-call input, prefer exact `model`, infer the a
 - Cost: Claude's partial content events materially grow stdout. The runner discards only complete recognized `content_block_start/delta/stop` stream events before bounded capture, while retaining complete assistant blocks, message usage events, and the terminal result. Observed-byte accounting still sees every byte, but the `agent_output` raw-output relay drops the same complete recognized `content_block_*` events [ORB-24019] only when they form a complete physical line within its 64 KiB line limit: each is repeated in full by its `assistant` frame, and relaying them flooded the budgeted `orbit-agent.jsonl` feed and its run-log readers with token fragments. The relay still keeps `assistant`, `user`, `result`, `rate_limit_event` and `message_start/delta/stop` frames. Malformed lines and every fragment of oversized lines pass through the relay; after a line is split, its final fragment is not classified independently. Capture also preserves malformed and oversized lines, while actual capture truncation still refuses per-request pricing. This avoids increasing the capture limit or estimating final output from the assistant messages' starting counts. A recorded Claude Code 2.1.322 run emitted 1,107,851 bytes and reported 3 starting versus 14,159 final/billed output tokens.
 - Cost: the tier-minus-base sum assumes each captured request is part of the invocation totals. A Claude subagent request on another model is excluded, and the Haiku whole-request rule is applied as published.
 
+## Stamp record authors and run starters at the write boundary
+
+**Recorded:** 2026-12-08 · [ORB-33362]
+
+**Context.** MCP operator sessions could attribute agent writes to the
+receiving account. Job callbacks stored only a provider family and an
+inspected drain could have no requester.
+
+**Decision.** Record an optional typed actor with each new task event,
+comment, friction report, decision event and artifact. Compose the actor
+from the originating session or bound run before persistence. Keep the
+existing authenticated principal and the actor record independent. Store the
+top-level run starter in its initial persisted checkpoint. Reject writes
+against unregistered checkouts and use the registry to identify the owner
+when the checkout's origin matches.
+
+**Consequences.**
+
+- Old rows retain their original fields. The SQLite migration adds a nullable
+  friction actor column. The workspace layout migration records a version
+  fence because old readers reject the added fields on strict task records.
+  The migration leaves existing rows intact. New readers default the actor
+  to absent on older task records and run triggers.
+- Session metadata survives federation. Missing client evidence stays absent,
+  including an exact model when the client reports only its product name.
+- Decisions and task creation project authors from the event that established
+  them. An answer keeps its own author so a later human resolution preserves
+  the original agent's attribution.
+- Formation's local room lookup is read-only and best effort. Explicit session
+  metadata supports clients that run away from that local state.
+
 ## Task References
 
 - [T20260419-0002] — add workspace provenance and v2 audit envelope events for activity/job execution.
@@ -674,5 +705,7 @@ Deprecate `agent` as a normal tool-call input, prefer exact `model`, infer the a
 - [ORB-10888] — Added the canonical actor projection beside the unchanged raw role.
 - [ORB-11284] — Correlated provider completions by invocation ancestry.
 - [ORB-24019] — Drop redundant Claude `content_block_*` stream events from the `agent_output` relay, keeping the relay consistent with the bounded capture.
+
+- [ORB-33362] — stamp record authors and top-level run starters.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

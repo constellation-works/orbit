@@ -205,6 +205,7 @@ fn settle_green_checks_of(
         }
         let now = chrono::Utc::now();
         let append_comments = vec![TaskComment {
+            actor: None,
             at: now,
             by: SYSTEM_ACTOR_LABEL.to_string(),
             message: format!(

@@ -86,6 +86,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     ] {
         let friction = frictions
             .add(FrictionAddParams {
+                actor: None,
                 model: "codex".to_string(),
                 title: None,
                 body: "Final recovery resolves this target".to_string(),
@@ -211,6 +212,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let add = || {
         frictions
             .add(FrictionAddParams {
+                actor: None,
                 model: "codex".to_string(),
                 title: None,
                 body: "Original report".to_string(),

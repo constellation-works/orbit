@@ -260,6 +260,7 @@ fn a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run() {
         &workspace,
         &task,
         TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: "task_pilot_unresolved".into(),

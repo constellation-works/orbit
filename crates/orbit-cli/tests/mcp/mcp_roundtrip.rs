@@ -32,6 +32,7 @@ mod worker_routing;
 
 mod permalink_url;
 
+mod provenance;
 mod workspace_listing;
 
 use orbit_common::test_env;

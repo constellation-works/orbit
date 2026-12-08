@@ -16,6 +16,7 @@ pub(crate) fn event_row(
     note: Option<String>,
 ) -> TaskEventRowV2 {
     TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id,
         at,
@@ -40,6 +41,7 @@ pub(crate) fn history_entry_row(
     by: &str,
 ) -> TaskEventRowV2 {
     TaskEventRowV2 {
+        actor: entry.actor.clone(),
         from_status: entry.from_status,
         to_status: entry.to_status,
         decision: entry.decision.clone(),

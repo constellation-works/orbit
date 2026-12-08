@@ -67,6 +67,9 @@ pub(in super::super) fn serve_mcp_stdio(
 ) -> Result<orbit_mcp::StdioExit, OrbitError> {
     let (host, mut session_context) = compose_server(config, env)?;
     session_context.worker_host_call = launch.worker_host;
+    if session_context.transport == Some(orbit_types::tool::McpTransport::Local) {
+        orbit_core::app::task::stamp_native_record_session(env, &mut session_context);
+    }
     if launch.internal_drain {
         block_on_server(orbit_mcp::serve_internal_drain_stdio(
             host,
@@ -180,6 +183,7 @@ pub(in super::super) fn serve_mcp_federated_stdio(
     // [ORB-11313].
     let bound_orchestrator = normalized_selector(bound_orchestrator);
     identity.session_context.orchestrator = bound_orchestrator.clone();
+    orbit_core::app::task::stamp_native_record_session(env, &mut identity.session_context);
     identity.session_context.worker_invocation = worker_invocation;
     if let Some(binding) = &identity.session_context.worker_invocation {
         identity.session_context.workspace = Some(binding.owner_destination.clone());

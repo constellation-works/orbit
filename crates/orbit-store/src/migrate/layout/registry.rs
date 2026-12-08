@@ -10,7 +10,7 @@ use crate::contract::MigrationCompatibility;
 
 /// Highest workspace-layout version this binary knows how to produce.
 /// Bump together with a new `LAYOUT_MIGRATIONS` entry — never without one.
-pub const SUPPORTED_LAYOUT_VERSION: u32 = 10;
+pub const SUPPORTED_LAYOUT_VERSION: u32 = 11;
 
 /// Stable ordered registry of workspace-layout migrations. Append-only:
 /// never renumber or edit an entry that has shipped. Every breaking
@@ -116,6 +116,14 @@ pub(crate) const LAYOUT_MIGRATIONS: &[LayoutMigration] = &[
         description: "fence readers that skip quorum checkpoints; preserve records unchanged",
         // Older readers silently skip checkpoints with consensus_decisions
         // and cannot interpret tagged decisions or quorum routes in history.
+        compat: MigrationCompatibility::Breaking,
+        apply: apply_baseline_layout,
+    },
+    LayoutMigration {
+        version: 11,
+        name: "record-provenance",
+        description: "fence readers that reject actor fields; preserve existing records",
+        // Earlier readers reject extra fields in these strict task records.
         compat: MigrationCompatibility::Breaking,
         apply: apply_baseline_layout,
     },

@@ -1,5 +1,6 @@
 // Orbit dashboard task review, owed criteria and artifacts.
 
+import { recordActorText } from './record-actor.js';
 import { el, isAggregateView, makeToggleRow, teardownNode } from './common.js';
 import { renderMarkdown } from './markdown.js';
 import * as taskShared from './task-shared.js';
@@ -201,7 +202,7 @@ export function buildArtifacts(task) {
     const mediaType = String(artifact.media_type || "application/octet-stream");
     const row = el("div", {
       class: "artifact-row",
-      text: `${path} · ${mediaType} · ${fmtSize(artifact.size_bytes)}`,
+      text: [path, mediaType, fmtSize(artifact.size_bytes), recordActorText(artifact.actor)].filter(Boolean).join(" · "),
     });
     const preview = el("div", { class: "artifact-preview" });
     // Artifact paths are free-form, so the position in the list is what makes a

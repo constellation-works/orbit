@@ -174,6 +174,7 @@ impl RoutedSession for InProcessRoutedSession {
         }
         destination_context.trace_id = call_context.trace_id;
         destination_context.self_reported_actor = call_context.self_reported_actor;
+        destination_context.agent_session = call_context.agent_session;
         // In-process hops carry the client name and session identity a remote
         // hop announces at initialize, so local destinations preserve caller
         // provenance and candidate-read gates.

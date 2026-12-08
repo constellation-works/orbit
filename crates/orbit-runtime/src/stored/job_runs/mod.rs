@@ -40,6 +40,7 @@ pub struct JobRuns {
     /// Trusted runtime identity stamped on runs this handle inserts. Neither
     /// caller input nor updates to existing runs can rewrite a run's origin.
     executed_on: Option<ExecutionLocation>,
+    submission_trigger: Option<orbit_types::workflow::JobRunTrigger>,
 }
 
 impl JobRuns {
@@ -50,6 +51,7 @@ impl JobRuns {
             store,
             workspace_id: workspace_id.into(),
             executed_on: None,
+            submission_trigger: None,
         }
     }
 
@@ -64,6 +66,14 @@ impl JobRuns {
             executed_on: location,
             ..self.clone()
         })
+    }
+
+    /// This handle with provenance for the next top-level admission.
+    pub fn with_submission_trigger(&self, trigger: orbit_types::workflow::JobRunTrigger) -> Self {
+        Self {
+            submission_trigger: Some(trigger),
+            ..self.clone()
+        }
     }
 
     /// The workspace partition this handle reads and writes runs under.

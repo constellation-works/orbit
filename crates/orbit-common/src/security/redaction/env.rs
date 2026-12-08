@@ -295,7 +295,11 @@ pub fn is_sensitive_env_name(name: &str) -> bool {
     let session_metadata = upper.starts_with("XDG_SESSION_")
         || matches!(
             upper.as_str(),
-            env_vars::DBUS_SESSION_BUS_ADDRESS | "SESSION_MANAGER" | "TERM_SESSION_ID"
+            env_vars::CLAUDE_CODE_SESSION_ID
+                | env_vars::DBUS_SESSION_BUS_ADDRESS
+                | env_vars::ORBIT_SESSION_ID
+                | "SESSION_MANAGER"
+                | "TERM_SESSION_ID"
         );
     upper.contains("SECRET")
         || upper.contains("TOKEN")

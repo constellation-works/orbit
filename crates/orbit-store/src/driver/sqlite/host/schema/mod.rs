@@ -986,6 +986,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: consensus_lease::apply_elected_term,
     },
+    Migration {
+        version: 108,
+        name: "friction_actor",
+        compat: MigrationCompatibility::Additive,
+        apply: friction_records::apply_friction_actor,
+    },
 ];
 
 #[cfg(test)]

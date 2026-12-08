@@ -19,8 +19,15 @@ pub(super) fn add(
     // Ordinary MCP sessions (including federated destinations) have no
     // execution model. Match task writes by using the receiving process's
     // resolved actor instead of requiring a caller to supply provenance.
-    let model = model.unwrap_or_else(|| runtime.actor().label.clone());
-    let (mut params, substitutions) = add_params(input, Some(model))?;
+    runtime.ensure_registered_record_workspace()?;
+    let actor = crate::app::task::record_actor::write_provenance(runtime.actor_label()).actor;
+    let model = model.or_else(|| {
+        actor
+            .as_ref()
+            .map(|actor| actor.model.as_ref().unwrap_or(&actor.label).clone())
+    });
+    let (mut params, substitutions) = add_params(input, model)?;
+    params.actor = actor;
     if let Some(task_id) = params.during_task.as_deref() {
         runtime.ensure_friction_task_exists(task_id)?;
     }
@@ -78,6 +85,7 @@ pub(crate) fn add_params(
         })?;
     Ok((
         FrictionAddParams {
+            actor: None,
             model,
             title,
             body,

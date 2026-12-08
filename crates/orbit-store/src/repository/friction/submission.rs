@@ -153,6 +153,7 @@ fn allocate_with_dedupe_key(
     let month = params.created_at.format("%Y-%m").to_string();
     let seq = next_friction_sequence(tx, workspace_id, &month)?;
     let record = FrictionRecord {
+        actor: params.actor,
         id: format!("F{month}-{seq:03}"),
         title: params.title.or_else(|| derive_title(&params.body)),
         model: params.model,

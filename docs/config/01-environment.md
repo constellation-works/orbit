@@ -14,17 +14,21 @@ whole.
 <!-- BEGIN GENERATED ENVIRONMENT REFERENCE -->
 | Variable | Meaning | Default when unset | Flag relationship |
 |---|---|---|---|
+| `ANTIGRAVITY_CONVERSATION_ID` | Native Antigravity conversation identifier used for record attribution. | Unset. | — |
 | `CARGO_DENY_DB_PATH` | Primary advisory database location for `scripts/cargo-deny.sh`; a non-empty value takes precedence over `ORBIT_CARGO_DENY_DB_PATH`. Orbit sets it for a sandboxed worker that may write. | If unset or empty, the wrapper uses `ORBIT_CARGO_DENY_DB_PATH`; if both are unset or empty, cargo-deny uses its own default location. | — |
 | `CARGO_HOME` | Cargo home for toolchain discovery, build caches and credential paths. | The user's `~/.cargo` where Orbit derives a Cargo home. | — |
 | `CARGO_MANIFEST_DIR` | Workspace location for the engine round-trip example. | The manifest directory recorded at compile time. | — |
+| `CLAUDE_CODE_SESSION_ID` | Native Claude Code session identifier used for record attribution. | Unset. | — |
 | `CLAUDE_CONFIG_DIR` | Claude Code's configuration and state directory. | `~/.claude` where Orbit derives the directory. | — |
 | `CLICOLOR_FORCE` | Terminal color preference. It cannot enable color on non-terminals or bypass `NO_COLOR` or `TERM=dumb`. | Unset. | — |
 | `CODEX_CA_CERTIFICATE` | PEM CA bundle for Codex under the macOS Seatbelt sandbox. A nonempty value takes precedence over `SSL_CERT_FILE`; Orbit validates the selected path is a readable file and fails the launch otherwise. When both are unset or empty, Orbit supplies `/etc/ssl/cert.pem` through this variable. Bare macOS launches, other providers, and Linux are unaffected. | Unset. On a macOS Seatbelt Codex launch, Orbit supplies `/etc/ssl/cert.pem` when both this and `SSL_CERT_FILE` are unset or empty. | — |
 | `CODEX_HOME` | Codex configuration and state directory. | `~/.codex` where Orbit derives the directory. | — |
+| `CODEX_THREAD_ID` | Native Codex thread identifier used for record attribution. | Unset. | — |
 | `COLUMNS` | Preferred terminal width in columns. | Terminal width query, or no truncation when neither supplies a width. | — |
 | `CONSTELLATION_DEFAULT_PROVIDER` | Provider used to resolve the default workflow crew below explicit config. | The built-in default crew. | — |
 | `COPILOT_HOME` | Copilot configuration and state directory. | `~/.copilot` where Orbit derives the directory. | — |
 | `DBUS_SESSION_BUS_ADDRESS` | Session bus address forwarded to GitHub CLI for access to the login keyring. | Unset. | — |
+| `FORMATION_HOME` | Formation state directory used to look up a local session seat. | The user’s ~/.formation directory. | — |
 | `GH_CONFIG_DIR` | GitHub CLI configuration directory forwarded to governed GitHub CLI processes. | GitHub CLI uses its own defaults. Quota accounting tries `XDG_CONFIG_HOME` then `HOME`. | — |
 | `GH_ENTERPRISE_TOKEN` | GitHub Enterprise authentication token forwarded to GitHub CLI. | Unset. | — |
 | `GH_HOST` | GitHub host for quota accounting and GitHub CLI forwarding. | `github.com` for quota accounting. GitHub CLI resolves its own host. | — |
@@ -60,6 +64,7 @@ whole.
 | `ORBIT_ACTIVITY_TOOL_POLICY` | Managed tool policy marker. `deny` selects the deny policy when its list is present. | The managed dispatcher allowlist. | — |
 | `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. | Derived from the caller identity. | — |
 | `ORBIT_ADOPT_PIPELINE_RUN` | Identifies the pipeline run a replacement worker adopts during handover. | Unset. | — |
+| `ORBIT_AGENT_CREW` | Resolved activity crew stamped by Orbit for managed record attribution. | Unset. | — |
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |
 | `ORBIT_AGENT_NAME` | Agent or provider label stamped for agent attribution. | Unset. | Explicit attribution via `orbit tool run --model` or the deprecated `--agent` takes precedence. |
 | `ORBIT_ATTENTION_WAIT_TOKEN` | Session grant for `orbit attention wait`. | Unset. The wait requires a token. | — |

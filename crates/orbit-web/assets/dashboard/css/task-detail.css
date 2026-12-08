@@ -1634,6 +1634,13 @@ input.field-editor-input {
 }
 .comment-by { color: var(--fg); font-size: var(--text-sm); font-weight: 600; }
 .comment-by.agent { color: var(--accent-hover); }
+.comment-attribution,
+.history-provenance:not(.badge) {
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.comment-attribution { flex-basis: 100%; }
 .comment-at,
 .comment-age,
 .comment-size {

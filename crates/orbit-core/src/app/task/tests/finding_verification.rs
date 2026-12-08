@@ -38,6 +38,7 @@ fn append_verdict(runtime: &crate::OrbitRuntime, task_id: &str, note: String) {
             TaskRecordUpdateParams {
                 actor: "test".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: FINDING_VERIFICATION_ACTOR.into(),
                     event: "finding_verified".into(),

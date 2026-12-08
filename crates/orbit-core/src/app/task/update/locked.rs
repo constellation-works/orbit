@@ -65,6 +65,13 @@ pub(super) fn update_task_applied(
         StatusAuthority::Lifecycle | StatusAuthority::Forced
     ) && !context.system_writer;
     let discarded = params.discard_candidate;
+    let mut provenance = task::current_task_write_provenance().unwrap_or_default();
+    if provenance.actor.is_none() {
+        let actor = rt.local_record_actor();
+        if actor.job_run_id.is_some() {
+            provenance.actor = Some(Box::new(actor));
+        }
+    }
     // [ORB-16723] An operator's comment-only update may land under an
     // execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
@@ -83,13 +90,15 @@ pub(super) fn update_task_applied(
             .unwrap_or(true)
     });
     let write = move || {
-        if operator_comment {
-            task::with_task_comment_write_locked(rt, id, || {
-                update_task_locked(rt, id, params, context)
-            })
-        } else {
-            task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))
-        }
+        task::with_task_write_provenance(provenance, || {
+            if operator_comment {
+                task::with_task_comment_write_locked(rt, id, || {
+                    update_task_locked(rt, id, params, context)
+                })
+            } else {
+                task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))
+            }
+        })
     };
     let locked = if needs_seat_admission {
         let mut write = Some(write);
@@ -272,7 +281,7 @@ pub(super) fn update_task_locked(
     let classification_label = if let Some(label) = actor_override.as_deref() {
         normalize_attribution_label(label, None)
     } else if canonical_agent.is_none() && canonical_model.is_none() {
-        crate::app::task::effective_actor_label(&rt.actor().label, None, None)?
+        rt.actor().label.clone()
     } else {
         String::new()
     };
@@ -501,7 +510,7 @@ pub(super) fn update_task_locked(
     let operator_write = operator_decision_authority
         && canonical_agent.is_none()
         && canonical_model.is_none()
-        && !crate::app::task::is_automation_actor(&effective_label);
+        && !crate::app::task::is_automation_actor(&classification_label);
     // [ORB-14530] Review evidence counts only from a trusted writer class,
     // so it is stamped from the entry point, never from a label. A process
     // that declares an agent envelope or a managed run is never an operator.

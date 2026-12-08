@@ -171,6 +171,9 @@ pub(super) fn prepare_provider_environment<
         agent_model: model.as_deref(),
         agent_task_id: task_id,
     });
+    if let Some(crew) = &spec.crew_name {
+        dispatch_env.push((env_vars::ORBIT_AGENT_CREW.into(), crew.clone()));
+    }
     dispatch_env.push((
         env_vars::ORBIT_TASK_ACTOR_KIND.to_string(),
         "agent".to_string(),

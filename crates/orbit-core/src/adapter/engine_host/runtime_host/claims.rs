@@ -150,13 +150,13 @@ pub(super) fn insert_job_run(
     input: Option<serde_json::Value>,
     retry_source_run_id: Option<String>,
 ) -> Result<orbit_types::workflow::JobRun, OrbitError> {
-    runtime.stores().jobs().insert_job_run(
-        job_id,
-        attempt,
-        scheduled_at,
-        input,
-        retry_source_run_id,
-    )
+    let mut trigger = orbit_types::workflow::JobRunTrigger::cli();
+    crate::app::run::stamp_run_starter(&mut trigger, || runtime.local_record_actor());
+    runtime
+        .stores()
+        .jobs()
+        .with_submission_trigger(trigger)
+        .insert_job_run(job_id, attempt, scheduled_at, input, retry_source_run_id)
 }
 
 pub(super) fn mark_job_run_running(

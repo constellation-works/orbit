@@ -50,6 +50,7 @@ fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
             TaskHistoryUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: "crew_redrawn".into(),

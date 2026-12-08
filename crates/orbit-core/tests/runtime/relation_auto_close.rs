@@ -44,6 +44,7 @@ fn frictions(runtime: &OrbitRuntime) -> FrictionStore {
 fn add_test_friction(runtime: &OrbitRuntime) -> String {
     let stored = frictions(runtime)
         .add(FrictionAddParams {
+            actor: None,
             model: "codex".to_string(),
             title: None,
             body: "Approval should close this friction".to_string(),

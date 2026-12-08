@@ -1,0 +1,273 @@
+use serde_json::{Value, json};
+
+use super::{McpClient, McpWorkspace, SpawnPiped, id_of};
+
+#[test]
+fn operator_federation_records_agent_session_on_new_records() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::operator_federation_records_agent_session_on_new_records",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let config = workspace.work.join(".orbit/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+    text.push_str("\n[crews.provenance-human]\nkind = \"human\"\n");
+    std::fs::write(config, text).expect("configure a human crew for the decision fixture");
+
+    let child = workspace
+        .cmd()
+        .args(["mcp", "serve", "--mode", "federated", "--operator"])
+        .env("USER", "provenance-owner")
+        .spawn_piped();
+    let mut initialize = McpClient::initialize_params("claude-desktop", None);
+    initialize["_meta"] = json!({"orbit": {
+        "formation_room": "planning",
+        "seat": "release-owner",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5"
+    }});
+    let (mut client, _) = McpClient::initialized(child, initialize);
+    let workspaces = client.call_tool_ok("orbit_workspace_list", json!({}));
+    let selector = workspaces["workspaces"][0]["selector"]
+        .as_str()
+        .expect("workspace selector");
+
+    let id = id_of(&client.add_task_with(
+        "Decide which schedule to publish",
+        json!({"workspace": selector, "crew": "provenance-human"}),
+    ));
+    client.call_tool_ok(
+        "orbit_task_update",
+        json!({
+            "workspace": selector, "id": id, "comment": "The two schedules are ready."
+        }),
+    );
+    let shown = client.call_tool_ok("orbit_task_show", json!({"workspace": selector, "id": id}));
+    let actor = &shown["actor"];
+    assert_eq!(shown["created_by"], "claude");
+    assert_eq!(shown["comments"][0]["by"], "claude");
+    assert_eq!(&shown["comments"][0]["actor"], actor);
+    assert_eq!(actor["actor_kind"], "agent_session");
+    assert_eq!(actor["formation_room"], "planning");
+    assert_eq!(actor["seat"], "release-owner");
+    assert_eq!(actor["provider"], "anthropic");
+    assert_eq!(actor["model"], "claude-sonnet-5-5");
+    assert!(
+        actor["session_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+
+    let friction = client.call_tool_ok("orbit_friction", json!({
+        "workspace": selector, "action": "add", "body": "The schedule comparison was unavailable.",
+        "during_task": id
+    }));
+    let stored: Value = serde_json::from_slice(
+        &workspace
+            .run_ok(&[
+                "friction",
+                "show",
+                friction["id"].as_str().expect("friction ID"),
+                "--json",
+            ])
+            .stdout,
+    )
+    .expect("persisted friction");
+    assert_eq!(&stored["actor"], actor);
+
+    let decision = client.call_tool_ok(
+        "orbit_decision",
+        json!({
+            "workspace": selector,
+            "action": "raise",
+            "task_id": id,
+            "question": "Which schedule should we publish?",
+            "options": [
+                {"label": "Morning", "consequence": "Publish before opening.", "recommended": true},
+                {"label": "Evening", "consequence": "Publish after closing."}
+            ]
+        }),
+    );
+    let stored = client.call_tool_ok(
+        "orbit_decision",
+        json!({
+            "workspace": selector, "action": "show", "id": decision["id"]
+        }),
+    );
+    assert_eq!(stored["filer"], "claude");
+    assert_eq!(&stored["actor"], actor);
+    assert_eq!(
+        stored.get("resolution").unwrap_or(&Value::Null),
+        &Value::Null
+    );
+
+    let scratch = workspace.work.join(".orbit/tmp");
+    std::fs::create_dir_all(&scratch).expect("artifact scratch");
+    std::fs::write(scratch.join("schedules.txt"), "Morning\nEvening\n").expect("artifact bytes");
+    workspace.run_ok(&[
+        "task",
+        "artifact",
+        "put",
+        &id,
+        ".orbit/tmp/schedules.txt",
+        "--path",
+        "schedules.txt",
+        "--model",
+        "gpt-6.2-sol",
+    ]);
+    let shown = client.call_tool_ok("orbit_task_show", json!({"workspace": selector, "id": id}));
+    let artifact_actor = &shown["artifacts"][0]["actor"];
+    assert_eq!(artifact_actor["actor_kind"], "agent_session");
+    assert_eq!(artifact_actor["provider"], "openai");
+    assert_eq!(artifact_actor["model"], "gpt-6.2-sol");
+}
+
+#[test]
+fn native_session_resolves_its_formation_seat() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::native_session_resolves_its_formation_seat",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let formation = workspace.home.join(".formation");
+    let session_id = "formation-conversation-17";
+    let sessions = formation.join("sessions");
+    let room = formation.join("rooms/planning");
+    std::fs::create_dir_all(&sessions).expect("Formation session pointers");
+    std::fs::create_dir_all(&room).expect("Formation room");
+    std::fs::write(sessions.join(session_id), "planning\n").expect("native session pointer");
+    let room_store = rusqlite::Connection::open(room.join("inbox.sqlite3")).expect("room store");
+    room_store
+        .execute("CREATE TABLE seats(name TEXT, session_id TEXT)", [])
+        .expect("seat table");
+    room_store
+        .execute(
+            "INSERT INTO seats VALUES (?1, ?2)",
+            ["release-owner", session_id],
+        )
+        .expect("bind seat");
+
+    let mut client = workspace.serve_with_args_and_env(
+        &[],
+        &[
+            ("CLAUDE_CODE_SESSION_ID", session_id),
+            ("ORBIT_AGENT_MODEL", "claude-sonnet-5-5"),
+        ],
+    );
+    let filed = client.add_task_with("Publish the schedule", json!({}));
+    let shown = client.show_task(&id_of(&filed));
+    let actor = &shown["actor"];
+    assert_eq!(actor["actor_kind"], "agent_session");
+    assert_eq!(actor["session_id"], session_id);
+    assert_eq!(actor["formation_room"], "planning");
+    assert_eq!(actor["seat"], "release-owner");
+    assert_eq!(actor["provider"], "anthropic");
+    assert_eq!(actor["model"], "claude-sonnet-5-5");
+}
+
+#[test]
+fn managed_record_provenance_keeps_the_source_task_and_run_starter() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::managed_record_provenance_keeps_the_source_task_and_run_starter",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let source_task = super::author_task(&workspace, "Inspect the publication");
+    let job = workspace
+        .home
+        .join(".orbit/resources/jobs/provenance-fixture.yaml");
+    std::fs::write(
+        &job,
+        "schemaVersion: 2
+kind: Job
+metadata:
+  name: provenance-fixture
+spec:
+  state: enabled
+  steps: []
+",
+    )
+    .expect("write provenance fixture job");
+    let started = super::orbit_ok(
+        workspace
+            .cmd()
+            .env("USER", "provenance-owner")
+            .env("ORBIT_OPERATOR", "1")
+            .args(["run", "job", "provenance-fixture", "--wait", "--json"]),
+    );
+    let started: Value = serde_json::from_slice(&started.stdout).expect("submitted run");
+    let run = started["run_id"].as_str().expect("run ID");
+    let shown: Value =
+        serde_json::from_slice(&workspace.run_ok(&["run", "show", run, "--json"]).stdout)
+            .expect("run detail");
+    assert_eq!(shown["run"]["trigger"]["actor"]["actor_kind"], "human");
+    assert_eq!(
+        shown["run"]["trigger"]["actor"]["label"],
+        "human:provenance-owner"
+    );
+
+    let mut client = workspace.serve_with_args_and_env(
+        &[],
+        &[
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_RUN_ID", run),
+            ("ORBIT_TASK_ID", &source_task),
+            ("ORBIT_AGENT_CREW", "sol@high"),
+            ("ORBIT_AGENT_NAME", "codex"),
+            ("ORBIT_AGENT_MODEL", "gpt-6.2-sol"),
+        ],
+    );
+    let filed = client.add_task_with("Follow up on the publication", json!({}));
+    let actor = &client.show_task(&id_of(&filed))["actor"];
+    assert_eq!(actor["actor_kind"], "job_run");
+    assert_eq!(actor["job_run_id"], run);
+    assert_eq!(actor["task_id"], source_task);
+    assert_eq!(actor["crew"], "sol@high");
+    assert_eq!(actor["provider"], "openai");
+    assert_eq!(actor["model"], "gpt-6.2-sol");
+}
+
+#[test]
+fn record_write_refuses_an_unregistered_checkout_and_names_its_owner() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::provenance::record_write_refuses_an_unregistered_checkout_and_names_its_owner",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let origin = "https://example.invalid/delivery/orbit.git";
+    let path = workspace.home.join(".orbit/workspaces.json");
+    let mut registry: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read fixture registry"))
+            .expect("fixture registry");
+    registry["workspaces"][0]["git_remote"] = json!(origin);
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&registry).expect("serialize fixture registry"),
+    )
+    .expect("write fixture registry");
+    let checkout = workspace.home.join("unregistered-checkout");
+    std::fs::create_dir(&checkout).expect("create unrelated checkout");
+    crate::git_repo::run(&checkout, &["init", "--quiet"]);
+    crate::git_repo::run(&checkout, &["remote", "add", "origin", origin]);
+
+    let output = workspace
+        .cmd()
+        .current_dir(&checkout)
+        .args([
+            "tool",
+            "run",
+            "orbit.friction",
+            "--input",
+            r#"{"action":"add","body":"Do not write to an unregistered checkout."}"#,
+        ])
+        .output()
+        .expect("run friction filing");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(stderr.contains("unregistered"), "{stderr}");
+    assert!(stderr.contains("mcp-roundtrip"), "{stderr}");
+}

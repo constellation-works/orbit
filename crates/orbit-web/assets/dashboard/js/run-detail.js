@@ -13,6 +13,7 @@
 // Gantt click-to-steps behavior) and fetchAndRenderRunEvents for event paging.
 // The run-action builders come straight from runs.js.
 
+import { recordActorText } from './record-actor.js';
 import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
@@ -303,6 +304,7 @@ export function renderRunDetailMeta() {
   const launches = Array.isArray(run.agent_executions) ? run.agent_executions : [];
   addCell("reasoning effort", launches.length ? [...new Set(launches.map(launch =>
     `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}`))].join("; ") : "unknown");
+  if (run.trigger?.actor) addCell("started by", recordActorText(run.trigger.actor));
   addCell("started", run.started_at ? formatDateTime(run.started_at) : "-");
   addCell("finished", run.finished_at ? formatDateTime(run.finished_at) : "-");
   addCell("duration", recordDurationText(run));

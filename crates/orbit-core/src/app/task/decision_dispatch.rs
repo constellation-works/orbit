@@ -54,7 +54,7 @@ pub(super) fn dispatch(
                         "`options` must be an array of {{label, consequence, recommended}} objects: {error}"
                     ))
                 })?;
-            let filer = runtime.actor().resolve_write_label(agent, model)?;
+            let filer = super::effective_actor_label(runtime.actor_label(), agent, model)?;
             let params = AgentDecisionRaise {
                 task_id: input.required_string("task_id")?,
                 question: input.required_string("question")?,

@@ -271,6 +271,7 @@ impl PreservedCandidate {
         self.host.set_artifact(RESUME_TASK, artifact);
         self.host.clear_history(RESUME_TASK);
         let receipt = TaskHistoryEntry {
+            actor: None,
             note: Some(format!(
                 "run={FAILED_RUN}; all named external checks arrived for the held \
                  candidate; queued for fresh review."
@@ -1597,6 +1598,7 @@ fn discard_entry(at: chrono::DateTime<Utc>) -> TaskHistoryEntry {
 /// A history `event` by `by` at `at`, without a note or status change.
 fn history_entry(at: chrono::DateTime<Utc>, by: &str, event: &str) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at,
         by: by.to_string(),
         event: event.to_string(),

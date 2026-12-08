@@ -21,6 +21,12 @@ impl RuntimeKernel {
         self
     }
 
+    /// Capture the registry's owner hint for a checkout that has no binding.
+    pub fn with_unregistered_write_owner(mut self, owner: Option<String>) -> Self {
+        self.base_mut().unregistered_write_owner = owner;
+        self
+    }
+
     /// Record the registry identity of this runtime's checkout as the open
     /// resolved it, `None` being a recorded miss. Supplied by the
     /// registry-owning composition layer; Core never loads the registry to
@@ -69,6 +75,23 @@ impl RuntimeKernel {
                     .as_ref()
                     .map(|(id, name)| (id.as_str(), name.as_str()))
             })
+    }
+
+    /// Ensure a record write in a registry-aware process uses a bound workspace.
+    pub fn ensure_registered_record_workspace(&self) -> Result<(), orbit_common::OrbitError> {
+        if self.workspace_runtime_binding().is_some()
+            || self.opened_registered_workspace() != Some(None)
+        {
+            return Ok(());
+        }
+
+        let route = self.base().unregistered_write_owner.as_deref().unwrap_or(
+            "select its registered owner with --workspace, or register the owning checkout first",
+        );
+        Err(orbit_common::OrbitError::WorkspaceError(format!(
+            "record writes require a registered workspace; {} is unregistered; {route}",
+            self.paths().repo_root.display()
+        )))
     }
 
     /// The forwarding warning when this runtime was opened from a retired

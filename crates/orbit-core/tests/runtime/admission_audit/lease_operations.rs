@@ -282,6 +282,7 @@ fn landed_facts_notify_only_matching_bases_once() {
         orbit_store::contract::TaskHistoryUpdateParams {
             actor: "fixture".into(),
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "fixture".into(),
                 event: "landing_completed".into(),

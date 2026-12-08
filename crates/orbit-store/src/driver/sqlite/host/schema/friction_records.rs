@@ -118,6 +118,10 @@ pub(super) fn apply_friction_automatic_dedupe_key(conn: &Connection) -> Result<(
     .map_err(sqlite_store_error)
 }
 
+pub(super) fn apply_friction_actor(conn: &Connection) -> Result<(), OrbitError> {
+    add_column_if_missing(conn, "friction_records", "actor_json", "TEXT")
+}
+
 pub(super) fn apply_friction_applicability(conn: &Connection) -> Result<(), OrbitError> {
     conn.execute_batch(
         "ALTER TABLE friction_records ADD COLUMN applicable_workspace_ids TEXT

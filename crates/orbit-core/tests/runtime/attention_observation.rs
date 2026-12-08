@@ -434,6 +434,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     let store = orbit_core::runtime::stored::friction::store_for(&runtime).unwrap();
     let open = store
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Open friction".into()),
             body: "Open friction body".into(),
@@ -446,6 +447,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         .unwrap();
     store
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Triaged friction".into()),
             body: "Triaged body".into(),

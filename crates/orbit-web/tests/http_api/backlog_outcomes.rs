@@ -65,6 +65,7 @@ fn dated_task_with(
     )
     .unwrap();
     let mut rows = vec![TaskEventRowV2 {
+        actor: None,
         at: steps[0].0 - Duration::minutes(1),
         to_status: Some(TaskStatus::Backlog),
         ..created.clone()
@@ -72,6 +73,7 @@ fn dated_task_with(
     let mut from = TaskStatus::Backlog;
     for (index, (at, to)) in steps.iter().enumerate() {
         rows.push(TaskEventRowV2 {
+            actor: None,
             event_id: format!("{}-{index}", created.event_id),
             at: *at,
             event_type: "status_changed".into(),
@@ -1202,6 +1204,7 @@ fn append_terminal_comment(fixture: &Fixture, id: &str) {
         TaskHistoryUpdateParams {
             actor: "fixture".into(),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "fixture".into(),
                 message: "Delivery evidence recorded after completion".into(),

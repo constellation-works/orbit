@@ -28,6 +28,7 @@ mod audit;
 mod create;
 mod mutation_audit;
 mod mutation_proposal;
+pub(crate) mod record_actor;
 mod screened;
 mod transition;
 mod update;
@@ -143,6 +144,7 @@ use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
+pub use crate::runtime::record_actor::stamp_native_record_session;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
 pub(crate) use agent_port::TaskAgentPort;

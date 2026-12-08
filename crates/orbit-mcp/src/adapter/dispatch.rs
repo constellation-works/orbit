@@ -290,6 +290,26 @@ impl OrbitToolServer {
         // one session can never accumulate two identities; `None` here means
         // this session is anonymous, not that the previous claim still holds.
         trusted.self_reported_actor = announced.self_reported_actor;
+        trusted.agent_session = orbit_types::tool::AgentSessionMetadata {
+            formation_room: announced
+                .agent_session
+                .formation_room
+                .or_else(|| self.launch_agent_session.formation_room.clone()),
+            seat: announced
+                .agent_session
+                .seat
+                .or_else(|| self.launch_agent_session.seat.clone()),
+            provider: self
+                .launch_agent_session
+                .provider
+                .clone()
+                .or(announced.agent_session.provider),
+            model: self
+                .launch_agent_session
+                .model
+                .clone()
+                .or(announced.agent_session.model),
+        };
         // Replaced, like the actor claim: a re-initialize never inherits it.
         trusted.mcp_client_name = announced.mcp_client_name;
         if trusted.transport == Some(orbit_types::tool::McpTransport::SshMcp) {
@@ -854,8 +874,19 @@ pub(super) fn session_context_from_initialize(
     let write_surface = orbit_field("write_surface")
         .and_then(|raw| raw.parse::<orbit_types::task::TaskWriteSurface>().ok());
 
+    let record_field = |key| {
+        orbit_field(key)
+            .as_deref()
+            .and_then(orbit_types::tool::record_session_field)
+    };
     ToolSessionContext {
         workspace,
+        agent_session: orbit_types::tool::AgentSessionMetadata {
+            formation_room: record_field("formation_room"),
+            seat: record_field("seat"),
+            provider: record_field("provider"),
+            model: record_field("model"),
+        },
         self_reported_actor: self_reported_actor_from_initialize(request, transport_meta),
         mcp_client_name: Some(request.client_info.name.trim().to_string())
             .filter(|name| !name.is_empty()),
