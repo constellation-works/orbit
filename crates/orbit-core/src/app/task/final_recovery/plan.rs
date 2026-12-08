@@ -206,6 +206,30 @@ impl Plan {
         }
         raise.human_action = Some(action);
     }
+
+    /// An interrupted record cannot be requeued as a published repair source,
+    /// even after its original worker exits. Keep the decision applicable and
+    /// direct the operator to the checkpoint resume after the worker stops.
+    pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest) {
+        let Some(raise) = self.raise.as_mut() else {
+            return;
+        };
+        let run_id = &request.run_id;
+        raise.answers = vec![DecisionAnswer {
+            risk_tier: Default::default(),
+            id: "dismiss".to_string(),
+            label: "Keep blocked".to_string(),
+            consequence: "The task stays blocked and nothing is requeued.".to_string(),
+            option: None,
+        }];
+        raise.recommended = Some("dismiss".to_string());
+        let earlier = raise.human_action.take().unwrap_or_default();
+        raise.human_action = Some(format!(
+            "Run {run_id} is interrupted and its original worker may still be running. \
+             Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
+             its checkpoints. A requeue cannot repair an interrupted source. {earlier}"
+        ));
+    }
 }
 
 /// The decision request an escalation opens on the task it blocks.

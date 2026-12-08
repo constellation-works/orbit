@@ -101,6 +101,14 @@ pub(crate) fn apply_classified_final_recovery(
             if completion_observation {
                 plan.held_on_completion_observation(request);
             }
+            if rt
+                .stores()
+                .jobs()
+                .get_job_run(&request.run_id)?
+                .is_some_and(|run| run.state == orbit_types::workflow::JobRunState::Interrupted)
+            {
+                plan.interrupted_run(request);
+            }
             // Completion checks guard a transition into done. `Plan::refused`
             // copies the current status, so an already-done task is not a
             // completion: the refusal comment and decision must still be

@@ -202,6 +202,11 @@ head under the run's retry lineage and attempt ledger. The resumed run's crew
 comes from the leaf's own input, not the adopting drain's `--allow-crew`. See
 [adopting a dead leaf's pull request](../runbooks/RB-18-stuck-job-runs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
 
+When final recovery parks an interrupted run, its decision keeps the task
+blocked instead of offering a requeue that cannot adopt an interrupted source.
+The decision names `orbit job resume <run>` after the original worker stops;
+the resume admission checks still apply.
+
 An `--auto-fix` drain also repairs Orbit pull requests that no run is watching
 any more. When a task's newest delivery leaf ended `failed`, `timeout`,
 `interrupted`, or `held` because the host manager stopped it, and the task waits in `review`, or was blocked or requeued by that
