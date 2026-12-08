@@ -401,6 +401,9 @@ pub(crate) struct Fixture {
     pub(crate) runtime: OrbitRuntime,
     pub(crate) forge: FakeForge,
     pub(crate) base: String,
+    /// An `unmet_criteria_reported` note recorded on the next claimed task
+    /// before its claim binds: a bound claim refuses the owner's history writes.
+    pub(crate) report_before_claim: std::cell::RefCell<Option<String>>,
 }
 
 impl Fixture {
@@ -429,6 +432,7 @@ impl Fixture {
             runtime,
             forge,
             base,
+            report_before_claim: std::cell::RefCell::new(None),
         }
     }
 
@@ -553,6 +557,9 @@ impl Fixture {
         mode: &str,
     ) -> (String, String, ClaimInvocation) {
         let task = self.add_task("Claimed delivery", TaskStatus::Backlog, &[]);
+        if let Some(note) = self.report_before_claim.borrow_mut().take() {
+            self.report_unmet_criteria(&task, &note);
+        }
         let boundary = self.boundary();
         let ship = AdmissionShipContract {
             mode: mode.into(),
@@ -896,6 +903,46 @@ impl Fixture {
 
     pub(crate) fn set_forge_down(&self, down: bool) {
         self.forge.0.lock().unwrap().fail_merged = down;
+    }
+
+    /// The implement step's `unmet_criteria_reported` entry on `task`, written
+    /// by automation with `note` as its body.
+    pub(crate) fn report_unmet_criteria(&self, task: &str, note: &str) {
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        orbit_types::task::TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                        )
+                        .with_note(Some(note.to_string())),
+                    ],
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+
+    /// A report naming criterion 2 as `partial`, as an implementer hands off.
+    pub(crate) fn report_partial_criterion(&self, task: &str) {
+        self.report_unmet_criteria(
+            task,
+            &json!({"run_id": "jrun-held", "criteria": [
+                {"criterion": 2, "status": "partial", "reason": "docs missing"}
+            ]})
+            .to_string(),
+        );
+    }
+
+    /// A later handoff reporting every criterion met.
+    pub(crate) fn clear_unmet_criteria(&self, task: &str) {
+        self.report_unmet_criteria(
+            task,
+            &json!({"run_id": "jrun-later", "criteria": []}).to_string(),
+        );
     }
 
     pub(crate) fn settle_one(&self, task: &str) -> ExternalMergeSettlement {
