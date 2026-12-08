@@ -130,7 +130,9 @@ pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
     Operation::dashboard_read("task", subcommand).requires(governed_dashboard_operation(operation))
 }
 
-fn governed_dashboard_operation(operation: DashboardOperation) -> &'static GovernedOperation {
+pub(super) fn governed_dashboard_operation(
+    operation: DashboardOperation,
+) -> &'static GovernedOperation {
     match operation {
         DashboardOperation::Requeue => &DASHBOARD_TASK_REQUEUE,
         DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,

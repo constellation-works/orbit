@@ -45,9 +45,12 @@ pub(in crate::api) async fn pilot_admission_task_action(
         Err(message) => {
             return governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::PilotAdmission,
+                &id,
                 bad_request(message),
-            );
+            )
+            .await;
         }
     };
     let record = match PilotAdmissionOperatorRecord::from_operator_input(
@@ -58,7 +61,9 @@ pub(in crate::api) async fn pilot_admission_task_action(
         Err(PilotAdmissionRecordRefusal::VerdictInvalid) => {
             return governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::PilotAdmission,
+                &id,
                 (
                     StatusCode::BAD_REQUEST,
                     Json(json!({
@@ -67,17 +72,21 @@ pub(in crate::api) async fn pilot_admission_task_action(
                     })),
                 )
                     .into_response(),
-            );
+            )
+            .await;
         }
         Err(PilotAdmissionRecordRefusal::EvidenceRequired) => {
             return governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::PilotAdmission,
+                &id,
                 evidence_required(
                     "pilot_admission_evidence_required",
                     "pilot admission needs evidence; it is recorded with the decision",
                 ),
-            );
+            )
+            .await;
         }
     };
     let verdict = record.verdict_label();
@@ -129,9 +138,12 @@ async fn record_post_deploy_met(
         Err(message) => {
             return governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::PostDeploy,
+                &id,
                 bad_request(message),
-            );
+            )
+            .await;
         }
     };
     let record = match PostDeployOperatorRecord::from_operator_input(
@@ -143,7 +155,9 @@ async fn record_post_deploy_met(
         Err(PostDeployRecordRefusal::CriterionRequired) => {
             return governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::PostDeploy,
+                &id,
                 (
                     StatusCode::BAD_REQUEST,
                     Json(json!({
@@ -152,17 +166,21 @@ async fn record_post_deploy_met(
                     })),
                 )
                     .into_response(),
-            );
+            )
+            .await;
         }
         Err(PostDeployRecordRefusal::EvidenceRequired) => {
             return governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::PostDeploy,
+                &id,
                 evidence_required(
                     "post_deploy_evidence_required",
                     "post-deploy record needs evidence; it is recorded with the measurement",
                 ),
-            );
+            )
+            .await;
         }
     };
     let criterion = record.criterion();

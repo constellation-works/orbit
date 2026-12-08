@@ -19,6 +19,7 @@ use super::request::{
     CommentBody, CreateTaskBody, UpdateTaskBody, reject_unsupported_task_body_fields,
 };
 use crate::api::helpers;
+use crate::api::routines::dashboard_caller;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, map_runtime_error, non_empty_string, server_error, validate_id};
 use crate::state::{DashboardState, WsCore};
@@ -68,14 +69,24 @@ enum TaskMutationFailure {
 
 /// Refuse a malformed request to a governed task route: check the task app's
 /// early session admission first so a non-operator gets 403 before 400.
-pub(super) fn governed_bad_request(
+pub(super) async fn governed_bad_request(
     state: &DashboardState,
+    core: &Arc<Core>,
     operation: DashboardOperation,
+    target: &str,
     response: Response,
 ) -> Response {
-    match task::admit_dashboard(state.session(), operation) {
-        Ok(()) => response,
-        Err(error) => map_runtime_error(error),
+    let core = Arc::clone(core);
+    let target = target.to_string();
+    let origin = dashboard_caller(state, None, "");
+    match helpers::blocking_join("task malformed request admission", move || {
+        task::admit_malformed_dashboard(&core, operation, target, origin)
+    })
+    .await
+    {
+        Ok(Ok(())) => response,
+        Ok(Err(error)) => map_runtime_error(error),
+        Err(error) => *error,
     }
 }
 

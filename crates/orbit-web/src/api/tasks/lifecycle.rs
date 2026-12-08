@@ -110,9 +110,12 @@ pub(in crate::api) async fn requeue_task_action(
         Err(message) => {
             return writes::governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::Requeue,
+                &id,
                 bad_request(message),
-            );
+            )
+            .await;
         }
     };
     let reason = body.reason.unwrap_or_default();
@@ -158,9 +161,12 @@ pub(in crate::api) async fn settle_merged_task_action(
         Err(message) => {
             return writes::governed_bad_request(
                 &state,
+                &core,
                 DashboardOperation::SettleMerged,
+                &id,
                 bad_request(message),
-            );
+            )
+            .await;
         }
     };
     let mut meta = WebTaskMutationMeta::new(caller, "settle_merged", Some(id.clone()), json!({}));

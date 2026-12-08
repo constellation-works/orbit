@@ -256,24 +256,24 @@ fn operator_record_routes_gate_refusals_and_success() {
                     "task.post_deploy",
                 ),
             ] {
+                let before = dashboard_denials(&fixture, expected_op).len();
                 let denied = error_code(anon.send("POST", &url, body), 403, "authorization_denied");
                 assert_eq!(denied["operation"], json!(expected_op), "{url}: {denied}");
                 assert_eq!(denied["provenance"], json!("unknown"), "{url}: {denied}");
+                let rows = dashboard_denials(&fixture, expected_op);
+                assert_eq!(rows.len(), before + 1, "{url}: {rows:?}");
+                let target = url.split('/').nth(3).unwrap();
+                assert!(
+                    rows.iter()
+                        .any(|row| row.target_id.as_deref() == Some(target))
+                );
+                assert!(rows.iter().all(|row| row.error_message.is_some()));
             }
 
             let pilot_denials = dashboard_denials(&fixture, "task.pilot_admission");
-            assert_eq!(pilot_denials.len(), 1, "{pilot_denials:?}");
-            assert_eq!(pilot_denials[0].target_id.as_deref(), Some(held.as_str()));
-            assert!(pilot_denials[0].error_message.is_some());
+            assert_eq!(pilot_denials.len(), 4, "{pilot_denials:?}");
             let deploy_denials = dashboard_denials(&fixture, "task.post_deploy");
-            assert_eq!(deploy_denials.len(), 2, "{deploy_denials:?}");
-            assert!(
-                deploy_denials
-                    .iter()
-                    .all(|row| row.target_id.as_deref() == Some(owed.as_str())
-                        && row.error_message.is_some()),
-                "{deploy_denials:?}"
-            );
+            assert_eq!(deploy_denials.len(), 7, "{deploy_denials:?}");
             assert!(
                 task_mutation_audits(&fixture, "pilot_admission", AuditEventStatus::Denied)
                     .is_empty()
@@ -284,6 +284,25 @@ fn operator_record_routes_gate_refusals_and_success() {
 
             let dashboard_audits_before_operator = dashboard_audits_total(&fixture);
             let operator = fixture.server(true);
+            error_code(
+                operator.send("POST", &pilot(&held), json!({})),
+                400,
+                "pilot_admission_verdict_invalid",
+            );
+            error_code(
+                operator.send("POST", &deploy(&owed), json!({})),
+                400,
+                "post_deploy_criterion_required",
+            );
+            error_code(
+                operator.send(
+                    "POST",
+                    &deploy_met(&owed, "bad"),
+                    json!({"evidence":"measured"}),
+                ),
+                400,
+                "post_deploy_criterion_required",
+            );
             // Operator still gets 400 on a malformed id.
             assert_eq!(
                 operator

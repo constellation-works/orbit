@@ -1528,5 +1528,22 @@ pub fn admit_dashboard(
     exec::admit_operation(session, &surface::dashboard_operation(operation))
 }
 
+/// Authorize a malformed dashboard request and record any session denial.
+pub fn admit_malformed_dashboard(
+    core: &Core,
+    operation: DashboardOperation,
+    target: String,
+    origin: DashboardOrigin,
+) -> Result<(), crate::Error> {
+    let governed = surface::governed_dashboard_operation(operation);
+    let operation = surface::dashboard_operation(operation).dashboard_row(
+        governed,
+        target,
+        serde_json::json!({}),
+        origin,
+    );
+    exec::admit_dashboard_request::<TaskApp<'_>>(core, &operation)
+}
+
 #[cfg(test)]
 mod tests;

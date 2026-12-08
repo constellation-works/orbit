@@ -71,6 +71,13 @@ impl<A: App> Audit<A> {
     }
 }
 
+pub(super) fn dashboard_audit(
+    session: super::Session,
+    row: super::operation::DashboardRowSpec,
+) -> DashboardAudit {
+    DashboardAudit::start(session, row)
+}
+
 /// Start the audit the caller of `core` is owed for `command`.
 pub(super) fn start<A: App>(core: &Core, operation: &Operation, command: &A::Command) -> Audit<A> {
     match core.caller() {
