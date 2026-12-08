@@ -151,7 +151,7 @@ pub use loader::{
 pub use mint::{
     AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal,
     AutoTaskMintReport, UNCONDITIONAL_MINT_WARNING, auto_task_mint_command,
-    project_auto_task_mint_receipt,
+    project_auto_task_mint_receipt, validate_auto_task_mint_admission,
 };
 pub use orbit_automation::auto_tasks::loader;
 pub use orbit_automation::auto_tasks::schedule;

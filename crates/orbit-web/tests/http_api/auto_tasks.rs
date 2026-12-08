@@ -659,12 +659,12 @@ fn mint_audits(
     .unwrap()
 }
 
-/// HTTP manual mint shares the core acknowledgement check and receipt profile,
-/// recording the request's acknowledgement flag on dashboard audit rows.
+/// HTTP manual mint refuses unacknowledged requests before dashboard authorization
+/// and audit, while acknowledged requests retain the governed audit contract.
 #[test]
-fn mint_requires_acknowledgement_and_audits_request_flag() {
+fn mint_requires_acknowledgement_before_authorization_and_audits_request_flag() {
     isolated(
-        "auto_tasks::mint_requires_acknowledgement_and_audits_request_flag",
+        "auto_tasks::mint_requires_acknowledgement_before_authorization_and_audits_request_flag",
         || {
             let fixture = Fixture::new();
             definition(&fixture, "manual-mint");
@@ -675,13 +675,33 @@ fn mint_requires_acknowledgement_and_audits_request_flag() {
                     agent.send(
                         "POST",
                         MINT_URL,
-                        json!({"name":"manual-mint","acknowledge_unconditional":false}),
+                        json!({"name":"manual-mint","acknowledge_unconditional":true}),
                     ),
                     403,
                     "authorization_denied",
                 );
                 assert_eq!(denied["operation"], json!("auto_task.mint"), "{denied}");
             }
+
+            for operator in [false, true] {
+                let server = fixture.server(operator);
+                for body in [
+                    json!({"name":"manual-mint"}),
+                    json!({"name":"manual-mint","acknowledge_unconditional":false}),
+                ] {
+                    let refused = error_code(
+                        server.send("POST", MINT_URL, body),
+                        400,
+                        "unconditional_mint_not_acknowledged",
+                    );
+                    assert_eq!(
+                        refused["error"],
+                        json!(orbit_core::app::auto_task::UNCONDITIONAL_MINT_WARNING),
+                        "{refused}"
+                    );
+                }
+            }
+
             let denied = mint_audits(&fixture, AuditEventStatus::Denied);
             assert_eq!(denied.len(), 1, "{denied:?}");
             assert_eq!(denied[0].target_id.as_deref(), Some("manual-mint"));
@@ -689,26 +709,9 @@ fn mint_requires_acknowledgement_and_audits_request_flag() {
                 serde_json::from_str(denied[0].arguments_json.as_deref().unwrap()).unwrap();
             assert_eq!(
                 denied_args["acknowledge_unconditional"],
-                json!(false),
+                json!(true),
                 "denied row records the request's acknowledgement flag: {denied_args}"
             );
-
-            let operator = fixture.server(true);
-            for body in [
-                json!({"name":"manual-mint"}),
-                json!({"name":"manual-mint","acknowledge_unconditional":false}),
-            ] {
-                let refused = error_code(
-                    operator.send("POST", MINT_URL, body),
-                    400,
-                    "unconditional_mint_not_acknowledged",
-                );
-                assert_eq!(
-                    refused["error"],
-                    json!(orbit_core::app::auto_task::UNCONDITIONAL_MINT_WARNING),
-                    "{refused}"
-                );
-            }
             assert!(
                 task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
                     .unwrap()
@@ -724,6 +727,7 @@ fn mint_requires_acknowledgement_and_audits_request_flag() {
                 "unacknowledged mint writes no dashboard success row"
             );
 
+            let operator = fixture.server(true);
             let minted = json_ok(operator.send(
                 "POST",
                 MINT_URL,
