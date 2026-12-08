@@ -22,6 +22,9 @@ use crate::context::{
     HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
 use crate::executor::automation::vcs::pr_answers::answers::MergeCapabilities;
+use crate::executor::automation::vcs::unmet_criteria::{
+    record_unmet_criteria_hold, unmet_criteria_hold,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum MergeStrategy {
@@ -338,10 +341,15 @@ pub(super) fn merge_batch_pr<
     // Preserve ship attribution per task across the Review -> Done transition.
     // The source of truth is task.implemented_by -> task.created_by -> system
     // fallback (see `ship_done_attribution`).
-    // Unresolved post-deploy criteria survive candidate reuse by a fresh run.
+    // Unresolved post-deploy criteria survive candidate reuse by a fresh run,
+    // and an implementer's unmet-criteria report keeps the task in review.
     for task in &batch_tasks {
-        let completes = task.status == TaskStatus::Review
+        let mut completes = task.status == TaskStatus::Review
             && host.outstanding_owed_criteria(&task.id, None)?.is_empty();
+        if completes && let Some(reason) = unmet_criteria_hold(host, &task.id)? {
+            record_unmet_criteria_hold(host, &task.id, batch_id, &reason)?;
+            completes = false;
+        }
         host.apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {

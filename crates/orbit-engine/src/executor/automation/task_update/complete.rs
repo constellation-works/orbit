@@ -6,7 +6,8 @@
 //! transition refuses any source status other than `review`, so an opt-in
 //! `--complete` run can never make a `proposed` task shippable, and it never
 //! writes a review verdict, so no independent-review signal is fabricated.
-//! A task that still owes a criterion after deploy stays in `review`.
+//! A task that still owes a criterion after deploy stays in `review`, and so
+//! does one whose implementer handed off a criterion unmet or partly met.
 //!
 //! `completion.hold` [ORB-23365]: a task whose complexity, type or tags
 //! match a rule is held here too, at the canonical transition, so no path
@@ -24,6 +25,9 @@ use super::super::vcs::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold,
 };
 use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
+use crate::executor::automation::vcs::unmet_criteria::{
+    record_unmet_criteria_hold, unmet_criteria_hold,
+};
 
 /// Apply the guarded completion transition to every task named by the input.
 ///
@@ -58,6 +62,7 @@ pub(in crate::executor::automation) fn complete_tasks<
     // failed result [ORB-17622].
     let mut skipped_task_ids = Vec::new();
     let mut owed_task_ids = Vec::new();
+    let mut unmet_holds: Vec<(String, String)> = Vec::new();
     let mut planned: Vec<Task> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for task_id in task_ids {
@@ -84,7 +89,17 @@ pub(in crate::executor::automation) fn complete_tasks<
             owed_task_ids.push(task_id.clone());
             continue;
         }
+        // The implementer's own report that a criterion is unmet or partly
+        // met is a person's decision, not the run's: hold the task.
+        if let Some(reason) = unmet_criteria_hold(host, task_id)? {
+            unmet_holds.push((task_id.clone(), reason));
+            continue;
+        }
         planned.push(task);
+    }
+
+    for (task_id, reason) in &unmet_holds {
+        record_unmet_criteria_hold(host, task_id, run_id, reason)?;
     }
 
     // [ORB-23365] Hold the whole planned bundle when any planned task's
@@ -127,11 +142,13 @@ pub(in crate::executor::automation) fn complete_tasks<
         completed_task_ids.push(task.id.clone());
     }
 
+    let unmet_task_ids: Vec<&String> = unmet_holds.iter().map(|(task_id, _)| task_id).collect();
     Ok(json!({
         "phase": "complete",
         "completed_task_ids": completed_task_ids,
         "skipped_task_ids": skipped_task_ids,
         "owed_task_ids": owed_task_ids,
+        "unmet_criteria_task_ids": unmet_task_ids,
         "held_task_ids": held_task_ids,
         "completion_hold": completion_hold,
         "authorization": authorization,

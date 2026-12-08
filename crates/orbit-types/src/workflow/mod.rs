@@ -38,6 +38,7 @@ mod ship;
 mod skill;
 mod source_repair;
 mod tag_instructions;
+mod unmet_criteria;
 
 pub use activity_job::{
     AUDIT_ENVELOPE_SCHEMA_VERSION, ActivityToolDenyPolicy, ActivityToolPolicyMode, ActivityV2,
@@ -90,3 +91,4 @@ pub use ship::*;
 pub use skill::*;
 pub use source_repair::*;
 pub use tag_instructions::*;
+pub use unmet_criteria::*;

@@ -212,3 +212,11 @@ complexity_at_least = "xhard"
 ```
 
 Start strict and loosen with evidence: drop a rule once its held tasks are routinely approved unchanged. Design: [completion holds](../design/review-gate/2_design.md#61-completion-holds-orb-23322).
+
+### Unmet criteria hold
+
+`--complete` also keeps a task in `review` when its implementer handed off an acceptance criterion unmet or only partly met. This needs no configuration. The implementer names each one in its handoff's `unmet_criteria` (`[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`), and the implement step records the list on the task as an `unmet_criteria_reported` history entry. When `task_complete` runs on the local route, or `pr_complete` on the PR route (after its merge, as with owed post-deploy criteria), the task stays in `review` and is not completed, so its dependents stay ineligible. The task gets a comment and an `unmet_criteria_held` history entry naming the run and each criterion, for example `held for review: the implementer of run jrun-… handed off criterion 4 partial`. The step output lists the task in `unmet_criteria_task_ids`.
+
+The newest report decides. A later implementer handoff that reports every criterion met records an empty report and clears the hold. A fresh run that reuses the candidate without implementing again keeps it. An unreadable newest report holds too. A claimed leaf only checks its report's shape: a distributed handoff does not yet carry it to the owner, so owner landing under `workflow.distributed_completion = "done"` does not read it.
+
+To release a held task, read the reasons and decide. To accept the shortfall, say so in a comment, then approve with `orbit task update <id> --approve` or in the dashboard. Otherwise file follow-up tasks, or send the task back for more work. A rerun of the same `--complete` run holds again until a new handoff reports every criterion met.

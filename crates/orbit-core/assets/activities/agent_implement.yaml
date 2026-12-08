@@ -222,6 +222,24 @@ spec:
               type: string
             candidate_evidence:
               type: string
+      # Criteria the handoff does not fully meet (see "Handoff"). The
+      # implement step records them on the task; a completion-authorized run
+      # then leaves the task in review for a person.
+      unmet_criteria:
+        type: array
+        items:
+          type: object
+          required: [criterion, status, reason]
+          additionalProperties: false
+          properties:
+            criterion:
+              type: integer
+              minimum: 1
+            status:
+              type: string
+              enum: [unmet, partial]
+            reason:
+              type: string
       # The typed unfinished-work signal, read only with `status: "failed"`
       # and `error.code: "implementation_incomplete"` and no `blocker`: one to
       # 32 non-empty strings naming the authorized work left (see
@@ -448,8 +466,8 @@ spec:
     deploy” in the Orbit skill's `references/task-execution-post-deploy.md`
     before returning `owed_criteria`, and build each entry as it says. Record
     `not_run` (owed after deploy) for each owed criterion in the execution
-    summary, never in `owed_criteria` and never as passed. Every other unmet
-    criterion still fails.
+    summary, never in `owed_criteria` and never as passed. Never hand off
+    any other criterion as owed; report it in `unmet_criteria` (see Handoff).
 
     Scratch and cleanup
 
@@ -487,6 +505,10 @@ spec:
       reconciliation (delivery paths, paths outside the task's selectors,
       cleanup outcome, leftovers); disclose risks and deviations. Never claim
       a skipped check passed or incomplete work succeeded.
+    - REQUIRED when any acceptance criterion is not fully met, or the task
+      should stay open: return `unmet_criteria` as `[{"criterion": N,
+      "status": "unmet"|"partial", "reason": ...}]` (1-based). A
+      completion-authorized run then keeps the task in `review` for a person.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary

@@ -208,6 +208,15 @@ pub(super) fn run_target(
         message,
         &mut dispatch,
     );
+    let (success, message) = record_implementer_unmet_criteria(
+        step,
+        t,
+        ctx,
+        &dispatched_input,
+        success,
+        message,
+        &mut dispatch,
+    );
     // Response envelopes belong to provider invocations. A deterministic
     // target already returns its structured output directly and can implement
     // a custom delivery activity without the provider's stdout contract.
@@ -730,6 +739,44 @@ fn accept_implementer_owed_criteria(
                 (dispatch.output.as_object_mut(), serde_json::to_value(owed))
             {
                 output.insert(orbit_types::workflow::OWED_CRITERIA_FIELD.to_string(), owed);
+            }
+            (success, message)
+        }
+        Ok(None) => (success, message),
+        Err(refusal) => (false, Some(refusal)),
+    }
+}
+
+/// Record an implementer step's unmet or partly met acceptance criteria as
+/// the task's current report, which keeps a completion-authorized run from
+/// moving the task to `done`. A malformed list fails the step here, before
+/// anything is committed.
+fn record_implementer_unmet_criteria(
+    step: &JobV2Step,
+    target: &TargetStep,
+    ctx: &ExecCtx<'_, impl RunLifecycle + ?Sized>,
+    input: &Value,
+    success: bool,
+    message: Option<String>,
+    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
+) -> (bool, Option<String>) {
+    if !success || !is_implementer_step(step, target) {
+        return (success, message);
+    }
+    match crate::executor::automation::vcs::record_implementer_unmet_criteria(
+        ctx.host,
+        &ctx.run_id,
+        input,
+        &dispatch.output,
+    ) {
+        Ok(Some(unmet)) => {
+            if let (Some(output), Ok(unmet)) =
+                (dispatch.output.as_object_mut(), serde_json::to_value(unmet))
+            {
+                output.insert(
+                    orbit_types::workflow::UNMET_CRITERIA_FIELD.to_string(),
+                    unmet,
+                );
             }
             (success, message)
         }
