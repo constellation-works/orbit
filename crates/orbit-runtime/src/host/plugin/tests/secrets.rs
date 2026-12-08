@@ -233,13 +233,17 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     ));
     assert_eq!(
         events.replace(Vec::new()),
-        Vec::<(std::path::PathBuf, bool)>::new(),
-        "an existing store relies on the atomic helper's post-rename directory sync"
+        expected
+            .iter()
+            .skip(1)
+            .map(|path| (path.clone(), true))
+            .collect::<Vec<_>>(),
+        "each write syncs the bounded ancestor chain"
     );
     assert_eq!(
         orbit_common::fs::io::durability_syncs_requested() - syncs_before_swap,
-        2,
-        "the atomic helper syncs the staged file and store directory once each"
+        expected.len() as u64 + 1,
+        "the file and bounded directory chain are synced"
     );
 
     let syncs_before_remove = orbit_common::fs::io::durability_syncs_requested();
@@ -255,7 +259,14 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
         "last-secret removal syncs the directory containing the deleted file"
     );
     assert!(!store.remove("demo", "token").expect("absent removal"));
-    assert!(events.borrow().is_empty());
+    assert_eq!(
+        events
+            .borrow()
+            .iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
     crate::host::plugin::secrets::observe_secret_syncs(None);
 }
 
@@ -307,11 +318,83 @@ fn first_noop_publishes_directories_before_later_put() {
             .collect();
         assert_eq!(
             events.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-            expected.iter().collect::<Vec<_>>()
+            expected
+                .iter()
+                .chain(expected.iter().skip(1))
+                .collect::<Vec<_>>()
         );
-        assert!(events.iter().all(|(_, exists)| !exists));
+        assert!(
+            events
+                .iter()
+                .take(expected.len())
+                .all(|(_, exists)| !exists)
+        );
+        assert!(
+            events
+                .iter()
+                .skip(expected.len())
+                .all(|(_, exists)| *exists)
+        );
         assert!(file.exists(), "the later put publishes the secret file");
         drop(events);
         crate::host::plugin::secrets::observe_secret_syncs(None);
     }
+}
+
+#[test]
+fn concurrent_first_writers_publish_ancestor_chain() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let guarded = root.path().join("guarded");
+    let global_root = guarded.join("global");
+    orbit_common::fs::io::create_private_dir_all(&global_root).expect("global root");
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o111))
+            .expect("traverse-only ancestor");
+        RestoreMode(guarded.clone())
+    };
+    let store = PluginSecretStore::new(&global_root);
+    let first = store.clone();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        crate::host::plugin::secrets::observe_secret_lock(Some(Box::new(move || {
+            ready_tx.send(()).expect("signal directory creation");
+            resume_rx.recv().expect("resume first writer");
+        })));
+        first.put("first", "token", &value("a"))
+    });
+    ready_rx.recv().expect("first writer paused");
+    let dir = plugin_secret_store_dir(&global_root);
+    assert!(dir.is_dir());
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+        captured.borrow_mut().push(path.to_path_buf());
+    })));
+    let result = store.put("second", "token", &value("b"));
+    crate::host::plugin::secrets::observe_secret_syncs(None);
+    resume_tx.send(()).expect("release first writer");
+    handle
+        .join()
+        .expect("first writer thread")
+        .expect("first put");
+    result.expect("second put while first is paused");
+    let expected: Vec<_> = dir
+        .ancestors()
+        .take_while(|path| *path != global_root)
+        .map(std::path::Path::to_path_buf)
+        .chain(std::iter::once(global_root.clone()))
+        .skip(1)
+        .collect();
+    assert_eq!(
+        *events.borrow(),
+        expected,
+        "second writer syncs every ancestor through the global root"
+    );
 }
