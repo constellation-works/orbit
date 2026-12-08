@@ -22,7 +22,7 @@ const DEFAULT_DENY_READ: &[&str] = &["**/.env", "**/.env.*", "**/*.env", "**/*.e
 #[cfg(unix)]
 const FAKE_RUSTUP: &str = r#"#!/bin/sh
 set -eu
-home="${RUSTUP_HOME:?}"
+home="${RUSTUP_HOME:-${HOME:?}/.rustup}"
 mkdir -p "$home"
 printf '%s\n' "$@" > "$home/invoked-args"
 case "${1:-}" in
@@ -69,6 +69,9 @@ if [ "${1:-}" = "toolchain" ] && [ "${2:-}" = "install" ]; then install=1; fi
 if [ "${1:-}" = "install" ] || [ "${1:-}" = "update" ] || [ "${1:-}" = "default" ]; then install=1; fi
 if [ "${1:-}" = "component" ] && [ "${2:-}" = "add" ]; then install=1; fi
 if [ "${1:-}" = "run" ]; then install=1; fi
+if [ "${1:-}" = "run" ] && [ -d "$home/toolchains/${2:-}" ]; then
+  exit 0
+fi
 if [ "$profile" = "minimal" ] && [ "$docs" = "0" ]; then
   exit 0
 fi
@@ -992,6 +995,57 @@ fn minimal_settings_profile_auto_install_inside_workspace_succeeds() {
         )
         .expect("settings profile minimal must run");
     assert_eq!(value["exit_code"], json!(0), "{value:?}");
+    assert!(!docs_marker(&home).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_home_uses_child_workspace_for_rustup_settings_and_toolchains() {
+    let workspace = tempdir().expect("workspace");
+    let workspace = workspace
+        .path()
+        .canonicalize()
+        .expect("canonical workspace");
+    assert_ne!(std::env::current_dir().expect("worker cwd"), workspace);
+    let bin = workspace.join("bin");
+    let rustup = install_fake_rustup(&bin);
+    let home = workspace.join("profiles/.rustup");
+    fs::create_dir_all(&home).expect("rustup home");
+    let env = vec![
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        ),
+        ("HOME".to_string(), "profiles".to_string()),
+    ];
+    let ctx = rustup_context(&workspace, &rustup, env);
+    let run = |args: &[&str]| {
+        registry().execute(
+            "proc.spawn",
+            &ctx,
+            json!({ "program": rustup.display().to_string(), "args": args, "timeout_ms": 5000 }),
+        )
+    };
+
+    fs::write(home.join("settings.toml"), "profile = \"minimal\"\n").expect("settings");
+    let value = run(&["toolchain", "install", "nightly"]).expect("minimal profile must run");
+    assert_eq!(value["exit_code"], json!(0), "{value:?}");
+    assert!(!docs_marker(&home).exists());
+
+    fs::write(home.join("settings.toml"), "profile = \"default\"\n").expect("settings");
+    fs::create_dir_all(
+        home.join("toolchains")
+            .join(format!("stable-{}", host_triple())),
+    )
+    .expect("installed toolchain");
+    // The fixture recognizes the host-qualified directory as the selected toolchain.
+    let selected = format!("stable-{}", host_triple());
+    let value =
+        run(&["run", &selected, "rustc", "--version"]).expect("installed toolchain must run");
+    assert_eq!(value["exit_code"], json!(0), "{value:?}");
+    assert_install_refused(
+        run(&["toolchain", "install", "nightly"]).expect_err("default profile must be refused"),
+    );
     assert!(!docs_marker(&home).exists());
 }
 
