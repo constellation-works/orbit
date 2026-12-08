@@ -29,8 +29,10 @@ backlog owner publication settles only at its exact published head.
 A merged head with any other commit does not. An owed post-deploy measurement
 still needs the operator's met record.
 
-An implementer's unmet-criteria report holds a merged delivery in `review` the
-same way. While its newest report names an acceptance criterion unmet or partly
+An implementer's unmet-criteria report holds a merged delivery the same way:
+the refusal leaves the task in its current status (`review` or `blocked`).
+
+While its newest report names an acceptance criterion unmet or partly
 met, settlement refuses with a reason naming each shortfall (for example,
 `criterion 2 partial`). While the newest report cannot be read, settlement
 refuses with an unreadability reason instead, naming the report — not the
@@ -46,6 +48,11 @@ met record, applied mutation proposals). Approval is refused while a local run
 still lists the task, and while an execution claim still protects it: a
 handed-off claim, including a revoked one (see below), keeps the task's write
 lock. A later handoff that reports every criterion met also releases the hold.
+
+Approval applies only to `review` tasks: a `blocked` task stays blocked and
+cannot be approved. Move it to `in-progress` or `backlog`
+(`orbit task update <task-id> --status in-progress`; the refusal names the
+command) and finish it from there.
 
 A claimed handoff whose completion authority an operator revoked keeps its claim
 `handed_off` and task in `review`; Approve is refused and revocation is final.

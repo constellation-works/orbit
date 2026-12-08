@@ -60,6 +60,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     unmet_criteria_hold,
     an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
+    an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy,
     an_unreadable_unmet_criteria_report_holds_settlement_fail_closed,
     a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
@@ -1007,6 +1008,24 @@ fn an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared()
     let settlement = fx.settle_one(&task);
     assert_eq!(settlement.pr_number, 701, "cleared report settles");
     fx.assert_done(&task, "a later handoff with no unmet criteria releases it");
+}
+
+fn an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Blocked with a shortfall", TaskStatus::Blocked, &[702]);
+    fx.merge(702, &task, BOT, &fx.base.clone());
+    fx.report_partial_criterion(&task);
+    let error = fx.settle_err(&task, "blocked active report");
+    assert!(error.contains("criterion 2 partial"), "{error}");
+    assert!(
+        !error.contains("approve the task"),
+        "approval is refused from blocked: {error}"
+    );
+    assert!(
+        error.contains("stays blocked") && error.contains("--status in-progress"),
+        "{error}"
+    );
+    fx.assert_status(&task, TaskStatus::Blocked, "settlement leaves it blocked");
 }
 
 fn an_unreadable_unmet_criteria_report_holds_settlement_fail_closed() {

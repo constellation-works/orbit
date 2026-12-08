@@ -122,7 +122,7 @@ fn write_revoked_handoff_settlement(
     if let Some(live) = task::live_task_run(rt, observed) {
         return Err(refusal::refused(id, &live));
     }
-    if let Some(owed) = settlement_hold(rt, id, Some(revoked)) {
+    if let Some(owed) = settlement_hold(rt, id, observed.status, Some(revoked)) {
         return Err(refusal::refused(id, &owed));
     }
     task::ensure_mutation_proposals_applied(rt, observed)
@@ -255,7 +255,7 @@ pub(super) fn write_external_merge_settlement_as(
         if let Some(rescue) = rescue {
             check_recovered_merge(rt, &task, rescue, landing)?;
         }
-        if let Some(owed) = settlement_hold(rt, id, None) {
+        if let Some(owed) = settlement_hold(rt, id, task.status, None) {
             return Err(refusal::refused(id, &owed));
         }
         task::ensure_mutation_proposals_applied(rt, &task)

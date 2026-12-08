@@ -2643,11 +2643,14 @@ A task settles only when all of these hold:
 - it owes no post-deploy acceptance criterion still awaiting an operator's met
   record. Merging the pull request does not discharge that measurement;
 - its newest unmet-criteria report, if any, names no unmet or partly met
-  criterion and is readable. A report that names one, or cannot be read, keeps
-  the merged task in `review`. Approving an unclaimed `review` task releases the
-  hold: `--approve` is refused while a local run still lists the task, or while
-  an execution claim still protects it (a revoked handoff does; see
-  [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). A later
+  criterion and is readable. A report that names one, or cannot be read, refuses
+  settlement and leaves the merged task in its current status. Approving an
+  unclaimed `review` task releases the hold: `--approve` is refused while a local
+  run still lists the task, or while an execution claim still protects it (a
+  revoked handoff does; see
+  [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). A
+  `blocked` task cannot be approved: move it to `in-progress` or `backlog` (the
+  refusal names the command), then finish it as a task returned to work. A later
   implementer handoff that reports every criterion met also releases it. See
   [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
@@ -2717,7 +2720,7 @@ step, written once per code and pull request head:
 
 | `code` | Meaning | Next step (`owner: operator`) |
 |---|---|---|
-| `completion_not_authorized` | The checks passed but the delivery never carried `--complete` (a `--complete` run that failed or held is not this case; its own hold or failure is the disposition) | Merge the pull request, then `orbit task settle-merged <task-id>` settles it, unless an unmet-criteria hold applies (see the settlement rules above): a newest report naming an unmet or partly met criterion, or one that cannot be read, keeps the merged task in `review`. Approving an unclaimed task after reading the reasons completes it directly, with no further settlement step; a later handoff that reports every criterion met also releases the hold (a `handed_off` claim keeps the write lock, so follow its settlement refusal and recover it instead; see [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). Settle again only after the report clears or the named blocking state is resolved |
+| `completion_not_authorized` | The checks passed but the delivery never carried `--complete` (a `--complete` run that failed or held is not this case; its own hold or failure is the disposition) | Merge the pull request, then `orbit task settle-merged <task-id>` settles it, unless an unmet-criteria hold applies (see the settlement rules above): a newest report naming an unmet or partly met criterion, or one that cannot be read, leaves the merged task in its current status. Approving an unclaimed `review` task after reading the reasons completes it directly, with no further settlement step (a `blocked` task cannot be approved; move it back to work first); a later handoff that reports every criterion met also releases the hold (a `handed_off` claim keeps the write lock, so follow its settlement refusal and recover it instead; see [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). Settle again only after the report clears or the named blocking state is resolved |
 | `pull_request_conflicting` | The pull request conflicts with its base | Fix PR, or rebase it |
 | `required_checks_failed` | A required check failed on the head | Fix PR, or repair it |
 | `publication_identity_changed` | The pull request no longer matches the revision the stopped run published; the entry names what differs | Check the new head, then discard the candidate with `orbit task update <task-id> --status backlog --discard-candidate`: this closes the moved pull request, and the next run implements fresh and publishes a new one |
