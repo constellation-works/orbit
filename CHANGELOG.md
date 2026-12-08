@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 0.60.0 — 2026-12-08
+
+### Breaking Changes
+
+- **Workspace rename records retired names**: after `orbit workspace rename`, the host's workspace registry keeps the old name, and binaries before 0.60.0 refuse that registry. ([ORB-33412])
+  older hosts can't read a renamed registry → upgrade every host before renaming a workspace
+- **Task history records changed documents**: a task field update now writes a new decision kind into task history that binaries before 0.60.0 can't read. ([ORB-33729])
+  older binaries can't read new task history → upgrade every host that shares a task store
+
+### Highlights
+
+- **Rename a workspace**: `orbit workspace rename` renames a workspace, and its old name keeps resolving with a warning. ([ORB-33412])
+- **Consensus disputes and elections**: a seat can dispute a peer's settlement or call a leader election, and disputed requests move up a list. ([ORB-32080])
+- **Runs survive clock steps**: a wall-clock step no longer marks live Linux workers as mismatched, a finished run can no longer write to tasks or PRs, and recovery offers only options that apply. ([ORB-33745])
+- **Provider refusals hold, not fail**: a run its provider refuses is held instead of failing the task. ([ORB-33586])
+- **Decision answers shown by default**: the dashboard shows decision answers without a click and unfolds likely or critical actions. ([ORB-33789])
+- **Security advisories on the website**: orbit-cli.com lists Orbit's published security advisories. ([ORB-33779])
+
 ## 0.59.1 — 2026-12-08
 
 ### Security
