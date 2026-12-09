@@ -26,16 +26,21 @@ use crate::app::task::TaskCrewPoolPort;
 /// A partition's representative signal: the filed complexity every task in
 /// it resolves alike from.
 pub(crate) const AUTO_EFFORT_SIGNAL: &str = "auto_effort_signal";
+
 /// A repair partition that re-pilots a task at a higher effort: `{effort,
 /// from, reason}`.
 pub(crate) const AUTO_EFFORT_ESCALATION: &str = "auto_effort_escalation";
+
 /// The prepared envelope's round: `pilots`, or `repair_pilots` for the
 /// prepared input the repair apply settles.
 pub(crate) const PILOT_ROUND: &str = "pilot_round";
+
 pub(crate) const FIRST_ROUND: &str = "pilots";
+
 /// The field of an apply step's task result naming the `<crew>@<effort>` its
 /// partition ran as, when the run drew an `@auto` member.
 pub(crate) const PILOT_CREW_FIELD: &str = "pilot_crew";
+
 pub(crate) const REPAIR_ROUND: &str = "repair_pilots";
 
 /// The partition key a task filed at `complexity` takes when the

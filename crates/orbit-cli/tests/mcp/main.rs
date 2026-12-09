@@ -10,6 +10,7 @@
 
 orbit_common::isolate_test_process!();
 
+mod attention_replica;
 #[path = "../support/bound_server.rs"]
 mod bound_server;
 #[path = "../support/child_guard.rs"]
@@ -21,11 +22,9 @@ mod generation_fixture;
 mod git_repo;
 #[path = "../support/isolated_test.rs"]
 mod isolated_test;
-#[cfg(unix)]
-#[path = "../support/workflow_gate.rs"]
-mod workflow_gate;
-
-mod attention_replica;
 mod mcp_roundtrip;
 mod mcp_setup_preservation;
 mod mcp_setup_root;
+#[cfg(unix)]
+#[path = "../support/workflow_gate.rs"]
+mod workflow_gate;

@@ -11,11 +11,13 @@ pub(crate) mod probe_hook {
     use std::{cell::RefCell, rc::Rc};
 
     type Hook = Rc<dyn Fn()>;
+
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
     struct Restore(Option<Hook>);
+
     impl Drop for Restore {
         fn drop(&mut self) {
             HOOK.with(|slot| slot.replace(self.0.take()));

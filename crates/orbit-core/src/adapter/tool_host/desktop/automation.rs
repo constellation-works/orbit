@@ -1,5 +1,6 @@
 //! Bounded Automation projections and operator actions. Definition discovery,
 //! schedule interpretation, atomic edits and dispatch belong to their domain owners.
+
 use chrono::Utc;
 use orbit_common::{OrbitError, protocol::tool_input::required_string};
 use orbit_types::workflow::{JobRunTrigger, RoutineTrigger};
@@ -175,6 +176,7 @@ fn auto_task_rows(
 fn invalid(message: &str) -> OrbitError {
     OrbitError::InvalidInput(message.into())
 }
+
 fn boolean(input: &Value, key: &str) -> Result<bool, OrbitError> {
     input[key]
         .as_bool()

@@ -33,7 +33,9 @@ use std::path::{Path, PathBuf};
 use crate::OrbitRuntime;
 
 const PRODUCER_RECORD: &str = "producer.json";
+
 const FILES_DIR: &str = "files";
+
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 /// How many `retry_source_run_id` hops a lineage check walks up from the

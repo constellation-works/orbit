@@ -22,8 +22,10 @@ use crate::unit::sweep_filing::{digest, display, full_revision, landed_task_comm
 
 /// Why a cluster was deferred rather than filed.
 pub(super) const DESCENDANT_LANDING_REASON: &str = "repaired_by_descendant_landing";
+
 /// Only repairs completed this recently are assessed.
 const LOOKBACK_DAYS: i64 = 30;
+
 /// Delivery observations read per filing; each is a run-store query.
 const MAX_DELIVERY_READS: usize = 16;
 

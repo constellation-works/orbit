@@ -6,9 +6,6 @@ mod legacy;
 mod lock;
 mod waiters;
 
-#[cfg(test)]
-mod tests;
-
 pub(super) use guard::refresh_requested_for_this_process;
 pub use guard::{
     GenerationGuard, Participant, ParticipantRequest, pending_switch_for_this_process,
@@ -16,3 +13,6 @@ pub use guard::{
 };
 pub use lock::quiesce_bound;
 pub(super) use lock::{Admission, PROBE_SETTLE, admission};
+
+#[cfg(test)]
+mod tests;

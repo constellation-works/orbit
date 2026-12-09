@@ -22,6 +22,14 @@ mod quota_store;
 mod record;
 mod types;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use clock::reach_deadline;
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::github_quota) use clock::with_fixed_clock;
+#[cfg(any(test, feature = "test-support"))]
+pub use clock::{
+    advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
+};
 pub(super) use clock::{budget_spent, monotonic_now};
 pub use quota_store::GithubQuotaStore;
 pub(super) use record::rfc3339;
@@ -30,13 +38,4 @@ pub use types::{
     DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus,
     GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal, QuotaRefusalReason,
     RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
-};
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) use clock::reach_deadline;
-#[cfg(any(test, feature = "test-support"))]
-pub(in crate::github_quota) use clock::with_fixed_clock;
-#[cfg(any(test, feature = "test-support"))]
-pub use clock::{
-    advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
 };

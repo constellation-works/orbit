@@ -32,6 +32,7 @@ use std::rc::Rc;
 use crate::app::task;
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
+
 const MAX_EVIDENCE_CHARS: usize = 160;
 
 /// Persisted heading written by `append_alert_ledger`. Rejected grouped tasks

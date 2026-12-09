@@ -28,8 +28,10 @@ use crate::unit::sweep_filing::{digest, display, is_open_ci_owner_status, trunca
 
 /// Legacy description labels shared only by rendering and the legacy reader.
 pub(super) const COMPILER_CAUSE_LINE: &str = "- Compiler cause identity: `";
+
 /// Complete location-free set, retained independently of the bounded excerpt.
 pub(super) const OPEN_COMPILER_SET_LINE: &str = "- Open compiler diagnostic set identity: `";
+
 /// Description line naming a concrete normalized error signature (never the
 /// step-name fallback, which is no diagnostic).
 pub(super) const SIGNATURE_LINE: &str =

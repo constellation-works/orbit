@@ -19,71 +19,38 @@
 //! `rt: &OrbitRuntime` as a parameter; `OrbitRuntime` has no inherent methods.
 
 pub mod agent;
-
 pub mod attention;
-
 pub mod audit;
-
 pub mod auto_task;
-
 pub mod automation;
-
 pub mod codebase;
-
 pub mod config;
-
 pub mod consensus_policy;
-
 pub mod doctor;
-
 pub mod drain;
-
 pub(crate) mod exec;
-
 pub mod experiment;
-
 pub mod friction;
-
 pub mod gc;
-
 pub mod host;
-
-mod invocation;
-
 pub mod inventory;
-
+mod invocation;
 pub mod lease;
-
 pub mod notice;
-
 pub mod plugin;
-
 pub(crate) mod port;
-
 pub mod remote_command;
-
 pub mod resident;
-
 pub mod review;
-
 pub mod routine;
-
 pub mod run;
-
 pub mod search;
-
 pub mod skill;
-
 pub mod task;
-
 pub mod tool;
-
 pub(crate) mod tool_call;
-
 pub(crate) mod tool_fields;
-
 pub mod update;
-
 pub mod workspace;
 
 pub use exec::{DashboardOrigin, Session, dashboard_authorize};

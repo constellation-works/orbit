@@ -29,10 +29,13 @@ use crate::OrbitRuntime;
 
 /// Prefix of a wait token, so a captured one is recognisable.
 const WAIT_TOKEN_PREFIX: &str = "oatw_";
+
 /// Random bytes in a token (256 bits).
 const WAIT_TOKEN_BYTES: usize = 32;
+
 /// How long a minted grant stays valid.
 pub(crate) const WAIT_GRANT_TTL_MINUTES: i64 = 120;
+
 const GRANT_DIR: &str = "attention-wait-grants";
 
 /// What a presented token stands for.

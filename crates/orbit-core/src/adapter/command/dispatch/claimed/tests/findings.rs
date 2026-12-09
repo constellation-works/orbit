@@ -28,8 +28,11 @@ use super::recovery::{Leaf, refused_with};
 use super::review::{GET, PUT, TASK};
 
 const FINDINGS: &str = REVIEW_EVIDENCE_FINDINGS_ARTIFACT;
+
 const IMPLEMENT: &str = "agent_implement";
+
 const HELD_RUN: &str = "jrun-held-1";
+
 const HELD_COMMIT: &str = "1111111111111111111111111111111111111111";
 
 /// The held candidate an earlier claim's evidence hold kept, as the owner

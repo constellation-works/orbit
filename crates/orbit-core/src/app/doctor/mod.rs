@@ -40,48 +40,27 @@
 //! auto_task, routine.
 
 mod activity_catalog;
-
 mod artifact;
-
 mod artifact_diagnostic;
-
 mod automation;
-
 mod browser_kit;
-
 mod command;
-
 mod git_protection;
-
 mod github_auth;
-
 mod host;
-
 mod permission;
-
-mod report;
-
-mod retired_config;
-
-mod run;
-
-mod scan_worker;
-
-mod script_grant;
-
-mod seeding;
-
-mod standing_drain;
-
-mod system;
-
 mod provider_telemetry;
+mod report;
+mod retired_config;
+mod run;
+mod scan_worker;
+mod script_grant;
+mod seeding;
+mod standing_drain;
+mod system;
 mod task;
-
 mod worker_containment;
-
 mod worker_token;
-
 mod workspace;
 
 use fs2::FileExt;
@@ -276,7 +255,9 @@ struct DoctorApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for DoctorApp<'a> {
     type Command = Command<'a>;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     /// The row the command line recorded before: the `doctor` noun as an

@@ -42,6 +42,7 @@ struct Peer {
     /// Every settlement delivered, in order.
     settled: RefCell<Vec<ClaimMutation>>,
 }
+
 impl Peer {
     /// Count a call and answer it as the transport would when the owner is
     /// down.
@@ -55,6 +56,7 @@ impl Peer {
         Ok(())
     }
 }
+
 impl PullPeer for Peer {
     fn request(
         &self,
@@ -134,6 +136,7 @@ impl PullPeer for Peer {
         }
         Ok(receipt)
     }
+
     fn bind(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
         self.reach()?;
         let claim = &admission
@@ -192,6 +195,7 @@ impl PullPeer for Peer {
             .extend(admission.settlement.clone());
         Ok(None)
     }
+
     fn lookup(
         &self,
         _destination: &PullDestination,
@@ -214,16 +218,19 @@ impl PullPeer for Peer {
         })
     }
 }
+
 #[derive(Default)]
 struct Launcher {
     launches: Cell<usize>,
 }
+
 impl PullLauncher for Launcher {
     fn launch(&self, record: &LocalPullAdmission) -> Result<(), WorkerLaunchError> {
         assert_eq!(record.phase, LocalPullPhase::Launching);
         self.launches.set(self.launches.get() + 1);
         Ok(())
     }
+
     fn cancel_queued(&self, _record: &LocalPullAdmission) -> Result<(), OrbitError> {
         Err(OrbitError::Execution(
             "a live drain never cancels its queued leaves".into(),
@@ -361,6 +368,7 @@ fn a_launch_failure_adopts_a_concurrent_settlement_and_retries_queued_cancellati
         orbit_types::workflow::JobRunState::Cancelled
     );
 }
+
 fn request(jobs: &JobRuns) -> (PullDestination, AdmissionRequest) {
     let parent = jobs
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)

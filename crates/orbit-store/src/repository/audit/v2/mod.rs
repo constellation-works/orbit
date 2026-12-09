@@ -10,11 +10,6 @@ mod read;
 mod rows;
 mod write;
 
-#[cfg(test)]
-mod rendezvous;
-#[cfg(test)]
-mod tests;
-
 use orbit_common::OrbitError;
 use rusqlite::Connection;
 use std::collections::HashSet;
@@ -143,3 +138,9 @@ impl<Access> V2AuditRepository<'_, Access> {
         read::list_run_events_by_types(self.conn, workspace_id, run_id, event_types)
     }
 }
+
+#[cfg(test)]
+mod rendezvous;
+
+#[cfg(test)]
+mod tests;

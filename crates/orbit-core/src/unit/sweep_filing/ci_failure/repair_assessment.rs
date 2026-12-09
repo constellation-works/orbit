@@ -21,8 +21,11 @@ use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 
 const MAX_OWNERS: usize = 8;
+
 const MAX_ASSESSMENTS: usize = 32;
+
 const MAX_ARTIFACT_BYTES: usize = 1_048_576;
+
 const ASSESSMENT_PATH: &str = "ci-repair-assessment.json";
 
 type AssessmentResult<T> = Result<T, String>;

@@ -6,6 +6,7 @@
 //! model turn while nothing changes. A source it cannot read is never
 //! reported as clean: the timeout answer carries the current `degraded`
 //! entries, and a read that failed to the deadline is its own outcome.
+
 use orbit_common::{OrbitError, protocol::tool_input::parse_duration_seconds};
 use orbit_tools::ToolContext;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -18,7 +19,9 @@ use crate::app::tool_call::ToolInvocationPort;
 
 /// Default and minimum gap between polls, in seconds.
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 15;
+
 const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
+
 /// Longest a single wait may run, in seconds.
 const MAX_WAIT_SECONDS: u64 = 24 * 3600;
 

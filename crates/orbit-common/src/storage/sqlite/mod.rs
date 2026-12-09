@@ -12,10 +12,9 @@ mod connection;
 mod errors;
 mod hardening;
 mod header;
-mod wal_lease;
-
 pub mod ledger;
 pub mod pragma;
+mod wal_lease;
 
 pub use connection::{
     ObservationCurrency, OpenedConnection, PragmaOutcome, apply_default_pragmas,

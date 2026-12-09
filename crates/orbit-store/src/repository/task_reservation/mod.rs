@@ -9,10 +9,11 @@ mod leases;
 pub(crate) mod notices;
 mod reservations;
 mod rows;
-#[cfg(test)]
-mod tests;
 mod workspace_claim;
 
 use rows::{expire_reservations_in_scope, reservation_scope_clause, unique_row_id};
 
 pub(crate) use rows::reserve_files_in_tx;
+
+#[cfg(test)]
+mod tests;

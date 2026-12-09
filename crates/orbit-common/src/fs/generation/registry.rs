@@ -32,15 +32,21 @@ use super::refusal;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 const PARTICIPANTS_DIR: &str = ".generation-participants";
+
 const PENDING_RECORD: &str = ".generation-pending.json";
+
 /// A registration being written, before it is renamed into place.
 const STAGED_EXTENSION: &str = "staged";
+
 /// A registration whose owner is releasing the generation lock.
 const RELEASING_EXTENSION: &str = "releasing";
+
 /// How long a staged registration may stay unlocked before it is abandoned.
 const STAGED_GRACE: Duration = Duration::from_secs(60);
+
 /// How long a pending claim retries past a reader probing the record.
 const CLAIM_SETTLE: Duration = Duration::from_millis(20);
+
 /// Records are small JSON; anything larger is not one of ours.
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
 

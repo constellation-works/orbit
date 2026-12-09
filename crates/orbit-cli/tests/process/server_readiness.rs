@@ -9,6 +9,7 @@ mod inherited_pipes {
     use std::time::Instant;
 
     const SERVER: &str = "server_readiness::inherited_pipes::server_child";
+
     const HOLDER: &str = "server_readiness::inherited_pipes::pipe_holder_child";
 
     // Rescue a broken implementation without leaving a blocked reader or helper

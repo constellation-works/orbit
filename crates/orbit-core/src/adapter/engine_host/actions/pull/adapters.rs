@@ -84,9 +84,11 @@ impl PullPeer for RoutedPullPeer<'_> {
     fn prepare(&self, request: &AdmissionRequest) -> Result<bool, OrbitError> {
         crate::unit::distributed::prepare_pull_capacity(self.runtime, request)
     }
+
     fn capacity(&self, admission: &LocalPullAdmission) -> Result<bool, OrbitError> {
         crate::unit::distributed::reconcile_pull_capacity(self.runtime, admission)
     }
+
     fn discard(&self, request: &AdmissionRequest) -> Result<(), OrbitError> {
         crate::unit::distributed::release_pull_capacity(self.runtime, request)
     }

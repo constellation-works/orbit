@@ -18,6 +18,7 @@ pub(in crate::adapter::tool_host) fn read(
 ) -> Result<Value, OrbitError> {
     super::read::read(runtime, session, input)
 }
+
 pub(in crate::adapter::tool_host) fn snapshot(
     runtime: &OrbitRuntime,
     session: &ToolSessionContext,

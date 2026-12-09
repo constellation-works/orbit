@@ -26,9 +26,12 @@ const HAND_AUTHORED_PROPERTY_TOOLS: &[&str] = &[
     "orbit.task.list",
     "orbit.task.show",
 ];
+
 const HAND_AUTHORED_PROPERTY_CAP: usize = 200;
+
 /// Other property descriptions stay short so `tools/list` cannot regrow.
 const ADVERTISED_PROPERTY_CAP: usize = 100;
+
 /// Tool descriptions that tests and the skill link require whole.
 const PRESERVED_TOOL_DESCRIPTIONS: &[&str] = &[
     "orbit.task.add",
@@ -36,6 +39,7 @@ const PRESERVED_TOOL_DESCRIPTIONS: &[&str] = &[
     "orbit.task.list",
     "orbit.task.show",
 ];
+
 const ADVERTISED_TOOL_DESCRIPTION_CAP: usize = 80;
 
 /// Words a complete sentence or clause never ends with.

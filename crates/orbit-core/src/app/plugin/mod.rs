@@ -18,35 +18,20 @@
 //! Tier: composing. Names: skill, task.
 
 mod build;
-
 mod conformance;
-
 mod dashboard;
-
 mod decision_apply;
-
 mod inspect;
-
 mod install;
-
 mod lifecycle;
-
 mod mcp_surface;
-
 mod page;
-
 mod panel;
-
 mod runtime;
-
 mod scaffold;
-
 mod secret;
-
 mod seed;
-
 mod skill;
-
 mod visibility;
 
 use orbit_common::OrbitError;
@@ -302,7 +287,9 @@ struct PluginApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for PluginApp<'a> {
     type Command = Command<'a>;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

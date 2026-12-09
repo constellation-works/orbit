@@ -21,6 +21,7 @@ pub const SEARCH: NounSpec<SearchVerb> = NounSpec {
     cli_groups: &[],
     operations: SEARCH_OPERATIONS,
 };
+
 const KINDS: &[EnumValue] = &[
     EnumValue::plain("task"),
     EnumValue::plain("friction"),
@@ -223,6 +224,7 @@ operation_registry! {
 const fn flag(long: &'static str) -> CliArgKind {
     CliArgKind::flag(long)
 }
+
 const fn list_flag(long: &'static str, value_name: Option<&'static str>) -> CliArgKind {
     CliArgKind::Flag {
         long,

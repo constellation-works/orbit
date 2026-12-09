@@ -20,9 +20,11 @@ use crate::OrbitRuntime;
 /// Newest finished runs read per job. A streak that fills it is reported as
 /// "at least" that long, because an older success could still be unseen.
 const STREAK_SCAN_LIMIT: usize = 100;
+
 /// Failed runs of one streak whose errors are read to decide whether they
 /// share a signature; reading a run's error opens its step records.
 const SIGNATURE_RUN_LIMIT: usize = 25;
+
 /// Longest latest-error line returned.
 const LATEST_ERROR_CHARS: usize = 200;
 

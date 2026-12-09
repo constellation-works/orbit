@@ -12,6 +12,7 @@ use super::backlog::{criteria_digest, host_operational_material, validation_mate
 /// History events an operator handoff of a typed hold is recorded on, each
 /// carrying [`TaskDecision::PilotOperatorHandoff`].
 pub(super) const HOST_OPERATIONAL_HELD: &str = "host_operational_held";
+
 pub(super) const OPERATOR_VALIDATION_HELD: &str = "operator_validation_held";
 
 /// A finding in the latest applied assessment that requires an operator decision.

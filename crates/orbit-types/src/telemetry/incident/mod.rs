@@ -49,9 +49,6 @@ mod grouping;
 mod signature;
 mod types;
 
-#[cfg(test)]
-mod tests;
-
 pub use classify::classify_failure;
 pub use classify::{classify, has_tool_identity, is_failure_only_diagnostic_surface};
 pub use grouping::group_failure_incidents;
@@ -62,3 +59,6 @@ pub use types::{
     FailureIncidentReport, IncidentCause, IncidentEventRef, JOB_RUN_LIFECYCLE_LABEL,
     LIFECYCLE_DIAGNOSTIC_LABEL, PropagationLink, RUN_DEFERRED_SURFACE,
 };
+
+#[cfg(test)]
+mod tests;

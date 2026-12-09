@@ -34,15 +34,13 @@
 //! write nothing.
 
 mod apply_tool;
-
 mod digest;
+pub(super) mod dkim;
 mod model;
 mod registration;
 mod store;
 mod submission;
 mod token;
-
-pub(super) mod dkim;
 
 pub(crate) use apply_tool::ApplyToolAllowlist;
 pub use apply_tool::{DecisionApplyTool, DecisionApplyToolState};

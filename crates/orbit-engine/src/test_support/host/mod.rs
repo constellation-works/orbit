@@ -1,17 +1,11 @@
 //! Test-only implementations of individual host capabilities.
 
 mod dispatch;
-
 mod environment;
-
 mod error;
-
 mod execution;
-
 mod lifecycle;
-
 mod recovery;
-
 mod review;
 
 // Macro expansions use these paths so a fixture's crate need not declare

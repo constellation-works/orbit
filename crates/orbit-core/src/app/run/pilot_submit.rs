@@ -38,6 +38,7 @@ const PILOT_SCAN_LIMIT: usize = 50;
 /// `["{{ input.task_ids }}"]`) from bare pass-throughs (`{{ input.task_ids }}`)
 /// that only happen to parse when a caller passes JSON text via `--input`.
 const PILOT_TASK_IDS_STRING_PROBE: &str = "__orbit_pilot_task_id_probe__";
+
 /// JSON-quoted string fragment probe for templates that compose a JSON array
 /// around an unquoted placeholder (such as `[{{ input.task_ids }}]`) when a
 /// caller supplies quoted JSON text via `--input`.

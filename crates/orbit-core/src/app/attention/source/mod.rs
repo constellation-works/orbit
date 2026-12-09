@@ -1,15 +1,10 @@
 //! Task-level adapters over the existing authoritative predicates.
 
 mod held_ready;
-
 mod item;
-
 mod provider_limit_wait;
-
 mod read;
-
 mod stalled_review;
-
 mod subject;
 
 use chrono::{DateTime, Utc};

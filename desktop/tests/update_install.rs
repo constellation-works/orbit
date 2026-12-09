@@ -17,11 +17,17 @@ mod linux {
     use orbit_desktop::update_install::{BundleSource, Install, Outcome, UpdateBundle};
 
     const VERIFIED: &[u8] = b"VERIFIED-ATTEMPT-A";
+
     const PARTIAL: &[u8] = b"UNVERIFIED-PARTIAL-B";
+
     const ORIGINAL: &[u8] = b"ORIGINAL-APP";
+
     const LEGACY_STAGING: &[u8] = b"LEGACY-STAGING";
+
     const OTHER_STAGING: &[u8] = b"OTHER-ATTEMPT-STAGING";
+
     const UNRELATED: &[u8] = b"UNRELATED-INSTALL";
+
     const TRANSFER_FAILED: &str = "transfer failed";
 
     struct Scripted<F> {

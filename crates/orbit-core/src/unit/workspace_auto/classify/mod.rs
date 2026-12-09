@@ -5,12 +5,11 @@ mod leaf_settlement;
 mod load_failure;
 mod lock_busy;
 mod pool;
-mod waiting;
-
 /// Fail the next reservation release on this thread, for a test that needs
 /// the release to lose to the host store while the pass's own failure stands.
 #[cfg(feature = "test-support")]
 pub(crate) mod release_failure_hook;
+mod waiting;
 
 pub(crate) use admission::classify_workspace_auto_tasks;
 pub(crate) use leaf_settlement::DrainLeafPort;

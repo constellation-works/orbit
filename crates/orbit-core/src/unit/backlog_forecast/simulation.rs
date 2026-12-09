@@ -31,6 +31,7 @@ pub(super) const ARRIVALS_COMPUTE_BUDGET: Duration = Duration::from_secs(20);
 /// Nodes the arrival stream first draws, growing by [`ARRIVAL_BATCH_GROWTH`]
 /// each time a drain outruns them.
 const FIRST_ARRIVAL_BATCH: usize = 64;
+
 const ARRIVAL_BATCH_GROWTH: usize = 4;
 
 /// Resolved generation and compute bounds for one forecast simulation.

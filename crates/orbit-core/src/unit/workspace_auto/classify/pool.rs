@@ -13,6 +13,7 @@ pub(super) const DEFAULT_IDLE_SLEEP_SECONDS: u64 = 60;
 /// Default and ceiling for the backlog prefix one iteration examines, matching
 /// `list_backlog_tasks`'s `max_tasks` bound.
 pub(in super::super) const DEFAULT_CANDIDATE_POOL: u64 = 50;
+
 const MAX_CANDIDATE_POOL: u64 = 500;
 
 /// A numeric loop input, tolerating the string a template renders. A step's

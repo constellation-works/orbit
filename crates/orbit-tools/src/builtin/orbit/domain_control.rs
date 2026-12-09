@@ -15,6 +15,7 @@ impl Tool for RoutineControlTool {
     fn execution_kind(&self) -> ToolExecutionKind {
         ToolExecutionKind::Mutating
     }
+
     fn schema(&self) -> ToolSchema {
         ToolSchema { name: "orbit.routine.control".into(), description: "List workspace routine status, toggle one definition using its observed enabled state and target, or replace its trigger using its observed trigger and target. Requires trusted operator authority and explicit workspace. Never replay a change after a lost reply; observe authoritative state first.".into(), builtin: true, parameters: vec![
             crate::tool::tool_param("workspace", orbit_common::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION, "string", true),
@@ -29,6 +30,7 @@ impl Tool for RoutineControlTool {
             crate::tool::tool_param("limit", "Page size 1-50 (default 25).", "integer", false),
         ] }
     }
+
     fn execute(&self, ctx: &ToolContext, mut input: Value) -> Result<Value, OrbitError> {
         ensure_operator_leaf(ctx)?;
         required_string(&input, &["workspace"], "workspace")?;
@@ -123,6 +125,7 @@ pub(super) fn bounded_read(
     input["scope"] = json!(scope);
     super::execute_host_action(ctx, input, OrbitBuiltinAction::DesktopRead)
 }
+
 pub(super) fn bounded(input: &Value) -> Result<bool, OrbitError> {
     match input.get("view") {
         None => Ok(false),

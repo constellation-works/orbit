@@ -56,25 +56,24 @@
 //! first-not-started rows across the 90-day window, and the mature snapshots
 //! of each model version from 9 on.
 
-mod dependencies;
-mod model;
-mod outcomes;
-mod resource_fit;
-mod review_modes;
-mod rework;
-mod schedule;
-mod scoring;
-mod simulation;
-
 mod assembly;
 mod calculate;
 mod cohorts;
 mod correction;
+mod dependencies;
 mod history;
+mod model;
 mod options;
+mod outcomes;
 mod persistence;
 mod projection;
+mod resource_fit;
+mod review_modes;
+mod rework;
 mod runtime;
+mod schedule;
+mod scoring;
+mod simulation;
 mod usage;
 
 use assembly::arrival_source;

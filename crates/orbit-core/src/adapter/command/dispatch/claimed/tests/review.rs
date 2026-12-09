@@ -44,11 +44,17 @@ use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
 
 pub(super) const FOLLOWER: &str = "hm_follower";
+
 pub(super) const OWNER: &str = "hm_owner";
+
 pub(super) const TASK: &str = "TSO-1";
+
 const LEAF: &str = "jrun-leaf-1";
+
 const LINEAGE: &str = "lineage-1";
+
 pub(super) const GET: &str = "orbit.task.artifact.get";
+
 pub(super) const PUT: &str = "orbit.task.artifact.put";
 
 /// The owner's side of the claim route: answers a read from `artifacts`, any

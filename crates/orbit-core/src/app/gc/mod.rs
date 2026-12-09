@@ -7,9 +7,7 @@
 //! Tier: composing. Names: task, run.
 
 mod deployment;
-
 mod scratch;
-
 mod store;
 
 #[cfg(feature = "test-support")]
@@ -20,7 +18,6 @@ pub mod test_support {
 }
 
 mod tmp;
-
 mod worktree;
 
 use orbit_engine::WorktreeGcResult;
@@ -145,7 +142,9 @@ struct GcApp;
 
 impl App for GcApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

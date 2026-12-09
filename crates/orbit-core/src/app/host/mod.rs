@@ -27,15 +27,10 @@
 //! Tier: composing. Names: run, doctor.
 
 pub mod browser_kit;
-
 mod dashboard;
-
 mod dependent;
-
 mod doctor;
-
 mod list;
-
 mod mutate;
 
 use orbit_common::OrbitError;

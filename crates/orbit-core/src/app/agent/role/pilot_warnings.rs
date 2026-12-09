@@ -48,22 +48,33 @@ use crate::unit::statistics;
 
 /// The actor that writes task-pilot receipts.
 const PILOT_ACTOR: &str = "task-pilot";
+
 /// Orbit's own writes, which never settle a warning.
 const SYSTEM_ACTOR: &str = "system";
+
 /// Settled assessments a row needs before its warning terms count.
 pub(super) const MIN_SETTLED: usize = 10;
+
 /// The warning terms, each rated per 100 settled assessments.
 pub(super) const CONFIRMED: &str = "confirmed_warnings";
+
 pub(super) const DISMISSED: &str = "dismissed_warnings";
+
 pub(super) const MISSED: &str = "missed_scope_blocks";
+
 /// The unit the warning terms are rated per 100 of.
 pub(super) const SETTLED_UNIT: &str = "settled assessments";
 
 const EXCLUDED_NOT_PROPOSED: &str = "not proposed when assessed";
+
 const EXCLUDED_SUPERSEDED: &str = "superseded by a later assessment";
+
 const EXCLUDED_DROPPED: &str = "dropped while proposed";
+
 const EXCLUDED_BARE_EDIT: &str = "approved after a field edit naming no document";
+
 const EXCLUDED_ARCHIVED: &str = "archived after approval";
+
 const EXCLUDED_REASONS: &[&str] = &[
     EXCLUDED_NOT_PROPOSED,
     EXCLUDED_SUPERSEDED,
@@ -74,8 +85,11 @@ const EXCLUDED_REASONS: &[&str] = &[
 
 /// The assessment field naming the mode a receipt was produced in.
 const PILOT_MODE_FIELD: &str = "mode";
+
 const MODE_FULL: &str = "full";
+
 const MODE_RECHECK: &str = "recheck";
+
 /// The mode reason of a full assessment a re-checked task escalated to.
 const RECHECK_ESCALATED: &str = "recheck_escalated";
 

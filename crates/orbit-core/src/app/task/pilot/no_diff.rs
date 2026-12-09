@@ -62,7 +62,9 @@ pub(crate) const PILOT_VERIFIED_NO_DIFF: &str = "pilot_verified_no_diff";
 
 /// Tags only Orbit automation stamps on the tasks it files.
 const AUTO_MINTED_TAGS: [&str; 2] = ["ci-failure-sweep", "delivery-code-review"];
+
 const VERIFIED_NO_DIFF: &str = "verified_no_diff";
+
 const EVIDENCE_SUMMARY_CHARS: usize = 240;
 
 /// A `verified_no_diff` assessment, reduced to what a hold reports and what

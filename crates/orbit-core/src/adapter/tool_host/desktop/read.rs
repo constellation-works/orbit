@@ -25,7 +25,9 @@ use crate::runtime::audit::run_logs::{
 };
 
 const MAX_PAGE: usize = 50;
+
 const MAX_RUN_PREFIX: usize = 10_000;
+
 const MAX_LOG_PREFIX: usize = 200;
 
 pub(super) fn read(

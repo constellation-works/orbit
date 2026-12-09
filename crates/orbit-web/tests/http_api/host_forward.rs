@@ -33,6 +33,7 @@ use super::audit::row as audit_row;
 use super::support::{Fixture, Server, error_code, isolated, json_ok, walk_audit_pages};
 
 const WS: &str = "?workspace=ws_http_fixture";
+
 /// A spawn first waits out the attach budget, so a request that owns one uses
 /// this explicit bound rather than the shared fixture deadline.
 const SLOW_REQUEST: Duration = Duration::from_secs(40);

@@ -10,7 +10,6 @@ pub(super) mod policy;
 pub(super) mod post_sync;
 #[path = "completion/prerequisite.rs"]
 pub(super) mod prerequisite;
-
 #[path = "completion/quota.rs"]
 pub(super) mod quota;
 

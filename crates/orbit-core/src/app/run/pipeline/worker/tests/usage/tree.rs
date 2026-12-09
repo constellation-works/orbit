@@ -16,20 +16,31 @@ mod attribution {
     use crate::runtime::host_resource::{RESOURCE_SAMPLE_INTERVAL, read_host_usage};
 
     pub(super) const ROLE: &str = "ORBIT_TREE_ATTRIBUTION_ROLE";
+
     const DIR: &str = "ORBIT_TREE_ATTRIBUTION_DIR";
+
     const TEST: &str = concat!(
         "app::run::pipeline::worker::tests::usage::tree::",
         "native_tree_attributes_a_build_like_workload"
     );
+
     const JOBS: usize = 3;
+
     const COMPILES: usize = 16;
+
     const COMPILE_CPU: Duration = Duration::from_millis(750);
+
     const CLIENT_CPU: Duration = Duration::from_millis(200);
+
     const SERVER_REQUESTS: u32 = 12;
+
     const SERVER_REQUEST_CPU: Duration = Duration::from_millis(400);
+
     const ORPHAN_CPU: Duration = Duration::from_secs(2);
+
     /// Driver, each wrapper and compiler, client and shell.
     const BUILD_PROCESSES: usize = 3 + 2 * COMPILES;
+
     const DEADLINE: Duration = Duration::from_secs(120);
 
     pub(super) fn role_command(role: &str, dir: &Path) -> Command {

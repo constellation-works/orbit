@@ -50,6 +50,7 @@ pub(crate) struct OwnerListener(pub(crate) tokio::net::UnixListener);
 
 impl axum::serve::Listener for OwnerListener {
     type Io = UnixStream;
+
     type Addr = tokio::net::unix::SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {

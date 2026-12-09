@@ -116,6 +116,7 @@ pub(crate) const DEFAULT_AUTO_TASK_FILES: &[(&str, &str)] = &[
 
 /// Manifest of the definitions Orbit seeded from plugins into one directory.
 pub(crate) const PLUGIN_ASSET_MANIFEST_FILE: &str = ".orbit-managed-plugin-assets.json";
+
 const PLUGIN_ASSET_MANIFEST_SCHEMA_VERSION: u32 = 1;
 
 /// What seeding did to one file.

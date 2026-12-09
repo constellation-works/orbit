@@ -11,10 +11,8 @@ pub mod config;
 pub mod doctor;
 #[path = "../../src/output/common/json.rs"]
 pub mod json;
-
 #[path = "../../src/output/notice.rs"]
 pub mod notice;
-
 #[path = "../../src/output/common/payload.rs"]
 pub mod payload;
 #[path = "../../src/output/common/pipe.rs"]

@@ -3,9 +3,7 @@
 mod history;
 mod query;
 mod review_gate;
-
 mod stalled_review;
-
 mod value;
 
 pub(crate) use query::{ReviewDeliverySource, stalled_review_deliveries};

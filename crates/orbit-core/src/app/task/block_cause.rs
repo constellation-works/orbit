@@ -28,19 +28,26 @@ const RUN_BLOCK_EVENTS: &[&str] = &[
     "final_recovery_escalated",
     "review_gate_escalation",
 ];
+
 const RUN_INTERRUPTED_EVENT: &str = "workflow_run_interrupted";
+
 /// A claimed leaf's failure settlement, recorded on its owner.
 const CLAIM_FAILED_EVENT: &str = "claim_failed";
+
 /// The failure handoff of a run whose candidate could not be carried onto
 /// its moved base, with the conflicting paths it recorded.
 const CONFLICT_BLOCKED_EVENT: &str = "pr_conflict_blocked";
+
 /// A run's failure handoff; a base conflict when the step that failed was
 /// `sync_base`, a failure of the work otherwise.
 const FAILURE_HANDOFF_EVENT: &str = "pr_failure_handoff";
+
 /// Required validation could not find a tool: the host, not the candidate.
 const VALIDATION_ENVIRONMENT_EVENT: &str = "validation_environment_blocked";
+
 /// Status writes an operator, agent session or automation made by hand.
 const MANUAL_BLOCK_EVENTS: &[&str] = &["status_changed", "claim_revoked", "forced"];
+
 /// How far a claim settlement's time may stand from the `claim_failed` entry
 /// it explains: both are stamped in the same owner commit.
 const SETTLEMENT_MATCH_SECONDS: i64 = 300;

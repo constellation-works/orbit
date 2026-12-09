@@ -498,28 +498,40 @@ const REHOME: FrictionOperation = FrictionOperation {
 const FRICTION_ID_HELP: Description = Description::Static(
     "Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace",
 );
+
 const BODY_HELP: Description =
     Description::Static("Markdown body describing what happened and why it caused friction");
+
 // The MCP descriptions carry the authoring guidance an agent needs at call
 // time; the CLI help stays one line so `--help` keeps its compact layout.
 const ADD_TITLE_HELP: Description = Description::Computed(add_title_description);
+
 const ADD_TITLE_CLI_HELP: Description = Description::Computed(add_title_cli_help);
+
 const UPDATE_TITLE_HELP: Description = Description::Computed(update_title_description);
+
 const UPDATE_TITLE_CLI_HELP: Description = Description::Computed(update_title_cli_help);
+
 const UPDATE_BODY_HELP: Description = Description::Static("Optional replacement markdown body");
+
 const REHOME_TO_HELP: Description =
     Description::Static("Owning workspace; moves record unless `move` is false (empty clears).");
+
 const MOVE_HELP: Description = Description::Static(
     "With `rehome_to`: false records disposition without moving (default true).",
 );
+
 const REHOME_TO_CLI_HELP: Description = Description::Static(
     "Optional registered workspace that owns a friction recorded in the wrong one; moves the record there unless --move false. An empty string clears a recorded disposition",
 );
+
 const MOVE_CLI_HELP: Description = Description::Static(
     "With --rehome-to: false records the rehome-required disposition without moving, for a workspace that is not registered here; defaults to true",
 );
+
 const TO_WORKSPACE_HELP: Description =
     Description::Static("Registered name or ID of the workspace that owns this friction");
+
 const DURING_TASK_HELP: Description = Description::Static(
     "Optional task ID being worked on when friction occurred; an ID that names no task is refused",
 );

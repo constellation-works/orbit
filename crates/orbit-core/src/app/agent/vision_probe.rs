@@ -45,10 +45,13 @@ const PROBE_RUN_CANARY_LIMIT: usize = 8;
 
 /// The newest canary checks read per crew when computing visual holds.
 const CANARY_EVENT_WINDOW: usize = 500;
+
 /// The first visual hold's length; each further miss doubles it.
 const VISUAL_HOLD_BASE_MINUTES: i64 = 30;
+
 /// The longest a visual hold lasts after its last miss.
 const VISUAL_HOLD_MAX_HOURS: i64 = 24;
+
 /// Longest error detail a probe row carries.
 const DETAIL_LIMIT: usize = 240;
 

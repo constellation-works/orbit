@@ -26,6 +26,7 @@ pub const HOST_ONLY_NOTE: &str = "A host pass does not prove the sandboxed worke
      browser check and attaches its screenshot.";
 
 const SMOKE_DEADLINE: Duration = Duration::from_secs(180);
+
 const SMOKE_SCRIPT: &str = r#"
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -53,6 +54,7 @@ try {
   server.close();
 }
 "#;
+
 /// The tail of a failed run's output kept in the report.
 const OUTPUT_TAIL_BYTES: usize = 4096;
 

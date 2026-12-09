@@ -38,10 +38,13 @@ use crate::unit::admission::{
 /// Every scenario stops at this many simulated hours (90 days); work still
 /// pending then has not drained.
 pub(super) const HORIZON_HOURS: f64 = 90.0 * 24.0;
+
 /// Events one simulated drain may process before it counts as truncated.
 const MAX_EVENTS: usize = 100_000;
+
 /// Events between checks of a scenario's deadline.
 const DEADLINE_CHECK_EVENTS: usize = 256;
+
 /// One summed wait per [`ForecastWait::ALL`] reason.
 pub(super) const WAITS: usize = ForecastWait::ALL.len();
 

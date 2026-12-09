@@ -31,13 +31,16 @@ use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint
 /// Lock rounds before an assessment whose dependency graph keeps growing
 /// between discovery and its locks is refused as stale.
 const GRAPH_LOCK_ATTEMPTS: usize = 4;
+
 const DEPENDENCY_GRAPH_CHANGED: &str = "dependency_graph_changed";
+
 const DEPENDENCY_GRAPH_CHANGED_DETAIL: &str =
     "the dependency graph kept changing while task-pilot locked it";
 
 /// Stale reason when the task's durable context creation grant is no longer
 /// the one preparation recorded.
 pub(super) const CONTEXT_CREATION_CHANGED: &str = "context_creation_changed";
+
 pub(super) const CONTEXT_CREATION_CHANGED_DETAIL: &str =
     "task context creation authorization changed after preparation";
 

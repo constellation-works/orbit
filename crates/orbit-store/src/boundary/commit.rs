@@ -32,8 +32,11 @@ static JOURNAL_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// Steps of a commit, so a long admission hold's report names which part of
 /// the protocol it spent its time in.
 const INTENT_STEP: &str = "commit intent";
+
 const PREPARE_STEP: &str = "commit prepare";
+
 const DECIDE_STEP: &str = "commit decision";
+
 const PUBLISH_STEP: &str = "commit envelope publish";
 
 impl TaskCommitBoundary {

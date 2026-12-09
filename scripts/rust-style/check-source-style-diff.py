@@ -3,7 +3,8 @@
 
 scripts/rust-style/check-source-style.py is the shared checker, carried from
 constellation-works/rust-cli-template at 7539c089 and brought ahead of it to
-STD-12@6 here: R12's mod block and R27's four use groups, with a `--fix` mode.
+STD-12@10 here: R12's mod block (no blank line inside it) and R27's four use groups, with a
+`--fix` mode.
 It reads every tracked Rust file and has no diff mode, and one run over this repository takes minutes. So
 this wrapper runs it on two snapshots: this checkout and the merge base of HEAD
 and the base revision. A snapshot holds every Rust path and Cargo manifest of its
@@ -59,9 +60,9 @@ CHECKER = ROOT / "scripts/rust-style/check-source-style.py"
 GENERATED = "@generated"
 MODES = ("names", "style")
 BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
-# rust-cli-template at 7539c089; the checker adds STD-12@6 R12 and R27.
+# rust-cli-template at 7539c089; the checker adds STD-12@10 R12 and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "297266eb7dbe4d3ea80e228f063fc3019603e4f7a9fe90dc42850cc11c673430",
+    "scripts/rust-style/check-source-style.py": "d9367c3daabc86f40a1a19724f6167df424d66075466935d62133c1aac1ad1e4",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }

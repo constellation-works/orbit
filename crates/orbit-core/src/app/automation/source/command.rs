@@ -24,9 +24,11 @@ const COMMAND_BUDGET: Duration = Duration::from_secs(2);
 
 /// Largest stdout one command's evidence may carry.
 pub(crate) const OUTPUT_LIMIT: u64 = 1_048_576;
+
 /// How often supervision checks that stdout file. The previous poll slept this
 /// long between size and deadline checks.
 const OUTPUT_LIMIT_POLL: Duration = Duration::from_millis(10);
+
 /// Largest listing [`Source::git_matching_paths`] streams through a filter.
 /// Only the kept paths are held in memory, so this bounds disk, not evidence.
 pub(crate) const LISTING_LIMIT: u64 = 256 * 1_048_576;

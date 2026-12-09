@@ -22,6 +22,7 @@ use crate::OrbitRuntime;
 
 /// The friction tag for a stuck head, when the workspace knows it.
 const FRICTION_TAG: &str = "automation";
+
 /// Last-resort tag when a workspace's vocabulary lacks [`FRICTION_TAG`].
 const FALLBACK_TAG: &str = "other";
 

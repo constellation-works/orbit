@@ -22,9 +22,11 @@ use crate::unit::statistics::SplitMix64;
 
 /// Returns are observed, and drawn, for at most 90 days after a setback.
 pub(super) const RETURN_HORIZON_HOURS: f64 = super::schedule::HORIZON_HOURS;
+
 /// Days of return evidence read before the lookback starts, so a recent
 /// lookback need not prove a 90-day tail on its own.
 pub(super) const RETURN_WINDOW_DAYS: i64 = 90;
+
 /// Attempts one task may make in one simulated drain; a task still
 /// retrying then counts as not draining.
 pub(super) const MAX_ATTEMPTS: usize = 25;
@@ -179,9 +181,11 @@ impl CellRow for Episode {
     fn complexity(&self) -> &str {
         &self.complexity
     }
+
     fn crew(&self) -> Option<&str> {
         self.crew.as_deref()
     }
+
     fn review_mode(&self) -> ReviewMode {
         self.review_mode
     }
@@ -191,9 +195,11 @@ impl CellRow for AwayWait {
     fn complexity(&self) -> &str {
         &self.complexity
     }
+
     fn crew(&self) -> Option<&str> {
         self.crew.as_deref()
     }
+
     fn review_mode(&self) -> ReviewMode {
         self.review_mode
     }

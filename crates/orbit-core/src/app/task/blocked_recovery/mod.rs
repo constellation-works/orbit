@@ -82,21 +82,29 @@ pub use recheck::{RecheckKind, recheck_blocked_tasks};
 
 /// The job the backstop dispatches, one run per block episode.
 pub const BLOCKED_TASK_RECOVERY_JOB: &str = "blocked_task_recovery_pipeline";
+
 /// Recovery runs live at once; further episodes wait for a later tick.
 pub const MAX_ACTIVE_BLOCKED_RECOVERIES: usize = 2;
+
 /// Blocks older than this are left to a human. It also bounds the first tick
 /// after an upgrade, which would otherwise recover every historical block.
 pub const MAX_EPISODE_AGE_HOURS: i64 = 72;
+
 /// How far a task's `updated_at` may trail its newest attributed write and
 /// still be that write: an appended comment or history entry is stamped just
 /// before the record is rewritten.
 pub(crate) const ATTRIBUTION_SLACK_MS: i64 = 500;
+
 /// Run-input field holding the episode key; the keyed admission matches it.
 const EPISODE_KEY_FIELD: &str = "episode_key";
+
 /// Newest recovery runs the keyed admission and the tick look through.
 const RUN_SCAN_LIMIT: usize = 500;
+
 const TRIGGER_NAME: &str = "blocked-task-recovery";
+
 const TRIGGER_CONSUMER: &str = "clock-sweep";
+
 /// The `final_recovery` decisions the backstop applies. `resume` is absent: a
 /// blocked task has no live run to resume in place, so `resume_run` starts a
 /// resumed run instead.
@@ -111,6 +119,7 @@ pub(crate) const BACKSTOP_DECISIONS: [&str; 9] = [
     "rerun_ci",
     "friction_reported",
 ];
+
 /// What the backstop's lane cannot do, stated in its agent's input.
 pub(crate) const BACKSTOP_LANE_CONTRACT: &str = "Blocked-task backstop: the failed run is over and \
     nothing resumes it. Your checkout is a fresh detached checkout of base_sha that is removed \

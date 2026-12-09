@@ -19,7 +19,9 @@ use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline_worker_file_name;
 
 const LIFETIME_MARKER: &str = "orbit pipeline worker lifetime: ";
+
 const REAPED_MARKER: &str = "orbit pipeline worker reaped: ";
+
 const LOG_WINDOW_BYTES: u64 = 16 * 1024;
 
 #[derive(Serialize, Deserialize)]

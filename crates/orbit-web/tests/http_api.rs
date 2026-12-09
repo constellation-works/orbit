@@ -1,9 +1,6 @@
 //! HTTP contracts through the public server entry point, in disposable child processes.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "support/git.rs"]
-mod git_test_support;
-
 #[path = "http_api/agents.rs"]
 mod agents;
 #[path = "http_api/agents_implementers.rs"]
@@ -54,11 +51,12 @@ mod embedded;
 mod events;
 #[path = "http_api/experiments.rs"]
 mod experiments;
-
 #[path = "http_api/friction_refresh.rs"]
 mod friction_refresh;
 #[path = "http_api/friction_writes.rs"]
 mod friction_writes;
+#[path = "support/git.rs"]
+mod git_test_support;
 #[path = "http_api/guards.rs"]
 mod guards;
 #[path = "http_api/host.rs"]
@@ -98,18 +96,14 @@ mod metrics_trends;
 mod notices;
 #[path = "http_api/pagination.rs"]
 mod pagination;
-
 #[path = "http_api/permalink.rs"]
 mod permalink;
-
 #[path = "http_api/plugin_page.rs"]
 #[cfg(unix)]
 mod plugin_page;
-
 #[path = "http_api/plugin_page_action.rs"]
 #[cfg(unix)]
 mod plugin_page_action;
-
 #[path = "http_api/plugins.rs"]
 #[cfg(unix)]
 mod plugins;

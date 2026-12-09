@@ -20,9 +20,12 @@ use super::gate::{Pipeline, admitted, pipeline_head, rounds};
 use super::{ENABLED, Fixture};
 
 const PIPELINES: [&str; 2] = ["task_local_pipeline", "task_pr_pipeline"];
+
 const CORRECTION: &str =
     "STEER: document the confirmed model ids and all three crew tiers; classify provider failures.";
+
 const INITIAL: &str = "candidate from dispatch snapshot\n";
+
 const CORRECTED: &str = "confirmed models; three crew tiers; provider failure classification\n";
 
 fn git(repo: &Path, args: &[&str]) -> String {

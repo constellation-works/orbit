@@ -16,6 +16,7 @@ use crate::app::task::FindingVerdict;
 
 /// How far back the scan reads. Every window, `all` included, fits inside it.
 pub(in crate::app::agent) const SCAN_DAYS: i64 = 90;
+
 /// A recorded occurrence that counts against some role, or against none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Problem {

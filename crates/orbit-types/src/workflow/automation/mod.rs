@@ -1,15 +1,14 @@
 //! Shared delivery-trigger, batch and coverage contracts [ORB-11330].
 
-pub mod members;
-pub mod recovery;
-
 mod action_key;
 mod batch;
 mod condition;
 mod condition_state;
 mod delivery;
 mod evidence;
+pub mod members;
 mod ownership;
+pub mod recovery;
 mod state;
 
 pub use action_key::attempt_action_key;

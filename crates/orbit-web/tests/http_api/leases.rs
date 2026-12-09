@@ -27,11 +27,17 @@ struct ProbeBackend;
 
 impl orbit_web::LeaseBackend for ProbeBackend {
     probe_lease_verb!(request);
+
     probe_lease_verb!(renew);
+
     probe_lease_verb!(expand);
+
     probe_lease_verb!(release);
+
     probe_lease_verb!(show);
+
     probe_lease_verb!(check);
+
     probe_lease_verb!(notices);
 
     fn list(&self, caller: &orbit_web::LeaseCaller) -> orbit_web::LeaseBackendResult {

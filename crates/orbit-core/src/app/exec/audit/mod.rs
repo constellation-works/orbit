@@ -13,7 +13,6 @@
 //! - A tool call is owed none: the generic tool entry audited it.
 
 mod dashboard;
-
 mod invocation;
 
 use orbit_common::OrbitError;

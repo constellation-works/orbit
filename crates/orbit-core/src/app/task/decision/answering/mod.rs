@@ -6,7 +6,6 @@ pub(crate) mod answer_checkpoint;
 mod fresh;
 mod option;
 mod record;
-
 mod resident;
 
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};

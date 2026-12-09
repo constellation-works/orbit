@@ -53,22 +53,28 @@ use crate::unit::statistics::SplitMix64;
 
 /// Exponential half-life of a scored residual, in days.
 pub(super) const HALF_LIFE_DAYS: f64 = 14.0;
+
 /// Residuals older than this many days are dropped. The same bound is the
 /// per-forecast scoring cutoff: a task done more than 90 days after its
 /// forecast is not a settled score.
 pub(super) const WINDOW_DAYS: f64 = 90.0;
+
 /// Below this many distinct tasks a cohort is not corrected.
 pub(super) const MIN_COHORT_N: usize = 8;
+
 /// Largest absolute log adjustment applied to a draw, `ln(10)`.
 const MAX_LOG_ADJUST: f64 = std::f64::consts::LN_10;
+
 const METRICS: [&str; 3] = ["work_hours", "tokens", "usd"];
 
 /// Coverage the p90 is meant to reach; a holdout below it and below the
 /// base withholds the cohort.
 const P90_TARGET: f64 = 0.9;
+
 /// Relative slack when comparing an actual with a quantile, so a corrected
 /// quantile that reproduces the actual through `ln`/`exp` still counts.
 const HIT_TOLERANCE: f64 = 1e-9;
+
 /// Relative slack, as a share of the total weight, when a cumulative weight
 /// is compared with a quantile target. Rounding in the target and the running
 /// sum scales with the total, so an absolute epsilon cannot absorb it once

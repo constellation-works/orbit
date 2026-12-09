@@ -36,10 +36,13 @@ use super::section::{Params, Tally, rate_fields};
 
 /// A link stored without a `regression` payload.
 const ABSENT: &str = "absent";
+
 /// A regression task with neither a landed diff nor a declared path.
 const UNKNOWN_LAYER: &str = "unknown";
+
 /// A path no `workflow.regression_layers` row matches.
 const OTHER_LAYER: &str = "other";
+
 /// Layers that accompany a fix rather than locate it: chosen only when the
 /// fix touched nothing else.
 const SUPPORTING_LAYERS: &[&str] = &["ci_tests", "docs_skills"];
@@ -77,7 +80,9 @@ const DETECTOR_TABLE: &[(&str, &[&str])] = &[
     ),
     ("production_run", &["run-failure-patterns"]),
 ];
+
 const OPERATOR_DETECTOR: &str = "operator";
+
 const OTHER_DETECTOR: &str = "other";
 
 const NATURES: &[&str] = &[
@@ -89,6 +94,7 @@ const NATURES: &[&str] = &[
     "unclassified",
     ABSENT,
 ];
+
 const ESCAPES: &[&str] = &[
     "no_test",
     "test_not_selected",
@@ -103,8 +109,11 @@ const ESCAPES: &[&str] = &[
 /// The four dimensions, in the order a link, a filter and the breakdowns
 /// carry them.
 const DIMENSIONS: [&str; 4] = ["nature", "escape", "layer", "detected_by"];
+
 const NATURE: usize = 0;
+
 const ESCAPE: usize = 1;
+
 const LAYER: usize = 2;
 
 /// Crews and complexities ranked beside the paths: `crew` (else the

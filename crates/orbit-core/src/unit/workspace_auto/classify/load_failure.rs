@@ -14,6 +14,7 @@ use crate::unit::admission::PassError;
 /// this event into an activity step; failure finalization does not copy that
 /// step onto the job record.
 const STARTED_STEP_EVENT_TYPE: &str = "step.started";
+
 const STARTED_STEP_BODY_KIND: &str = "step_started";
 
 /// One task held for the rest of this drain after its leaf failed at load.

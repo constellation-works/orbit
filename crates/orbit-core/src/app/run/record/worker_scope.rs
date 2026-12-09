@@ -15,6 +15,7 @@ use std::process::Command;
 
 /// Unit-name prefix of a worker scope, `orbit-worker-<run_id>-<nonce>.scope`.
 pub(crate) const SCOPE_UNIT_PREFIX: &str = "orbit-worker-";
+
 /// Unit-name suffix of a worker scope.
 pub(crate) const SCOPE_UNIT_SUFFIX: &str = ".scope";
 

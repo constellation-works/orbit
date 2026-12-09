@@ -4,11 +4,8 @@
 //! Tier: leaf. Names: none.
 
 mod catalog;
-
 mod discovery_link;
-
 mod doctor;
-
 mod materialize;
 
 use orbit_common::OrbitError;
@@ -62,7 +59,9 @@ struct SkillApp;
 
 impl App for SkillApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

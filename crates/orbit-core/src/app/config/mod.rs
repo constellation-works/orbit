@@ -4,21 +4,13 @@
 //! Tier: composing. Names: task, review, auto_task, resident.
 
 mod dashboard;
-
 mod path;
-
 mod provenance;
-
 mod purpose;
-
 mod read;
-
 mod resident;
-
 mod row;
-
 mod view;
-
 mod write;
 
 use serde_json::Value;
@@ -124,7 +116,9 @@ struct ConfigApp;
 
 impl App for ConfigApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

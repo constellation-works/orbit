@@ -5,34 +5,27 @@
 // tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod task_show_write_lock;
-mod upgrade;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod workspace_authority;
-
+mod desktop;
+mod internal_drain;
+mod permalink_url;
 mod plugins;
 mod repilot;
-mod serving_hosts;
-
-mod desktop;
-#[cfg(unix)]
-mod routine_outputs;
-mod workflow_ship_mode;
-
 mod resident_control;
 mod roles;
 mod root_selection;
-mod transport_operations;
-
-mod internal_drain;
-mod tool_input_hints;
-
+#[cfg(unix)]
+mod routine_outputs;
 mod search;
+mod serving_hosts;
+mod task_show_write_lock;
+mod tool_input_hints;
+mod transport_operations;
+mod upgrade;
 #[cfg(unix)]
 mod worker_routing;
-
-mod permalink_url;
-
+mod workflow_ship_mode;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod workspace_authority;
 mod workspace_listing;
 
 use orbit_common::test_env;

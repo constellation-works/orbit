@@ -34,9 +34,13 @@ pub(crate) use crate::driver::file::task_bundle::{TaskBundleV2, TaskDocumentV2, 
 /// ([`hold_step`]): opening, reading and decoding the bundle's files. A wait
 /// for the bundle's lock is a step of its own.
 const BUNDLE_READ_STEP: &str = "bundle read";
+
 const ARTIFACT_BLOB_READ_STEP: &str = "artifact blob read";
+
 const ENVELOPE_READ_STEP: &str = "envelope read";
+
 const SEARCH_DOCS_READ_STEP: &str = "search docs read";
+
 const SIDECAR_READ_STEP: &str = "sidecar read";
 
 /// Directory beside a partition's bundles holding one lease per task whose

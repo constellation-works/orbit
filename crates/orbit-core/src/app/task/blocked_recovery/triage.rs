@@ -37,6 +37,7 @@ pub const BLOCKED_TASK_TRIAGE_RESUMED_EVENT: &str = "blocked_task_triage_resumed
 
 /// Lead of the comment the retired triage wrote beside its marker.
 const TRIAGE_COMMENT_LEAD: &str = "blocked_task_triage ";
+
 /// Decision kind on the typed final-recovery event a triage requeue recorded.
 /// That typed decision, not the marker note, names the run.
 const TRIAGE_REQUEUE_DECISION: &str = "blocked_task_triage_requeue";

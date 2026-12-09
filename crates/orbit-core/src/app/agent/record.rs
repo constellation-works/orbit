@@ -18,14 +18,19 @@ use crate::app::codebase::{BlockCause, SettledFailure, actor_kind, classify_bloc
 /// Status events that start an implementation run: worktree setup, a claim's
 /// pull, or a resumed run's readmission.
 const RUN_START_EVENTS: &[&str] = &["started", "pulled_by", "resume_readmitted"];
+
 /// Final recovery handing the task to a person.
 const FINAL_RECOVERY_ESCALATED_EVENT: &str = "final_recovery_escalated";
+
 /// `orbit task requeue` returning a blocked task to the backlog.
 const OPERATOR_REQUEUED_EVENT: &str = "operator_requeued";
+
 /// Status writes a person or agent session made by hand.
 const MANUAL_STATUS_EVENTS: &[&str] = &["status_changed", "forced"];
+
 /// The note lead of a failure handoff that published a `[BLOCKED]` PR.
 pub(in crate::app::agent) const BLOCKED_PR_NOTE: &str = "failure handoff published PR #";
+
 /// Words of an agent blocker kind that say the task itself is in question:
 /// a criterion that cannot be met, a contradictory or ambiguous requirement.
 const SPEC_BLOCKER_WORDS: &[&str] = &[
@@ -42,6 +47,7 @@ const SPEC_BLOCKER_WORDS: &[&str] = &[
     "contradiction",
     "scope",
 ];
+
 /// The longest detail an occurrence keeps from a history note.
 const DETAIL_CHARS: usize = 200;
 

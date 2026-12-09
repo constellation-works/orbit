@@ -57,13 +57,17 @@ use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator}
 /// `workflow.regression_risk.window_days` default, fixed when the key was
 /// removed [ORB-22806].
 pub(crate) const RISKINESS_WINDOW_DAYS: u32 = 30;
+
 /// Observations a size basis needs before it is fitted: the former
 /// `workflow.regression_risk.min_support` default [ORB-22806].
 pub(crate) const RISKINESS_MIN_SUPPORT: usize = 5;
+
 /// Fisher-scoring iterations one fit may take before it is abandoned.
 const FIT_MAX_ITERATIONS: usize = 100;
+
 /// A fit has converged once a full step moves no parameter further.
 const FIT_TOLERANCE: f64 = 1e-9;
+
 /// Review-candidate diffs one process remembers before starting over.
 const CANDIDATE_CACHE_LIMIT: usize = 4_096;
 

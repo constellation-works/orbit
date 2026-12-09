@@ -5,9 +5,6 @@
 //! repository.
 
 mod admission;
-
-mod corpus_mapping;
-
 mod artifact_attachment;
 // The provider fixture is an executable script.
 #[cfg(unix)]
@@ -18,6 +15,7 @@ mod blockers;
 mod ci_sweep_races;
 mod comment_hygiene;
 mod consequential_decision;
+mod corpus_mapping;
 mod creation;
 mod crew_selection;
 mod finding_invalid;
@@ -32,14 +30,12 @@ mod malformed_input;
 mod mixed_crews;
 mod native_os;
 mod no_diff_exemption;
-
 mod pilot_note;
 mod pilot_output;
 mod post_deploy;
 mod provider_hold;
 mod races;
 mod recheck;
-
 mod rejected_named_step;
 #[cfg(unix)]
 mod reservation_busy;

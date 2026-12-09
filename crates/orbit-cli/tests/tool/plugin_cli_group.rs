@@ -9,12 +9,11 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "plugin_cli_fixture.rs"]
+mod fixture;
 #[cfg(unix)]
 #[path = "plugin_page_cli.rs"]
 mod plugin_page_cli;
-
-#[path = "plugin_cli_fixture.rs"]
-mod fixture;
 
 use predicates::prelude::*;
 use rusqlite::Connection;

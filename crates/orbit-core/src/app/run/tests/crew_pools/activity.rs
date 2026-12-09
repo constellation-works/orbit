@@ -15,6 +15,7 @@ use crate::unit::crew_pool;
 /// draw opus and 20..120 draw sol. Ticket values at or above 16 clear the
 /// rejection-sampling threshold for a 120-ticket pool.
 const OPUS_TICKET: u64 = 120;
+
 const SOL_TICKET: u64 = 120 + 50;
 
 fn runtime_with_pool(pool: &str) -> (TempDir, OrbitRuntime) {

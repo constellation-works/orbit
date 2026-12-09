@@ -4,7 +4,6 @@
 //! task and unblocks its `blocked_by` dependents.
 
 mod history;
-
 mod listing;
 
 use orbit_common::OrbitError;

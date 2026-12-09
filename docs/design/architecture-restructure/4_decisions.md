@@ -450,7 +450,7 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R1 | the wrapper's `names` mode | 1,809 plural names |
 | R2, R14 | Clippy `min_ident_chars`, desktop only | the root does not enable it, and `allowed-idents-below-min-chars` stays empty |
 | R3, R11 | `cargo fmt --check` in both workspaces | none |
-| R4, R12 | the wrapper | 8,181 breaches |
+| R4, R12 | the wrapper, with the fixer `--fix --mod-block` | 48 breaches in 6 files, in flight on open PRs; whole-tree gate follows ([ORB-34246]) |
 | R5, R13 | the wrapper | 3,706 breaches |
 | R15 | none | `clippy::wildcard_imports` and `clippy::enum_glob_use` are enabled in neither workspace |
 | R16 | the wrapper | 251 breaches |
@@ -481,6 +481,22 @@ STD-12@6 changes R12 (v5: consecutive `mod x;` declarations form one block) and 
 ### Scoped deviation: recorded R27 debt
 
 At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup is filed as crate-sized tasks from that list.
+
+## R12 is retired on the whole tree at STD-12@10, bar six files in flight
+
+**Recorded:** 2026-12-09 · [ORB-34246]
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
+
+### Context
+
+STD-12@10 (v10) forbids a blank line between consecutive `mod x;` declarations, where v5 neither required nor reported one (the R12 bullet in the section above is superseded). Orbit's debt was retired rule by rule with mechanical fixer runs; R12 comes first.
+
+### Decision
+
+- The checker reports `blank line between `mod x;` declarations`; an inline `mod x { … }` is an item and ends the run. `--fix` now inserts every missing R12 blank line (above the item's doc comments and attributes), and `--fix --mod-block` still closes and sorts each file-scope run. The wrapper pins the new digest.
+- The fixer ran on every tracked Rust file but 41 that open PRs or in-progress tasks touch. It rewrote 351 files by blank lines and the `mod x;` sort alone: the non-blank lines of each file are unchanged as a multiset, and `cargo fmt --check` passes in both workspaces. That is a few over the 300-file guide, kept in one change so no commit leaves the gate red.
+- Whole-tree R12 count (`python3 scripts/rust-style/check-source-style.py style`, R12 only), counted as on 2026-12-09: 667 before, 48 after, in six files that are in an open PR or an in-progress task's locks: `app/resident/metric/mod.rs` (2), `app/run/mod.rs` (35), `app/run/record/projection.rs` (1), `app/task/decision/mod.rs` (2), `app/task/mod.rs` (7) and `tests/runtime/resident_cycle.rs` (1), all under `crates/orbit-core/`.
+- The wrapper keeps gating R12 as a diff gate and the `STD-12@4 §R12` deviation in `canon.toml` moves to `STD-12@10 §R12`. The follow-up, ORB-34452, re-runs the fixer once those PRs have merged, adds the per-rule whole-tree list to the wrapper with R12 in it, removes the deviation and this row.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
@@ -569,6 +585,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-28417] — will close `orbit-core`'s exports.
 - [ORB-28427] — moved the notice, search, evolution and crew memory operations into `app/` at `4022037bf`; the ratchet change and the 13 exemptions above are its record. A commit with the same subject, `6425e2200`, is not an ancestor of `f1df352b3`.
 - [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
+- [ORB-34246] — retired STD-12@10 R12 on the whole tree but for six files in flight; ORB-34452 finishes it.
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

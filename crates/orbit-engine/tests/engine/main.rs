@@ -12,9 +12,7 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "../support/git.rs"]
-mod git_test_support;
-
+mod admission_audit;
 mod base_sync;
 mod before_landing_review;
 mod candidate_resume;
@@ -33,6 +31,8 @@ mod final_recovery;
 #[cfg(unix)]
 mod forge_hold;
 mod git_fixture;
+#[path = "../support/git.rs"]
+mod git_test_support;
 #[cfg(unix)]
 mod guarded_gh_reads;
 mod handoff_landing;
@@ -65,5 +65,3 @@ mod v2_local_shell;
 mod v2_name_resolution;
 mod v2_runtime;
 mod v2_worktree_lifecycle;
-
-mod admission_audit;

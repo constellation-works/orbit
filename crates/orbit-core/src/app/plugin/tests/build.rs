@@ -8,6 +8,7 @@ use super::fixture::PluginFixture;
 use crate::runtime::plugin::build_witness::record_build_witness;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
 fn commit_source() -> String {
     format!("git+https://example.test/demo.git#{COMMIT}")
 }

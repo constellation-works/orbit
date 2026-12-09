@@ -45,10 +45,13 @@ use crate::repository::task_index::TaskRegistryStore;
 
 /// Error prefix and command label for every transport failure.
 const PUBLISH_LABEL: &str = "task publication";
+
 /// Legacy single-record cache, still read for interrupted-push recovery.
 const PENDING_FILE_NAME: &str = "pending-publication.yaml";
+
 /// Commit-keyed evidence: a losing attempt must not overwrite a landed push.
 const PENDING_DIR_NAME: &str = "pending-publications";
+
 const PENDING_FORMAT_VERSION: u32 = 1;
 
 /// Local checkout role of the caller. Only the declared owner may publish.

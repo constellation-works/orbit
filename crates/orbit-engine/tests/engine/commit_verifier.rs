@@ -3,13 +3,12 @@
 //! refusal of nested repositories that would deliver as gitlinks [ORB-15265],
 //! and an implementer's invalid-finding report rejecting its task [ORB-19635].
 
-#[path = "../support/commit_evidence.rs"]
-mod evidence_fixture;
-
 mod absorbed_scope;
 mod already_landed;
 /// The acceptance filter is the substring `commit::already`.
 mod commit;
+#[path = "../support/commit_evidence.rs"]
+mod evidence_fixture;
 mod finding_invalid;
 
 use chrono::Utc;

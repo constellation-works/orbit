@@ -33,28 +33,27 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod artifact_materialize;
 pub(crate) mod builtin;
+mod context;
+mod data_root;
 pub mod external;
 mod family;
+mod fs_audit;
+mod gh_request;
 pub mod github_auth;
 pub mod github_cli;
 pub mod github_quota;
-mod mcp;
-pub mod plugin;
-mod registry;
-pub mod tool_suggestions;
-
-mod artifact_materialize;
-mod context;
-mod data_root;
-mod fs_audit;
-mod gh_request;
 mod github_run_log_cache;
 mod host;
+mod mcp;
+pub mod plugin;
 mod program_policy;
+mod registry;
 mod task_guarded_selectors;
 mod timeouts;
 mod tool;
+pub mod tool_suggestions;
 
 pub use artifact_materialize::prepare_remote_task_artifact_put;
 pub use builtin::orbit::pipeline::invoke::has_pipeline_child_admission;

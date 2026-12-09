@@ -20,6 +20,7 @@ use crate::unit::crew_pool;
 
 /// Days the arrival rate is measured over.
 pub(super) const ARRIVAL_DAYS: i64 = 7;
+
 /// Tags whose filings count as sweep output rather than hand filings.
 const SWEEP_TAGS: [&str; 7] = [
     "ci-failure-sweep",

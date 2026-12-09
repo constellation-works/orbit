@@ -3,12 +3,16 @@
 #[cfg(feature = "test-support")]
 mod fixture {
     use std::{cell::RefCell, rc::Rc};
+
     type Clock = Rc<dyn Fn() -> u64>;
+
     type Probe = Rc<dyn Fn(&str, u64)>;
+
     thread_local! {
         static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
         static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
     }
+
     /// Control the prerequisite clock and observe completed reads / DAG work.
     /// Real subprocess supervision still uses its real clock and finite timeout.
     pub fn with_prerequisite_clock<T>(
@@ -29,11 +33,13 @@ mod fixture {
         );
         run()
     }
+
     pub(super) fn now() -> Option<u64> {
         CLOCK
             .with(|slot| slot.borrow().clone())
             .map(|clock| clock())
     }
+
     pub(super) fn probe(label: &str, timeout: u64) {
         let probe = PROBE.with(|slot| slot.borrow().clone());
         if let Some(probe) = probe {

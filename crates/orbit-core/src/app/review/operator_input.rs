@@ -7,6 +7,7 @@ use orbit_common::OrbitError;
 /// Longest accepted replay key, in bytes. Long enough for a UUID or a digest,
 /// short enough that a caller cannot use the mutation key as storage.
 pub const MAX_REPLAY_KEY_BYTES: usize = 128;
+
 /// Longest accepted operator reason, in bytes. It is stored as a status note.
 pub const MAX_REASON_BYTES: usize = 2000;
 

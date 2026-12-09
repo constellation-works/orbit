@@ -12,6 +12,7 @@ use crate::app::task::TaskListFilter;
 
 /// Artifact path carrying the versioned comment-hygiene attempt ledger.
 const LEDGER_ARTIFACT_PATH: &str = "comment-hygiene-ledger.json";
+
 /// Predecessor read window specified by `comment-hygiene.yaml`.
 const LEDGER_WINDOW: usize = 60;
 

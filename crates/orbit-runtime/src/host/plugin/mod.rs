@@ -15,6 +15,5 @@ pub mod paths;
 pub mod requirements;
 pub mod sandbox_mask;
 pub mod secrets;
-
 #[cfg(test)]
 mod tests;

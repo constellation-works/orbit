@@ -27,6 +27,7 @@ use crate::app::run::PULL_DRAIN_JOB;
 
 /// Most claims one hydration observes.
 pub const MAX_LEAF_HYDRATION_LIMIT: usize = 100;
+
 /// Claims one hydration observes when the operator names no limit.
 pub const DEFAULT_LEAF_HYDRATION_LIMIT: usize = 25;
 
@@ -42,6 +43,7 @@ pub trait FollowerRunObserver {
 
 /// Why a claim was not hydrated.
 type Refusal = (LeafHydrationOutcome, String);
+
 /// The admitting drains already checked, by machine and drain run.
 type DrainChecks = BTreeMap<(String, String), Result<(), Refusal>>;
 

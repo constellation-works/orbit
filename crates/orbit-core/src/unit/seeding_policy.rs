@@ -32,18 +32,22 @@ const _: () = assert!(
     asset_names_match(DEFAULT_ROUTINE_FILES, SHIPPED_DEFAULT_ROUTINES),
     "orbit_config::SHIPPED_DEFAULT_ROUTINES must list DEFAULT_ROUTINE_FILES"
 );
+
 const _: () = assert!(
     asset_names_match(RETIRED_ROUTINE_FILES, RETIRED_DEFAULT_ROUTINES),
     "orbit_config::RETIRED_DEFAULT_ROUTINES must list RETIRED_ROUTINE_FILES"
 );
+
 const _: () = assert!(
     asset_names_match(DEFAULT_AUTO_TASK_FILES, SHIPPED_DEFAULT_AUTO_TASKS),
     "orbit_config::SHIPPED_DEFAULT_AUTO_TASKS must list DEFAULT_AUTO_TASK_FILES"
 );
+
 const _: () = assert!(
     retired_auto_task_names_match(RETIRED_AUTO_TASK_FILES, RETIRED_DEFAULT_AUTO_TASKS),
     "orbit_config::RETIRED_DEFAULT_AUTO_TASKS must list RETIRED_AUTO_TASK_FILES"
 );
+
 // A demoted default keeps its existing copies, a retired one removes them, and
 // a shipped one is still seeded: one name can hold only one of those fates.
 const _: () = assert!(
@@ -54,6 +58,7 @@ const _: () = assert!(
     ),
     "orbit_config::DEMOTED_DEFAULT_AUTO_TASKS must not name a shipped or retired auto-task"
 );
+
 // A reference copy is bundled for its consumers only, so it must be one of the
 // demoted names: that keeps it out of seeding and admitted in `seeding.auto_tasks`.
 const _: () = assert!(

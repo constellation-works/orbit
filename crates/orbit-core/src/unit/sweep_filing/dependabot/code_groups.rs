@@ -45,6 +45,7 @@ use crate::unit::sweep_filing::{digest, display, seeded_file_selectors, truncate
 /// that exceeds either bound splits into consecutive groups rather than
 /// growing into a task nobody can finish in one pass.
 const MAX_GROUP_ALERTS: usize = 12;
+
 const MAX_GROUP_PATHS: usize = 5;
 
 /// How many alert locations an acceptance criterion names inline before it

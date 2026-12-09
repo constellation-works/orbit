@@ -18,65 +18,35 @@
 //! Tier: core. Names: task, run.
 
 mod after_landing;
-
 mod auto_task_port;
-
 mod board_port;
-
 pub(crate) mod condition;
-
 mod consumer_states;
-
 mod deadline;
-
 mod direct;
-
 mod evaluation;
-
 mod explain;
-
 pub(crate) mod incidents;
-
 mod inspect;
-
 mod job_port;
-
 pub(crate) mod members;
-
 mod notice_port;
-
 mod operation;
-
 mod ownership;
-
 mod pilot_presence;
-
 mod pilot_reservation;
-
 mod pins;
-
 mod preparation;
-
 mod projection;
-
 mod provider;
-
 mod read;
-
 mod recovery;
-
 mod reset;
-
 mod resident_port;
-
 mod review_port;
-
 pub(crate) mod source;
-
 mod source_cache;
-
 mod stall;
-
 pub(crate) mod task;
 
 use orbit_common::OrbitError;
@@ -214,7 +184,9 @@ struct AutomationApp;
 
 impl App for AutomationApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

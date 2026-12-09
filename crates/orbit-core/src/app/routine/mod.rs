@@ -14,31 +14,18 @@
 //! Tier: composing. Names: task, run, automation, review, notice, resident, plugin, auto_task.
 
 mod dashboard;
-
 mod edit_contract;
-
 mod guarded_edit;
-
 mod lease;
-
 mod loader;
-
 mod materialize;
-
 mod resident_port;
-
 mod seed;
-
 mod status;
-
 mod store;
-
 mod sweep;
-
 mod template;
-
 mod toggle;
-
 mod trigger_edit;
 
 use orbit_common::OrbitError;
@@ -261,7 +248,9 @@ struct RoutineApp;
 
 impl App for RoutineApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

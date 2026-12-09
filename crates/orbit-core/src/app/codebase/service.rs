@@ -36,7 +36,9 @@ use super::{detail, fact, related, section};
 use crate::OrbitRuntime;
 
 const DEFAULT_WINDOW: &str = "90d";
+
 const DEFAULT_MIN_SUPPORT: usize = 15;
+
 const WINDOWS: &[(&str, Option<i64>)] = &[
     ("7d", Some(7)),
     ("30d", Some(30)),
@@ -138,6 +140,7 @@ pub struct RelatedQuery {
 impl RelatedQuery {
     /// Landed period when `window` is omitted.
     const DEFAULT_WINDOW: &str = "30d";
+
     /// Partner cap when `top` is omitted.
     const DEFAULT_TOP: usize = 10;
 

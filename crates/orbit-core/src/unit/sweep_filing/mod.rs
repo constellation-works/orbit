@@ -6,11 +6,8 @@
 //! already owns a finding. This module holds the helpers both sweeps share.
 
 mod ci_failure;
-
 mod dependabot;
-
 mod duplicate_tasks;
-
 mod task_port;
 
 use orbit_common::OrbitError;

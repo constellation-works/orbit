@@ -12,8 +12,10 @@ use super::super::crew_health::{file_hook, record_pool_crew_health};
 use crate::composition::tests::fixture::runtime_with_workspace_layout;
 
 const CREW: &str = "test-crew";
+
 const CAUSE: &str =
     "antigravity usage window exhausted (limit 90%) until 2026-11-09T09:26:26+00:00";
+
 const OTHER_CAUSE: &str = "crew is disabled on this host";
 
 fn input() -> serde_json::Value {

@@ -182,21 +182,27 @@ impl CiSweepFilingEvidence {
     pub(crate) fn required_task_id(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.task_id, "task_id", action)
     }
+
     pub(crate) fn required_failure_key(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.failure_key, "failure_key", action)
     }
+
     pub(crate) fn required_tested_commit(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.tested_commit, "tested_commit", action)
     }
+
     pub(crate) fn required_workflow(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.workflow, "workflow", action)
     }
+
     pub(crate) fn required_job(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.job, "job", action)
     }
+
     pub(crate) fn required_step(&self, action: &str) -> Result<&str, DispatchError> {
         required_filing_text(&self.step, "step", action)
     }
+
     pub(crate) fn required_run_urls(&self, action: &str) -> Result<&[String], DispatchError> {
         match self.run_urls_error {
             None => Ok(&self.run_urls),

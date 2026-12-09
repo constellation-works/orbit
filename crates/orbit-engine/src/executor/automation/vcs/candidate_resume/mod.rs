@@ -114,7 +114,6 @@
 mod adopt;
 mod apply;
 mod lookup;
-
 mod retained_patch;
 pub(super) mod source_repair;
 

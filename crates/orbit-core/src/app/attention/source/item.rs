@@ -20,6 +20,7 @@ pub(in super::super) fn attention_task(task: &Task) -> AttentionTask {
         title: task.title.clone(),
     }
 }
+
 /// A degraded entry scoped to one workspace.
 pub(in super::super) fn workspace_degraded(
     workspace: &AttentionWorkspace,
@@ -137,6 +138,7 @@ pub(in super::super) fn finalize_attention_item(
     item.fingerprint = cursor::attention_fingerprint(&item, state);
     item
 }
+
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,

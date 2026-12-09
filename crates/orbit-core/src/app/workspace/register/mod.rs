@@ -7,9 +7,7 @@
 //! `.gitignore` block. It never contacts another host.
 
 mod hub_registry;
-
 mod identity;
-
 mod replica;
 
 use chrono::Utc;

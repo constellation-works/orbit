@@ -106,9 +106,7 @@ mod lock_modes;
 mod memory_limit;
 mod operation;
 mod persistence;
-
 mod pilot_note;
-
 mod plugin_enablement;
 mod plugins;
 mod provider_limit;

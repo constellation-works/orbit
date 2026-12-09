@@ -42,7 +42,9 @@ mod sender_capture {
     use crate::app::run::SIGNAL_SENDER_MARKER;
 
     const SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+
     static INSTALL: Once = Once::new();
+
     /// The worker's stop-evidence descriptor, or -1. An atomic load is
     /// async-signal-safe, so the handler reads it.
     static STOP_EVIDENCE_FD: AtomicI32 = AtomicI32::new(-1);
@@ -240,6 +242,7 @@ use crate::app::run::{STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_pa
 
 /// Marks a diagnostic a supervisor that reaped after reconciliation amended.
 const OBSERVED_AFTERWARDS: &str = "afterwards its supervisor reaped";
+
 /// How long a supervisor that lost the race waits for reconciliation's
 /// diagnostic step, which is written just after the interrupted state.
 const RECONCILED_STEP_WAIT: Duration = Duration::from_secs(5);
