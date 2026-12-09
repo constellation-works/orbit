@@ -561,7 +561,9 @@ fn synthesized_cycles(
                 {
                     Some(record.cycle)
                 }
-                _ => None,
+                ResidentComment::Checkpoint(_) => None,
+                ResidentComment::Request(_) => None,
+                ResidentComment::Answer(_) => None,
             },
         )
         .collect()
