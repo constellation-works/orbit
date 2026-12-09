@@ -629,6 +629,17 @@ fn insert_versioned_forecast(
         .unwrap();
 }
 
+/// Delete `keys` through the writer, `batch` rows per transaction.
+fn delete_in_batches(store: &Store, keys: &[(String, String)], batch: usize) -> usize {
+    keys.chunks(batch)
+        .map(|chunk| {
+            store
+                .write(|tx| tx.retention().delete_backlog_forecast_rows(chunk))
+                .unwrap()
+        })
+        .sum()
+}
+
 /// Backlog forecast retention selects rows past the cutoff in batches but
 /// never a workspace's newest rows, and never another workspace's rows.
 /// Rows of a model version below the mature cohorts' first have no cohort.
@@ -672,9 +683,9 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
         .read()
         .unwrap()
         .retention()
-        .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
+        .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
         .unwrap();
-    assert_eq!(plan.rows, 40);
+    assert_eq!(plan.keys.len(), 40);
     assert!(plan.bytes > 40 * 64, "bytes cover the stored documents");
     assert_eq!(
         count(&store, "SELECT COUNT(*) FROM backlog_forecasts"),
@@ -692,25 +703,15 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
             .read()
             .unwrap()
             .retention()
-            .backlog_forecast_selection(scope, cutoff, keep)
+            .backlog_forecast_candidates(scope, cutoff, keep)
             .unwrap()
-            .rows,
+            .keys
+            .len(),
         50,
         "a named legacy partition is pruned like this one"
     );
 
-    let (removed, _) = drain(|| {
-        store
-            .write(|tx| {
-                tx.retention().delete_backlog_forecast_batch(
-                    workspace_only("ws_a"),
-                    cutoff,
-                    keep,
-                    15,
-                )
-            })
-            .unwrap()
-    });
+    let removed = delete_in_batches(&store, &plan.keys, 15);
     assert_eq!(removed, 40);
     assert_eq!(
         count(
@@ -746,9 +747,9 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
             .read()
             .unwrap()
             .retention()
-            .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
+            .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
             .unwrap(),
-        RetentionSelection::default()
+        BacklogForecastCandidates::default()
     );
 }
 
@@ -840,24 +841,17 @@ fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
         .read()
         .unwrap()
         .retention()
-        .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
+        .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
         .unwrap();
     // One oldest row per mature version plus the version-8 row.
-    assert_eq!(plan.rows, 3, "only rows outside every cohort are planned");
+    assert_eq!(
+        plan.keys.len(),
+        3,
+        "only rows outside every cohort are planned"
+    );
     assert!(plan.bytes > 3 * 64);
 
-    let (removed, _) = drain(|| {
-        store
-            .write(|tx| {
-                tx.retention().delete_backlog_forecast_batch(
-                    workspace_only("ws_a"),
-                    cutoff,
-                    keep,
-                    2,
-                )
-            })
-            .unwrap()
-    });
+    let removed = delete_in_batches(&store, &plan.keys, 2);
     assert_eq!(removed, 3, "apply removes what the dry run planned");
     assert_eq!(mature_per_version(25), 60);
     assert_eq!(mature_per_version(24), 60);
@@ -874,8 +868,112 @@ fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
             .read()
             .unwrap()
             .retention()
-            .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
+            .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
             .unwrap(),
-        RetentionSelection::default()
+        BacklogForecastCandidates::default()
+    );
+}
+
+/// The forecast delete runs under the shared writer, so it must do no
+/// ranking or sorting there: it executes one primary-key statement per row,
+/// whose plan is a single-row search with no temporary B-tree, and removes
+/// exactly the rows the read-side dry run named, bytes included.
+#[test]
+fn backlog_forecast_delete_ranks_nothing_under_the_writer() {
+    const TEST: &str = "backlog_forecast_delete_ranks_nothing_under_the_writer";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::Mutex;
+
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let keep = BacklogForecastKeep {
+        newest: 5,
+        mature_per_version: 5,
+    };
+    for i in 0..40 {
+        insert_backlog_forecast(&store, "ws_a", cutoff - TimeDelta::hours(i));
+    }
+    insert_backlog_forecast(&store, "ws_other", cutoff - TimeDelta::days(300));
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
+        .unwrap();
+    // The newest 5 stay; version 8 has no mature cohort, so the other 35
+    // are candidates.
+    assert_eq!(plan.keys.len(), 35);
+
+    let statements = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = statements.clone();
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .trace_v2(
+            TraceEventCodes::SQLITE_TRACE_STMT,
+            Some(move |event: TraceEvent<'_>| {
+                if let TraceEvent::Stmt(statement, _) = event {
+                    seen.lock().unwrap().push(statement.sql().to_string());
+                }
+            }),
+        )
+        .unwrap();
+    let removed = delete_in_batches(&store, &plan.keys, 10);
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+        .unwrap();
+    assert_eq!(removed, 35, "apply removes what the dry run planned");
+    let statements = statements.lock().unwrap().clone();
+    let deletes: Vec<&String> = statements
+        .iter()
+        .filter(|sql| sql.contains("backlog_forecasts"))
+        .collect();
+    assert!(!deletes.is_empty(), "the delete was observed");
+    for sql in deletes {
+        let upper = sql.to_ascii_uppercase();
+        assert!(
+            !upper.contains("ROW_NUMBER") && !upper.contains("OVER (") && !upper.contains("SELECT"),
+            "no ranking or subquery runs under the writer: {sql}"
+        );
+        let plan = {
+            let db = store.connection();
+            let db = db.lock().unwrap();
+            let mut stmt = db
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            stmt.query_map(rusqlite::params!["ws_a", "x"], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert!(
+            plan.iter().all(|line| !line.contains("TEMP B-TREE")
+                && !line.contains("SCAN")
+                && !line.contains("CO-ROUTINE")),
+            "the delete is a primary-key search with no temporary sort: {plan:?}"
+        );
+    }
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_a'"
+        ),
+        5,
+        "both newest protections stay"
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_other'"
+        ),
+        1,
+        "another workspace is out of scope"
     );
 }

@@ -94,6 +94,16 @@ pub struct JournalRetentionCandidates {
     pub bytes: u64,
 }
 
+/// Backlog forecast rows a retention pass may delete, named by primary key so
+/// each delete batch is short and repeats no ranking.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BacklogForecastCandidates {
+    /// `(workspace_id, forecast_at)` keys, oldest first within each id.
+    pub keys: Vec<(String, String)>,
+    /// Bytes of the selected rows' stored documents.
+    pub bytes: u64,
+}
+
 /// The database file's page accounting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StoreSpace {
