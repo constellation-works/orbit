@@ -13,7 +13,7 @@
 //! request in a `warn-covered` action instead of raising a second one.
 
 use orbit_common::OrbitError;
-use orbit_types::record::{Notice, NoticeEvidence};
+use orbit_types::record::{EffectiveStatus, Notice, NoticeEvidence, NoticeKind};
 use orbit_types::workflow::ResidentCheckpoint;
 use serde_json::{Value, json};
 
@@ -78,20 +78,27 @@ pub(super) struct StandingWarns<'a>(pub(super) &'a OrbitRuntime);
 
 impl StandingWarns<'_> {
     /// The brief's `standing_warns`: every ask the newest checkpoint restates.
-    /// `notices` are the notices in scope, which name the pull request a warn is
-    /// about. A warn about a pull request with an open landing-stop request is
-    /// covered by it, and a cycle must not raise a second request.
+    /// `notices` are the notices in scope; the open warn of the mandate's own
+    /// workspace with the ask's key names the pull request it is about. A warn
+    /// about a pull request with an open landing-stop request is covered by
+    /// it, and a cycle must not raise a second request.
     pub(super) fn brief_entries(
         &self,
         checkpoints: &[&ResidentCheckpoint],
         notices: &[Notice],
     ) -> Result<Vec<Value>, OrbitError> {
+        let home = self.0.workspace_id()?;
         let mut entries = Vec::new();
         for mut ask in standing(checkpoints) {
             if ask.kind == WARN_KIND {
                 ask.pull_request = notices
                     .iter()
-                    .find(|notice| notice.dedupe_key == ask.subject)
+                    .find(|notice| {
+                        notice.dedupe_key == ask.subject
+                            && notice.kind == NoticeKind::Warn
+                            && notice.status == EffectiveStatus::Open
+                            && notice.workspace.id == home
+                    })
                     .and_then(pull_request_number);
             }
             let covering = match ask.pull_request {
@@ -173,23 +180,33 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
     found
 }
 
-/// The pull request a notice names as evidence, from `#412`, `owner/repo#412`
-/// or a `.../pull/412` URL.
+/// The pull request a warn is about: the one its `pull_request` evidence
+/// names, else the one its dedupe key ends in (`…:warn:pr-412`).
 fn pull_request_number(notice: &Notice) -> Option<u64> {
     notice
         .evidence
         .iter()
         .filter(|evidence: &&NoticeEvidence| evidence.kind == "pull_request")
-        .find_map(|evidence| {
-            let value = evidence.value.trim_end_matches('/');
-            let digits: String = value
-                .chars()
-                .rev()
-                .take_while(char::is_ascii_digit)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            digits.parse().ok()
-        })
+        .find_map(|evidence| evidence_pull_number(&evidence.value))
+        .or_else(|| key_pull_number(&notice.dedupe_key))
+}
+
+/// The number in a `pull_request` evidence value: `412`, `#412`,
+/// `owner/repo#412`, or a `.../pull/412` URL with an optional sub-page
+/// (`/checks`, `/files`), query or fragment.
+fn evidence_pull_number(value: &str) -> Option<u64> {
+    let value = value.trim();
+    let number = match value.rsplit_once("/pull/") {
+        Some((_, rest)) => rest
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap_or_default(),
+        None => value.rsplit_once('#').map_or(value, |(_, number)| number),
+    };
+    number.parse().ok()
+}
+
+/// The number in a dedupe key whose last segment is `pr-<number>`.
+fn key_pull_number(key: &str) -> Option<u64> {
+    key.rsplit(':').next()?.strip_prefix("pr-")?.parse().ok()
 }

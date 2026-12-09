@@ -138,8 +138,9 @@ fourth time.
 - `escalate`: do this cycle's one escalation, below.
 - `escalated`: an earlier checkpoint of the run already escalated it. Do not
   repeat it; wait for the answer.
-- `covered`: an open landing-stop request already asks for this pull request
-  (`detail.landing_stop_request`). Do not raise another request or post a
+- `covered`: an open landing-stop request already asks for the pull request
+  an open warn names by a key ending in `pr-<number>` or by `pull_request`
+  evidence (`detail.landing_stop_request`; see [step 6](resident-cycle-checkpoint.md#6-status-line-and-warns)). Do not raise another request or post a
   higher notice. Cite that request id in an `actions[]` entry of kind
   `warn-covered` with `subject` the warn's key and `ref` the request id. Core
   raises and closes those requests.
