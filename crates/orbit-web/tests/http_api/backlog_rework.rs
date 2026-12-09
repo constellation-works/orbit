@@ -1,6 +1,7 @@
 //! Regression costs must be visible at the public forecast boundary.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::gc::test_support as gc;
 use orbit_core::app::task;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
@@ -779,6 +780,88 @@ fn rework_calibration_waits_for_the_horizon_and_keeps_mature_snapshots() {
                 .find(|row| row["model_version"] == 9)
                 .unwrap();
             assert_eq!(version["regression_rework"]["followups"]["n"], 1);
+        },
+    );
+}
+
+#[test]
+fn confirmed_gc_keeps_the_mature_cohorts_that_live_calibration_reads() {
+    isolated(
+        "backlog_rework::confirmed_gc_keeps_the_mature_cohorts_that_live_calibration_reads",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let snapshot = now - Duration::days(100);
+            let origin = completed(&fixture, snapshot + Duration::days(1));
+            let fix = completed(&fixture, snapshot + Duration::days(5));
+            edit_task(&fixture, &fix, |task| {
+                task.relations = vec![link(&origin)];
+                task.created_at = snapshot + Duration::days(4);
+            });
+            let stored_tasks =
+                serde_json::json!([{"id": origin, "complexity": "medium", "forecast": {}}]);
+            let one = json!({"p50": 1, "p90": 1});
+            let predicted = json!({
+                "time_to_drain_hours": {"p50": 120, "p90": 120},
+                "usd": {"p50": 2, "p90": 2},
+                "regression_rework": {"followups": one, "work_hours": one, "usd": one},
+            });
+            let row = |at, version| fixture_store::contract::StoredBacklogForecast {
+                workspace_id: String::new(),
+                forecast_at: at,
+                model_version: version,
+                inputs_json: "{}".into(),
+                result_json: predicted.to_string(),
+                tasks_json: stored_tasks.to_string(),
+            };
+            // Oldest first, as a store refuses a row behind a newer one. Mature
+            // rows of two models, an expired
+            // row of a model calibration never reads, and more than 60
+            // younger rows that fill the newest-rows protection.
+            for (at, version) in [
+                (snapshot - Duration::hours(2), 8),
+                (snapshot - Duration::hours(1), 10),
+                (snapshot, 9),
+            ] {
+                assert!(
+                    record_backlog_forecast(&fixture.runtime, row(at, version), Duration::zero())
+                        .unwrap()
+                );
+            }
+            for hour in 0..65 {
+                record_backlog_forecast(
+                    &fixture.runtime,
+                    row(now - Duration::days(4) + Duration::hours(hour), 10),
+                    Duration::zero(),
+                )
+                .unwrap();
+            }
+            let server = fixture.server(false);
+            let live = || json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
+            let mature_versions = |forecast: &Value| {
+                let mut versions = forecast["calibration"]["forecasts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["provisional"] == false && row["scored_whole"] == true)
+                    .map(|row| row["model_version"].as_u64().unwrap())
+                    .collect::<Vec<_>>();
+                versions.sort_unstable();
+                versions
+            };
+            let before = live();
+            assert_eq!(before["served_from"], "live");
+            assert_eq!(mature_versions(&before), [9, 10]);
+
+            let plan = gc::gc_runs(&fixture.runtime, false, Some(30)).unwrap();
+            assert_eq!(plan.backlog_forecasts.rows, 1, "only the expired v8 row");
+            let applied = gc::gc_runs(&fixture.runtime, true, Some(30)).unwrap();
+            assert_eq!(applied.backlog_forecasts.rows_removed, 1);
+
+            let after = live();
+            assert_eq!(after["served_from"], "live");
+            assert_eq!(after["calibration"]["mature_forecasts"], 2);
+            assert_eq!(mature_versions(&after), [9, 10]);
         },
     );
 }

@@ -30,8 +30,9 @@ use std::marker::PhantomData;
 
 use crate::Store;
 use crate::contract::{
-    AuditRetentionTable, JournalRetentionCandidates, RetentionIdSource, RetentionSelection,
-    RetentionWorkspaceScope, StoreSpace, TaskLockDenialRecord,
+    AuditRetentionTable, BacklogForecastKeep, JournalRetentionCandidates, MATURE_MIN_MODEL_VERSION,
+    RetentionIdSource, RetentionSelection, RetentionWorkspaceScope, StoreSpace,
+    TaskLockDenialRecord,
 };
 use crate::driver::sqlite::codec::{stamp, unsigned};
 use crate::store::{Snapshot, Tx};
@@ -188,20 +189,28 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
     }
 
     /// Delete up to `limit` backlog forecast rows older than `cutoff`,
-    /// keeping each workspace's newest `keep_newest` rows whatever their
-    /// age, so a long idle stretch never empties what scoring reads. The
-    /// batch fills from each id in order. Returns how many went.
+    /// except what `keep` protects: each workspace's newest rows whatever
+    /// their age, so a long idle stretch never empties what scoring reads,
+    /// and its newest mature rows per model version, the cohorts live
+    /// calibration reads. The batch fills from each id in order. Returns how
+    /// many went.
     pub fn delete_backlog_forecast_batch(
         &self,
         scope: RetentionWorkspaceScope<'_>,
         cutoff: DateTime<Utc>,
-        keep_newest: usize,
+        keep: BacklogForecastKeep,
         limit: usize,
     ) -> Result<usize, OrbitError> {
         let cutoff = stamp(cutoff);
-        let keep = i64::try_from(keep_newest).unwrap_or(i64::MAX);
+        let newest = i64::try_from(keep.newest).unwrap_or(i64::MAX);
+        let mature = i64::try_from(keep.mature_per_version).unwrap_or(i64::MAX);
         let mut remaining = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut removed = 0usize;
+        let sql = format!(
+            "DELETE FROM backlog_forecasts WHERE (workspace_id, forecast_at) IN ( \
+                 SELECT workspace_id, forecast_at FROM ({}) LIMIT ?5)",
+            prunable_forecasts_sql("workspace_id, forecast_at")
+        );
         for id in scope_ids(scope) {
             if remaining <= 0 {
                 break;
@@ -209,13 +218,15 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
             let deleted = self
                 .conn
                 .execute(
-                    "DELETE FROM backlog_forecasts WHERE (workspace_id, forecast_at) IN ( \
-                         SELECT workspace_id, forecast_at FROM ( \
-                             SELECT workspace_id, forecast_at, \
-                                 ROW_NUMBER() OVER (ORDER BY forecast_at DESC) AS recency \
-                             FROM backlog_forecasts WHERE workspace_id = ?1) \
-                         WHERE recency > ?2 AND forecast_at < ?3 LIMIT ?4)",
-                    params![id, keep, cutoff, remaining],
+                    &sql,
+                    params![
+                        id,
+                        newest,
+                        cutoff,
+                        mature,
+                        remaining,
+                        MATURE_MIN_MODEL_VERSION
+                    ],
                 )
                 .map_err(sqlite_store_error)?;
             removed += deleted;
@@ -377,34 +388,43 @@ impl<Access> RetentionRepository<'_, Access> {
         Ok(selection(rows, bytes))
     }
 
-    /// Backlog forecast rows in `scope` older than `cutoff`, except each
-    /// workspace's newest `keep_newest` rows. Scoring and calibration read
-    /// the newest rows and the 90-day window behind them, so the retained
-    /// horizon must cover that window; a workspace idle past the cutoff
-    /// still keeps its newest rows.
+    /// Backlog forecast rows in `scope` older than `cutoff`, except what
+    /// `keep` protects. Scoring and calibration read each workspace's newest
+    /// rows, the 90-day window behind them and, per model version, a bounded
+    /// sample of the rows at least 90 days old, so the retained horizon must
+    /// cover all three; a workspace idle past the cutoff still keeps its
+    /// newest rows.
     pub fn backlog_forecast_selection(
         &self,
         scope: RetentionWorkspaceScope<'_>,
         cutoff: DateTime<Utc>,
-        keep_newest: usize,
+        keep: BacklogForecastKeep,
     ) -> Result<RetentionSelection, OrbitError> {
         let conn = self.conn;
         let cutoff = stamp(cutoff);
-        let keep = i64::try_from(keep_newest).unwrap_or(i64::MAX);
+        let newest = i64::try_from(keep.newest).unwrap_or(i64::MAX);
+        let mature = i64::try_from(keep.mature_per_version).unwrap_or(i64::MAX);
+        let sql = format!(
+            "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM ({})",
+            prunable_forecasts_sql(
+                "octet_length(inputs_json) + octet_length(result_json) \
+                 + octet_length(tasks_json) AS bytes"
+            )
+        );
         let mut rows = 0i64;
         let mut bytes = 0i64;
         for id in scope_ids(scope) {
             let (part_rows, part_bytes) = conn
                 .query_row(
-                    "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM ( \
-                         SELECT \
-                             octet_length(inputs_json) + octet_length(result_json) \
-                                 + octet_length(tasks_json) AS bytes, \
-                             forecast_at, \
-                             ROW_NUMBER() OVER (ORDER BY forecast_at DESC) AS recency \
-                         FROM backlog_forecasts WHERE workspace_id = ?1) \
-                     WHERE recency > ?2 AND forecast_at < ?3",
-                    params![id, keep, cutoff],
+                    &sql,
+                    params![
+                        id,
+                        newest,
+                        cutoff,
+                        mature,
+                        i64::MAX,
+                        MATURE_MIN_MODEL_VERSION
+                    ],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                 )
                 .map_err(sqlite_store_error)?;
@@ -714,4 +734,25 @@ fn scan_chunks(
         after = last;
     }
     Ok(())
+}
+
+/// The rows of one workspace's backlog forecasts retention may delete,
+/// projecting `columns`. Parameters: `?1` workspace, `?2` newest rows kept,
+/// `?3` cutoff, `?4` mature rows kept per model version, `?6` first mature
+/// model version (`?5` is the caller's batch limit). A row is protected when
+/// it is among the workspace's newest or among the newest rows of its model
+/// version that are at least as old as the cutoff.
+fn prunable_forecasts_sql(columns: &str) -> String {
+    format!(
+        "SELECT {columns} FROM ( \
+             SELECT *, \
+                 ROW_NUMBER() OVER (ORDER BY forecast_at DESC) AS recency, \
+                 ROW_NUMBER() OVER ( \
+                     PARTITION BY model_version, (forecast_at <= ?3 AND model_version >= ?6) \
+                     ORDER BY forecast_at DESC) AS cohort_rank, \
+                 (forecast_at <= ?3 AND model_version >= ?6) AS mature \
+             FROM backlog_forecasts WHERE workspace_id = ?1) \
+         WHERE recency > ?2 AND forecast_at < ?3 \
+             AND NOT (mature AND cohort_rank <= ?4)"
+    )
 }

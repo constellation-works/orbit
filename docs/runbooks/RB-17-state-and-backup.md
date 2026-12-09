@@ -125,7 +125,8 @@ count: the newest 200 deliveries per
 workspace, work class and complexity, the newest 10,000 forecasts, and host minutes
 from the oldest kept forecast onward. The same pass prunes stored backlog forecasts
 (`backlog_forecasts`, not `admission_forecasts`) older than a fixed 90 days, whatever
-`retention.runs_days` is, except each workspace's newest 60 rows, kept at any age; it
+`retention.runs_days` is, except each workspace's newest 60 rows, kept at any age, and its newest 60 rows per
+model version (9 and later) at least 90 days old, the mature samples calibration scores; it
 covers this workspace and unregistered ids, so the `store_gc` routine deletes them too.
 `orbit gc journal --confirm` deletes
 applied rows of the task commit journal (`task_commit_journal`) older than

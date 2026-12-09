@@ -14,8 +14,9 @@
 use chrono::{DateTime, Utc};
 use orbit_common::storage::blob_sweep::{self, AuditBlobRoot, SweepEntry, SweepOutcome};
 use orbit_store::contract::{
-    AuditRetentionTable, JournalRetentionCandidates, ResourceHistoryKeep, ResourceMinutesTable,
-    RetentionIdSource, RetentionSelection, RetentionWorkspaceScope, StoreSpace,
+    AuditRetentionTable, BacklogForecastKeep, JournalRetentionCandidates, ResourceHistoryKeep,
+    ResourceMinutesTable, RetentionIdSource, RetentionSelection, RetentionWorkspaceScope,
+    StoreSpace,
 };
 use orbit_store::{Store, visit_blob_reference_text};
 use serde::Serialize;
@@ -60,6 +61,14 @@ pub const BACKLOG_FORECAST_RETENTION_DAYS: u32 = 90;
 /// their age, so a workspace idle past the cutoff never empties what scoring
 /// reads. Matches the newest rows the scoring pass loads.
 pub const BACKLOG_FORECAST_KEPT_NEWEST: usize = 60;
+
+/// Newest mature stored backlog forecasts (at least
+/// [`BACKLOG_FORECAST_RETENTION_DAYS`] old) each workspace keeps per model
+/// version, whatever the newest rows hold. Matches the per-version sample
+/// live calibration reads, which the newest rows alone never cover once a
+/// workspace has stored more than [`BACKLOG_FORECAST_KEPT_NEWEST`] younger
+/// ones.
+const BACKLOG_FORECAST_KEPT_MATURE_PER_VERSION: usize = 60;
 
 /// A blob written or reused this recently is never swept, whatever the
 /// reference scan saw: it covers a write published while the scan ran.
@@ -154,7 +163,8 @@ pub struct ResourceMinutesRetentionReport {
 
 /// Stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`]
 /// in one workspace, and how many an apply removed. Each workspace always
-/// keeps its newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows.
+/// keeps its newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and its newest
+/// 60 mature rows per model version.
 #[derive(Debug, Clone, Serialize)]
 pub struct BacklogForecastRetentionReport {
     pub table: &'static str,
@@ -361,7 +371,8 @@ pub fn gc_audit(
 /// [`RESOURCE_MINUTES_RETENTION_DAYS`] go in the same pass, except the
 /// newest deliveries of each profile key and the newest forecasts, as do
 /// stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`],
-/// except each workspace's newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows.
+/// except each workspace's newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and
+/// its newest 60 mature rows per model version.
 pub fn gc_runs(
     rt: &OrbitRuntime,
     apply: bool,
@@ -452,6 +463,10 @@ pub fn gc_runs(
         });
     }
     let forecast_cutoff = cutoff_for(BACKLOG_FORECAST_RETENTION_DAYS)?;
+    let forecast_keep = BacklogForecastKeep {
+        newest: BACKLOG_FORECAST_KEPT_NEWEST,
+        mature_per_version: BACKLOG_FORECAST_KEPT_MATURE_PER_VERSION,
+    };
     let forecast_pass = retention_pass(rt, RetentionIdSource::BacklogForecast)?;
     let forecast_scope = RetentionWorkspaceScope {
         workspace_id: &forecast_pass.workspace_id,
@@ -463,7 +478,7 @@ pub fn gc_runs(
     } = store.read()?.retention().backlog_forecast_selection(
         forecast_scope,
         forecast_cutoff,
-        BACKLOG_FORECAST_KEPT_NEWEST,
+        forecast_keep,
     )?;
     let forecast_removed = if apply && forecast_rows > 0 {
         run_batches(&mut writes, || {
@@ -471,7 +486,7 @@ pub fn gc_runs(
                 tx.retention().delete_backlog_forecast_batch(
                     forecast_scope,
                     forecast_cutoff,
-                    BACKLOG_FORECAST_KEPT_NEWEST,
+                    forecast_keep,
                     RETENTION_BATCH_ROWS,
                 )
             })

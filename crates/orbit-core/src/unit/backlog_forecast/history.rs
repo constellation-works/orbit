@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::StoredBacklogForecast;
+use orbit_store::contract::{MATURE_MIN_MODEL_VERSION, StoredBacklogForecast};
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
 use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 use serde_json::Value;
@@ -152,7 +152,12 @@ pub(super) fn load_forecast_history(
         let snapshot = store.read()?;
         let repo = snapshot.backlog_forecast();
         let recent = repo.list(&workspace_id, SCORED_FORECASTS)?;
-        let mature = repo.list_mature(&workspace_id, window_start, 9, SCORED_FORECASTS)?;
+        let mature = repo.list_mature(
+            &workspace_id,
+            window_start,
+            MATURE_MIN_MODEL_VERSION,
+            SCORED_FORECASTS,
+        )?;
         let window = match recent.last() {
             Some(oldest_recent)
                 if recent.len() == SCORED_FORECASTS && oldest_recent.forecast_at > window_start =>

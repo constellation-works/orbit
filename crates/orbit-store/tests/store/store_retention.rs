@@ -605,13 +605,22 @@ fn forty_thousand_row_journal_selects_once_and_deletes_in_short_batches() {
 }
 
 fn insert_backlog_forecast(store: &Store, workspace_id: &str, at: DateTime<Utc>) {
+    insert_versioned_forecast(store, workspace_id, at, 8);
+}
+
+fn insert_versioned_forecast(
+    store: &Store,
+    workspace_id: &str,
+    at: DateTime<Utc>,
+    model_version: u32,
+) {
     store
         .write(|tx| {
             tx.backlog_forecast()
                 .put(&orbit_store::contract::StoredBacklogForecast {
                     workspace_id: workspace_id.to_string(),
                     forecast_at: at,
-                    model_version: 25,
+                    model_version,
                     inputs_json: format!("{{\"pad\":\"{}\"}}", "x".repeat(64)),
                     result_json: "{\"p50\":1}".to_string(),
                     tasks_json: "[]".to_string(),
@@ -622,6 +631,7 @@ fn insert_backlog_forecast(store: &Store, workspace_id: &str, at: DateTime<Utc>)
 
 /// Backlog forecast retention selects rows past the cutoff in batches but
 /// never a workspace's newest rows, and never another workspace's rows.
+/// Rows of a model version below the mature cohorts' first have no cohort.
 #[test]
 fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
     const TEST: &str = "backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff";
@@ -630,6 +640,10 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
     };
     let store = Store::open(&root.join("orbit.db")).unwrap();
     let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let keep = BacklogForecastKeep {
+        newest: 60,
+        mature_per_version: 60,
+    };
     // `ws_a` holds 100 hourly rows ending one day past the cutoff: 75 are
     // older than the cutoff, but the newest 60 stay whatever their age, so
     // only 40 are candidates.
@@ -658,7 +672,7 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
         .read()
         .unwrap()
         .retention()
-        .backlog_forecast_selection(workspace_only("ws_a"), cutoff, 60)
+        .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
         .unwrap();
     assert_eq!(plan.rows, 40);
     assert!(plan.bytes > 40 * 64, "bytes cover the stored documents");
@@ -678,7 +692,7 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
             .read()
             .unwrap()
             .retention()
-            .backlog_forecast_selection(scope, cutoff, 60)
+            .backlog_forecast_selection(scope, cutoff, keep)
             .unwrap()
             .rows,
         50,
@@ -688,8 +702,12 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
     let (removed, _) = drain(|| {
         store
             .write(|tx| {
-                tx.retention()
-                    .delete_backlog_forecast_batch(workspace_only("ws_a"), cutoff, 60, 15)
+                tx.retention().delete_backlog_forecast_batch(
+                    workspace_only("ws_a"),
+                    cutoff,
+                    keep,
+                    15,
+                )
             })
             .unwrap()
     });
@@ -728,7 +746,7 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
             .read()
             .unwrap()
             .retention()
-            .backlog_forecast_selection(workspace_only("ws_a"), cutoff, 60)
+            .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
             .unwrap(),
         RetentionSelection::default()
     );
@@ -779,4 +797,85 @@ fn blob_scan_reads_compressed_terminal_pipeline() {
         )
         .unwrap();
     assert!(orbit_store::visit_blob_reference_text(&store, None, &mut |_| {}).is_err());
+}
+
+/// Pruning keeps each model version's newest mature rows beside the newest
+/// rows overall, so calibration's per-version mature read survives a sweep
+/// that finds more than 60 younger rows; another workspace stays untouched.
+#[test]
+fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
+    const TEST: &str = "backlog_forecast_retention_keeps_mature_cohort_per_version";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    let keep = BacklogForecastKeep {
+        newest: 60,
+        mature_per_version: 60,
+    };
+    // 60 young rows, then 122 older ones split over versions 24 and 25
+    // (61 each), one row of version 8 and one exactly at the cutoff.
+    for i in 1..=60 {
+        insert_versioned_forecast(&store, "ws_a", cutoff + TimeDelta::hours(i), 25);
+    }
+    for i in 1..=61 {
+        insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::hours(2 * i), 25);
+        insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::hours(2 * i + 1), 24);
+    }
+    insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::days(200), 8);
+    insert_versioned_forecast(&store, "ws_b", cutoff - TimeDelta::days(200), 25);
+    let mature_per_version = |version: u32| {
+        count(
+            &store,
+            &format!(
+                "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_a' \
+                 AND model_version = {version} AND forecast_at <= '{}'",
+                cutoff.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+            ),
+        )
+    };
+
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
+        .unwrap();
+    // One oldest row per mature version plus the version-8 row.
+    assert_eq!(plan.rows, 3, "only rows outside every cohort are planned");
+    assert!(plan.bytes > 3 * 64);
+
+    let (removed, _) = drain(|| {
+        store
+            .write(|tx| {
+                tx.retention().delete_backlog_forecast_batch(
+                    workspace_only("ws_a"),
+                    cutoff,
+                    keep,
+                    2,
+                )
+            })
+            .unwrap()
+    });
+    assert_eq!(removed, 3, "apply removes what the dry run planned");
+    assert_eq!(mature_per_version(25), 60);
+    assert_eq!(mature_per_version(24), 60);
+    assert_eq!(mature_per_version(8), 0);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_b'"
+        ),
+        1
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .backlog_forecast_selection(workspace_only("ws_a"), cutoff, keep)
+            .unwrap(),
+        RetentionSelection::default()
+    );
 }
