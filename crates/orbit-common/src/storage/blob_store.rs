@@ -1,9 +1,8 @@
 //! Content-addressed blob store.
 //!
-//! Writes bytes to `{root}/{hash[..2]}/{hash}` keyed by sha256 of the
-//! post-redaction content. De-duplicates: if the target path already exists
-//! the write is a no-op. Intended for audit payload storage where
-//! events reference blobs by hash rather than path.
+//! Writes gzip-compressed bytes to `{root}/{hash[..2]}/{hash}` keyed by SHA-256
+//! of the post-redaction content. Reads also accept plain legacy blobs.
+//! Reusing an existing blob refreshes its mtime.
 //!
 //! Redaction runs at write time via [`redact_all`]; the stored bytes are
 //! already safe, so read-side tooling does not need to re-apply it. Blob hashes
@@ -15,8 +14,11 @@
 //! of content already stored refreshes the blob's mtime, so the sweep never
 //! removes a blob between its write and the row that names it.
 
+use flate2::Compression;
+use flate2::bufread::MultiGzDecoder;
+use flate2::write::GzEncoder;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -54,8 +56,8 @@ impl BlobStore {
         &self.root
     }
 
-    /// Redact, store and return the lower-case SHA-256 reference. An existing matching blob is
-    /// retained and its mtime refreshed.
+    /// Redact, compress, and store the payload, returning its lower-case SHA-256
+    /// reference. An existing matching blob is retained and its mtime refreshed.
     pub fn write(&self, content: &[u8]) -> io::Result<String> {
         let redacted = self.redact_for_storage(content);
         let hash = sha256_hex(&redacted);
@@ -68,8 +70,10 @@ impl BlobStore {
         let dir = self.root.join(&hash[..2]);
         create_private_dir_all(&dir)?;
         let path = dir.join(&hash);
-        if !refresh_existing(&path, &hash)? {
-            atomic_write_private_bytes(&path, &redacted)?;
+        if !refresh_existing(&path, &redacted)? {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(&redacted)?;
+            atomic_write_private_bytes(&path, &encoder.finish()?)?;
         }
         Ok(hash)
     }
@@ -83,8 +87,7 @@ impl BlobStore {
         }
     }
 
-    /// Return the bytes that would be persisted for `content` after the
-    /// mandatory env/pattern redaction.
+    /// Return the logical blob content after mandatory env/pattern redaction.
     pub fn redact_for_storage(&self, content: &[u8]) -> Vec<u8> {
         match std::str::from_utf8(content) {
             Ok(text) => redact_all(text).into_bytes(),
@@ -95,19 +98,21 @@ impl BlobStore {
         }
     }
 
-    /// Read the stored bytes for a lower-case SHA-256 reference. Reject malformed references
-    /// before touching the filesystem.
+    /// Read the decoded content for a lower-case SHA-256 reference. Reject
+    /// malformed references before touching the filesystem.
     pub fn read(&self, sha256: &str) -> io::Result<Vec<u8>> {
-        fs::read(self.blob_path(sha256)?)
+        let mut bytes = Vec::new();
+        open_blob(&self.blob_path(sha256)?)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
 
     /// Read at most `max_bytes` from the blob, without loading the rest of
     /// the file. Callers that only need a preview window should use this
     /// instead of [`Self::read`].
     pub fn read_prefix(&self, sha256: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-        let file = fs::File::open(self.blob_path(sha256)?)?;
+        let reader = open_blob(&self.blob_path(sha256)?)?;
         let mut buf = Vec::new();
-        file.take(max_bytes as u64).read_to_end(&mut buf)?;
+        reader.take(max_bytes as u64).read_to_end(&mut buf)?;
         Ok(buf)
     }
 
@@ -128,12 +133,37 @@ impl BlobStore {
     }
 }
 
-/// Whether `path` already holds `hash`'s content, refreshing its mtime when it
+fn open_blob(path: &Path) -> io::Result<Box<dyn Read>> {
+    let mut reader = BufReader::new(fs::File::open(path)?);
+    // Legacy writes always produced UTF-8, even for invalid input bytes.
+    // The gzip magic bytes cannot occur at the start of that text.
+    if reader.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
+        Ok(Box::new(MultiGzDecoder::new(reader)))
+    } else {
+        Ok(Box::new(reader))
+    }
+}
+
+/// Whether `path` already holds the expected content, refreshing its mtime when it
 /// does: content-addressed writes share one file, and the sweep keeps a blob
 /// touched inside its grace window.
-fn refresh_existing(path: &Path, hash: &str) -> io::Result<bool> {
-    if !path_matches_hash(path, hash)? {
-        return Ok(false);
+fn refresh_existing(path: &Path, content: &[u8]) -> io::Result<bool> {
+    match path_matches_content(path, content) {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        // A write can replace a missing blob or repair a damaged gzip stream.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::InvalidInput
+                    | io::ErrorKind::InvalidData
+                    | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     }
     match fs::OpenOptions::new().append(true).open(path) {
         Ok(file) => {
@@ -146,10 +176,18 @@ fn refresh_existing(path: &Path, hash: &str) -> io::Result<bool> {
     }
 }
 
-fn path_matches_hash(path: &Path, expected_hash: &str) -> io::Result<bool> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(sha256_hex(&bytes) == expected_hash),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+fn path_matches_content(path: &Path, mut expected: &[u8]) -> io::Result<bool> {
+    let mut reader = BufReader::new(open_blob(path)?);
+    loop {
+        let chunk = reader.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(expected.is_empty());
+        }
+        let Some(rest) = expected.strip_prefix(chunk) else {
+            return Ok(false);
+        };
+        expected = rest;
+        let consumed = chunk.len();
+        reader.consume(consumed);
     }
 }

@@ -45,6 +45,7 @@ Command audit rows:
 - Are queryable, exportable, and prunable through `orbit audit`.
 - Are also pruned past `retention.audit_days` by `orbit gc audit --apply`, host-wide, in the same batches as the run audit.
 - Should remain compact and should not embed transcript bodies.
+- Store schema v109 drops unused indexes on task IDs, trace IDs, actors, self-reported actors, and plugin names. SQLite can reuse the freed pages for later writes.
 - Past the audit cutoff, Health > Events, Incidents, Denials, `orbit audit` and the
   diagnostics friction view lose raw history by design, with no rollups. Lock contention
   instead reads `task_lock_denials`: durable workspace-scoped requester identities,
@@ -56,7 +57,7 @@ Activity/job traces and historical loop rows:
 
 - V2 envelope events are persisted through the SQLite-backed v2 audit store; historical `source: loop_event` rows remain opaque payloads in the same table and share its retention policy.
 - Payload blobs live under `.orbit/state/audit/` for workspace-local run reconstruction.
-- Use content-addressed blobs for payload bodies.
+- New payload blobs use gzip compression. The filename is the SHA-256 of the redacted, uncompressed content. Existing plain-text blobs stay readable at the same references and age out through normal retention. Workspace layout v11 requires a reader that understands both formats.
 - Are bounded by `orbit gc audit`: it plans by default and, with `--apply`, deletes this workspace's v2 audit rows, and rows whose workspace id is no longer registered, older than `retention.audit_days` (default 60) in batches of 1,000 rows, each its own write transaction, then sweeps the blobs under `.orbit/state/audit/blobs/` that no remaining run audit row, run step or pipeline state names. Another registered workspace keeps its own window. The opt-in `store-gc` routine runs it daily. `VACUUM` stays an operator action; each report shows the freed pages.
 - A blob is protected from the sweep while it is being published. The writer records `.orbit/state/audit/pending/<hash>` before it writes or reuses a blob and retires the marker after the row naming it commits; writing content that is already stored refreshes the blob's mtime. The sweep moves a candidate to `.orbit/state/audit/sweep/`, then rechecks the marker and the mtime (24-hour grace) and moves it back if either is fresh. A marker older than the audit cutoff belongs to a write that never published and is reclaimed with its blob.
 

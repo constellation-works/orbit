@@ -317,10 +317,10 @@ pub enum V2AuditEventKind {
         /// Task-scoped exact names requested at admission.
         #[serde(default)]
         requested_tools: Vec<String>,
-        /// Deduplicated activity baseline plus task requirements.
-        #[serde(default)]
+        /// Historical duplicate of `tools`, kept for reading existing events.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         effective_tools: Vec<String>,
-        /// Compatibility projection of `effective_tools`.
+        /// Deduplicated activity baseline plus task requirements.
         tools: Vec<String>,
         /// Policy mode the activity declared (`allow` or `deny`). Absent on
         /// records written before deny mode existed, which were all

@@ -230,7 +230,7 @@ pub(crate) fn dispatch_cli_invocation(
         task_id: task_id.map(ToOwned::to_owned),
         task_ids: task_ids.clone(),
         requested_tools: activity_tools.requested_tools.clone(),
-        effective_tools: activity_tools.effective_tools.clone(),
+        effective_tools: Vec::new(),
         tools: activity_tools.effective_tools.clone(),
         tool_policy: Some(tool_policy),
         tool_disallow_list: tool_disallow_list.clone(),

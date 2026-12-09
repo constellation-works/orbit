@@ -3,6 +3,7 @@
 use orbit_agent::{AgentRequest, apply_antigravity_print_timeout};
 use orbit_common::env_vars;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
+use orbit_common::text::floor_char_boundary;
 use orbit_tools::plugin::BrokeredCaller;
 use orbit_types::workflow::ActivityToolDenyPolicy;
 use orbit_types::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
@@ -33,6 +34,10 @@ use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
 use crate::context::PluginBrokerRun;
 
+const AUDIT_ARG_MAX_BYTES: usize = 1024;
+
+const AUDIT_ARG_TRUNCATED: &str = " [truncated]";
+
 struct ProviderArgvContext<'a> {
     provider_enum: Provider,
     cli_executor_args: &'a [String],
@@ -57,6 +62,19 @@ struct PreparedProviderArgv {
 }
 
 impl PreparedProviderArgv {
+    fn audit_argv_preview(&self) -> Vec<String> {
+        self.argv_redacted
+            .iter()
+            .map(|arg| {
+                if arg.len() <= AUDIT_ARG_MAX_BYTES {
+                    return arg.clone();
+                }
+                let end = floor_char_boundary(arg, AUDIT_ARG_MAX_BYTES - AUDIT_ARG_TRUNCATED.len());
+                format!("{}{AUDIT_ARG_TRUNCATED}", &arg[..end])
+            })
+            .collect()
+    }
+
     fn stdin_bytes<'a>(&self, prompt: &'a [u8]) -> &'a [u8] {
         if self.prompt_file.is_some() {
             &[]
@@ -126,7 +144,7 @@ fn stage_provider_argv(
     .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let argv_redacted: Vec<String> = audit_argv
         .iter()
-        .map(|a| ctx.redaction.apply_str(a))
+        .map(|arg| ctx.redaction.apply_str(arg))
         .collect();
 
     // The prompt the provider receives, whether on stdin or in its file.
@@ -438,7 +456,7 @@ pub(in super::super) fn dispatch_prepared_provider(
             .ok()
             .map(|bytes| format!("sha256:{}", orbit_types::identity::sha256_hex(bytes))),
         task_scope_blob_ref,
-        argv_redacted: staged_argv.argv_redacted.clone(),
+        argv_redacted: staged_argv.audit_argv_preview(),
         stdin_blob_ref: staged_argv.stdin_blob_ref.clone(),
         model: model_redacted,
         cwd: subprocess_cwd_string.clone(),
