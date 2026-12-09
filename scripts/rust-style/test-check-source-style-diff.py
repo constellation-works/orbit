@@ -184,6 +184,15 @@ UNDER_DOC_FIXED = "//! Doc.\n\nuse std::fmt;\n\npub(crate) use crate::b::B;\n" +
 UNCHANGED = "mod alpha;\nuse std::fmt;\n\nuse crate::a::A;\n" + TAIL
 
 
+# A multiline literal initializer whose closing brace is followed by a method chain.
+CHAINED_CONST = (
+    "struct Pair {\n    left: u32,\n}\n\nimpl Pair {\n    const fn value(&self) -> u32 {\n"
+    "        self.left\n    }\n}\n\n"
+    "mod inner {\n    use super::Pair;\n\n    const A: u32 = Pair {\n        // Why one.\n"
+    "        left: 1,\n    }\n    .value();\n"
+)
+
+
 def run_git(root, *args):
     completed = subprocess.run(
         ["git", "-c", "commit.gpgsign=false", *args],
@@ -797,6 +806,19 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/debt.rs:7: R12", result.stderr)
+
+    def test_method_chain_after_a_multiline_const_initializer_is_not_an_item(self):
+        root, base = make_repo(self)
+        commit(root, {"src/chained.rs": CHAINED_CONST + "\n    const B: u32 = 2;\n}\n" + TAIL}, "chain a const")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_adjacent_const_after_a_chained_initializer_still_fails(self):
+        root, base = make_repo(self)
+        commit(root, {"src/chained.rs": CHAINED_CONST + "    const B: u32 = 2;\n}\n" + TAIL}, "chain a const")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/chained.rs:19: R12: no blank line before this top-level item", result.stderr)
 
     def test_seeded_blank_line_fails_and_corrected_passes(self):
         root, base = make_repo(self)

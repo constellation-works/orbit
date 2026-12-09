@@ -354,6 +354,33 @@ def check_blank_lines(path, lines, report):
     scan_units(path, lines, begin, len(lines), 0, "module", report)
 
 
+def unit_last_row(lines, head_row, end, depth):
+    """The last row of the item whose head is at `head_row`, within lines[:end].
+
+    An item ends where a `;` or a closing brace returns to `depth`; a following row that
+    opens with `.` or `?` continues the expression, as in `Pair { .. }\n.value();`.
+    """
+    unit_end = head_row
+    while unit_end < end:
+        current = lines[unit_end]
+        if current.end_depth < depth:
+            break
+        if current.end_depth == depth and depth in current.closes:
+            following = unit_end + 1
+            if following < end and continues_expression(lines[following], depth):
+                unit_end = following
+                continue
+            break
+        unit_end += 1
+    return min(unit_end, end - 1)
+
+
+def continues_expression(line, depth):
+    """True when `line` opens with a method call, field access or `?` on the previous row."""
+    code = line.code_text.lstrip()
+    return line.start_depth == depth and (code.startswith("?") or code[:1] == "." and code[:2] != "..")
+
+
 def units(lines, begin, end, depth):
     """(first row, head row, last row, head) of each item at `depth` in lines[begin:end].
 
@@ -397,15 +424,7 @@ def units(lines, begin, end, depth):
             row = cursor if cursor > row else row + 1
             continue
         head = strip_attributes(lines[head_row].code_text)
-        unit_end = head_row
-        while unit_end < end:
-            current = lines[unit_end]
-            if current.end_depth < depth:
-                break
-            if current.end_depth == depth and depth in current.closes:
-                break
-            unit_end += 1
-        unit_end = min(unit_end, end - 1)
+        unit_end = unit_last_row(lines, head_row, end, depth)
         yield unit_start, head_row, unit_end, head
         row = unit_end + 1
 
@@ -1128,15 +1147,7 @@ def parse_items(lines, begin, end, depth):
         if head_row is None:
             break
         head = strip_attributes(lines[head_row].code_text)
-        unit_end = head_row
-        while unit_end < end:
-            current = lines[unit_end]
-            if current.end_depth < depth:
-                break
-            if current.end_depth == depth and depth in current.closes:
-                break
-            unit_end += 1
-        unit_end = min(unit_end, end - 1)
+        unit_end = unit_last_row(lines, head_row, end, depth)
         header = head
         cursor = head_row
         while not re.search(r"[{;]", header) and cursor < unit_end:
