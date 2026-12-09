@@ -4,6 +4,7 @@
 //! the store's guards decide.
 
 mod auto_landing;
+mod landing_stop;
 mod pr_supersession;
 
 use chrono::Utc;

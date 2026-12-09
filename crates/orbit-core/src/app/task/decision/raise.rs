@@ -58,8 +58,9 @@ use orbit_types::plugin::{InstalledPlugin, namespace_collides_with_tool};
 use orbit_types::task::{
     AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT,
     DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    PluginApply, Task, TaskHistoryEntry, TaskStatus, agent_decision_answers,
-    decision_requests_from_history, normalize_agent_decision_topic,
+    PluginApply, Task, TaskComplexity, TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation,
+    TaskRelationType, TaskStatus, TaskType, agent_decision_answers, decision_requests_from_history,
+    normalize_agent_decision_topic,
 };
 use serde_json::{Value, json};
 
@@ -73,6 +74,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 
 /// Most open agent-raised decision requests one workspace holds.
 const MAX_OPEN_AGENT_DECISIONS_PER_WORKSPACE: usize = 20;
@@ -108,6 +110,51 @@ pub struct AgentDecisionRaised {
     pub request: DecisionRequest,
     /// Whether the request already existed, so nothing was written.
     pub deduplicated: bool,
+}
+
+/// The human crew in `registry` a system-raised decision is assigned to: the
+/// operator's own, or else the first by name. `None` when no human crew is
+/// configured, so no task can hold the request.
+pub(crate) fn decision_human_crew(registry: ConfiguredCrewRegistryProjection) -> Option<String> {
+    registry.viewer_human_crew.or_else(|| {
+        registry
+            .human_crews
+            .iter()
+            .map(|crew| crew.name.clone())
+            .min()
+    })
+}
+
+/// The task that holds a system-raised decision for `crew`: a high-priority
+/// automation chore in backlog, tagged `tag` and related to each of `related`.
+pub(crate) fn decision_holder_params(
+    title: String,
+    description: String,
+    tag: &str,
+    related: &[&str],
+    crew: &str,
+) -> TaskAddParams {
+    TaskAddParams {
+        title,
+        description,
+        relations: related
+            .iter()
+            .map(|target| TaskRelation {
+                relation_type: TaskRelationType::RelatedTo,
+                target: (*target).to_string(),
+                regression: None,
+            })
+            .collect(),
+        tags: vec![tag.to_string()],
+        priority: TaskPriority::High,
+        complexity: TaskComplexity::Low,
+        task_type: Some(TaskType::Chore),
+        status: Some(TaskStatus::Backlog),
+        system_created: true,
+        crew: Some(crew.to_string()),
+        origin: Some(TaskOrigin::Automation),
+        ..TaskAddParams::default()
+    }
 }
 
 pub(crate) fn normalize_decision_question(question: &str) -> Result<&str, OrbitError> {

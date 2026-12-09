@@ -56,8 +56,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::{
     AgentDecisionOptionInput, CiFailureIdentity, ContextFilesWidening, ContextWideningStep, Task,
-    TaskComplexity, TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation, TaskRelationType,
-    TaskStatus, TaskType,
+    TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBaseRed, PrAutoFixHeadFailure};
 use serde::Serialize;
@@ -283,6 +282,20 @@ impl SharedBaseRepairWait {
                 recommended: false,
             },
         ]
+    }
+
+    /// The human-crew task that holds the owner decision for this wait.
+    fn decision_task(&self, crew: &str) -> TaskAddParams {
+        task::decision_holder_params(
+            format!(
+                "Choose who repairs the base failure {} and {} wait on",
+                self.repair_task_id, self.holding_task_id
+            ),
+            self.decision_task_description(),
+            SHARED_BASE_REPAIR_DECISION_TAG,
+            &[&self.repair_task_id, &self.holding_task_id],
+            crew,
+        )
     }
 
     fn decision_task_description(&self) -> String {
@@ -612,19 +625,6 @@ fn recorded_decision(repair_history: &[TaskHistoryEntry], key: &str) -> Option<S
         })
 }
 
-/// The human crew a system-raised decision is assigned to: the only one, or
-/// the operator's own, or else the first by name.
-fn decision_human_crew(runtime: &OrbitRuntime) -> Option<String> {
-    let registry = runtime.configured_crew_registry_projection();
-    registry.viewer_human_crew.or_else(|| {
-        registry
-            .human_crews
-            .iter()
-            .map(|crew| crew.name.clone())
-            .min()
-    })
-}
-
 /// Raise the decision request for `wait` on its human-crew task, filing that
 /// task only when no open task carries the wait's identity. The identity is
 /// the durable record: a refused raise (a decision cap), a crash between filing
@@ -637,7 +637,8 @@ fn raise_decision_once(
     wait: &SharedBaseRepairWait,
 ) -> Result<Option<SharedBaseDecision>, OrbitError> {
     runtime.ensure_coordination_task_write_permitted()?;
-    let Some(crew) = decision_human_crew(runtime) else {
+    let Some(crew) = task::decision_human_crew(runtime.configured_crew_registry_projection())
+    else {
         tracing::warn!(
             task_id = %wait.repair_task_id,
             "no human crew is configured to hold the shared base repair decision"
@@ -661,7 +662,7 @@ fn raise_decision_once(
             }
             let task_id = match filed_decision(runtime, &key)? {
                 Some(filed) => filed.task_id,
-                None => file_decision_task(runtime, wait, &crew)?.id,
+                None => task::add_task(runtime, wait.decision_task(&crew))?.id,
             };
             let decision = match task::raise_agent_decision_request(
                 runtime,
@@ -698,45 +699,6 @@ fn raise_decision_once(
         },
     )?;
     Ok(outcome)
-}
-
-/// File the human-crew task that holds the owner decision for `wait`.
-fn file_decision_task(
-    runtime: &OrbitRuntime,
-    wait: &SharedBaseRepairWait,
-    crew: &str,
-) -> Result<Task, OrbitError> {
-    task::add_task(
-        runtime,
-        TaskAddParams {
-            title: format!(
-                "Choose who repairs the base failure {} and {} wait on",
-                wait.repair_task_id, wait.holding_task_id
-            ),
-            description: wait.decision_task_description(),
-            relations: vec![
-                TaskRelation {
-                    relation_type: TaskRelationType::RelatedTo,
-                    target: wait.repair_task_id.clone(),
-                    regression: None,
-                },
-                TaskRelation {
-                    relation_type: TaskRelationType::RelatedTo,
-                    target: wait.holding_task_id.clone(),
-                    regression: None,
-                },
-            ],
-            tags: vec![SHARED_BASE_REPAIR_DECISION_TAG.to_string()],
-            priority: TaskPriority::High,
-            complexity: TaskComplexity::Low,
-            task_type: Some(TaskType::Chore),
-            status: Some(TaskStatus::Backlog),
-            system_created: true,
-            crew: Some(crew.to_string()),
-            origin: Some(TaskOrigin::Automation),
-            ..TaskAddParams::default()
-        },
-    )
 }
 
 /// The open decision task already filed for the wait `key`, found by its

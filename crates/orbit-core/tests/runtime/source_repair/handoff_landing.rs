@@ -832,6 +832,98 @@ fn refresh_from_advanced_base(f: &Fixture, checkout: &Path) -> String {
     git(checkout, &["rev-parse", "HEAD"])
 }
 
+fn a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard() {
+    // ORB-34192: pull request #13627's stop was `publication_identity_changed`
+    // from 08:45Z, and nothing asked. The first owner pass after thirty
+    // minutes raises one request on a human-crew holder, recommending the
+    // discard; the delivery task itself holds none.
+    let (mut f, _, _) = escalated_completion_fixture();
+    f.add_human_crew();
+    f.source.state = JobRunState::Success;
+    super::published_owner::save_run(&f, &f.source);
+    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
+    host.apply_task_automation_update(
+        &f.task,
+        TaskAutomationUpdate {
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let forge = Forge::for_fixture(&f);
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+    forge
+        .0
+        .lock()
+        .unwrap()
+        .pull
+        .as_mut()
+        .unwrap()
+        .blockers
+        .head_sha = "b".repeat(40);
+    let holders = |f: &Fixture| {
+        task::list_tasks(&f.runtime)
+            .unwrap()
+            .into_iter()
+            .filter(|holder| {
+                holder
+                    .tags
+                    .iter()
+                    .any(|tag| tag == task::LANDING_STOP_DECISION_TAG)
+            })
+            .collect::<Vec<_>>()
+    };
+    task::land_completion_authorized_tasks(&f.runtime).unwrap();
+    assert!(holders(&f).is_empty(), "a stop judged now has not stood");
+
+    // The same stop, as first recorded thirty-one minutes ago.
+    let recorded = task::get_task_history(&f.runtime, &f.task)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == task::LANDING_FOLLOW_UP_EVENT)
+        .expect("the pass records the stop");
+    let mut earlier = recorded.clone();
+    earlier.at = chrono::Utc::now() - chrono::Duration::minutes(31);
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![earlier],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    task::land_completion_authorized_tasks(&f.runtime).unwrap();
+    task::land_completion_authorized_tasks(&f.runtime).unwrap();
+
+    let holders = holders(&f);
+    assert_eq!(holders.len(), 1, "{holders:?}");
+    let raised = task::get_task_decision_requests(&f.runtime, &holders[0].id).unwrap();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert_eq!(raised[0].state, DecisionRequestState::Open);
+    assert_eq!(
+        raised[0]
+            .answers
+            .iter()
+            .map(|answer| answer.label.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Discard the candidate and run the task again",
+            "Finish it by hand",
+            "Leave it"
+        ],
+        "the discard is recommended, and no repair is offered"
+    );
+    assert!(
+        task::get_task_decision_requests(&f.runtime, &f.task)
+            .unwrap()
+            .iter()
+            .all(|request| request.gate != orbit_types::task::DecisionGate::AgentRequest),
+        "no request is raised on the delivery task"
+    );
+    assert_eq!(forge.0.lock().unwrap().merges, 0, "nothing merged");
+}
+
 fn a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head() {
     // ORB-26871: a held delivery's PR was brought up to its base (branch
     // update) and squash-merged; settle-merged refused it as unmerged.
@@ -1440,6 +1532,7 @@ crate::scenario_table!(
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,
     periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting,
     the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_unchanged,
+    a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard,
     a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head,
     a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure,
     a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle,

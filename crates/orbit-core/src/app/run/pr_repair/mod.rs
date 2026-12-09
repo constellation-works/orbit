@@ -14,7 +14,7 @@ use ledger::record_out_of_run_start;
 
 pub(crate) use admission::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
-    admit_pr_infrastructure,
+    admit_pr_infrastructure, pr_auto_fix_spent,
 };
 pub(crate) use adoption::{live_out_of_run_auto_fixes, repair_out_of_run_pull_requests};
 pub(crate) use held::{auto_fix_stopped, handed_back_hold, held_refusal, unrepaired_check_repair};

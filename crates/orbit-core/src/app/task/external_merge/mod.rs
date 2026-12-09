@@ -77,7 +77,9 @@
 //!
 //! The same tick also finishes a delivery nobody is left to merge: an
 //! authorised (`completion: done`) run that held or ended with its PR open, once
-//! the checks pass ([`auto_land`], ORB-25966).
+//! the checks pass ([`auto_land`], ORB-25966). A stop it cannot clear that
+//! has stood thirty minutes raises one decision request for the operator
+//! ([`landing_stop`]).
 //!
 //! `orbit.workflow.land` merges the delivery PR of a task in `review` and then
 //! settles it here ([`land`]), so a landing and an observed merge complete a
@@ -88,6 +90,7 @@ mod candidate;
 mod entry;
 mod handoff;
 mod land;
+mod landing_stop;
 mod merge_audit;
 mod model;
 mod persistence;
@@ -106,6 +109,7 @@ pub(crate) use entry::settle_externally_merged_task_as;
 pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
 pub use land::land_task_pull_request;
 pub(crate) use land::{open_recorded_pull_requests, preflight_handoff_landing};
+pub(crate) use landing_stop::STALLED_REVIEW_AFTER;
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };
@@ -117,3 +121,5 @@ pub use rescued::settle_recovered_claim_merge;
 
 #[cfg(feature = "test-support")]
 pub use auto_land::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};
+#[cfg(feature = "test-support")]
+pub use landing_stop::{LANDING_STOP_ASKED_EVENT, LANDING_STOP_DECISION_TAG, LandingStopAsked};

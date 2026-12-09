@@ -13,10 +13,8 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app::task::TaskRow;
+use crate::app::task::{STALLED_REVIEW_AFTER, TaskRow};
 use crate::runtime::task_pr_forge::ReviewDeliveryHead;
-
-const STALLED_AFTER: chrono::Duration = chrono::Duration::minutes(30);
 
 struct Stop {
     reason: String,
@@ -92,7 +90,7 @@ pub(super) fn stalled_review(
                 "GitHub did not establish when PR #{number}'s current head was pushed and checked"
             ))
         })?;
-        if now - since < STALLED_AFTER {
+        if now - since < STALLED_REVIEW_AFTER {
             return Ok(None);
         }
         if head.conflicting {

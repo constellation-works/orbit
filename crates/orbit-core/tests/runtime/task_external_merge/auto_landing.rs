@@ -35,7 +35,7 @@ crate::scenario_table!(
 );
 
 /// A finished delivery run of `task` that carried `completion`.
-fn delivery_run(
+pub(super) fn delivery_run(
     fx: &Fixture,
     task: &str,
     completion: &str,
@@ -81,7 +81,7 @@ fn delivery_run(
 }
 
 /// The watch's `passed` observation of the scripted pull request.
-fn observe_passed(fx: &Fixture, task: &str) {
+pub(super) fn observe_passed(fx: &Fixture, task: &str) {
     let note = RecordedLandingChecksObservation::settled(
         LandingChecksObservationState::Passed,
         LAND_PR.to_string(),
@@ -108,7 +108,7 @@ fn observe_passed(fx: &Fixture, task: &str) {
         .unwrap();
 }
 
-fn follow_ups(fx: &Fixture, task: &str) -> Vec<LandingFollowUp> {
+pub(super) fn follow_ups(fx: &Fixture, task: &str) -> Vec<LandingFollowUp> {
     task::get_task_history(&fx.runtime, task)
         .unwrap()
         .iter()

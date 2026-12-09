@@ -3,10 +3,10 @@ title: Human Decision Channel — Overview
 owner: claude
 created_date: 2026-10-24
 updated_date: 2026-12-09
-last_validated: 2026-11-28
+last_validated: 2026-12-09
 status: Accepted
 stage: shipped
-next: "Complete plugin-request notifications, mail rendering and first downstream adoption; build decision routing, approved and not built (ORB-33806); build landing stop requests, approved and not built (ORB-34192)"
+next: "Complete plugin-request notifications, mail rendering and first downstream adoption; build decision routing, approved and not built (ORB-33806); landing stop requests built (ORB-34235)"
 feature: human-decision-channel
 doc_role: overview
 type: design
@@ -144,11 +144,12 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Standing `warn` notices: trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (built, [ORB-30030]) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
 | Who answers a request: kinds, one routing table, waits, seats (approved, not built) | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806] |
-| A review pull request the owner landing cannot merge raises one request per pull request and head (approved, not built) | [specs/landing-stop.md](./specs/landing-stop.md) | [ORB-34192] |
+| A review pull request the owner landing cannot merge raises one request per pull request and head | [specs/landing-stop.md](./specs/landing-stop.md) | [ORB-34192], [ORB-34235] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
 ## Task References
 
+- [ORB-34235] — built landing stop requests.
 - [ORB-34192] — designed landing stop requests: a stopped owner landing asks.
 - [ORB-33806] — designed decision routing: who answers a request.
 - [ORB-29998] — implements the `NoticeStanding` trigger and `notice_after` (§13 slice 1).
