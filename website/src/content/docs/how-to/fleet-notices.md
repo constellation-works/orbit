@@ -95,9 +95,12 @@ holds the record.
 
 ## Notices for agents
 
-**MCP.** The `notice` toolset exposes `orbit.notice.post`, `orbit.notice.list`,
-`orbit.notice.show` and `orbit.notice.close`. A server without a role does not
-include it: start it with `orbit mcp serve --toolset notice`, or choose a
+**MCP.** The `notice` toolset exposes `orbit_notice_post`, `orbit_notice_list`,
+`orbit_notice_show` and `orbit_notice_close`, the names clients see in
+`tools/list`. `orbit tool run` takes the canonical dotted names instead:
+`orbit.notice.post`, `orbit.notice.list`, `orbit.notice.show` and
+`orbit.notice.close`. A server without a role does not include it: start it
+with `orbit mcp serve --toolset notice`, or choose a
 [role or toolset](/how-to/mcp-integration/#toolsets) that does.
 `orbit tool run` and activities reach the tools under their own permissions.
 
@@ -139,5 +142,6 @@ notice's actual home workspace, even when someone else posted it:
 orbit --workspace <home> notice show <notice-id>
 ```
 
-Over MCP, the same steps pass `workspace` to `orbit.notice.list` and
-`orbit.notice.show`.
+Over MCP, the same steps pass `workspace` to `orbit_notice_list` and
+`orbit_notice_show`. `orbit tool run` takes the canonical dotted names,
+`orbit.notice.list` and `orbit.notice.show`.
