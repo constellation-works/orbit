@@ -12,7 +12,7 @@ use orbit_types::tool::{McpCapability, McpTransport};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Page size of `GET /api/audit` when the request names no limit.
 const AUDIT_HTTP_DEFAULT_LIMIT: usize = 50;
@@ -271,7 +271,7 @@ pub struct AuditPolicyDenialStats {
 /// Backed by SQLite; survives process restarts. For in-process session events only, see
 /// [`crate::runtime::RuntimeKernel::list_session_events`].
 pub fn list_audit_events(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
     tool: Option<String>,
     status: Option<AuditEventStatus>,
@@ -282,7 +282,7 @@ pub fn list_audit_events(
 }
 
 pub fn list_audit_events_with_kind(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
     tool: Option<String>,
     target_type: Option<String>,
@@ -320,7 +320,7 @@ pub fn list_audit_events_with_kind(
 /// Every matching event, newest first, read in pages so an export is
 /// never cut at the store's default page size.
 pub fn export_audit_events(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
     tool: Option<String>,
 ) -> Result<Vec<AuditEvent>, OrbitError> {
@@ -355,7 +355,7 @@ pub fn export_audit_events(
 }
 
 pub fn list_audit_events_filtered(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &AuditEventFilter,
 ) -> Result<Vec<AuditEvent>, OrbitError> {
     rt.stores().host_store().read()?.audit_event().list(filter)
@@ -363,7 +363,7 @@ pub fn list_audit_events_filtered(
 
 /// Returns exact persistent audit rows by their database IDs, newest first.
 pub fn list_audit_events_by_ids(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &[i64],
     workspace_id: Option<&str>,
 ) -> Result<Vec<AuditEvent>, OrbitError> {
@@ -377,7 +377,7 @@ pub fn list_audit_events_by_ids(
 /// The audit listing of `orbit audit list` and `GET /api/audit`: selects
 /// the rows for `profile` and says where the listing resumes.
 pub fn audit_listing_page(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     columns: AuditListingColumns,
     profile: AuditListingProfile,
 ) -> Result<AuditListingPage, OrbitError> {
@@ -433,7 +433,7 @@ pub fn audit_listing_page(
 }
 
 fn audit_listing_store_window(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &AuditEventFilter,
 ) -> Result<AuditListingPage, OrbitError> {
     let events = list_audit_events_filtered(rt, filter)?;
@@ -454,7 +454,7 @@ fn audit_listing_store_window(
 /// last row examined, so a capped scan can be continued instead of looking
 /// finished.
 fn audit_listing_scan(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mut filter: AuditEventFilter,
     post_filter: &AuditPostFilter,
 ) -> Result<AuditListingPage, OrbitError> {
@@ -499,7 +499,7 @@ fn audit_listing_scan(
     })
 }
 
-pub fn show_audit_event(rt: &OrbitRuntime, id: i64) -> Result<AuditEvent, OrbitError> {
+pub fn show_audit_event(rt: &Stored, id: i64) -> Result<AuditEvent, OrbitError> {
     rt.stores()
         .host_store()
         .read()?
@@ -508,17 +508,14 @@ pub fn show_audit_event(rt: &OrbitRuntime, id: i64) -> Result<AuditEvent, OrbitE
         .ok_or_else(|| OrbitError::InvalidInput(format!("audit event not found: {id}")))
 }
 
-pub fn prune_audit_events(
-    rt: &OrbitRuntime,
-    older_than: &DateTime<Utc>,
-) -> Result<usize, OrbitError> {
+pub fn prune_audit_events(rt: &Stored, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
     rt.stores()
         .host_store()
         .write(|tx| tx.audit_event().prune(older_than))
 }
 
 pub fn audit_event_stats(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
     tool: Option<String>,
 ) -> Result<AuditStats, OrbitError> {
@@ -547,10 +544,7 @@ pub fn audit_event_stats(
 ///
 /// This is [`AuditStats::total`] without the duration samples
 /// [`audit_event_stats`] reads and sorts to compute a percentile.
-pub fn audit_event_count(
-    rt: &OrbitRuntime,
-    since: Option<DateTime<Utc>>,
-) -> Result<i64, OrbitError> {
+pub fn audit_event_count(rt: &Stored, since: Option<DateTime<Utc>>) -> Result<i64, OrbitError> {
     rt.stores()
         .host_store()
         .read()?
@@ -562,7 +556,7 @@ pub fn audit_event_count(
 /// after `since`. Empty hours are NOT in the result; callers must zero-fill
 /// when rendering a sparkline that needs every bucket.
 pub fn audit_event_hourly_buckets(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: &DateTime<Utc>,
 ) -> Result<Vec<(String, i64)>, OrbitError> {
     rt.stores()
@@ -575,7 +569,7 @@ pub fn audit_event_hourly_buckets(
 /// Canonical SQLite capability/policy decisions by operation, excluding
 /// coordination and settlement refusals and duplicate invocation evidence.
 pub fn audit_denials_by_operation(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<&DateTime<Utc>>,
 ) -> Result<Vec<(String, i64)>, OrbitError> {
     const EXCLUDED_TOOLS: &[&str] = &[
@@ -595,7 +589,7 @@ pub fn audit_denials_by_operation(
 /// Shared policy-denial population for the dashboard and audit CLI.
 /// Raw `AuditStats::denied_count` remains the forensic row count.
 pub fn audit_policy_denial_stats(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<&DateTime<Utc>>,
 ) -> Result<AuditPolicyDenialStats, OrbitError> {
     use orbit_store::contract::V2AuditEventFilter;
@@ -663,7 +657,7 @@ pub fn audit_policy_denial_stats(
 /// can name the denominator it was computed over instead of quietly
 /// dropping the ~92% of MCP calls Orbit cannot authenticate.
 pub fn audit_tool_call_counts_by_attribution(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<&DateTime<Utc>>,
 ) -> Result<Vec<AuditAttributionAggregate>, OrbitError> {
     rt.stores()
@@ -678,7 +672,7 @@ pub fn audit_tool_call_counts_by_attribution(
 /// `total`, `failures`, MCP/CLI surface counts, and `avg_duration_ms`.
 /// Backs the audit-summary side panel.
 pub fn audit_event_aggregates_by_tool(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: &DateTime<Utc>,
 ) -> Result<Vec<AuditToolAggregate>, OrbitError> {
     rt.stores()
@@ -691,7 +685,7 @@ pub fn audit_event_aggregates_by_tool(
 /// Callable tool calls at or after `since`, one row per tool and
 /// server-derived model. The per-tool aggregate is unchanged.
 pub fn audit_event_aggregates_by_tool_model(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: &DateTime<Utc>,
 ) -> Result<Vec<AuditToolModelAggregate>, OrbitError> {
     rt.stores()
@@ -709,7 +703,7 @@ pub fn audit_event_aggregates_by_tool_model(
 /// `opus`, and `claude-opus-5` is a single row, and `kind` separates
 /// synthetic and human actors from real agents without matching on the label.
 pub fn audit_event_aggregates_by_actor(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: &DateTime<Utc>,
 ) -> Result<Vec<AuditActorAggregate>, OrbitError> {
     rt.stores()
@@ -726,7 +720,7 @@ pub fn audit_event_aggregates_by_actor(
 /// mutated nor withheld — `list_audit_events_filtered` remains the
 /// authority on evidence.
 pub fn audit_failure_incidents(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     query: &FailureIncidentQuery,
 ) -> Result<FailureIncidentReport, OrbitError> {
     let (failures, truncated) = rt.sqlite_store()?.read()?.incident().failures(query)?;

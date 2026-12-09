@@ -238,13 +238,14 @@ fn deferral_limit_on_an_admission_section() {
     );
 
     let limit = deferred["pass_deferred"]["limit"].as_u64().unwrap();
-    let mut state: PipelineState = orbit_core::app::run::read_run_state(&runtime, &exhausted)
-        .unwrap()
-        .unwrap();
+    let mut state: PipelineState =
+        orbit_core::app::run::read_run_state(runtime.stored(), &exhausted)
+            .unwrap()
+            .unwrap();
     let mut streak: DrainAdmissionPass = serde_json::from_value(pass).unwrap();
     streak.consecutive_pass_failures = u32::try_from(limit - 1).unwrap();
     state.pull_drain.drain_last_pass = Some(streak);
-    orbit_core::app::run::write_run_state(&runtime, &exhausted, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &exhausted, &state).unwrap();
     let failed =
         classify(&runtime, &exhausted, json!({})).expect_err("a pass at the deferral limit fails");
     assert!(
@@ -371,7 +372,7 @@ fn passes_held_out_by_a_shared_holder() {
     let pass = last_pass(&runtime, &drain);
     assert_eq!(pass["consecutive_pass_failures"], 0, "{pass}");
     assert_eq!(pass.get("last_pass_error_code"), None, "{pass}");
-    let counters = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let counters = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

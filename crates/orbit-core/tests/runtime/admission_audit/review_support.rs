@@ -437,7 +437,7 @@ impl Gated {
 
     /// The task's comments, oldest first.
     pub(super) fn comments(&self) -> Vec<String> {
-        task::get_task_comments(&self.fixture.runtime, &self.task_id)
+        task::get_task_comments(self.fixture.runtime.stored(), &self.task_id)
             .expect("read comments")
             .into_iter()
             .map(|comment| comment.message)
@@ -496,10 +496,13 @@ impl Gated {
     }
 
     pub(super) fn certificate(&self) -> ReviewCertificate {
-        let artifact =
-            task::get_task_artifact(&self.fixture.runtime, &self.task_id, REVIEW_GATE_ARTIFACT)
-                .expect("read")
-                .expect("certificate artifact");
+        let artifact = task::get_task_artifact(
+            self.fixture.runtime.stored(),
+            &self.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .expect("read")
+        .expect("certificate artifact");
         serde_json::from_slice(&artifact.content).expect("certificate json")
     }
 }

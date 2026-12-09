@@ -68,7 +68,7 @@ pub(crate) fn run_deterministic(
             | CoreDeterministicAction::PrepareEscalationTriage
     ) {
         crate::app::automation::members::require_claim_owner(
-            runtime,
+            runtime.stored(),
             action,
             input,
             owner_run_id(&tool_context),
@@ -175,11 +175,11 @@ pub(crate) fn run_deterministic(
         // terminal runs' pipeline state, settled applied journal rows, and
         // stored backlog forecasts under their retention windows.
         CoreDeterministicAction::StoreGc => {
-            let audit = gc::gc_audit(runtime, true, None)
+            let audit = gc::gc_audit(runtime.stored(), true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-            let runs = gc::gc_runs(runtime, true, None)
+            let runs = gc::gc_runs(runtime.stored(), true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-            let journal = gc::gc_journal(runtime, true, None)
+            let journal = gc::gc_journal(runtime.stored(), true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
             Ok(serde_json::json!({ "audit": audit, "runs": runs, "journal": journal }))
         }
@@ -233,7 +233,7 @@ pub(crate) fn run_deterministic(
         // [ORB-10819]. Gates the start of the next iteration only; nothing
         // here cancels or shortens an in-flight child run.
         CoreDeterministicAction::DrainWindow => {
-            workspace_auto::drain_window(runtime, action, input)
+            workspace_auto::drain_window(runtime.stored(), action, input)
         }
         // [ORB-13625] One follower pull-drain iteration: reconcile earlier
         // admissions, then top free slots up from the owner.
@@ -254,7 +254,9 @@ pub(crate) fn run_deterministic(
         // tasks, failed/timeout job-runs, and unresolved check_later notes.
         // Read-only; empty is success. Optional `fail_if_nonempty` fails
         // closed for a workspace-wide leftover set.
-        CoreDeterministicAction::ScanUnresolvedWork => scan_unresolved_work(runtime, action, input),
+        CoreDeterministicAction::ScanUnresolvedWork => {
+            scan_unresolved_work(runtime.stored(), action, input)
+        }
         // Materialize a workspace-scoped task-pilot working set and partition
         // it into bounded groups without promoting or dispatching any task.
         CoreDeterministicAction::PrepareTaskPilot => task_pilot::prepare(runtime, action, input),
@@ -409,8 +411,13 @@ pub(crate) fn run_deterministic(
         // (cancel it when every such child was cancelled), or apply the
         // explicit workspace-sequencer recording policy.
         CoreDeterministicAction::PipelineSuccessGuard => {
-            let output = crate::app::run::pipeline_success_guard(runtime, action, input)?;
-            crate::app::run::record_pipeline_results_audit(runtime, action, input, &output)?;
+            let output = crate::app::run::pipeline_success_guard(runtime.stored(), action, input)?;
+            crate::app::run::record_pipeline_results_audit(
+                runtime.stored(),
+                action,
+                input,
+                &output,
+            )?;
             Ok(output)
         }
         // Post-loop gate signal [ORB-15514]: when the admission window never

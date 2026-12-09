@@ -36,7 +36,7 @@ fn admit(
     let is_done = |id: &str| {
         graph.is_done(id)
             || matches!(
-                task::get_dependency_task(context.runtime, id),
+                task::get_dependency_task(context.runtime.stored(), id),
                 Ok(Some(target)) if target.status == TaskStatus::Done
             )
     };
@@ -44,7 +44,7 @@ fn admit(
         PromotionAuthority::CiSweep(filing, authorized) => {
             let mut admission_task = current.clone();
             if snapshot.status == TaskStatus::Proposed && current.status == TaskStatus::Backlog {
-                if operation_was_applied(context.runtime, task_id, operation_id)
+                if operation_was_applied(context.runtime.stored(), task_id, operation_id)
                     .map_err(refused(task_id, "apply_failed"))?
                 {
                     // The atomic CI-sweep write itself promotes to backlog.

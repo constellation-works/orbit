@@ -24,7 +24,7 @@ use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// The wrapper job that occupies a leaf slot.
 const LEAF_JOB_NAME: &str = "task_auto_pipeline";
@@ -182,7 +182,7 @@ pub(crate) fn occupancy_json(runs: &[LeafRunOccupancy], free_slots: usize) -> Va
 /// `lock_holders` is the readiness snapshot's selector -> holder map, reused so
 /// a blocker named here is the same task the exclusion reasons name.
 pub(crate) fn read_leaf_occupancy(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     leaf_runs: &[(String, Vec<String>)],
     lock_holders: &BTreeMap<String, Vec<String>>,
 ) -> Result<Vec<LeafRunOccupancy>, OrbitError> {
@@ -201,7 +201,7 @@ pub(crate) fn read_leaf_occupancy(
                 run_id,
                 &lineage,
                 lock_holders,
-                runtime.footprint_lock_modes(),
+                runtime.base().footprint_lock_modes(),
             );
             LeafRunOccupancy {
                 run_id: run_id.clone(),
@@ -218,7 +218,7 @@ pub(crate) fn read_leaf_occupancy(
 /// Every run state reachable from the wrappers within [`MAX_DISPATCH_DEPTH`],
 /// read one level at a time so each level costs one batched store call.
 fn read_dispatch_lineage(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     wrapper_run_ids: &[String],
 ) -> Result<BTreeMap<String, PipelineState>, OrbitError> {
     let mut lineage: BTreeMap<String, PipelineState> = BTreeMap::new();

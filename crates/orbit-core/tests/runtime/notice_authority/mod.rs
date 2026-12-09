@@ -250,7 +250,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
 
 fn notice_audit(runtime: &OrbitRuntime, status: AuditEventStatus) -> usize {
     orbit_core::app::audit::list_audit_events_with_kind(
-        runtime,
+        runtime.stored(),
         None,
         None,
         Some("notice".into()),
@@ -1289,7 +1289,7 @@ fn cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick() {
         "{shown}"
     );
 
-    orbit_core::app::notice::run_notice_closure_tick(&home).unwrap();
+    orbit_core::app::notice::run_notice_closure_tick(home.stored()).unwrap();
     let shown = call(&home, "orbit.notice.show", json!({"id": id}), &operator).unwrap();
     assert_eq!(
         shown["history"].as_array().unwrap().last().unwrap()["action"],

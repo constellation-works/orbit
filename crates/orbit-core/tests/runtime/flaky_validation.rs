@@ -77,7 +77,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
             )
             .unwrap();
         }
-        let history = task::get_task_history(&runtime, id).unwrap();
+        let history = task::get_task_history(runtime.stored(), id).unwrap();
         let observed = history
             .iter()
             .filter(|entry| entry.event == FLAKY_VALIDATION_EVENT)

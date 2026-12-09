@@ -16,6 +16,8 @@ use super::projection::{
     step_index_by_id,
 };
 use crate::RuntimeKernel;
+use crate::base::Base;
+use crate::stored::Stored;
 
 pub const MAX_RECOVERY_ATTEMPTS: usize = 8;
 
@@ -431,9 +433,6 @@ impl RuntimeKernel {
         self.collect_run_provider_processes_with(run_id, probe_process_liveness)
     }
 
-    /// Inner, testable form of [`Self::collect_run_provider_processes`] with the
-    /// liveness probe injected, so pairing and projection can be asserted
-    /// without depending on real live PIDs.
     pub fn collect_run_provider_processes_with<P>(
         &self,
         run_id: &str,
@@ -442,54 +441,12 @@ impl RuntimeKernel {
     where
         P: Fn(u32, Option<&str>) -> ProcessLiveness,
     {
-        Ok(self
-            .collect_run_audit_view_with(run_id, probe)?
-            .provider_processes)
+        self.stored()
+            .collect_run_provider_processes_with(run_id, probe)
     }
 
-    /// Both audit-derived halves of a run inspection — its reconstructed steps
-    /// and the provider children its activities spawned — from one scan.
-    ///
-    /// `orbit run show` needs the steps because a v2 pipeline run keeps them
-    /// only here: its job-run record's `steps` are empty while the same trail
-    /// answers `orbit run events` in full [ORB-12113]. Paying for one read
-    /// rather than two is the same reason [`Self::collect_run_execution_progress`]
-    /// exists.
     pub fn collect_run_audit_view(&self, run_id: &str) -> Result<RunAuditView, OrbitError> {
-        self.collect_run_audit_view_with(run_id, probe_process_liveness)
-    }
-
-    /// Inner, testable form of [`Self::collect_run_audit_view`] with the
-    /// liveness probe injected, so pairing and projection can be asserted
-    /// without depending on real live PIDs.
-    pub(crate) fn collect_run_audit_view_with<P>(
-        &self,
-        run_id: &str,
-        probe: P,
-    ) -> Result<RunAuditView, OrbitError>
-    where
-        P: Fn(u32, Option<&str>) -> ProcessLiveness,
-    {
-        let events = self.collect_run_audit_events(run_id)?;
-        let steps = audit_steps_from_events(&events);
-        let script_executions = super::scripts::script_executions_from_events(run_id, &events);
-        // The newest run finish decides, even when it carries no diagnostic.
-        let error_diagnostic = events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.body {
-                RunTrailBody::RunFinished { error_diagnostic } => Some(error_diagnostic.clone()),
-                _ => None,
-            })
-            .flatten();
-        let provider_processes =
-            provider_processes_from_events(run_id, events, &step_index_by_id(&steps), probe);
-        Ok(RunAuditView {
-            error_diagnostic,
-            steps,
-            provider_processes,
-            script_executions,
-        })
+        self.stored().collect_run_audit_view(run_id)
     }
 
     /// [ORB-11752] The run's live progress: open activity step plus a bounded,
@@ -528,25 +485,7 @@ impl RuntimeKernel {
     }
 
     pub fn collect_run_audit_events(&self, run_id: &str) -> Result<Vec<RunAuditEvent>, OrbitError> {
-        let mut rows = Vec::new();
-        let mut offset = 0;
-        loop {
-            let page = self.list_v2_audit_events(V2AuditEventFilter {
-                workspace_id: String::new(),
-                run_id: Some(run_id.to_string()),
-                source: Some("v2_envelope".to_string()),
-                limit: Some(RUN_AUDIT_PAGE_SIZE),
-                offset: Some(offset),
-                ..Default::default()
-            })?;
-            let page_len = page.len();
-            rows.extend(page);
-            if page_len < RUN_AUDIT_PAGE_SIZE {
-                break;
-            }
-            offset += page_len;
-        }
-        Ok(run_audit_events_from_rows(rows.into_iter().rev()))
+        self.stored().collect_run_audit_events(run_id)
     }
 
     /// The newest valid timestamp carried by the newest v2 envelope rows for
@@ -569,9 +508,7 @@ impl RuntimeKernel {
     }
 
     pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
-        Ok(audit_steps_from_events(
-            &self.collect_step_lifecycle_events(run_id)?,
-        ))
+        self.stored().collect_run_audit_steps(run_id)
     }
 
     /// Reconstruct the current in-flight or latest finished step from a run's
@@ -597,40 +534,11 @@ impl RuntimeKernel {
         ))
     }
 
-    /// Lifecycle rows for one run, oldest first, paging until the trail ends.
-    ///
-    /// The store filter keeps the rows the step projections would have kept
-    /// from [`Self::collect_run_audit_events`]: valid JSON, a string
-    /// `event_id`, and one of [`STEP_LIFECYCLE_KINDS`]. Order is `ts ASC, id
-    /// ASC`, the order left after that reader reverses its newest-first pages.
-    /// A repeated `event_id` keeps the last payload in that order, as the full
-    /// trail does. Paging bounds each read; it is not a row cap.
     fn collect_step_lifecycle_events(
         &self,
         run_id: &str,
     ) -> Result<Vec<RunAuditEvent>, OrbitError> {
-        let mut rows = Vec::new();
-        let mut offset = 0;
-        loop {
-            let page = self.list_v2_audit_events(V2AuditEventFilter {
-                workspace_id: String::new(),
-                run_id: Some(run_id.to_string()),
-                source: Some("v2_envelope".to_string()),
-                oldest_first: true,
-                body_kinds: STEP_LIFECYCLE_KINDS.map(str::to_string).to_vec(),
-                limit: Some(RUN_AUDIT_PAGE_SIZE),
-                offset: Some(offset),
-                ..Default::default()
-            })?;
-            let page_len = page.len();
-            rows.extend(page);
-            if page_len < RUN_AUDIT_PAGE_SIZE {
-                break;
-            }
-            offset += page_len;
-        }
-
-        Ok(run_audit_events_from_rows(rows))
+        self.stored().collect_step_lifecycle_events(run_id)
     }
 
     /// Recover the most recent bounded recovery-attempt evidence for a run.
@@ -650,70 +558,12 @@ impl RuntimeKernel {
             .unwrap_or_else(RunRecoveryAttempts::unavailable))
     }
 
-    /// Recovery evidence for a list page from one audit-store handle.
-    ///
-    /// [ORB-11625] The previous list path scanned each run's full v2 envelope
-    /// (`limit: 50_000`) and opened the audit store once per row. This loads
-    /// only step- and final-recovery rows, each capped per run at
-    /// `RECOVERY_FETCH_PER_RUN`, and a presence set for `unavailable` vs
-    /// `not_attempted`. A page-wide LIMIT is not used: it would starve later
-    /// runs with shorter histories. Store-handle reuse is ORB-11632; this
-    /// method must not add a per-run `Store::open`.
     pub fn collect_run_recovery_attempts_for_runs(
         &self,
         run_ids: &[String],
     ) -> Result<RunRecoveryAttemptsPage, OrbitError> {
-        if run_ids.is_empty() {
-            return Ok(RunRecoveryAttemptsPage {
-                by_run_id: HashMap::new(),
-                event_queries: 0,
-                presence_queries: 0,
-                per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
-            });
-        }
-
-        let workspace_id = self.workspace_id()?;
-        let snapshot = self.stores().host_store().read()?;
-        let v2 = snapshot.v2_audit();
-        let mut rows = v2.list_for_runs_partitioned(
-            &workspace_id,
-            run_ids,
-            Some("v2_envelope"),
-            Some("step_recovery_attempted"),
-            RECOVERY_FETCH_PER_RUN,
-        )?;
-        rows.extend(v2.list_for_runs_partitioned(
-            &workspace_id,
-            run_ids,
-            Some("v2_envelope"),
-            Some("final_recovery_attempted"),
-            RECOVERY_FETCH_PER_RUN,
-        )?);
-        // Merge newest first before applying the shared per-run display limit.
-        rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
-        let present = v2.run_ids_with_events(&workspace_id, run_ids, Some("v2_envelope"))?;
-
-        let mut grouped: HashMap<String, Vec<orbit_store::V2AuditEventRow>> = HashMap::new();
-        for row in rows {
-            grouped.entry(row.run_id.clone()).or_default().push(row);
-        }
-
-        let mut by_run_id = HashMap::new();
-        for run_id in run_ids {
-            let attempts = match grouped.get(run_id) {
-                Some(run_rows) => recovery_attempts_from_partitioned_rows(run_id, run_rows),
-                None if present.contains(run_id) => RunRecoveryAttempts::not_attempted(),
-                None => RunRecoveryAttempts::unavailable(),
-            };
-            by_run_id.insert(run_id.clone(), attempts);
-        }
-
-        Ok(RunRecoveryAttemptsPage {
-            by_run_id,
-            event_queries: 2,
-            presence_queries: 1,
-            per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
-        })
+        self.stored()
+            .collect_run_recovery_attempts_for_runs(run_ids)
     }
 
     /// Collect CLI invocation records for a run, optionally stopping after
@@ -791,6 +641,205 @@ impl RuntimeKernel {
         Ok(records)
     }
 
+    pub(super) fn v2_audit_blob_root(&self) -> PathBuf {
+        self.base().v2_audit_blob_root()
+    }
+}
+
+impl Stored {
+    /// Inner, testable form of [`RuntimeKernel::collect_run_provider_processes`] with the
+    /// liveness probe injected, so pairing and projection can be asserted
+    /// without depending on real live PIDs.
+    pub fn collect_run_provider_processes_with<P>(
+        &self,
+        run_id: &str,
+        probe: P,
+    ) -> Result<Vec<RunProviderProcess>, OrbitError>
+    where
+        P: Fn(u32, Option<&str>) -> ProcessLiveness,
+    {
+        Ok(self
+            .collect_run_audit_view_with(run_id, probe)?
+            .provider_processes)
+    }
+
+    /// Both audit-derived halves of a run inspection — its reconstructed steps
+    /// and the provider children its activities spawned — from one scan.
+    ///
+    /// `orbit run show` needs the steps because a v2 pipeline run keeps them
+    /// only here: its job-run record's `steps` are empty while the same trail
+    /// answers `orbit run events` in full [ORB-12113]. Paying for one read
+    /// rather than two is the same reason [`RuntimeKernel::collect_run_execution_progress`]
+    /// exists.
+    pub fn collect_run_audit_view(&self, run_id: &str) -> Result<RunAuditView, OrbitError> {
+        self.collect_run_audit_view_with(run_id, probe_process_liveness)
+    }
+
+    /// Inner, testable form of [`Self::collect_run_audit_view`] with the
+    /// liveness probe injected, so pairing and projection can be asserted
+    /// without depending on real live PIDs.
+    pub(crate) fn collect_run_audit_view_with<P>(
+        &self,
+        run_id: &str,
+        probe: P,
+    ) -> Result<RunAuditView, OrbitError>
+    where
+        P: Fn(u32, Option<&str>) -> ProcessLiveness,
+    {
+        let events = self.collect_run_audit_events(run_id)?;
+        let steps = audit_steps_from_events(&events);
+        let script_executions = super::scripts::script_executions_from_events(run_id, &events);
+        // The newest run finish decides, even when it carries no diagnostic.
+        let error_diagnostic = events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                RunTrailBody::RunFinished { error_diagnostic } => Some(error_diagnostic.clone()),
+                _ => None,
+            })
+            .flatten();
+        let provider_processes =
+            provider_processes_from_events(run_id, events, &step_index_by_id(&steps), probe);
+        Ok(RunAuditView {
+            error_diagnostic,
+            steps,
+            provider_processes,
+            script_executions,
+        })
+    }
+
+    pub fn collect_run_audit_events(&self, run_id: &str) -> Result<Vec<RunAuditEvent>, OrbitError> {
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = self.list_v2_audit_events(V2AuditEventFilter {
+                workspace_id: String::new(),
+                run_id: Some(run_id.to_string()),
+                source: Some("v2_envelope".to_string()),
+                limit: Some(RUN_AUDIT_PAGE_SIZE),
+                offset: Some(offset),
+                ..Default::default()
+            })?;
+            let page_len = page.len();
+            rows.extend(page);
+            if page_len < RUN_AUDIT_PAGE_SIZE {
+                break;
+            }
+            offset += page_len;
+        }
+        Ok(run_audit_events_from_rows(rows.into_iter().rev()))
+    }
+
+    pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
+        Ok(audit_steps_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
+    }
+
+    /// Recovery evidence for a list page from one audit-store handle.
+    ///
+    /// [ORB-11625] The previous list path scanned each run's full v2 envelope
+    /// (`limit: 50_000`) and opened the audit store once per row. This loads
+    /// only step- and final-recovery rows, each capped per run at
+    /// `RECOVERY_FETCH_PER_RUN`, and a presence set for `unavailable` vs
+    /// `not_attempted`. A page-wide LIMIT is not used: it would starve later
+    /// runs with shorter histories. Store-handle reuse is ORB-11632; this
+    /// method must not add a per-run `Store::open`.
+    pub fn collect_run_recovery_attempts_for_runs(
+        &self,
+        run_ids: &[String],
+    ) -> Result<RunRecoveryAttemptsPage, OrbitError> {
+        if run_ids.is_empty() {
+            return Ok(RunRecoveryAttemptsPage {
+                by_run_id: HashMap::new(),
+                event_queries: 0,
+                presence_queries: 0,
+                per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
+            });
+        }
+
+        let workspace_id = self.base().workspace_id()?;
+        let snapshot = self.stores().host_store().read()?;
+        let v2 = snapshot.v2_audit();
+        let mut rows = v2.list_for_runs_partitioned(
+            &workspace_id,
+            run_ids,
+            Some("v2_envelope"),
+            Some("step_recovery_attempted"),
+            RECOVERY_FETCH_PER_RUN,
+        )?;
+        rows.extend(v2.list_for_runs_partitioned(
+            &workspace_id,
+            run_ids,
+            Some("v2_envelope"),
+            Some("final_recovery_attempted"),
+            RECOVERY_FETCH_PER_RUN,
+        )?);
+        // Merge newest first before applying the shared per-run display limit.
+        rows.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
+        let present = v2.run_ids_with_events(&workspace_id, run_ids, Some("v2_envelope"))?;
+
+        let mut grouped: HashMap<String, Vec<orbit_store::V2AuditEventRow>> = HashMap::new();
+        for row in rows {
+            grouped.entry(row.run_id.clone()).or_default().push(row);
+        }
+
+        let mut by_run_id = HashMap::new();
+        for run_id in run_ids {
+            let attempts = match grouped.get(run_id) {
+                Some(run_rows) => recovery_attempts_from_partitioned_rows(run_id, run_rows),
+                None if present.contains(run_id) => RunRecoveryAttempts::not_attempted(),
+                None => RunRecoveryAttempts::unavailable(),
+            };
+            by_run_id.insert(run_id.clone(), attempts);
+        }
+
+        Ok(RunRecoveryAttemptsPage {
+            by_run_id,
+            event_queries: 2,
+            presence_queries: 1,
+            per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
+        })
+    }
+
+    /// Lifecycle rows for one run, oldest first, paging until the trail ends.
+    ///
+    /// The store filter keeps the rows the step projections would have kept
+    /// from [`Self::collect_run_audit_events`]: valid JSON, a string
+    /// `event_id`, and one of [`STEP_LIFECYCLE_KINDS`]. Order is `ts ASC, id
+    /// ASC`, the order left after that reader reverses its newest-first pages.
+    /// A repeated `event_id` keeps the last payload in that order, as the full
+    /// trail does. Paging bounds each read; it is not a row cap.
+    fn collect_step_lifecycle_events(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<RunAuditEvent>, OrbitError> {
+        let mut rows = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = self.list_v2_audit_events(V2AuditEventFilter {
+                workspace_id: String::new(),
+                run_id: Some(run_id.to_string()),
+                source: Some("v2_envelope".to_string()),
+                oldest_first: true,
+                body_kinds: STEP_LIFECYCLE_KINDS.map(str::to_string).to_vec(),
+                limit: Some(RUN_AUDIT_PAGE_SIZE),
+                offset: Some(offset),
+                ..Default::default()
+            })?;
+            let page_len = page.len();
+            rows.extend(page);
+            if page_len < RUN_AUDIT_PAGE_SIZE {
+                break;
+            }
+            offset += page_len;
+        }
+
+        Ok(run_audit_events_from_rows(rows))
+    }
+}
+
+impl Base {
     pub(super) fn v2_audit_blob_root(&self) -> PathBuf {
         self.data_root().join("state").join("audit").join("blobs")
     }

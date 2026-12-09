@@ -68,7 +68,7 @@ pub(super) fn dispatch(
                 &input.optional_raw_string("reason")?.unwrap_or_default(),
             )?)
         }
-        NoticeVerb::List => to_json(&read::list_notices(runtime, &list_filter(input)?)?),
+        NoticeVerb::List => to_json(&read::list_notices(runtime.stored(), &list_filter(input)?)?),
         NoticeVerb::Show => {
             let operator = session_context.worker_invocation.is_none()
                 && caller.run_id.is_none()
@@ -76,7 +76,7 @@ pub(super) fn dispatch(
                 && resolved_caller_capabilities(runtime.env(), session_context)
                     .contains(&McpCapability::Operator);
             to_json(&read::show_notice(
-                runtime,
+                runtime.stored(),
                 &input.required_string("id")?,
                 operator,
             )?)

@@ -712,7 +712,7 @@ fn config_key_global_admission_and_dashboard_audit_stay_intact() {
                     )
             );
             let events = orbit_core::app::audit::list_audit_events_filtered(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &orbit_core::test_support::fixture_store::AuditEventFilter::default(),
             )
             .unwrap();

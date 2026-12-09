@@ -28,6 +28,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Maximum retry-parent hops followed when a resumed delivery run reuses an
 /// earlier run's `worktree_setup` checkpoint.
@@ -68,12 +69,14 @@ pub(super) fn resolve_plugin_delivery_worktree(
     let requested_workspace_path = extract_requested_workspace_path(action, config, input)?;
 
     let stored_run = match run_id {
-        Some(run_id) => crate::app::run::get_job_run_backend(runtime, run_id).map_err(|error| {
-            DispatchError::action_failed(
-                action,
-                format!("read job run '{run_id}' for plugin worktree binding: {error}"),
-            )
-        })?,
+        Some(run_id) => {
+            crate::app::run::get_job_run_backend(runtime.stored(), run_id).map_err(|error| {
+                DispatchError::action_failed(
+                    action,
+                    format!("read job run '{run_id}' for plugin worktree binding: {error}"),
+                )
+            })?
+        }
         None => None,
     };
     let job_spec = match stored_run.as_ref() {
@@ -167,7 +170,7 @@ pub(super) fn resolve_plugin_delivery_worktree(
         ));
     }
 
-    let state = crate::app::run::read_run_state(runtime, &run.run_id)
+    let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
         .map_err(|error| {
             DispatchError::action_failed(
                 action,
@@ -195,8 +198,13 @@ pub(super) fn resolve_plugin_delivery_worktree(
 
     resolve_job_activities(runtime, action, &mut job_spec)?;
     let checkpoint = authenticated_worktree_checkpoint(action, &run.run_id, &job_spec, &state)?;
-    let owner_run =
-        authenticate_checkpoint_owner(runtime, action, &run, &run_task_id, &checkpoint.job_run_id)?;
+    let owner_run = authenticate_checkpoint_owner(
+        runtime.stored(),
+        action,
+        &run,
+        &run_task_id,
+        &checkpoint.job_run_id,
+    )?;
 
     if let Some(step_job_run_id) = extract_optional_job_run_id(action, config, input)?
         && step_job_run_id != owner_run.run_id
@@ -221,7 +229,7 @@ pub(super) fn resolve_plugin_delivery_worktree(
         &requested_workspace_path,
     )?;
 
-    verify_admitted_singleton_task(runtime, action, &owner_run.run_id, &step_task_id)?;
+    verify_admitted_singleton_task(runtime.stored(), action, &owner_run.run_id, &step_task_id)?;
 
     Ok(Some(PluginWorktreeBinding {
         worktree_root,
@@ -559,7 +567,7 @@ fn authenticated_worktree_checkpoint(
 }
 
 fn authenticate_checkpoint_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run: &JobRun,
     expected_task_id: &str,
@@ -876,7 +884,7 @@ fn verify_registered_linked_worktree(
 }
 
 fn verify_admitted_singleton_task(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     owner_run_id: &str,
     expected_task_id: &str,

@@ -82,7 +82,7 @@ fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping()
         assert_eq!(output["reason"], "findings_reported", "{case}: {output}");
         assert_eq!(output["requeued"], true, "{case}: {output}");
         assert_eq!(
-            task::get_task(&fixture.runtime, &fixture.task_id)
+            task::get_task(fixture.runtime.stored(), &fixture.task_id)
                 .unwrap()
                 .status,
             TaskStatus::Backlog,

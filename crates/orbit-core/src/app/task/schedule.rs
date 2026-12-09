@@ -16,8 +16,8 @@ use orbit_types::task::{
 };
 
 use super::{TaskRecordUpdateParams, TaskRecords};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// A `backlog` task still waiting for its scheduled start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,10 +41,7 @@ impl ScheduleHold {
 }
 
 /// The scheduled hold on `task` now; see [`schedule_hold_in`].
-pub(crate) fn schedule_hold(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<Option<ScheduleHold>, OrbitError> {
+pub(crate) fn schedule_hold(rt: &Stored, task: &Task) -> Result<Option<ScheduleHold>, OrbitError> {
     schedule_hold_in(task, Utc::now(), &|| task::get_task_history(rt, &task.id))
 }
 
@@ -53,7 +50,7 @@ pub(crate) fn schedule_hold(
 /// starts at once; the event lifts the hold for that time on every
 /// admission route.
 pub(crate) fn record_schedule_override(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     not_before: DateTime<Utc>,
     actor: &str,

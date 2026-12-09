@@ -71,7 +71,7 @@ fn an_agent_session_cannot_delete_a_task_through_any_tool_path() {
     }
 
     // The refusal is real, not cosmetic: the task is still there.
-    assert!(task::get_task(&runtime, &task_id).is_ok());
+    assert!(task::get_task(runtime.stored(), &task_id).is_ok());
 }
 
 #[test]
@@ -99,7 +99,8 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         )
         .unwrap();
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .unwrap();
     assert!(
         events.iter().any(|event| event.command == "authorization"
             && event.target_id.as_deref() == Some("orbit.task.grant_tools")
@@ -128,7 +129,8 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     .expect_err("a mutating grant must remain denied live");
     assert!(error.to_string().contains("disallow list"), "{error}");
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .unwrap();
     assert!(
         events.iter().any(|event| event.command == "authorization"
             && event.target_id.as_deref() == Some("orbit.auto_task.update")
@@ -161,10 +163,13 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         serde_json::from_str(wrapper.arguments_json.as_deref().unwrap()).unwrap();
     assert_eq!(arguments["denial_correlation_version"], 1);
     assert_eq!(arguments["authorization_refusal"], true);
-    let denials = orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap();
+    let denials =
+        orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().granted_tools,
+        task::get_task(runtime.stored(), &task.id)
+            .unwrap()
+            .granted_tools,
         ["orbit.auto_task:update"]
     );
 }
@@ -194,7 +199,8 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
     .expect_err("agent cannot invoke plugin callback");
     assert!(matches!(error, OrbitError::DecisionRefused { .. }));
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .unwrap();
     let authorization = events
         .iter()
         .find(|event| {
@@ -218,7 +224,7 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
     assert_eq!(auth_args["dispatch_execution_id"], wrapper.execution_id);
     assert_eq!(wrapper_args["authorization_refusal"], false);
     assert_eq!(
-        orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap(),
+        orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap(),
         vec![(name.to_string(), 1)]
     );
 
@@ -238,7 +244,7 @@ fn plugin_raise_denial_correlates_even_after_refusal_remapping() {
     )
     .expect_err("standalone refusal");
     assert_eq!(
-        orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap(),
+        orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap(),
         vec![(name.to_string(), 2)]
     );
 }

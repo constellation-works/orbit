@@ -151,7 +151,7 @@ pub(crate) fn review_pool_minus_refused_models(
             Vec::new(),
         ));
     }
-    let refusals = crew_pool::workspace_muse_model_refusals(rt, now)?;
+    let refusals = crew_pool::workspace_muse_model_refusals(rt.stored(), now)?;
     let window = Duration::hours(MUSE_MODEL_REFUSAL_WINDOW_HOURS);
     let mut kept = Vec::new();
     let mut refused = Vec::new();

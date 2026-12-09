@@ -24,6 +24,7 @@ use crate::app::gc;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::auto_admission::PERF_LANE_SELECTOR;
@@ -32,7 +33,7 @@ use crate::unit::crew_pool;
 
 /// The claims currently protecting tasks and their frozen surfaces.
 fn live_execution_claims(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
 ) -> Result<Vec<ExecutionClaim>, DispatchError> {
     Ok(task::inspect_live_execution_claims(runtime)
@@ -147,12 +148,10 @@ fn list_backlog_tasks_impl(
             })?,
             None => workspace_ship_mode(runtime.base()),
         };
-        let review =
-            crate::app::review::input_run_review_admission(runtime, input).map_err(|error| {
-                DispatchError::DeterministicActionFailed {
-                    action: action.to_string(),
-                    message: error.to_string(),
-                }
+        let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
+            .map_err(|error| DispatchError::DeterministicActionFailed {
+                action: action.to_string(),
+                message: error.to_string(),
             })?;
         let mut snapshot = backlog_snapshot_in_mode(
             runtime,
@@ -169,14 +168,14 @@ fn list_backlog_tasks_impl(
         // with no footprint to the drain's rule: it waits for its pilot, or
         // goes alone. Other live leaves carrying tasks are the work in flight;
         // this run carries none yet.
-        let live_tasks = crate::app::port::TaskWorkspaceAuto(runtime)
+        let live_tasks = crate::app::port::TaskWorkspaceAuto(runtime.stored())
             .live_leaf_task_ids()
             .map_err(|error| DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: format!("list live leaf runs: {error}"),
             })?;
         snapshot
-            .include_tasks(runtime, &live_tasks, false)
+            .include_tasks(runtime.stored(), &live_tasks, false)
             .map_err(|error| DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: format!("read live leaf tasks: {error}"),
@@ -239,7 +238,7 @@ fn list_backlog_tasks_impl(
         // task a live claim is already executing be dispatched beside itself.
         // Discovery reaches the same rule through the claim footprints
         // `backlog_snapshot` merges into its holders.
-        let live_claims = live_execution_claims(runtime, action)?;
+        let live_claims = live_execution_claims(runtime.stored(), action)?;
         let claimed_tasks = live_claims
             .iter()
             .map(|claim| claim.task_id.clone())
@@ -274,10 +273,10 @@ fn list_backlog_tasks_impl(
         let pilot = if preview || operator_override {
             TaskPilotState::Enabled
         } else {
-            crate::app::automation::FootprintPilots::load(runtime).state()
+            crate::app::automation::FootprintPilots::load(runtime.stored()).state()
         };
         for task_id in &explicit_task_ids {
-            let task = task::get_task(runtime, task_id).map_err(|err| {
+            let task = task::get_task(runtime.stored(), task_id).map_err(|err| {
                 DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
                     message: format!("load task {task_id}: {err}"),
@@ -297,7 +296,7 @@ fn list_backlog_tasks_impl(
             // override is on record; this catches a run resumed or replayed
             // after `not_before` was set.
             if !(preview && operator_override)
-                && let Some(exclusion) = scheduled_exclusion(runtime, &task)
+                && let Some(exclusion) = scheduled_exclusion(runtime.stored(), &task)
             {
                 excluded.push(exclusion);
                 continue;
@@ -306,11 +305,12 @@ fn list_backlog_tasks_impl(
                 excluded.push(pilot_preparation_exclusion(&task.id));
                 continue;
             }
-            let admitted_crew = crew_pool::admitted_task_crew_for_input(runtime, input, &task.id)
-                .map_err(|error| DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: format!("read admitted task crew: {error}"),
-            })?;
+            let admitted_crew =
+                crew_pool::admitted_task_crew_for_input(runtime.stored(), input, &task.id)
+                    .map_err(|error| DispatchError::DeterministicActionFailed {
+                        action: action.to_string(),
+                        message: format!("read admitted task crew: {error}"),
+                    })?;
             if let Some(exclusion) = host_os_exclusion(
                 runtime,
                 &task,
@@ -360,12 +360,13 @@ fn list_backlog_tasks_impl(
             // who pays for the hierarchy read, never who is withheld.
             if has_epic_tag(&task.tags) && task.context_files.is_empty() {
                 if epic_roots.is_none() {
-                    let workspace_tasks = task::list_task_metadata(runtime).map_err(|err| {
-                        DispatchError::DeterministicActionFailed {
-                            action: action.to_string(),
-                            message: format!("list tasks: {err}"),
-                        }
-                    })?;
+                    let workspace_tasks =
+                        task::list_task_metadata(runtime.stored()).map_err(|err| {
+                            DispatchError::DeterministicActionFailed {
+                                action: action.to_string(),
+                                message: format!("list tasks: {err}"),
+                            }
+                        })?;
                     let roots = inherited_only_epic_roots(
                         workspace_tasks.iter().map(EpicHierarchyNode::from),
                     )

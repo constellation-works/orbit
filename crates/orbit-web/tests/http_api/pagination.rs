@@ -224,14 +224,14 @@ fn refused(server: &Server, endpoint: &str, filter: &str, cursor: &str) {
 
 fn snapshot(runtime: &OrbitRuntime) -> Value {
     json!(
-        task::list_tasks(runtime)
+        task::list_tasks(runtime.stored())
             .unwrap()
             .iter()
             .map(|task| json!({
                 "task": task,
-                "comments": task::get_task_comments(runtime, &task.id).unwrap(),
-                "history": task::get_task_history(runtime, &task.id).unwrap(),
-                "artifacts": task::get_task_artifacts(runtime, &task.id).unwrap(),
+                "comments": task::get_task_comments(runtime.stored(), &task.id).unwrap(),
+                "history": task::get_task_history(runtime.stored(), &task.id).unwrap(),
+                "artifacts": task::get_task_artifacts(runtime.stored(), &task.id).unwrap(),
             }))
             .collect::<Vec<_>>()
     )
@@ -300,7 +300,11 @@ fn invalid_filter_workspace_and_endpoint_cursors_are_refused_without_state_chang
                 &filter,
                 first[1]["next_cursor"].as_str().unwrap(),
             );
-            assert!(task::list_tasks(&single.runtime).unwrap().is_empty());
+            assert!(
+                task::list_tasks(single.runtime.stored())
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }

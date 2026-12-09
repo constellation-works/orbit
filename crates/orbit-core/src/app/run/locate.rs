@@ -42,10 +42,11 @@ impl RunLookup<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
-        let holders = crate::app::run::job_run_recording_workspaces(reader, self.id)?;
+        let holders = crate::app::run::job_run_recording_workspaces(reader.stored(), self.id)?;
         let chosen = match holders.as_slice() {
             [] => {
-                let holder = super::job_run_holder(reader, self.id).unwrap_or_else(|error| {
+                let holder = super::job_run_holder(reader.stored(), self.id)
+                    .unwrap_or_else(|error| {
                     tracing::warn!(run_id=self.id,%error,"run holder unreadable; reporting the run as not found");
                     None
                 });
@@ -61,7 +62,7 @@ impl RunLookup<'_> {
             let rt = core.runtime();
             return Ok(Located::Registered(rt.clone(), Box::new(read(rt)?)));
         }
-        crate::app::run::recorded_job_run(reader, chosen, self.id)?
+        crate::app::run::recorded_job_run(reader.stored(), chosen, self.id)?
             .map(|record| Located::Recorded(reader.clone(), Box::new(record)))
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, self.id.to_owned()).into())
     }
@@ -102,7 +103,9 @@ impl<'a> Command<'a, Result<Value, LookupError>> {
                 let located = lookup.locate(core, false)?;
                 Ok(match located {
                     Located::Registered(rt, run) => job_run_detail_to_json(&rt, &run),
-                    Located::Recorded(rt, record) => recorded_run_detail_to_json(&rt, &record),
+                    Located::Recorded(rt, record) => {
+                        recorded_run_detail_to_json(rt.stored(), &record)
+                    }
                 })
             })())
         })

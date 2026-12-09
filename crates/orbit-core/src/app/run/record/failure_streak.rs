@@ -119,7 +119,7 @@ pub fn job_failure_streaks(
     let mut streaks = Vec::new();
     for job_id in job_ids {
         let runs = super::query::list_job_runs_filtered_backend(
-            rt,
+            rt.stored(),
             &JobRunQuery {
                 job_id: Some(job_id.clone()),
                 states: vec![
@@ -191,10 +191,10 @@ fn streak_errors(rt: &OrbitRuntime, streak: &[&JobRun]) -> StreakErrors {
 
 /// The deepest recorded cause of one failed run as "step: message".
 fn failed_run_error(rt: &OrbitRuntime, run: &JobRun) -> Option<String> {
-    let run = super::query::get_job_run_backend(rt, &run.run_id)
+    let run = super::query::get_job_run_backend(rt.stored(), &run.run_id)
         .ok()
         .flatten()?;
-    let state = super::action::read_run_state(rt, &run.run_id)
+    let state = super::action::read_run_state(rt.stored(), &run.run_id)
         .ok()
         .flatten();
     let mut ignore = |_: &_| {};
@@ -210,7 +210,7 @@ fn failed_run_error(rt: &OrbitRuntime, run: &JobRun) -> Option<String> {
     .map(Ok)
     .unwrap_or_else(|| {
         super::root_cause::run_failure_cause(
-            rt,
+            rt.stored(),
             &run,
             RunFailureContextProfile::DeepestObserved,
             &mut ignore,

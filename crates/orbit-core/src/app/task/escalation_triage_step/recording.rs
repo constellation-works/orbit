@@ -14,18 +14,18 @@ use super::{
     PILOT_WARNING_TRIAGED_EVENT, PilotWarningCandidacy, PilotWarningDecision,
     PilotWarningTriageRequest,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskListFilter;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::pilot::HeldPilotWarnings;
+use crate::runtime::Stored;
 
 /// The lane's candidate list as JSON: every `proposed` task whose latest
 /// assessment holds on warnings, with the holding findings quoted, and
 /// the held ones it excludes with why.
-pub fn pilot_warning_candidates_json(rt: &OrbitRuntime) -> Result<Value, OrbitError> {
+pub fn pilot_warning_candidates_json(rt: &Stored) -> Result<Value, OrbitError> {
     let mut envelopes = task::task_candidates(
         rt,
         &TaskListFilter {
@@ -73,7 +73,7 @@ pub fn pilot_warning_candidates_json(rt: &OrbitRuntime) -> Result<Value, OrbitEr
 /// the held assessment awaits triage: no marker names it and no operator
 /// has decided it.
 pub fn record_pilot_warning_triage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &PilotWarningTriageRequest,
 ) -> Result<Value, OrbitError> {
     let (disposition, outcome, body, summary, answers, recommended, human_action) =
@@ -186,7 +186,7 @@ pub fn record_pilot_warning_triage(
             Utc::now(),
         )
         .with_summary(summary.clone(), recommended.clone())
-        .with_category(&rt.workspace_id()?);
+        .with_category(&rt.base().workspace_id()?);
         if let Some(action) = &human_action {
             decision = decision.with_human_action(action.clone());
         }
@@ -214,7 +214,7 @@ pub fn record_pilot_warning_triage(
 }
 
 fn write_pilot_warning_triage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     held: &HeldPilotWarnings,
     disposition: &str,

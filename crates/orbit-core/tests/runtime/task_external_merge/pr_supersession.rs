@@ -60,7 +60,7 @@ fn settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open() {
         for number in [11, 13] {
             let comment = &state.closure_comments[&number];
             assert!(comment.contains("superseded by #12"), "{comment}");
-            let history = task::get_task_history(&fx.runtime, &task).unwrap();
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
             let entries = history
                 .iter()
                 .filter(|entry| entry.event == "pull_request_closed")

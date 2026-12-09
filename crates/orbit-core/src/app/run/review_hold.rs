@@ -10,7 +10,7 @@ use orbit_types::workflow::{
     current_completion_hold,
 };
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Which hold is keeping the task in review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +117,7 @@ impl ReviewHold {
 /// of the delivery run is returned as an error so the caller can degrade
 /// rather than treat the task as clear.
 pub fn current_review_hold(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> Result<Option<ReviewHold>, OrbitError> {

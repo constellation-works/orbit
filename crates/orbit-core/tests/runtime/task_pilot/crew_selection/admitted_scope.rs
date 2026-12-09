@@ -77,10 +77,12 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
 
     // Pilot's shared rerating port must respect the same backlog reservation.
     assess(&workspace, &updated, TaskComplexity::Low);
-    let reserved = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let reserved = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assess(&workspace, &reserved, TaskComplexity::Hard);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().crew,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .crew,
         task.crew
     );
     assert_eq!(redraws(&workspace, &task), 0);
@@ -229,7 +231,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         }
         assert_eq!(redraws(&workspace, &task), redraws_before);
         assert_eq!(
-            task::list_tasks(&workspace.runtime)
+            task::list_tasks(workspace.runtime.stored())
                 .unwrap()
                 .into_iter()
                 .find(|row| row.id == task.id)
@@ -272,13 +274,13 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         )
         .unwrap();
         let fresh_input =
-            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &fresh.run_id)
+            orbit_core::app::run::show_job_run_observed(workspace.runtime.stored(), &fresh.run_id)
                 .unwrap()
                 .input
                 .unwrap();
         assert_eq!(fresh_input["crew_selection"]["crew"], "low_lane");
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .crew
                 .as_deref(),
@@ -303,13 +305,13 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             Some("explicit")
         );
         assert_eq!(
-            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &run.run_id)
+            orbit_core::app::run::show_job_run_observed(workspace.runtime.stored(), &run.run_id)
                 .unwrap()
                 .input,
             historical
         );
         assert!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "crew_assigned" && entry.by.starts_with("human:"))
@@ -391,7 +393,8 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
     )
     .unwrap();
     let run =
-        orbit_core::app::run::show_job_run_observed(&workspace.runtime, &admitted.run_id).unwrap();
+        orbit_core::app::run::show_job_run_observed(workspace.runtime.stored(), &admitted.run_id)
+            .unwrap();
     assert_eq!(
         run.input.unwrap()["crew_selection"]["crew"],
         updated.crew.unwrap()

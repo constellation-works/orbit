@@ -42,7 +42,7 @@ pub(super) fn capture_auto_concurrency(
 /// Read the current effective controller policy, retaining explicit overrides.
 /// Observation-only: reading policy must not reconcile a stale run.
 pub fn run_auto_concurrency(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
-    let run = crate::app::run::show_job_run_observed(rt, run_id)?;
+    let run = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
     let input = run.input.unwrap_or_else(|| json!({}));
     auto_concurrency_view(rt, Some(&input))
 }

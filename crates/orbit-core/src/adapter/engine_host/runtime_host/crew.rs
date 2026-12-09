@@ -5,6 +5,7 @@ use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::BundleCrews;
 use crate::unit::crew_pool::{
     self, complexity_crews_key, complexity_of_crews_key, random_crew_ticket,
@@ -136,7 +137,7 @@ pub(super) fn agent_crew_config_for_input(
 }
 
 pub(super) fn resolved_crew_model(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
     Ok(crate::app::run::get_job_run_backend(runtime, run_id)?

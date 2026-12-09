@@ -77,7 +77,7 @@ pub(super) fn dispatch(
         AutoTaskVerb::Toggle => toggle(runtime, input),
         AutoTaskVerb::Delete => delete(runtime, input),
         AutoTaskVerb::Restore => to_json(&super::delete::auto_task_restore(
-            runtime,
+            runtime.stored(),
             &input.required_string("name")?,
         )?),
         AutoTaskVerb::Mint => mint(core, input),

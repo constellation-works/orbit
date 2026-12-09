@@ -152,7 +152,7 @@ pub(crate) fn landed_task_commit(runtime: &OrbitRuntime, task_id: &str) -> Optio
         Ok(None) => {}
         Err(_) => return None,
     }
-    let history = task::get_task_history(runtime, task_id).ok()?;
+    let history = task::get_task_history(runtime.stored(), task_id).ok()?;
     owner_landing_commit(&history).filter(|commit| full_revision(commit))
 }
 

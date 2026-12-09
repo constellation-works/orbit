@@ -170,9 +170,9 @@ fn a_templated_store_is_a_private_fresh_store() {
         add_task(&fresh, "Written by an unseeded fixture"),
         "a templated store allocates the first task id a migrated store does"
     );
-    assert_eq!(task::list_tasks(&writer).unwrap().len(), 1);
+    assert_eq!(task::list_tasks(writer.stored()).unwrap().len(), 1);
     assert!(
-        task::list_tasks(&sibling).unwrap().is_empty(),
+        task::list_tasks(sibling.stored()).unwrap().is_empty(),
         "another fixture's templated store must not see this fixture's task"
     );
 }
@@ -183,7 +183,7 @@ fn a_later_row_starts_from_an_unwritten_template() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = open(root.path(), true);
     assert!(
-        task::list_tasks(&runtime).unwrap().is_empty(),
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
         "an earlier row's task reached the shared store template"
     );
 }

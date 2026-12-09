@@ -18,6 +18,6 @@ impl NoticeResidentPort for NoticePort<'_> {
     }
 
     fn control_permits_cycling(&self, task_id: &str) -> Result<bool, OrbitError> {
-        Ok(resident_control_state(self.0, task_id)? == ResidentControlState::Active)
+        Ok(resident_control_state(self.0.stored(), task_id)? == ResidentControlState::Active)
     }
 }

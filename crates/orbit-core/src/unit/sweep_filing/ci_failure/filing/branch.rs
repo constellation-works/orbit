@@ -17,8 +17,8 @@ use super::super::branch_observation::{claimed_entry, retain_owner_receipt};
 use super::super::cluster::FailureCluster;
 use super::super::fields::value_string;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::unit::sweep_filing::bounded_error;
 use crate::unit::sweep_filing::ci_failure::evidence::{CapturedFailure, DeferredFailure};
 
@@ -42,7 +42,7 @@ struct CiCompilerObservation {
 /// An owner lookup that fails is deferred, so `deferred` gains one entry per
 /// such failure.
 pub(super) fn partition_branch_failures(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     evidence: &Value,
     complete: Vec<CapturedFailure>,
     deferred: &mut Vec<DeferredFailure>,
@@ -56,7 +56,12 @@ pub(super) fn partition_branch_failures(
     let mut excluded_branch_failures = Vec::new();
     for failure in branch_failures {
         let Some(owner) = task_branch_owner(
-            &runtime.settings().pr_settings().conventions.branch_name,
+            &runtime
+                .base()
+                .settings()
+                .pr_settings()
+                .conventions
+                .branch_name,
             &failure.row,
         ) else {
             excluded_branch_failures.push(failure.row);
@@ -125,7 +130,7 @@ fn task_branch_owner(branch_template: &ConventionTemplate, failure: &Value) -> O
 /// or partial write left out. Returns one `deferred_attribution` entry per
 /// observation a protecting claim holds until it settles.
 pub(super) fn retain_compiler_observations(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     owner: &str,
     cluster: &FailureCluster,
 ) -> Result<Vec<Value>, OrbitError> {

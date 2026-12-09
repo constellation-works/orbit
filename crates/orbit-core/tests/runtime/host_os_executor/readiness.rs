@@ -18,7 +18,7 @@ fn mixed_host_lock_readiness() {
         json!({"id": second.id, "status": "in-progress", "model": "codex"}),
     )
     .unwrap();
-    let second = task::get_task(&owner, &second.id).unwrap();
+    let second = task::get_task(owner.stored(), &second.id).unwrap();
     let holder = add(&owner, "mixed-holder", Some("sol"), &[]).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
         &owner,
@@ -28,7 +28,7 @@ fn mixed_host_lock_readiness() {
         }),
     )
     .unwrap();
-    let holder = task::get_task(&owner, &holder.id).unwrap();
+    let holder = task::get_task(owner.stored(), &holder.id).unwrap();
     let waiting = add(&owner, "mixed-waiter", Some("sol"), &["os:macos"]).unwrap();
     orbit_core::adapter::tool_execution::run_tool(&owner,
             "orbit.task.update",
@@ -37,7 +37,7 @@ fn mixed_host_lock_readiness() {
             }),
         )
         .unwrap();
-    let waiting = task::get_task(&owner, &waiting.id).unwrap();
+    let waiting = task::get_task(owner.stored(), &waiting.id).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
@@ -54,7 +54,7 @@ fn mixed_host_lock_readiness() {
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &owner,
+        owner.stored(),
         &run.run_id,
         &PipelineState::new(
             run.run_id.clone(),

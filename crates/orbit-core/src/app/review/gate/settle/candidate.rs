@@ -52,7 +52,7 @@ pub(super) fn carry_evidence_candidate(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(None);
     };
-    let state = crate::app::run::read_run_state(runtime, &context.run_id)?;
+    let state = crate::app::run::read_run_state(runtime.stored(), &context.run_id)?;
     let published_sha = state.as_ref().and_then(|state| {
         ["landing_push", "push"].into_iter().find_map(|step| {
             state
@@ -130,7 +130,7 @@ pub(super) fn reconcile_settled(
     // or its known-red decisions. Both writes reconcile only missing entries.
     publication::publish_certificate(runtime, context, &certificate)?;
     if certificate.verdict.passed() {
-        baseline::record_known_red(runtime, &context.task_ids, &certificate.known_red)?;
+        baseline::record_known_red(runtime.stored(), &context.task_ids, &certificate.known_red)?;
     }
     output::settled_outcome(runtime, context, certificate)
 }

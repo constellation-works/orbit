@@ -3,9 +3,10 @@
 use super::*;
 use crate::app::run::resume::plan::RESUME_LINEAGE_SCAN_LIMIT;
 use crate::app::task;
+use crate::runtime::Stored;
 
 pub(super) fn source_repair_reservation_digests(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &str,
 ) -> Result<Value, OrbitError> {
     let records =
@@ -26,7 +27,7 @@ pub(super) fn source_repair_reservation_digests(
 /// A missing post-insert link is not evidence that no run was inserted.
 /// Cross-check every bounded child, refusing ambiguity and truncated scans.
 pub(super) fn source_repair_linked_run(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &str,
     source: &str,
     key: &str,

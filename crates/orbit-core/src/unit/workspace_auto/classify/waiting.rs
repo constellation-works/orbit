@@ -7,9 +7,9 @@ use orbit_types::workflow::DrainWaitingTask;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::{
     AdmissionSelection, BacklogSnapshot, BacklogTaskExclusion, ClaimHolders, PassError,
@@ -72,14 +72,14 @@ pub(super) fn waiting_excluded(
 /// a candidate a live claim holds and makes every other admitted footprint
 /// visible to pull grants before it ends.
 pub(super) fn admit_through_section(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     drain_run_id: Option<&str>,
     selection: &mut AdmissionSelection,
     snapshot: &BacklogSnapshot,
 ) -> Result<(), PassError> {
     let task_lookup = &snapshot.task_lookup;
-    let workspace_root = runtime.paths().repo_root.as_path();
+    let workspace_root = runtime.base().paths().repo_root.as_path();
     let candidates = selection
         .selected
         .iter()
@@ -95,13 +95,17 @@ pub(super) fn admit_through_section(
             {
                 Vec::new()
             } else {
-                lock_context_files_for_task(task, workspace_root, runtime.unlocked_context_paths())
+                lock_context_files_for_task(
+                    task,
+                    workspace_root,
+                    runtime.base().unlocked_context_paths(),
+                )
             },
         })
         .collect::<Vec<_>>();
     let owner_machine = runtime
         .automation_machine_identity()
-        .or(runtime.workspace_owner_machine_id());
+        .or(runtime.base().workspace_owner_machine_id());
     let admissions = runtime
         .stores()
         .task_coordination()
@@ -128,8 +132,8 @@ pub(super) fn admit_through_section(
                 task,
                 &claim,
                 workspace_root,
-                runtime.unlocked_context_paths(),
-                runtime.footprint_lock_modes(),
+                runtime.base().unlocked_context_paths(),
+                runtime.base().footprint_lock_modes(),
             );
             continue;
         }

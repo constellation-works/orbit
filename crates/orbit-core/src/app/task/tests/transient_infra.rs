@@ -157,7 +157,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
     task::requeue_cleared_transient_infra_blocks(&runtime)
         .expect("deferral is recorded, not fatal");
 
-    let history = task::get_task_history(&runtime, &task.id).expect("history");
+    let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
     let note = history
         .iter()
         .rev()

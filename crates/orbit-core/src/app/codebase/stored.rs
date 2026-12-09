@@ -26,8 +26,8 @@ use orbit_store::contract::CodebaseTaskFactsRow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::fact::{HistoryFacts, SettledFailure};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Bump when [`HistoryFacts`] or anything it serializes changes shape or
 /// meaning: every stored row is then recomputed and replaced.
@@ -57,11 +57,11 @@ pub(super) struct StoredFacts {
 
 impl StoredFacts {
     pub(super) fn load(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         task_ids: &[String],
         stamps: Option<BTreeMap<String, String>>,
     ) -> Self {
-        let loaded = runtime.workspace_id().and_then(|workspace_id| {
+        let loaded = runtime.base().workspace_id().and_then(|workspace_id| {
             let rows = runtime
                 .sqlite_store()?
                 .read()?
@@ -102,7 +102,7 @@ impl StoredFacts {
     /// The task's stored facts while they are current, else freshly computed.
     pub(super) fn entry(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         id: &str,
         settlements: &[SettledFailure],
     ) -> Entry {
@@ -152,7 +152,7 @@ impl StoredFacts {
 
     /// Write the queued rows and drop the rows of tasks the scan no longer
     /// listed. Best effort: a read-only or busy store keeps its old rows.
-    pub(super) fn save<'a>(self, runtime: &OrbitRuntime, listed: impl Iterator<Item = &'a str>) {
+    pub(super) fn save<'a>(self, runtime: &Stored, listed: impl Iterator<Item = &'a str>) {
         let Some(workspace_id) = self.workspace_id else {
             return;
         };

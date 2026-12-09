@@ -106,7 +106,7 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     record(&b, std::slice::from_ref(&a_task), 30);
     assert_eq!(
         orbit_core::runtime::invocation_records(
-            &a,
+            a.stored(),
             InvocationQuery {
                 limit: 100,
                 ..Default::default()
@@ -279,7 +279,7 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
     );
 
     let records = orbit_core::runtime::invocation_records(
-        &runtime,
+        runtime.stored(),
         InvocationQuery {
             limit: 100,
             ..Default::default()

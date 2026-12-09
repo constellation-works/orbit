@@ -822,7 +822,7 @@ impl CleanLeaf {
                         .is_some_and(|path| path.starts_with("qa/"))),
             "verification must never request unrelated media payloads"
         );
-        let retained = task::get_task_artifacts(&self.pair.wire.owner, &self.task).unwrap();
+        let retained = task::get_task_artifacts(self.pair.wire.owner.stored(), &self.task).unwrap();
         for artifact in artifacts {
             let kept = retained
                 .iter()
@@ -1431,8 +1431,11 @@ impl CleanLeaf {
         &self,
         handoff: &TaskHandoff,
     ) -> orbit_types::workflow::handoff::AcceptedHandoff {
-        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, &handoff.claim_id)
-            .unwrap()
+        orbit_core::app::review::accepted_task_handoff(
+            self.pair.wire.owner.stored(),
+            &handoff.claim_id,
+        )
+        .unwrap()
     }
 
     /// Land the accepted handoff on the owner and return the landing.

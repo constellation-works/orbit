@@ -17,8 +17,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 // Re-export the engine's public types so `orbit-cli` (which depends on
 // orbit-core, not orbit-store) can name them without crossing the crate
@@ -118,29 +118,31 @@ pub fn reindex_tasks(rt: &Base, workspace_id: Option<&str>) -> Result<ReindexOut
 
 /// Return the number of canonical task bundles that are present on disk
 /// but absent from the generated registry index.
-pub fn unindexed_task_bundle_count(rt: &OrbitRuntime) -> Result<usize, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+pub fn unindexed_task_bundle_count(rt: &Stored) -> Result<usize, OrbitError> {
+    if !rt.task().reads_visible() {
         return Ok(0);
     }
     // An unselected explicit data root has no workspace config. Match
     // the task backend's unbound partition without creating a binding.
-    let workspace_id =
-        if rt.global_root() == rt.paths().orbit_dir && rt.workspace_runtime_binding().is_none() {
-            orbit_store::maintenance::task_registry::read_workspace_config_optional(
-                &rt.paths().orbit_dir,
-            )?
-            .map(|config| config.workspace_id)
-            .unwrap_or_else(|| crate::runtime::UNBOUND_DATA_DIR_PARTITION_ID.to_string())
-        } else {
-            resolve_migration_workspace(rt.base(), None)?
-        };
-    let registry = TaskRegistryStore::open_read_only(&task_registry_path(&rt.global_root()))?;
+    let workspace_id = if rt.base().global_root() == rt.base().paths().orbit_dir
+        && rt.base().workspace_runtime_binding().is_none()
+    {
+        orbit_store::maintenance::task_registry::read_workspace_config_optional(
+            &rt.base().paths().orbit_dir,
+        )?
+        .map(|config| config.workspace_id)
+        .unwrap_or_else(|| crate::runtime::UNBOUND_DATA_DIR_PARTITION_ID.to_string())
+    } else {
+        resolve_migration_workspace(rt.base(), None)?
+    };
+    let registry =
+        TaskRegistryStore::open_read_only(&task_registry_path(&rt.base().global_root()))?;
     let indexed = registry
         .tasks_for_workspace(&workspace_id)?
         .into_iter()
         .map(|binding| binding.task_id)
         .collect::<BTreeSet<_>>();
-    let partition = task_workspaces_dir(&rt.global_root()).join(workspace_id);
+    let partition = task_workspaces_dir(&rt.base().global_root()).join(workspace_id);
     let entries = match fs::read_dir(partition) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),

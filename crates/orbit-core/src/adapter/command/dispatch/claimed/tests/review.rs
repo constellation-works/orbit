@@ -470,7 +470,7 @@ fn the_running_reviewer_reads_its_manifest_and_attaches_its_report_through_the_b
     }
 
     let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(PUT.to_string()),
         None,
@@ -645,7 +645,8 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     assert!(fixture.owner.puts().is_empty());
 
     let rows =
-        crate::app::audit::list_audit_events(&fixture.runtime, None, None, None, None, 50).unwrap();
+        crate::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 50)
+            .unwrap();
     let brokered: Vec<_> = rows.iter().filter(|row| row.brokered).collect();
     assert!(
         !brokered.is_empty()

@@ -201,8 +201,8 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         if !blocked_by_agent {
             use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
             let observed = task::final_recovery_revision(
-                &runtime,
-                &task::get_task(&runtime, &task.id).expect("task"),
+                runtime.stored(),
+                &task::get_task(runtime.stored(), &task.id).expect("task"),
             )
             .expect("revision");
             let decision = json!({
@@ -246,7 +246,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
                     .contains("resumes on its preserved candidate")
             );
         }
-        let before = task::get_task(&runtime, &task.id).expect("task");
+        let before = task::get_task(runtime.stored(), &task.id).expect("task");
         let error = task::requeue_task_as_operator(
             &runtime,
             &task.id,
@@ -264,7 +264,10 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         ] {
             assert!(error.contains(expected), "{expected}: {error}");
         }
-        assert_eq!(task::get_task(&runtime, &task.id).expect("task"), before);
+        assert_eq!(
+            task::get_task(runtime.stored(), &task.id).expect("task"),
+            before
+        );
         let moved = path.with_extension("unavailable");
         std::fs::rename(&path, &moved).expect("hide checkout");
         let unavailable = task::requeue_task_as_operator(
@@ -277,7 +280,10 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         .expect_err("missing checkout must be protected")
         .to_string();
         assert!(unavailable.contains("no longer exists"), "{unavailable}");
-        assert_eq!(task::get_task(&runtime, &task.id).expect("task"), before);
+        assert_eq!(
+            task::get_task(runtime.stored(), &task.id).expect("task"),
+            before
+        );
         std::fs::rename(&moved, &path).expect("restore checkout");
         task::requeue_task_as_operator(
             &runtime,
@@ -288,7 +294,9 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         )
         .expect("discard");
         assert_eq!(
-            task::get_task(&runtime, &task.id).expect("task").status,
+            task::get_task(runtime.stored(), &task.id)
+                .expect("task")
+                .status,
             TaskStatus::Backlog
         );
     }

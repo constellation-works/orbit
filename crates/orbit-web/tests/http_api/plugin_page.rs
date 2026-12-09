@@ -564,7 +564,7 @@ fn a_page_is_one_document_under_its_frame_policy_and_only_while_active() {
             drop(server);
 
             // A plugin disabled for the workspace serves no page.
-            plugin::disable_plugin_in_workspace(&fixture.runtime, "pages").unwrap();
+            plugin::disable_plugin_in_workspace(fixture.runtime.stored(), "pages").unwrap();
             let server = fixture.server(false);
             not_found_naming(
                 &server,
@@ -1049,7 +1049,7 @@ fn the_parts_route_returns_an_active_pages_parts_in_manifest_order() {
             fs::write(&app, APP_JS).unwrap();
 
             // Disabled for the workspace.
-            plugin::disable_plugin_in_workspace(&fixture.runtime, "pages").unwrap();
+            plugin::disable_plugin_in_workspace(fixture.runtime.stored(), "pages").unwrap();
             let server = fixture.server(false);
             parts_not_found(
                 &server,

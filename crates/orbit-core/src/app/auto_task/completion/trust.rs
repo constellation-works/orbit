@@ -15,9 +15,9 @@ use std::collections::BTreeSet;
 
 use super::super::step_observation::{StepContext, step_input_digest};
 use super::binding;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// What the owner's records say this completion is.
@@ -38,7 +38,7 @@ pub(super) type AdmittedEvidence = (
 );
 
 pub(super) fn trusted_identity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     step: &StepContext,
     checked: &CheckedAutoTaskStep,
     record: &AutoTaskStepRecord,
@@ -88,6 +88,7 @@ pub(super) fn trusted_identity(
         .ok_or_else(|| format!("task {} has no recorded completion", task.id))?;
     let (run_id, execution_machine) = trusted_run(runtime, task)?;
     let workspace_id = runtime
+        .base()
         .workspace_id()
         .map_err(|error| format!("the workspace identity is unreadable: {error}"))?;
     Ok(TrustedIdentity {
@@ -117,7 +118,7 @@ pub(super) fn trusted_completion_time(history: &[TaskHistoryEntry]) -> Option<Da
 /// The run that executed the task. The stored id alone proves nothing, as a
 /// task update can set it, so a local run must carry this task in its own
 /// input. Another host's run has no record here; its claim names the machine.
-fn trusted_run(runtime: &OrbitRuntime, task: &Task) -> Result<(String, Option<String>), String> {
+fn trusted_run(runtime: &Stored, task: &Task) -> Result<(String, Option<String>), String> {
     let run_id = task
         .job_run_id
         .clone()
@@ -158,7 +159,7 @@ fn artifact_writer_name(writer: ArtifactWriter) -> &'static str {
 /// (an operator surface or Orbit itself), that class and the digest it covers:
 /// an agent-attached artifact has no entry, whatever its content claims.
 pub(super) fn admitted_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     contract: &AutoTaskCompletionContract,
     trusted: &TrustedIdentity,
 ) -> Result<AdmittedEvidence, String> {
@@ -271,7 +272,7 @@ fn task_fact(task: &Task) -> Value {
 /// carrying a declared tag, listed by the owner so evidence cannot omit one,
 /// and those the evidence cites, read back so it cannot misstate one.
 pub(super) fn trusted_task_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     contract: &AutoTaskCompletionContract,
     candidate: &AutoTaskEvidenceCandidate,
     task: &Task,
@@ -322,13 +323,10 @@ pub(super) fn trusted_task_facts(
 /// `breaking-change` tag). Candidate evidence is never consulted, so a
 /// handoff and a canonical task that merely agree with each other cannot
 /// invent a tag, a range or a version. A Git failure holds the step.
-pub(super) fn trusted_release_survey(
-    runtime: &OrbitRuntime,
-    pinned: &str,
-) -> Result<Value, String> {
+pub(super) fn trusted_release_survey(runtime: &Stored, pinned: &str) -> Result<Value, String> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let survey = source
         .release_survey(pinned)

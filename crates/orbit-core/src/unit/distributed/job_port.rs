@@ -29,7 +29,7 @@ impl JobDrainPort for JobPort<'_> {
     }
 
     fn drain_git_protection_preflight(&self) -> Result<(), OrbitError> {
-        super::entry::preflight_git_protection(self.0)
+        super::entry::preflight_git_protection(self.0.stored())
     }
 
     fn admission_throttle(&self) -> Option<ResourceThrottle> {
@@ -40,18 +40,18 @@ impl JobDrainPort for JobPort<'_> {
         &self,
         drain_run_id: &str,
     ) -> Result<Vec<DrainClaimedLeaf>, OrbitError> {
-        super::settlement::pull_drain_claimed_leaves(self.0, drain_run_id)
+        super::settlement::pull_drain_claimed_leaves(self.0.stored(), drain_run_id)
     }
 
     fn run_pull_claim(&self, run_id: &str) -> Result<Option<PullLeafClaim>, OrbitError> {
-        super::settlement::pull_leaf_claim(self.0, run_id)
+        super::settlement::pull_leaf_claim(self.0.stored(), run_id)
     }
 
     fn drain_refused_settlements(
         &self,
         run_id: &str,
     ) -> Result<Vec<RefusedPullSettlement>, OrbitError> {
-        super::settlement::pull_drain_refused_settlements(self.0, run_id)
+        super::settlement::pull_drain_refused_settlements(self.0.stored(), run_id)
     }
 
     fn drain_crew_window(&self, run_id: &str) -> Result<Option<PullCrewWindow>, OrbitError> {
@@ -59,14 +59,14 @@ impl JobDrainPort for JobPort<'_> {
     }
 
     fn drain_pull_occupancy(&self, run_id: &str) -> Result<Option<DrainLeafOccupancy>, OrbitError> {
-        super::settlement::pull_drain_occupancy(self.0, run_id)
+        super::settlement::pull_drain_occupancy(self.0.stored(), run_id)
     }
 
     fn drain_carried_admissions(
         &self,
         drain_run_id: &str,
     ) -> Result<Vec<LocalPullAdmission>, OrbitError> {
-        super::settlement::pull_drain_admissions(self.0, drain_run_id)
+        super::settlement::pull_drain_admissions(self.0.stored(), drain_run_id)
     }
 
     fn handoff_completion_authority(&self) -> Option<String> {
@@ -74,27 +74,27 @@ impl JobDrainPort for JobPort<'_> {
     }
 
     fn owner_task_coordination(&self) -> Result<TaskCoordination, OrbitError> {
-        super::serve::admission_claims(self.0)
+        super::serve::admission_claims(self.0.stored())
     }
 
     fn held_claimed_leaf_stage(
         &self,
         task_id: &str,
     ) -> Result<Option<(ClaimedLeafStage, String, String)>, OrbitError> {
-        super::settlement::claimed_leaf_stage_for_task(self.0, task_id)
+        super::settlement::claimed_leaf_stage_for_task(self.0.stored(), task_id)
     }
 
     fn drain_pull_gate_drift(&self, drain_run_id: &str) -> Result<Option<String>, OrbitError> {
-        super::follower::pull_gate_drift(self.0, drain_run_id)
+        super::follower::pull_gate_drift(self.0.stored(), drain_run_id)
     }
 }
 
 impl CrewPoolDrainPort for JobPort<'_> {
     fn host_provider_holds(&self, now: DateTime<Utc>) -> Vec<HostProviderHold> {
-        super::host_provider_hold::standing_host_provider_holds(self.0, now)
+        super::host_provider_hold::standing_host_provider_holds(self.0.stored(), now)
     }
 
     fn claim_admission_receipt(&self, claim_id: &str) -> Result<AdmissionReceipt, OrbitError> {
-        super::serve::claim_receipt(self.0, claim_id)
+        super::serve::claim_receipt(self.0.stored(), claim_id)
     }
 }

@@ -17,6 +17,7 @@ use crate::app::task::{
     TaskCrewPoolPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
+use crate::runtime::Stored;
 
 /// Re-check, under the task lock, the creation intent an operator
 /// surface's screening derived before the write: every newly authorized
@@ -25,7 +26,7 @@ use crate::app::task::{
 /// or replaced it makes this write fail instead of storing a missing
 /// target with no authorization behind it.
 pub(super) fn ensure_context_creation_current(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     creation: &crate::app::task::ContextCreationAuthorization,
     context_files: &[String],
@@ -92,7 +93,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     let context_root = context_workspace_root(&rt.paths().repo_root, None);
     if let Some(candidates) = params.context_files.take() {
         let candidates = normalize_context_files_for_write(candidates, &context_root)?;
-        ensure_context_creation_current(rt, task, &params.context_creation, &candidates)?;
+        ensure_context_creation_current(rt.stored(), task, &params.context_creation, &candidates)?;
         params.context_files = Some(candidates);
     } else {
         // Creation intent describes a replacement scope; without one there
@@ -196,7 +197,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         task::validate_granted_tools(rt, &granted)?;
         if granted != task.granted_tools {
             task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &granted)?;
-            let state = super::grant_window::admit_granted_tools_change(rt, task, params.status)?;
+            let state =
+                super::grant_window::admit_granted_tools_change(rt.stored(), task, params.status)?;
             granted_tools_change = Some((task.granted_tools.clone(), state));
             params.granted_tools = Some(granted);
         }
@@ -214,7 +216,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         .is_some_and(|tags| tags != task.tags.as_slice());
     if tags_changed || params.requires_labels.is_some() {
         crate::unit::host_label::refuse_unservable_labels(
-            rt,
+            rt.stored(),
             params.tags.as_deref().unwrap_or(&task.tags),
             params
                 .requires_labels
@@ -321,7 +323,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         if let Some(relations) = &params.relations {
             preview.relations = relations.clone();
         }
-        task::ensure_resolves_are_workspace_local(rt, &preview)?;
+        task::ensure_resolves_are_workspace_local(rt.stored(), &preview)?;
     }
 
     Ok(ValidatedTaskFieldEdits {

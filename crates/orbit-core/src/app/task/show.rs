@@ -9,6 +9,7 @@ use super::listing::projection_fields;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRow;
+use crate::runtime::Stored;
 use crate::runtime::stored::task_access::ListedRow;
 
 /// `orbit.task.show`: the full record, a field projection, or the delivery
@@ -36,7 +37,7 @@ pub(super) fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
             "`run_id` selects a delivery run and requires `field: \"{TASK_SHOW_DELIVERY_FIELD}\"`"
         )));
     }
-    let row = show_task_row(runtime, &id)?;
+    let row = show_task_row(runtime.stored(), &id)?;
     match fields {
         Some(projection) => {
             let projected = task_fields_to_json_from_row(
@@ -65,8 +66,8 @@ pub(super) fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
 /// assessment. A worker's rows are the owner's projections: the task access
 /// assembles the row from them, and a corrupt bundle asks the owner for
 /// `listed_task`.
-fn show_task_row(runtime: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError> {
-    runtime.stored().task().row_or(id, |error| {
+fn show_task_row(runtime: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
+    runtime.task().row_or(id, |error| {
         if is_show_not_found(&error) {
             return Err(error);
         }
@@ -84,7 +85,7 @@ fn show_task_row(runtime: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError
 /// through the workspace list. A current owner never takes this path.
 // compat-until: 2026-12-14 (50d3058e6175, ORB-24400)
 fn legacy_listed_show_row(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
     error: OrbitError,
 ) -> Result<TaskRow, OrbitError> {
@@ -108,7 +109,7 @@ fn legacy_listed_show_row(
     }
 }
 
-fn pilot_assessment_unavailable(runtime: &OrbitRuntime, row: &TaskRow) -> bool {
+fn pilot_assessment_unavailable(runtime: &Stored, row: &TaskRow) -> bool {
     crate::app::task::pilot::task_pilot_warning_findings(runtime, &row.task, &row.comments, &|_| {
         false
     })

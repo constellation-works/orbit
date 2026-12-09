@@ -22,6 +22,7 @@ use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
 };
 use crate::app::task;
+use crate::runtime::Stored;
 
 struct PreparedTaskCandidates<'a> {
     tasks: &'a [Task],
@@ -37,7 +38,7 @@ struct HydratedTaskSubject {
 }
 
 impl SharedOpenTasks {
-    pub(in super::super) fn get(&self, runtime: &OrbitRuntime) -> Result<&[Task], OrbitError> {
+    pub(in crate::app::attention) fn get(&self, runtime: &Stored) -> Result<&[Task], OrbitError> {
         match self
             .cell
             .get_or_init(|| task::observe_open_task_metadata(runtime).map_err(|e| e.to_string()))
@@ -53,8 +54,8 @@ impl SharedOpenTasks {
 /// artifacts) settle a pending commit as a side effect, so an
 /// observational attention read must degrade rather than reach them while
 /// a commit awaits an ordinary operational read.
-pub(in super::super) fn pending_commit_message(runtime: &OrbitRuntime) -> Option<String> {
-    if !runtime.stored().task().reads_visible() {
+pub(in crate::app::attention) fn pending_commit_message(runtime: &Stored) -> Option<String> {
+    if !runtime.task().reads_visible() {
         return None;
     }
     match task::inspect_live_execution_claims(runtime) {
@@ -63,7 +64,7 @@ pub(in super::super) fn pending_commit_message(runtime: &OrbitRuntime) -> Option
     }
 }
 
-pub(in super::super) fn read_attention_sources(
+pub(in crate::app::attention) fn read_attention_sources(
     runtime: &OrbitRuntime,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
@@ -135,7 +136,10 @@ fn read_non_task_and_guard_sources(
     if filter.selected(K::RoutineTripped) {
         let started = Instant::now();
         match crate::app::attention::routine_source::routine_tripped_items(
-            runtime, workspace, host, now,
+            runtime.stored(),
+            workspace,
+            host,
+            now,
         ) {
             Ok(items) => result.items.extend(items),
             Err(error) => result.degraded.push(item::workspace_degraded(
@@ -156,7 +160,7 @@ fn read_non_task_and_guard_sources(
     // Friction is the exception: its workspace-partitioned store reads no
     // task records, so it is read (or degraded on error) before returning
     // rather than silently omitted behind the pending guard.
-    if let Some(message) = pending_commit_message(runtime) {
+    if let Some(message) = pending_commit_message(runtime.stored()) {
         for kind in filter.kinds.iter().copied().filter(|kind| {
             *kind == K::NoticeOpen
                 || *kind == K::ResidentStalled
@@ -179,7 +183,7 @@ fn read_non_task_and_guard_sources(
     if filter.selected(K::NoticeOpen) {
         let started = Instant::now();
         if runtime.stored().task().reads_visible() {
-            match notice_attention_items(runtime, workspace, host, now) {
+            match notice_attention_items(runtime.stored(), workspace, host, now) {
                 Ok(items) => result.items.extend(items),
                 Err(error) => result.degraded.push(item::workspace_degraded(
                     workspace,
@@ -279,7 +283,7 @@ fn read_friction_untriaged(context: &AttentionSourceContext<'_>, result: &mut At
     }
     let started = Instant::now();
     if runtime.stored().task().reads_visible() {
-        match friction_attention_items(runtime, workspace, host, now) {
+        match friction_attention_items(runtime.stored(), workspace, host, now) {
             Ok(items) => result.items.extend(items),
             Err(error) => result.degraded.push(item::workspace_degraded(
                 workspace,
@@ -340,7 +344,7 @@ fn prepare_task_candidates<'a>(
         return Ok(None);
     }
     let started = Instant::now();
-    let tasks: &[Task] = open_tasks.get(runtime)?;
+    let tasks: &[Task] = open_tasks.get(runtime.stored())?;
     result
         .timings
         .insert("task_index".into(), started.elapsed().as_micros());
@@ -353,7 +357,9 @@ fn prepare_task_candidates<'a>(
     let wants_decisions = filter.selected(K::DecisionOpen);
     // `held_ready` reads the dependency projection admission reads, once.
     let dependencies = if filter.selected(K::HeldReady) {
-        match task::observe_dependency_status_index(runtime, tasks).map(DependencyReadiness::new) {
+        match task::observe_dependency_status_index(runtime.stored(), tasks)
+            .map(DependencyReadiness::new)
+        {
             Ok(dependencies) => Some(dependencies),
             Err(error) => {
                 result.degraded.push(item::workspace_degraded(
@@ -583,7 +589,7 @@ fn hydrate_task_subject(
     // replacing the former canonical `get_task` + pilot-comments +
     // history reads. A missing settled row degrades exactly as the
     // former `get_task` not-found did.
-    let row = task::observe_listed_task_row(context.runtime, &metadata.id)?
+    let row = task::observe_listed_task_row(context.runtime.stored(), &metadata.id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, metadata.id.clone()))?;
     let crate::app::task::TaskRow {
         task,
@@ -592,7 +598,7 @@ fn hydrate_task_subject(
         ..
     } = row;
     let comments = crate::app::task::pilot::observe_task_pilot_comments(
-        context.runtime,
+        context.runtime.stored(),
         &metadata.id,
         &raw_comments,
     )?;

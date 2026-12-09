@@ -55,13 +55,13 @@ impl crate::app::run::TaskPort<'_> {
         else {
             return Ok(false);
         };
-        if held_completion_retry_lineage(rt, &held, task, Some(bound_id))?.is_none() {
+        if held_completion_retry_lineage(rt.stored(), &held, task, Some(bound_id))?.is_none() {
             return Ok(false);
         }
         if super::published_owner::held_for_review_decision(&held) {
             return Ok(true);
         }
-        let Some(state) = crate::app::run::read_run_state(rt, &held.run_id)? else {
+        let Some(state) = crate::app::run::read_run_state(rt.stored(), &held.run_id)? else {
             return Ok(false);
         };
         let Some(receipt) = state.failure_activity_checkpoint.as_ref() else {
@@ -92,7 +92,7 @@ impl crate::app::run::TaskPort<'_> {
         let Some(bound_id) = task.job_run_id.as_deref() else {
             return Ok(None);
         };
-        let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
             return Ok(None);
         };
         if run.state == JobRunState::Held {
@@ -100,12 +100,12 @@ impl crate::app::run::TaskPort<'_> {
                 return Ok(None);
             };
             let in_lineage = bound_id == run_id
-                || held_completion_retry_lineage(rt, &run, task, Some(bound_id))
+                || held_completion_retry_lineage(rt.stored(), &run, task, Some(bound_id))
                     .ok()
                     .flatten()
                     .is_some();
             let code = run.steps.last().and_then(|step| step.error_code.as_deref());
-            let local_repair = crate::app::run::read_run_state(rt, run_id)?
+            let local_repair = crate::app::run::read_run_state(rt.stored(), run_id)?
                 .and_then(|state| super::publication::recorded_unpublished_completion_head(&state))
                 .map(|head| format!(" (holding unpublished local repair `{head}`)"))
                 .unwrap_or_default();
@@ -142,7 +142,7 @@ impl crate::app::run::TaskPort<'_> {
         }
         if run.state == JobRunState::Running && bound_id != run_id {
             let same_owner = run.retry_source_run_id.is_some()
-                && crate::app::run::read_run_state(rt, run_id)?.is_some_and(|state| {
+                && crate::app::run::read_run_state(rt.stored(), run_id)?.is_some_and(|state| {
                     state
                         .pipeline
                         .get("worktree")
@@ -181,7 +181,7 @@ pub(crate) fn escalated_publication_local_gate_with(
     observational: bool,
 ) -> Result<(String, JobRun, Option<Vec<String>>), OrbitError> {
     let (bound_id, bound_source) = stopped_failed_requeue_source_with(
-        rt,
+        rt.stored(),
         task,
         "the task's publication belongs to another machine",
         "the task has no run whose publication it could resume",
@@ -195,7 +195,12 @@ pub(crate) fn escalated_publication_local_gate_with(
         .held_review_decision_completion_retry(task, &bound_id)?
     {
         Some((retry_id, retry, lineage)) => {
-            super::published_owner::owner_source_identity_with(rt, &retry, task, observational)?;
+            super::published_owner::owner_source_identity_with(
+                rt.stored(),
+                &retry,
+                task,
+                observational,
+            )?;
             let since = bound_source.created_at.min(retry.created_at);
             (retry_id, retry, Some(lineage), since)
         }
@@ -209,7 +214,7 @@ pub(crate) fn escalated_publication_local_gate_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = task::get_task_history(rt, &task.id)?;
+            loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
             &loaded_entries
         }
     };
@@ -219,8 +224,8 @@ pub(crate) fn escalated_publication_local_gate_with(
     {
         return Err(refuse("an operator discarded this run's candidate"));
     }
-    require_current_requeue_source(rt, task, &source, &source_id, entries)?;
-    let state = crate::app::run::read_run_state(rt, &source_id)?
+    require_current_requeue_source(rt.stored(), task, &source, &source_id, entries)?;
+    let state = crate::app::run::read_run_state(rt.stored(), &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     // A failed run's failure handoff keeps its pull request with a receipt.
     // A run final recovery settled with a publication-preserving requeue
@@ -230,7 +235,7 @@ pub(crate) fn escalated_publication_local_gate_with(
     let preserved_by_final_recovery = source.state == JobRunState::Failed
         && state.failure_activity_checkpoint.is_none()
         && super::published_owner::final_recovery_preserved_publication(&source_id, entries)
-        && task::recorded_final_recovery(rt, &task.id, &source_id)?
+        && task::recorded_final_recovery(rt.stored(), &task.id, &source_id)?
             == Some(crate::app::task::FinalRecoveryOutcome::Requeued);
     if source.state == JobRunState::Failed && !preserved_by_final_recovery {
         let receipt = state.failure_activity_checkpoint.as_ref().ok_or_else(|| {
@@ -249,9 +254,9 @@ pub(crate) fn escalated_publication_local_gate_with(
         validate_failure_handoff_receipt(receipt, &source_id, task)?;
     } else {
         let stored = if observational {
-            task::observe_task(rt, &task.id)?
+            task::observe_task(rt.stored(), &task.id)?
         } else {
-            task::get_task(rt, &task.id)?
+            task::get_task(rt.stored(), &task.id)?
         };
         if stored.spec_digest() != task.spec_digest()
             || entries.iter().any(|entry| {
@@ -295,7 +300,7 @@ pub(crate) fn escalated_publication_requeue_record_with(
                         .newest_held_delivery_run(task)
                         .ok()??;
                     (held.run_id == bound_id
-                        || held_completion_retry_lineage(rt, &held, task, Some(bound_id))
+                        || held_completion_retry_lineage(rt.stored(), &held, task, Some(bound_id))
                             .is_ok_and(|lineage| lineage.is_some()))
                     .then_some(held.run_id)
                 })

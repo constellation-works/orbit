@@ -67,7 +67,7 @@ impl Fixture {
             reason: None,
         };
         let created = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             "caption-check",
             ExperimentDefinitionInput {
                 arms: Some(json!([

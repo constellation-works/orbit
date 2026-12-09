@@ -2384,7 +2384,7 @@ analytics_test!(
             assert_eq!(lock["numerator"], 2);
             assert_eq!(lock["denominator"], 3);
         }
-        let gc = gc::gc_audit(&fixture.runtime, true, Some(60)).unwrap();
+        let gc = gc::gc_audit(fixture.runtime.stored(), true, Some(60)).unwrap();
         assert_eq!(gc.tables[0].rows_removed, 3);
         for (window, expected) in ["90d", "all"].into_iter().zip(before) {
             let after = read(window);

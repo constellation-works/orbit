@@ -119,7 +119,7 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
         "missing launcher block is untouched"
     );
     assert_eq!(read(&ids[2]), before[2], "task failure is untouched");
-    let history = task::get_task_history(&runtime, &ids[0]).unwrap();
+    let history = task::get_task_history(runtime.stored(), &ids[0]).unwrap();
     let note = history.last().unwrap();
     assert_eq!(note.event, "infra_block_cleared");
     assert!(
@@ -141,7 +141,9 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
     );
     assert_eq!(read(&ids[0]), after);
     assert_eq!(
-        task::get_task_history(&runtime, &ids[0]).unwrap().len(),
+        task::get_task_history(runtime.stored(), &ids[0])
+            .unwrap()
+            .len(),
         history.len()
     );
     assert!(

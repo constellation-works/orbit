@@ -29,7 +29,7 @@ pub(crate) fn forecast_admission(
     // the conservative earliest start rather than forecasting early work.
     for task in &mut tasks {
         if let Some(at) = task.scheduled_after(now)
-            && task::get_task_history(rt, &task.id)
+            && task::get_task_history(rt.stored(), &task.id)
                 .is_ok_and(|history| orbit_types::task::schedule_overridden(&history, at))
         {
             task.not_before = None;
@@ -115,7 +115,7 @@ pub(crate) fn forecast_admission(
         .collect();
 
     let mut refs: Vec<&Task> = tasks.iter().collect();
-    let expiring = expiring_backlog_batches(rt, &refs);
+    let expiring = expiring_backlog_batches(rt.stored(), &refs);
     let limits = rt.executor_host_os_limits().unwrap_or_else(|error| {
         tracing::warn!(%error, "backlog forecast: executor host limits unreadable");
         BTreeMap::new()
@@ -123,7 +123,7 @@ pub(crate) fn forecast_admission(
     sort_tasks_for_automatic_dispatch(&mut refs, &expiring, &owner_dispatch_order(rt, &limits));
     let order = refs.iter().map(|task| index_of[task.id.as_str()]).collect();
 
-    let pilots = crate::app::automation::FootprintPilots::load(rt);
+    let pilots = crate::app::automation::FootprintPilots::load(rt.stored());
     let pilot = pilots.state();
     let no_footprint: Vec<bool> = tasks
         .iter()
@@ -139,8 +139,8 @@ pub(crate) fn forecast_admission(
     let waiting = tasks
         .iter()
         .filter(|task| matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed));
-    let waits =
-        footprint_waits(rt, "backlog_forecast", waiting, now, &pilots).unwrap_or_else(|error| {
+    let waits = footprint_waits(rt.stored(), "backlog_forecast", waiting, now, &pilots)
+        .unwrap_or_else(|error| {
             tracing::warn!(%error, "backlog forecast: footprint waits unreadable; no pilot wait");
             BTreeMap::new()
         });

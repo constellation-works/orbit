@@ -458,7 +458,7 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
             }
             for operation in operations {
                 let events = orbit_core::app::audit::list_audit_events_with_kind(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     None,
                     None,
                     Some(operation.to_string()),
@@ -511,7 +511,7 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
                 );
             }
             let retry_rows = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 None,
                 Some("handoff.retry".to_string()),
@@ -584,7 +584,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         },
                     )
                     .unwrap();
-                let task = task::get_task(runtime, &task.id).unwrap();
+                let task = task::get_task(runtime.stored(), &task.id).unwrap();
                 let request = DecisionRequest::new(
                     task.id.clone(),
                     DecisionGate::AgentRequest,
@@ -709,13 +709,16 @@ fn handoff_approval_respects_open_revision_decisions() {
                     }
                 }
                 let before_task =
-                    serde_json::to_value(task::get_task(runtime, &task.id).unwrap()).unwrap();
-                let before_history =
-                    serde_json::to_value(task::get_task_history(runtime, &task.id).unwrap())
+                    serde_json::to_value(task::get_task(runtime.stored(), &task.id).unwrap())
                         .unwrap();
-                let before_comments =
-                    serde_json::to_value(task::get_task_comments(runtime, &task.id).unwrap())
-                        .unwrap();
+                let before_history = serde_json::to_value(
+                    task::get_task_history(runtime.stored(), &task.id).unwrap(),
+                )
+                .unwrap();
+                let before_comments = serde_json::to_value(
+                    task::get_task_comments(runtime.stored(), &task.id).unwrap(),
+                )
+                .unwrap();
                 let server = fixture.server(true);
                 let uri =
                     "/api/distributed/handoffs/handoff-fixture/approve?workspace=ws_http_fixture";
@@ -743,17 +746,22 @@ fn handoff_approval_respects_open_revision_decisions() {
                     );
                     assert_eq!(
                         before_task,
-                        serde_json::to_value(task::get_task(runtime, &task.id).unwrap()).unwrap()
+                        serde_json::to_value(task::get_task(runtime.stored(), &task.id).unwrap())
+                            .unwrap()
                     );
                     assert_eq!(
                         before_history,
-                        serde_json::to_value(task::get_task_history(runtime, &task.id).unwrap())
-                            .unwrap()
+                        serde_json::to_value(
+                            task::get_task_history(runtime.stored(), &task.id).unwrap()
+                        )
+                        .unwrap()
                     );
                     assert_eq!(
                         before_comments,
-                        serde_json::to_value(task::get_task_comments(runtime, &task.id).unwrap())
-                            .unwrap()
+                        serde_json::to_value(
+                            task::get_task_comments(runtime.stored(), &task.id).unwrap()
+                        )
+                        .unwrap()
                     );
                     assert_eq!(count_authorizations(), 0);
                     continue;

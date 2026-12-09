@@ -65,7 +65,7 @@ fn adoption_pass(
     };
     // A stopped drain or a host about to shut down starts nothing, as for
     // admission.
-    if live_admissions_stop(runtime, input).is_some()
+    if live_admissions_stop(runtime.stored(), input).is_some()
         || runtime.host_shutdown_admission_hold().is_some()
     {
         return Ok(json!({ "adopted": [], "skipped": [] }));
@@ -76,7 +76,7 @@ fn adoption_pass(
         "max_active_leaf_runs",
         DEFAULT_MAX_ACTIVE_LEAF_RUNS,
     )?;
-    let ceiling = live_worker_limit(runtime, input)
+    let ceiling = live_worker_limit(runtime.stored(), input)
         .map_or(submitted, |limit| u64::from(limit.max_active_leaf_runs));
     // Adoption is a side step of the pass: an unreadable store skips it for
     // this pass rather than ending the drain.

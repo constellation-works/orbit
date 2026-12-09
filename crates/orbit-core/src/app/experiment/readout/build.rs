@@ -12,7 +12,6 @@ use super::model::{
     SampleRatioSegment, SegmentCount,
 };
 use super::{metrics, stats, verdict};
-use crate::OrbitRuntime;
 use crate::app::experiment::assignment::{EXPLICIT_CREW_EXCLUSION, SURFACE_CONFLICT_EXCLUSION};
 use crate::app::experiment::definition::{
     ExperimentOverlay, Kind, METRIC_SPECS, experiment_metric_is_review_derived, metric_spec,
@@ -24,6 +23,7 @@ use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
 };
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The label of the per-protocol view.
 const PER_PROTOCOL_LABEL: &str = "per-protocol (delivered runs only)";
@@ -36,14 +36,14 @@ struct TreatmentRequirements {
 /// The readout of the experiment whose id, or else whose name, is
 /// `id_or_name`; `metric` narrows the metric list to one.
 pub fn experiment_readout(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     metric: Option<&str>,
 ) -> Result<ExperimentReadout, OrbitError> {
     if let Some(metric) = metric {
         validate_metric("metric", metric)?;
     }
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let snapshot = store.read()?;
     let record = snapshot

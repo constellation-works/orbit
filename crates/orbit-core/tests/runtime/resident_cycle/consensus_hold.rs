@@ -426,7 +426,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
 
     // 6. Repeating the identical approved call runs ONCE, then a second
     //    identical call returns the recorded result and runs nothing.
-    let comments_before = task::get_task_comments(&fx.runtime, &watched)
+    let comments_before = task::get_task_comments(fx.runtime.stored(), &watched)
         .unwrap()
         .len();
     let first_run = fx
@@ -442,7 +442,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
         .expect("ledger action key")
         .to_string();
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         comments_before + 1
@@ -479,7 +479,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     assert_eq!(second_run["key"], first_key);
     assert_eq!(second_run["request_id"], req1_id);
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         comments_before + 1,

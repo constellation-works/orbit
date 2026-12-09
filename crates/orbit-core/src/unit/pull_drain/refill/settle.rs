@@ -135,7 +135,7 @@ impl Pass<'_, '_> {
             None => previous.cloned(),
         };
         if breaker.as_ref() != previous
-            && let Err(failure) = record_breaker(self.runtime, run_id, breaker.as_ref())
+            && let Err(failure) = record_breaker(self.runtime.stored(), run_id, breaker.as_ref())
         {
             ledger.note(failure);
         }
@@ -143,7 +143,7 @@ impl Pass<'_, '_> {
         // A half-open breaker that took no probe this pass names what it waits
         // for: the claims this drain carries that have not settled.
         let probe_waits_on = if state == BreakerGate::HalfOpen && ledger.admitted == 0 {
-            match crate::unit::distributed::pull_drain_admissions(self.runtime, run_id) {
+            match crate::unit::distributed::pull_drain_admissions(self.runtime.stored(), run_id) {
                 Ok(carried) => carried.len(),
                 Err(failure) => {
                     ledger.note(failure);
@@ -207,7 +207,7 @@ impl Pass<'_, '_> {
             .map(|fit| fit.as_ref().map(|fit| fit.record.clone()));
         if let Some(fit) = &admission_fit
             && let Err(failure) =
-                record_admission_fit(self.runtime, &self.refill.run_id, fit.as_ref())
+                record_admission_fit(self.runtime.stored(), &self.refill.run_id, fit.as_ref())
         {
             ledger.note(failure);
         }
@@ -271,7 +271,7 @@ impl Pass<'_, '_> {
             return done;
         }
         match crate::app::run::close_pull_window(
-            self.runtime,
+            self.runtime.stored(),
             &self.refill.run_id,
             self.refill.forwarded_expired,
         ) {
@@ -361,7 +361,7 @@ impl Pass<'_, '_> {
         // and readiness name it: an open breaker otherwise looks like an idle
         // owner.
         let health = crate::unit::distributed::record_pull_pass(
-            self.runtime,
+            self.runtime.stored(),
             &self.refill.run_id,
             PullPassRecord {
                 resource_throttle: gate.resource.throttle.clone(),

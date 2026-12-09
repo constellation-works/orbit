@@ -38,7 +38,7 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
         None,
     )
     .unwrap();
-    let durable = task::get_task(&fixture.runtime, &fixture.task_id)
+    let durable = task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .execution_summary;
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
@@ -59,7 +59,7 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
     fixture.admit();
     let manifest: orbit_types::workflow::ReviewManifest = serde_json::from_slice(
         &task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             orbit_types::workflow::REVIEW_MANIFEST_ARTIFACT,
         )
@@ -191,7 +191,7 @@ pub(super) fn published(fixture: &Fixture) {
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {
-    task::get_task(&fixture.runtime, &fixture.task_id)
+    task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .status
 }
@@ -199,7 +199,7 @@ fn status(fixture: &Fixture) -> TaskStatus {
 fn landing_handoff_comment_count(fixture: &Fixture, prefix: &str) -> usize {
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
     let run_command = format!("orbit run show {run_id} --json");
-    task::get_task_comments(&fixture.runtime, &fixture.task_id)
+    task::get_task_comments(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|comment| comment.message.starts_with(prefix))
@@ -316,7 +316,7 @@ fn a_reviewer_that_leaves_only_its_initial_report_does_not_spend_the_review() {
     );
     assert!(
         task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             orbit_types::workflow::REVIEW_GATE_ARTIFACT
         )
@@ -348,7 +348,7 @@ fn a_reviewer_that_leaves_only_its_initial_report_does_not_spend_the_review() {
         candidate_reviewed(&fixture).1,
         "the resumed attempt's own verdict is the candidate's review"
     );
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
     let verdict = comments
         .iter()
         .rfind(|comment| {
@@ -600,7 +600,8 @@ fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_st
         stranded.refused
     );
     let comments =
-        task::get_task_comments(&stranded.fixture.runtime, &stranded.fixture.task_id).unwrap();
+        task::get_task_comments(stranded.fixture.runtime.stored(), &stranded.fixture.task_id)
+            .unwrap();
     let verdict = comments
         .iter()
         .rfind(|comment| {
@@ -661,7 +662,7 @@ fn an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step
     }));
     fixture.settle().expect("an accepted review settles");
 
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
     let verdict = comments
         .iter()
         .rfind(|comment| {
@@ -939,9 +940,13 @@ fn a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_na
         published_head
     );
 
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &expected_artifact)
-        .unwrap()
-        .expect("uncommitted diff artifact is saved on the task");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        &expected_artifact,
+    )
+    .unwrap()
+    .expect("uncommitted diff artifact is saved on the task");
     let diff_text = String::from_utf8_lossy(&artifact.content);
     assert!(diff_text.contains("resolved locally"), "{diff_text}");
     assert!(
@@ -1011,9 +1016,10 @@ fn failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions(
         handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
         "{handoff}"
     );
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
+    let artifact =
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &artifact_path)
+            .unwrap()
+            .unwrap();
     let diff = String::from_utf8_lossy(&artifact.content);
     assert!(
         diff.contains("eligible repair") && diff.contains("[REDACTED_SECRET]"),
@@ -1051,9 +1057,10 @@ fn failed_preservation_patch(fixture: &Fixture, published_head: &str) -> String 
         handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
         "{handoff}"
     );
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
+    let artifact =
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &artifact_path)
+            .unwrap()
+            .unwrap();
     String::from_utf8_lossy(&artifact.content).into_owned()
 }
 
@@ -1229,9 +1236,13 @@ fn refused_reviewer_commit_patch_reproduces_tracked_binary_and_final_whitespace(
         "{handoff}"
     );
 
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &expected_artifact)
-        .unwrap()
-        .expect("uncommitted diff artifact is saved on the task");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        &expected_artifact,
+    )
+    .unwrap()
+    .expect("uncommitted diff artifact is saved on the task");
     let applied_root = apply_patch_in_fresh_checkout(&bare, &published_head, &artifact.content);
     let applied = applied_root.path().join("checkout");
     assert_eq!(
@@ -1320,9 +1331,10 @@ fn refused_durable_push_patch_reproduces_saved_commit_binary_changes() {
         "{handoff}"
     );
 
-    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
+    let artifact =
+        task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &artifact_path)
+            .unwrap()
+            .unwrap();
     let applied_root =
         apply_patch_in_fresh_checkout(&fixture.repo, &published_head, &artifact.content);
     let applied = applied_root.path().join("checkout");

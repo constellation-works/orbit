@@ -602,9 +602,13 @@ fn a_repaired_target_restores_only_on_the_attempts_own_repair() {
             "{name}: the commit is no repair of this attempt: {error}"
         );
         assert!(
-            task::get_task_artifact(&gated.fixture.runtime, &gated.task_id, REVIEW_GATE_ARTIFACT)
-                .expect("read")
-                .is_none(),
+            task::get_task_artifact(
+                gated.fixture.runtime.stored(),
+                &gated.task_id,
+                REVIEW_GATE_ARTIFACT
+            )
+            .expect("read")
+            .is_none(),
             "{name}: no certificate rests on a repair the host did not record"
         );
     }

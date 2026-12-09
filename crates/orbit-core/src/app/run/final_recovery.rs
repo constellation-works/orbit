@@ -32,13 +32,14 @@ use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
 };
+use crate::runtime::Stored;
 
 /// Admit a failed run's final recovery, recording it in the run's state so
 /// it never runs again for this run or any run resumed from it. Skips when
 /// `workflow.purpose_crews.final_recovery` is empty, the run already spent it, or
 /// the run is no longer running.
 pub(crate) fn admit_run_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     request: &FinalRecoveryAdmissionRequest,
 ) -> Result<FinalRecoveryAdmission, OrbitError> {
@@ -57,11 +58,11 @@ pub(crate) fn apply_run_final_recovery(
 }
 
 fn admit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     request: &FinalRecoveryAdmissionRequest,
 ) -> Result<FinalRecoveryAdmission, OrbitError> {
-    if runtime.settings().final_recovery_crews().is_empty() {
+    if runtime.base().settings().final_recovery_crews().is_empty() {
         return Ok(skipped(
             "final recovery is disabled: `workflow.purpose_crews.final_recovery` is []",
         ));
@@ -184,7 +185,7 @@ fn apply(
     }
     if matches!(decision, FinalRecoveryDecision::Resume { .. }) {
         record_decision(
-            runtime,
+            runtime.stored(),
             run_id,
             application,
             Some(&FinalRecoveryApplied::Resume),
@@ -194,10 +195,10 @@ fn apply(
     // The intent is durable before the task is touched. If recording it
     // fails, the task stays as the failure left it.
     if checkpoint.decision.is_none() {
-        record_decision(runtime, run_id, application, None)?;
+        record_decision(runtime.stored(), run_id, application, None)?;
     }
 
-    if crate::app::run::claimed_leaf_admission(runtime, run_id)?.is_some() {
+    if crate::app::run::claimed_leaf_admission(runtime.stored(), run_id)?.is_some() {
         // The recorded decision is what the leaf's failure settlement
         // carries; the owner applies it.
         let outcome = "recorded for the claim settlement; the owner applies it".to_string();
@@ -205,7 +206,7 @@ fn apply(
             FinalRecoveryDecision::Escalate { .. } => FinalRecoveryApplied::Escalated { outcome },
             _ => FinalRecoveryApplied::Settled { outcome },
         };
-        if let Err(error) = record_decision(runtime, run_id, application, Some(&applied)) {
+        if let Err(error) = record_decision(runtime.stored(), run_id, application, Some(&applied)) {
             tracing::warn!(
                 target: "orbit.core.final_recovery",
                 run_id,
@@ -249,9 +250,13 @@ fn apply(
     // run's decision is the authority. Reporting an error would escalate
     // settled work into the failure path.
     let recorded = || {
-        task::recorded_final_recovery(runtime, &application.task_id, &checkpoint.key.run_id)
-            .ok()
-            .flatten()
+        task::recorded_final_recovery(
+            runtime.stored(),
+            &application.task_id,
+            &checkpoint.key.run_id,
+        )
+        .ok()
+        .flatten()
     };
     // Only the engine's own classification carries `infrastructure`.
     let infra =
@@ -280,7 +285,7 @@ fn apply(
         }
     };
     let applied = applied_from(outcome.clone());
-    if let Err(error) = record_decision(runtime, run_id, application, Some(&applied)) {
+    if let Err(error) = record_decision(runtime.stored(), run_id, application, Some(&applied)) {
         let reflected = recorded().is_some_and(|recorded| {
             std::mem::discriminant(&recorded) == std::mem::discriminant(&outcome)
         });
@@ -363,7 +368,7 @@ fn applied_from(outcome: FinalRecoveryOutcome) -> FinalRecoveryApplied {
 /// intent alone). A `resume` also drops the step checkpoints it makes stale,
 /// so an interrupted rerun resumes from there.
 fn record_decision(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     application: &FinalRecoveryApplication,
     applied: Option<&FinalRecoveryApplied>,

@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::admission::criteria_digest;
-use crate::OrbitRuntime;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
+use crate::runtime::Stored;
 
 /// The audit field the finding is persisted under.
 pub(super) const POST_DEPLOY_AUDIT_FIELD: &str = "post_deploy";
@@ -54,7 +54,7 @@ impl PostDeployFinding {
 /// A newer assessment without the finding, or a re-scoped criterion,
 /// leaves none.
 pub(crate) fn pilot_post_deploy(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     comments: &[TaskComment],
 ) -> Result<Vec<PostDeployRequirement>, OrbitError> {

@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::auto_task;
+use crate::runtime::Stored;
 
 pub(super) fn observe_auto_task_step(
     runtime: &OrbitRuntime,
@@ -20,7 +21,7 @@ pub(super) fn observe_auto_task_step(
 }
 
 pub(super) fn checkpoint_auto_task_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     record: &AutoTaskStepRecord,
@@ -39,7 +40,7 @@ pub(super) fn admit_auto_task_step(
 }
 
 pub(super) fn checkpoint_parallel_branch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     branch_id: &str,
@@ -56,7 +57,7 @@ pub(super) fn checkpoint_parallel_branch(
 }
 
 pub(super) fn park_job_run(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     park: &ParkedWait,
 ) -> Result<(), DispatchError> {

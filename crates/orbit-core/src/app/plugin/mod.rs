@@ -366,7 +366,7 @@ impl<'a> App for PluginApp<'a> {
                 enable_plugin(runtime, &name, &options)?
             }),
             Command::Disable { name, workspace } => Outcome::Disabled(if workspace {
-                disable_plugin_in_workspace(runtime, &name)?
+                disable_plugin_in_workspace(runtime.stored(), &name)?
             } else {
                 disable_plugin(runtime, &name)?
             }),
@@ -417,10 +417,15 @@ impl<'a> App for PluginApp<'a> {
                     )));
                 }
                 ensure_plugin_state_visible(runtime.base())?;
-                Outcome::SecretSet(set_plugin_secret(runtime, &plugin, &name, &read()?)?)
+                Outcome::SecretSet(set_plugin_secret(
+                    runtime.stored(),
+                    &plugin,
+                    &name,
+                    &read()?,
+                )?)
             }
             Command::ListSecrets(plugin) => {
-                Outcome::SecretsListed(list_plugin_secrets(runtime, &plugin)?)
+                Outcome::SecretsListed(list_plugin_secrets(runtime.stored(), &plugin)?)
             }
             Command::RemoveSecret { plugin, name } => {
                 Outcome::SecretRemoved(remove_plugin_secret(runtime.base(), &plugin, &name)?)
@@ -449,7 +454,7 @@ impl<'a> App for PluginApp<'a> {
                 validate_plugin_dir(runtime.base(), &dir, first_party)?
             }),
             Command::Test { dir, options } => {
-                Outcome::Tested(test_plugin_dir(runtime, &dir, &options)?)
+                Outcome::Tested(test_plugin_dir(runtime.stored(), &dir, &options)?)
             }
             Command::Scaffold {
                 namespace,

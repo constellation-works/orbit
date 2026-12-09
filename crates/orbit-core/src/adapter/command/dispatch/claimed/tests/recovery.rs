@@ -110,7 +110,7 @@ impl Leaf {
             )
             .unwrap();
         crate::app::run::write_run_state(
-            &host,
+            host.stored(),
             &drain.run_id,
             &PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({})),
         )
@@ -200,7 +200,7 @@ impl Leaf {
         let leaf = record.leaf_run_id.clone().expect("the leaf run");
         let run = jobs.get_job_run(&leaf).unwrap().expect("the leaf record");
         crate::app::run::write_run_state(
-            &host,
+            host.stored(),
             &leaf,
             &PipelineState::new(leaf.clone(), run.job_id.clone(), json!({})),
         )
@@ -525,7 +525,7 @@ fn a_claimed_leafs_final_recovery_reads_its_review_evidence_and_delivery_through
     );
 
     let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(GET.to_string()),
         None,

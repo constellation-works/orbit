@@ -53,7 +53,7 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
         .insert_job_run("fixture_draw", 1, Utc::now(), Some(json!({})), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )

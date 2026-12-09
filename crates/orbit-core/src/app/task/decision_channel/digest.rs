@@ -74,7 +74,9 @@ pub fn decision_digest(
         (TaskStatus::Proposed, DecisionGate::ProposedApproval),
         (TaskStatus::Review, DecisionGate::ReviewApproval),
     ] {
-        for task in task::list_tasks_filtered(rt, Some(status), None, None, None, None, None)? {
+        for task in
+            task::list_tasks_filtered(rt.stored(), Some(status), None, None, None, None, None)?
+        {
             if let Some(Some((request, fresh))) = crate::app::task::task_bundle_scan_result(
                 raise_approval_decision_request(rt, &task.id, gate),
                 &mut warnings,
@@ -133,7 +135,7 @@ pub fn decision_digest(
             limit: None,
             ..Default::default()
         };
-        let listing = list_notices(rt, &filter)?;
+        let listing = list_notices(rt.stored(), &filter)?;
         warnings.extend(listing.degraded);
         select_standing_notices(listing.notices, now, rt.decision_channel_notice_after())
             .into_iter()
@@ -172,7 +174,7 @@ fn raise_approval_decision_request(
 ) -> Result<Option<(DecisionRequest, bool)>, OrbitError> {
     let mut outcome: Option<(DecisionRequest, bool)> = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         let expected = match gate {
             DecisionGate::ProposedApproval => TaskStatus::Proposed,
             DecisionGate::ReviewApproval => TaskStatus::Review,
@@ -188,11 +190,13 @@ fn raise_approval_decision_request(
                 return Ok(());
             }
         };
-        if task.status != expected || crate::app::task::has_open_plugin_decision(rt, &task)? {
+        if task.status != expected
+            || crate::app::task::has_open_plugin_decision(rt.stored(), &task)?
+        {
             return Ok(());
         }
         let candidate = if gate == DecisionGate::ReviewApproval {
-            current_candidate_identity(&task::get_task_history(rt, task_id)?)
+            current_candidate_identity(&task::get_task_history(rt.stored(), task_id)?)
         } else {
             None
         };

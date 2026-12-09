@@ -255,7 +255,7 @@ pub(super) fn reopen_automation_answer(
         let Some(previous) = previous else {
             return Err(refuse("does not record the status to restore"));
         };
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if task.status != previous {
             let comment =
                 format!("{kind} reversed by {actor_label}: request {request_id} is open again.");

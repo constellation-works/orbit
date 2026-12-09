@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::PILOT_ACTOR;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// What a task's task-pilot receipts record, before the newest one is
 /// attributed to a run: kept with the task's stored facts, since only its
@@ -81,7 +82,7 @@ fn strings(value: &Value) -> Option<Vec<String>> {
 /// Read a task's task-pilot receipts: `None` when no receipt carries the
 /// pilot's final selectors, an error when the comments cannot be read.
 pub(in crate::app::codebase) fn inputs(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
 ) -> Result<Option<PilotInputs>, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, id)?;

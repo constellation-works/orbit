@@ -25,7 +25,7 @@ pub(super) fn source_repair_adopted_binding_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = task::get_task_history(rt, &task.id)?;
+            loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
             &loaded_entries
         }
     };
@@ -87,9 +87,9 @@ pub(super) fn source_repair_adopted_binding_with(
             "task meaning or scope changed since original repair admission",
         ));
     }
-    let predecessor = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
+    let predecessor = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("prior repair source missing"))?;
-    let prior_state = crate::app::run::read_run_state(rt, &binding.source_run_id)?
+    let prior_state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("prior repair source checkpoints missing"))?;
     let definition = source_repair_definition(rt, &predecessor)?;
     if run_evidence_digest(&predecessor, &prior_state, &definition)? != binding.source_digest {

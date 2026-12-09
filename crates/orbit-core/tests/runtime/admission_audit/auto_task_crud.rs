@@ -46,7 +46,9 @@ fn assert_lookup_refused(runtime: &OrbitRuntime, name: &str) {
 }
 
 fn task_count(runtime: &OrbitRuntime) -> usize {
-    task::list_tasks(runtime).expect("list tasks").len()
+    task::list_tasks(runtime.stored())
+        .expect("list tasks")
+        .len()
 }
 
 #[test]
@@ -134,7 +136,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             "minted status for {}",
             definition.name
         );
-        let history = task::get_task_history(&runtime, &task.id).expect("mint history");
+        let history = task::get_task_history(runtime.stored(), &task.id).expect("mint history");
         let created = history
             .iter()
             .find(|entry| entry.event == "created")
@@ -180,13 +182,13 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             }
         );
         assert_eq!(
-            task::get_task(&runtime, &forked.id)
+            task::get_task(runtime.stored(), &forked.id)
                 .expect("persisted mint")
                 .status,
             forked.status
         );
         assert!(
-            orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+            orbit_core::app::auto_task::open_auto_task_instance(runtime.stored(), &definition)
                 .expect("open mint lookup")
                 .is_some()
         );
@@ -405,7 +407,7 @@ fn shared_mint_admission_refusal_and_receipt_profiles() {
     )
     .expect("unconditional mint succeeds")
     .into_value();
-    let minted = task::list_tasks(&runtime).expect("list tasks");
+    let minted = task::list_tasks(runtime.stored()).expect("list tasks");
     assert_eq!(minted.len(), 1);
     assert_eq!(tool_receipt["id"], json!(minted[0].id));
     assert_eq!(tool_receipt["title"], json!(minted[0].title));

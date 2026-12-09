@@ -22,8 +22,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::LeafSettlement;
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::runtime::Stored;
 
 /// Most claims one hydration observes.
 pub const MAX_LEAF_HYDRATION_LIMIT: usize = 100;
@@ -121,11 +121,11 @@ pub struct LeafHydrationReport {
 /// evidence. Operator-only: a worker bound to a claim is refused, and the
 /// observer is the operator's own route.
 pub fn hydrate_leaf_run_evidence(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &LeafHydrationRequest,
     observer: &dyn FollowerRunObserver,
 ) -> Result<LeafHydrationReport, OrbitError> {
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return Err(OrbitError::CapabilityRefused(
             "hydrating settlement evidence reads a follower's run records and is an \
                  operator action, not a claimed worker's"
@@ -136,7 +136,7 @@ pub fn hydrate_leaf_run_evidence(
         .limit
         .unwrap_or(DEFAULT_LEAF_HYDRATION_LIMIT)
         .clamp(1, MAX_LEAF_HYDRATION_LIMIT);
-    let owner_workspace = rt.workspace_id()?;
+    let owner_workspace = rt.base().workspace_id()?;
     let owner_machine = rt.automation_machine_identity().map(str::to_string);
     // The continuation names the last claim the previous page visited,
     // which may since hold evidence and so leave the non-recheck
@@ -205,7 +205,7 @@ pub fn hydrate_leaf_run_evidence(
 /// The outcome for one claim: `Ok` when evidence was recorded or already
 /// held, else the refusal and why. A store failure is an error.
 fn hydrate_one(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     settlement: &LeafSettlement,
     leaf: &str,
     observer: &dyn FollowerRunObserver,

@@ -244,13 +244,13 @@ pub fn auto_drain_submission_receipt(
                 .captured_auto_concurrency(&invoke.run_id)?;
         }
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Tool) => {
-            review = crate::app::port::JobReview(rt)
+            review = crate::app::port::JobReview(rt.stored())
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
                 .map_or(Value::Null, crate::app::run::review_layer_json);
             auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
                 .captured_auto_concurrency(&invoke.run_id)?;
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
             // The Tool receipt keeps no limit field; the lookup only serves
             // the task-pilot note below.
             max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
@@ -263,7 +263,7 @@ pub fn auto_drain_submission_receipt(
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
         }
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Http) => {
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
             completion = recorded_auto_drain_completion(&run);
@@ -271,21 +271,21 @@ pub fn auto_drain_submission_receipt(
             auto_fix = recorded_auto_drain_flag(&run, "auto_fix");
             auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
                 .captured_auto_concurrency(&invoke.run_id)?;
-            review = crate::app::port::JobReview(rt)
+            review = crate::app::port::JobReview(rt.stored())
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
                 .map_or(Value::Null, crate::app::run::review_layer_json);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Cli) => {}
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Http) => {
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Tool) => {
             // The Pull Tool receipt keeps no limit field and never adds the
             // local pilot note.
-            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
             max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
                 recorded_auto_drain_limit(rt, &run),
                 &run,
@@ -311,7 +311,7 @@ pub fn auto_drain_submission_receipt(
             AutoDrainSubmissionProfile::Cli
         )
     ) {
-        let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+        let run = crate::app::run::show_job_run_observed(rt.stored(), &invoke.run_id)?;
         best_effort_recorded_auto_drain_limit(
             recorded_auto_drain_limit(rt, &run),
             &run,

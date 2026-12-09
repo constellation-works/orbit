@@ -3,6 +3,7 @@ use orbit_types::task::TaskHistoryEntry;
 use super::*;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
+use crate::runtime::Stored;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
 /// comment, the acting identity, whether a `blocked` task may be rejected, and
@@ -38,7 +39,7 @@ pub fn reject_task(
 /// the task's pull requests and must run after the caller releases the
 /// task lock; a forge call is not part of the answer's atomic write.
 pub(crate) fn reject_blocked_task_for_triage_decision(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     note: String,
     comment: Option<String>,
@@ -84,7 +85,7 @@ fn reject_task_in_status(
     allow_blocked: bool,
 ) -> Result<Task, OrbitError> {
     let (result, previous_status, reason) = reject_task_recording(
-        rt,
+        rt.stored(),
         id,
         RejectionRecord {
             note,
@@ -95,7 +96,7 @@ fn reject_task_in_status(
             append_history: Vec::new(),
         },
     )?;
-    crate::app::port::TaskNotice(rt)
+    crate::app::port::TaskNotice(rt.stored())
         .close_resident_status_line_for_ended_mandate(result.id.as_str());
     task::close_task_prs_after_transition(rt, previous_status, &result, Some(&reason));
 
@@ -106,7 +107,7 @@ fn reject_task_in_status(
 /// update and return the rejected task, the status it left and the
 /// redacted reason. Pull-request closure is the caller's.
 fn reject_task_recording(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     record: RejectionRecord,
 ) -> Result<(Task, TaskStatus, String), OrbitError> {
@@ -119,9 +120,10 @@ fn reject_task_recording(
         append_history,
     } = record;
     rt.ensure_coordination_task_write_permitted()?;
-    let (canonical_agent, canonical_model) =
-        rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
-    let actor = rt.actor().clone();
+    let (canonical_agent, canonical_model) = rt
+        .base()
+        .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+    let actor = rt.base().actor().clone();
     let effective_label = effective_actor_label(
         &actor.label,
         canonical_agent.as_deref(),
@@ -153,7 +155,7 @@ fn reject_task_recording(
         apply_transition_read_hook(rt, id)?;
         if allow_blocked {
             let recovery = run_ownership_recovery_for_identity(
-                rt.actor().kind,
+                rt.base().actor().kind,
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
                 actor.label.as_str(),
@@ -225,21 +227,21 @@ pub fn archive_task_as_operator(
     }
     let recovery =
         run_ownership_recovery_for_identity(rt.actor().kind, None, None, rt.actor().label.as_str());
-    ensure_status_change_not_run_owned(rt, id, recovery)?;
+    ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
     // The preflight can go stale while a local run starts owning the
     // task. Re-read ownership under the task write lock and hold it
     // through the archive write, like `delete_task_guarded` does.
-    task::with_task_write_locked(rt, id, || {
+    task::with_task_write_locked(rt.stored(), id, || {
         #[cfg(test)]
-        apply_transition_read_hook(rt, id)?;
+        apply_transition_read_hook(rt.stored(), id)?;
         #[cfg(any(test, feature = "test-support"))]
         apply_transition_run_hook(rt, id)?;
-        ensure_status_change_not_run_owned(rt, id, recovery)?;
+        ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
         archive_task(rt, id)
     })
 }
 
-pub fn delete_task(rt: &OrbitRuntime, id: &str) -> Result<(), OrbitError> {
+pub fn delete_task(rt: &Stored, id: &str) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let deleted = rt.stores().task_records().delete(id)?;
     if !deleted {
@@ -249,14 +251,14 @@ pub fn delete_task(rt: &OrbitRuntime, id: &str) -> Result<(), OrbitError> {
 }
 
 #[cfg(test)]
-pub(super) fn apply_transition_read_hook(rt: &OrbitRuntime, id: &str) -> Result<(), OrbitError> {
+pub(super) fn apply_transition_read_hook(rt: &Stored, id: &str) -> Result<(), OrbitError> {
     if let Some((hook_id, status)) = rt.transition_read_hook_status()
         && hook_id == id
     {
-        task::update_task(
-            rt,
+        rt.stores().task_records().update(
             id,
-            TaskUpdateParams {
+            StoreTaskUpdateParams {
+                actor: rt.base().actor().label.clone(),
                 status: Some(status),
                 ..Default::default()
             },
@@ -287,7 +289,7 @@ pub(super) fn apply_transition_run_hook(rt: &OrbitRuntime, id: &str) -> Result<(
     Ok(())
 }
 
-pub fn delete_task_guarded(rt: &OrbitRuntime, id: &str, force: bool) -> Result<(), OrbitError> {
+pub fn delete_task_guarded(rt: &Stored, id: &str, force: bool) -> Result<(), OrbitError> {
     let task = task::get_task(rt, id)?;
     ensure_task_delete_allowed(&task.id, task.status, force)?;
     #[cfg(test)]

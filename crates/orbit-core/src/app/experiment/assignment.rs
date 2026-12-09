@@ -12,6 +12,7 @@ use super::definition::{ExperimentOverlay, PopulationFilter};
 use super::record::{AssignmentMode, assign_experiments};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 /// Why a task was excluded because another experiment owns one of its
@@ -39,7 +40,7 @@ pub(crate) fn admit_task_experiments(
         .crew
         .as_deref()
         .is_some_and(|crew| !crew.trim().is_empty())
-        && crew_pool::task_crew_source(rt, task)? == Some(CrewSource::Explicit);
+        && crew_pool::task_crew_source(rt.stored(), task)? == Some(CrewSource::Explicit);
     let workspace = rt.workspace_id()?;
     rt.sqlite_store()?.write(|tx| {
         assign_experiments(
@@ -146,7 +147,7 @@ pub fn force_experiment_assignment(
     task_id: &str,
     arm: &str,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     if task.status.is_terminal() {
         return Err(OrbitError::InvalidInput(
             "cannot assign an experiment to a terminal task".into(),
@@ -220,13 +221,13 @@ pub fn force_experiment_assignment(
 
 /// Stored assignment readout, including surface-conflict exclusions.
 pub fn task_experiments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .experiment_assignment()
-        .list_for_task(&rt.workspace_id()?, task_id)
+        .list_for_task(&rt.base().workspace_id()?, task_id)
 }
 
 fn population_matches(filter: &PopulationFilter, task: &Task) -> bool {

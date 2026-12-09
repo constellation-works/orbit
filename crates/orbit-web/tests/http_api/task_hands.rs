@@ -48,9 +48,10 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                     at - Duration::minutes(2),
                     at + Duration::minutes(1),
                 );
-                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
-                    .unwrap()
-                    .unwrap();
+                let mut state =
+                    orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
+                        .unwrap()
+                        .unwrap();
                 state.activity_crew_draws.clear();
                 if case != 3 {
                     for (key, crew) in [
@@ -79,7 +80,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                     &[],
                     &["file:src/pilot.rs"],
                 );
-                let operation = task::get_task_comments(&fixture.runtime, &task.id)
+                let operation = task::get_task_comments(fixture.runtime.stored(), &task.id)
                     .unwrap()
                     .last()
                     .unwrap()
@@ -100,12 +101,14 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                         &[],
                         &["file:src/pilot.rs"],
                     );
-                    let comments = task::get_task_comments(&fixture.runtime, &task.id).unwrap();
+                    let comments =
+                        task::get_task_comments(fixture.runtime.stored(), &task.id).unwrap();
                     let repaired = comments.last().unwrap().receipt().unwrap().operation_id;
                     state.pipeline["apply_repairs"] =
                         json!({"tasks": [{"task_id": task.id, "operation_id": repaired}]});
                 }
-                orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state)
+                    .unwrap();
                 let invocations = match case {
                     2 => vec![("pilot", None, vec![task.id.to_string()])],
                     4 => vec![
@@ -211,7 +214,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                 }
                 assert_eq!(detail["implemented_by"], "sol");
                 assert_eq!(
-                    task::get_task_comments(&fixture.runtime, &tasks[case].0)
+                    task::get_task_comments(fixture.runtime.stored(), &tasks[case].0)
                         .unwrap()
                         .len(),
                     count,
@@ -286,10 +289,12 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
                 at - Duration::minutes(2),
                 at + Duration::minutes(1),
             );
-            let mut state =
-                orbit_core::app::run::read_run_state(&fixture.runtime, "jrun-task-hands-qualified")
-                    .unwrap()
-                    .unwrap();
+            let mut state = orbit_core::app::run::read_run_state(
+                fixture.runtime.stored(),
+                "jrun-task-hands-qualified",
+            )
+            .unwrap()
+            .unwrap();
             state.activity_crew_draws.clear();
             state.activity_crew_draws.insert(
                 "workflow.purpose_crews.task_pilot".into(),
@@ -301,7 +306,7 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
                 },
             );
             orbit_core::app::run::write_run_state(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 "jrun-task-hands-qualified",
                 &state,
             )

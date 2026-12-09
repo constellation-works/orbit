@@ -47,6 +47,7 @@ use crate::app::task::{
     task_record_json, task_show_field_json_with_row,
 };
 use crate::app::task::{task_status_transition_allowed, task_status_transition_required_field};
+use crate::runtime::Stored;
 
 const STATUS_ORDER: [TaskStatus; 9] = [
     TaskStatus::InProgress,
@@ -228,12 +229,12 @@ pub(crate) fn task_write_response_from_row(
 ) -> Result<Value, OrbitError> {
     let mut response = match policy {
         TaskWriteResponsePolicy::FullRecord | TaskWriteResponsePolicy::DashboardFullRecord => {
-            let status_by_id = task::dependency_status_index(runtime, [task])?;
+            let status_by_id = task::dependency_status_index(runtime.stored(), [task])?;
             let loaded;
             let row = if let Some(row) = row {
                 row
             } else {
-                loaded = task::task_row_with_sidecars(runtime, task.clone())?;
+                loaded = task::task_row_with_sidecars(runtime.stored(), task.clone())?;
                 &loaded
             };
             let object = task_record_json(runtime, row, &status_by_id)?;
@@ -244,7 +245,7 @@ pub(crate) fn task_write_response_from_row(
             }
         }
         TaskWriteResponsePolicy::Compact => {
-            let status_by_id = task_reference_status_index(runtime, task)?;
+            let status_by_id = task_reference_status_index(runtime.stored(), task)?;
             let mut object = task_base_json(
                 task,
                 &status_by_id,
@@ -303,7 +304,7 @@ pub fn task_write_response_from_tool_answer(
     let id = answer.get("id").and_then(Value::as_str).ok_or_else(|| {
         OrbitError::Execution("task write answer did not name the task".to_string())
     })?;
-    let task = task::get_task(runtime, id)?;
+    let task = task::get_task(runtime.stored(), id)?;
     let metadata = TaskWriteMetadata::from_tool_answer(answer);
     let document = task_write_response_json(
         runtime,
@@ -337,7 +338,7 @@ pub(crate) fn task_fields_response_json_projected_hydrated(
         match status_override {
             Some(index) => Some(index),
             None => {
-                computed_status = task_reference_status_index(runtime, task)?;
+                computed_status = task_reference_status_index(runtime.stored(), task)?;
                 Some(&computed_status)
             }
         }
@@ -371,7 +372,7 @@ pub(crate) fn task_fields_response_json_projected_hydrated(
 /// namespaces are skipped rather than sent through `get_task_row`, which
 /// rejects them as invalid input instead of reporting them not found.
 pub(crate) fn task_reference_status_index(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
 ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
     let referenced_ids = super::query::task_reference_targets([task]);

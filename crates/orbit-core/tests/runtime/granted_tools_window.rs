@@ -124,9 +124,9 @@ fn change_grant(
 }
 
 fn assert_refused_atomically(runtime: &OrbitRuntime, task: &Task, reason: &str) {
-    let before = task::get_task(runtime, &task.id).unwrap();
-    let history = task::get_task_history(runtime, &task.id).unwrap();
-    let comments = task::get_task_comments(runtime, &task.id).unwrap();
+    let before = task::get_task(runtime.stored(), &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &task.id).unwrap();
     for tools in [
         vec!["github.run.list".into(), "github.run.logs".into()],
         Vec::new(),
@@ -136,10 +136,13 @@ fn assert_refused_atomically(runtime: &OrbitRuntime, task: &Task, reason: &str) 
         );
         assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
         assert!(error.to_string().contains(reason), "{error}");
-        assert_eq!(task::get_task(runtime, &task.id).unwrap(), before);
-        assert_eq!(task::get_task_history(runtime, &task.id).unwrap(), history);
+        assert_eq!(task::get_task(runtime.stored(), &task.id).unwrap(), before);
         assert_eq!(
-            task::get_task_comments(runtime, &task.id).unwrap(),
+            task::get_task_history(runtime.stored(), &task.id).unwrap(),
+            history
+        );
+        assert_eq!(
+            task::get_task_comments(runtime.stored(), &task.id).unwrap(),
             comments
         );
     }

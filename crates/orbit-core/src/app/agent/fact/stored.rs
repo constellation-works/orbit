@@ -37,10 +37,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::attempts::PulledClaimRunners;
 use super::model::{RunRecord, Runner, TaskFacts};
 use super::task::task_facts;
-use crate::OrbitRuntime;
 use crate::app::agent::record::block_cause;
 use crate::app::codebase::SettledFailure;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Bump when [`TaskFacts`] or anything it serializes changes shape or
 /// meaning: every stored row is then recomputed and replaced. Version 1
@@ -82,11 +82,11 @@ pub(super) struct StoredFacts {
 
 impl StoredFacts {
     pub(super) fn load(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         pulled: &PulledClaimRunners<'_>,
         task_ids: &[String],
     ) -> Self {
-        let loaded = runtime.workspace_id().and_then(|workspace_id| {
+        let loaded = runtime.base().workspace_id().and_then(|workspace_id| {
             let rows = runtime
                 .sqlite_store()?
                 .read()?
@@ -125,7 +125,7 @@ impl StoredFacts {
     /// The task's stored facts while they are current, else freshly computed.
     pub(super) fn entry(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         task: &Task,
         settlements: &[SettledFailure],
         runs: &[RunRecord],
@@ -218,7 +218,7 @@ impl StoredFacts {
 
     /// Write the queued rows and drop the rows of tasks the scan no longer
     /// retained. Best effort: a read-only or busy store keeps its old rows.
-    pub(super) fn save<'a>(self, runtime: &OrbitRuntime, listed: impl Iterator<Item = &'a str>) {
+    pub(super) fn save<'a>(self, runtime: &Stored, listed: impl Iterator<Item = &'a str>) {
         let Some(workspace_id) = self.workspace_id else {
             return;
         };

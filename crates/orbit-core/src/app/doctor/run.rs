@@ -58,7 +58,8 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         super::remove_stale_lock_files(runtime.paths()).map(Repaired::StaleLocks)
     })?;
     run(repairs.stale_task_locks, &|| {
-        crate::app::run::release_stale_task_reservations(runtime).map(Repaired::StaleTaskLocks)
+        crate::app::run::release_stale_task_reservations(runtime.stored())
+            .map(Repaired::StaleTaskLocks)
     })?;
     run(repairs.graph, &|| {
         super::remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
@@ -72,7 +73,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::OrphanTaskStores)
     })?;
     run(repairs.automation_pins, &|| {
-        crate::app::automation::release_unreferenced_attempt_pins(runtime)
+        crate::app::automation::release_unreferenced_attempt_pins(runtime.stored())
             .map(Repaired::AutomationPins)
     })?;
     run(repairs.retired_config_keys, &|| {
@@ -89,12 +90,12 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
 pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, OrbitError> {
     let runtime = core.runtime();
     let (compacted_receipts, storage) = if compact {
-        let report = crate::unit::distributed::compact_admission_receipts(runtime)?;
+        let report = crate::unit::distributed::compact_admission_receipts(runtime.stored())?;
         (report.compacted_receipts, report.storage)
     } else {
         (
             0,
-            crate::unit::distributed::inspect_admission_receipt_storage(runtime)?,
+            crate::unit::distributed::inspect_admission_receipt_storage(runtime.stored())?,
         )
     };
     Ok(Outcome::AdmissionReceipts {

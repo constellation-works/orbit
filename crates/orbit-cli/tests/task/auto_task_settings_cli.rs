@@ -1427,7 +1427,7 @@ fn parked_after_worker_exit(
     ) {
         return None;
     }
-    let parked = orbit_core::app::run::read_run_state(runtime, run_id)
+    let parked = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
         .unwrap_or_else(|error| panic!("{job} state {run_id}: {error}"))
         .and_then(|state| state.parked_wait().map(|park| park.reason.clone()));
     Some(parked.unwrap_or_else(|| {
@@ -1478,7 +1478,7 @@ fn land_delivery(
     branch: &str,
     file: &str,
 ) {
-    let consumer = consumer_key(runtime, "auto-task", name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let state = store
         .read()

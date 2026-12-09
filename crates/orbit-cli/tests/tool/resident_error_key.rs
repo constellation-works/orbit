@@ -94,7 +94,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
             .contains("missing field `mandate`"),
         "{error}"
     );
-    let rows: Vec<ResidentActionRow> = task::get_task_history(&runtime, &mandate)
+    let rows: Vec<ResidentActionRow> = task::get_task_history(runtime.stored(), &mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -125,7 +125,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .unwrap();
     assert!(denied.get("action_key").is_none(), "{denied}");
     assert_eq!(
-        task::get_task_history(&runtime, &mandate)
+        task::get_task_history(runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

@@ -103,7 +103,7 @@ fn a_denied_check_report_is_admitted_and_settles_into_its_evidence_hold() {
     }
     assert!(
         task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT
         )

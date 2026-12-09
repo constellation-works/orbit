@@ -77,7 +77,7 @@ impl TaskCrewPoolPort for TaskPort<'_> {
     }
 
     fn recorded_crew_source(&self, task: &Task) -> Result<Option<CrewSource>, OrbitError> {
-        crew_pool::task_crew_source(self.0, task)
+        crew_pool::task_crew_source(self.0.stored(), task)
     }
 
     fn executor_pool_redraw(

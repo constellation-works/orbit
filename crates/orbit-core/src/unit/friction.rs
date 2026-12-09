@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::runtime::Base;
 use crate::runtime::RuntimeKernel;
+use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 #[derive(Clone, Default)]
@@ -35,7 +36,7 @@ impl ReadOptions {
 
     pub(crate) fn resolve(
         &self,
-        runtime: &RuntimeKernel,
+        runtime: &Stored,
         hub_granted: bool,
     ) -> Result<ReadScope, OrbitError> {
         let shared = match self.scope.as_deref() {
@@ -47,17 +48,20 @@ impl ReadOptions {
                 ));
             }
         };
-        let own = runtime.workspace_id()?;
-        let current = runtime.workspace_runtime_binding().and_then(|binding| {
-            runtime
-                .workspace_catalog()?
-                .resolve_scope(&WorkspaceScope::Selectors(vec![
-                    binding.logical_workspace_id.clone(),
-                ]))
-                .ok()?
-                .into_iter()
-                .next()
-        });
+        let own = runtime.base().workspace_id()?;
+        let current = runtime
+            .base()
+            .workspace_runtime_binding()
+            .and_then(|binding| {
+                runtime
+                    .workspace_catalog()?
+                    .resolve_scope(&WorkspaceScope::Selectors(vec![
+                        binding.logical_workspace_id.clone(),
+                    ]))
+                    .ok()?
+                    .into_iter()
+                    .next()
+            });
         let mut origins = BTreeMap::from([(own.clone(), current)]);
         let mut roots = BTreeMap::from([(
             own.clone(),
@@ -96,7 +100,7 @@ impl ReadOptions {
                 id == selector
                     || (id == &own
                         && (is_current(runtime.base(), &own, selector)
-                            || runtime.workspace_label() == *selector))
+                            || runtime.base().workspace_label() == *selector))
                     || target
                         .as_ref()
                         .is_some_and(|target| target_matches_origin(target, selector))
@@ -120,11 +124,10 @@ impl ReadOptions {
                 None => false,
             };
             if !ready {
-                pending.push(
-                    target
-                        .as_ref()
-                        .map_or_else(|| runtime.workspace_label(), |target| target.name.clone()),
-                );
+                pending.push(target.as_ref().map_or_else(
+                    || runtime.base().workspace_label(),
+                    |target| target.name.clone(),
+                ));
             }
         }
         Ok(ReadScope {
@@ -174,13 +177,14 @@ fn target_matches_origin(target: &FederatedWorkspaceTarget, selector: &str) -> b
 /// Resolve an applicability tag to a logical registry ID. Persisting a tag
 /// says where a report applies, and carries no grants over that workspace.
 pub(crate) fn workspace_tag_id(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     selector: &str,
     allow_retired_id: bool,
 ) -> Result<String, OrbitError> {
-    let own = runtime.workspace_id()?;
-    if let Some(binding) = runtime.workspace_runtime_binding()
-        && (is_current(runtime.base(), &own, selector) || runtime.workspace_label() == selector)
+    let own = runtime.base().workspace_id()?;
+    if let Some(binding) = runtime.base().workspace_runtime_binding()
+        && (is_current(runtime.base(), &own, selector)
+            || runtime.base().workspace_label() == selector)
     {
         return Ok(binding.logical_workspace_id.clone());
     }
@@ -222,7 +226,7 @@ pub(crate) fn can_widen(runtime: &RuntimeKernel) -> bool {
 
 /// Current registry names for display. An unregistered ID stays visible
 /// as the stored ID, so the record remains editable after a removal.
-pub(crate) fn workspace_names(runtime: &crate::runtime::RuntimeKernel) -> BTreeMap<String, String> {
+pub(crate) fn workspace_names(runtime: &crate::runtime::Stored) -> BTreeMap<String, String> {
     runtime
         .workspace_catalog()
         .and_then(|catalog| catalog.resolve_scope(&WorkspaceScope::AllRegistered).ok())

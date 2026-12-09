@@ -110,7 +110,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
 }
 
 fn done_at(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
-    task::get_task_history(runtime, task_id)
+    task::get_task_history(runtime.stored(), task_id)
         .unwrap()
         .iter()
         .rev()
@@ -267,7 +267,7 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-ratio",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -347,7 +347,7 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
     lines(&runtime, &historical, 6, 5, None);
     let _open = enroll(&runtime, &experiment.id, "control", false);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let metric = |name: &str| {
         readout
             .metrics
@@ -447,7 +447,7 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-lead-primary",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -523,7 +523,7 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
         }),
     );
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(readout.primary_observations.len(), 4);
     let ratio = |arm: &str| {
         let pairs: Vec<(f64, u64)> = readout
@@ -555,7 +555,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
     }
     let (_root, runtime) = open_runtime();
     let refused = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-unguarded",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -571,7 +571,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "per-line-guarded",
         ExperimentDefinitionInput {
             arms: Some(arms()),
@@ -618,7 +618,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         );
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let metric = readout
         .metrics
         .iter()

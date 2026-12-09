@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::runtime::Stored;
 
 pub(crate) type IncidentMembers = BTreeMap<String, Vec<String>>;
 
@@ -67,7 +68,7 @@ impl IncidentSession {
         runtime: &OrbitRuntime,
     ) -> Result<IncidentMembers, AutomationError> {
         if let Some(cached) = self.cached.clone()
-            && self.fresh(runtime)?
+            && self.fresh(runtime.stored())?
         {
             return Ok(cached);
         }
@@ -81,14 +82,14 @@ impl IncidentSession {
         self.recording = true;
         self.building = FreshnessSnapshot::default();
 
-        let listed = blocked_candidates(runtime)?;
+        let listed = blocked_candidates(runtime.stored())?;
         self.building.tasks = listed.items.iter().map(envelope_identity).collect();
 
         let mut members: IncidentMembers = BTreeMap::new();
         let mut unsettled = BTreeSet::new();
 
         for candidate in &listed.items {
-            let task = task::get_task(runtime, &candidate.id)?;
+            let task = task::get_task(runtime.stored(), &candidate.id)?;
             if let Ok(diagnosis) = diagnose(runtime, &task, self) {
                 let facts = diagnosis.facts();
                 if let Ok(key) = incident_key(&facts) {
@@ -116,7 +117,7 @@ impl IncidentSession {
         Ok(members)
     }
 
-    fn fresh(&mut self, runtime: &OrbitRuntime) -> Result<bool, AutomationError> {
+    fn fresh(&mut self, runtime: &Stored) -> Result<bool, AutomationError> {
         let Some(snapshot) = self.freshness.clone() else {
             return Ok(false);
         };
@@ -159,11 +160,7 @@ impl IncidentSession {
         Ok(true)
     }
 
-    fn retries(
-        &mut self,
-        runtime: &OrbitRuntime,
-        run_id: &str,
-    ) -> Result<Vec<JobRun>, AutomationError> {
+    fn retries(&mut self, runtime: &Stored, run_id: &str) -> Result<Vec<JobRun>, AutomationError> {
         let children = runtime.stores().jobs().job_run_retries(run_id, 51)?;
         if self.recording {
             let mut ids: Vec<String> = children.iter().map(|child| child.run_id.clone()).collect();
@@ -227,7 +224,7 @@ struct RunIdentity {
 }
 
 pub(crate) fn failure_coupled(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     run_id: &str,
 ) -> Result<bool, AutomationError> {
@@ -254,7 +251,7 @@ pub(crate) fn failure_coupled(
 }
 
 /// Walk retry links to the run that started the episode, under a fixed budget.
-fn root(runtime: &OrbitRuntime, run: &JobRun) -> Result<String, AutomationError> {
+fn root(runtime: &Stored, run: &JobRun) -> Result<String, AutomationError> {
     let mut current = run.clone();
     let mut seen = BTreeSet::new();
 
@@ -300,12 +297,12 @@ fn diagnose(
         .ok_or_else(|| AutomationError::Deferred(DeferredReason::HumanBlock))?;
 
     let mut run = crate::app::run::show_job_run(runtime, run_id)?;
-    let coupled = failure_coupled(runtime, task, run_id)?;
+    let coupled = failure_coupled(runtime.stored(), task, run_id)?;
     let cancelled = run.state == JobRunState::Cancelled;
     let failed = matches!(run.state, JobRunState::Failed | JobRunState::Timeout);
 
     let mut path_settled = true;
-    let mut episode = root(runtime, &run)?;
+    let mut episode = root(runtime.stored(), &run)?;
 
     // A blocking dispatch with a typed terminal child result is explicit
     // causality. Multiple failing children need separate obligations; ambiguous
@@ -322,7 +319,7 @@ fn diagnose(
         let liveness = run_owner_liveness(&run);
         path_settled &= run.state.is_terminal() && liveness == RunOwnerLiveness::Stopped;
 
-        let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?;
         session.note_run(&run, liveness, &state);
         path_settled &= state
             .as_ref()
@@ -357,7 +354,7 @@ fn diagnose(
         };
 
         run = crate::app::run::show_job_run(runtime, &child.child_run_id)?;
-        episode = root(runtime, &run)?;
+        episode = root(runtime.stored(), &run)?;
     }
 
     if exhausted {
@@ -368,7 +365,7 @@ fn diagnose(
 
     // Collect the whole retry tree under the episode root: an incident is only
     // settled once every run in it has stopped.
-    let root_run = crate::app::run::get_job_run_backend(runtime, &episode)?
+    let root_run = crate::app::run::get_job_run_backend(runtime.stored(), &episode)?
         .ok_or_else(|| AutomationError::Deferred(DeferredReason::IncidentLineageMissing))?;
 
     let mut related = vec![root_run];
@@ -376,7 +373,7 @@ fn diagnose(
     let mut index = 0;
 
     while index < related.len() {
-        let children = session.retries(runtime, &related[index].run_id)?;
+        let children = session.retries(runtime.stored(), &related[index].run_id)?;
 
         if children.len() > 50 || related.len() + children.len() > 1000 {
             return Err(AutomationError::Deferred(
@@ -399,13 +396,13 @@ fn diagnose(
             continue;
         }
         let liveness = run_owner_liveness(related_run);
-        let state = crate::app::run::read_run_state(runtime, &related_run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime.stored(), &related_run.run_id)?;
         session.note_run(related_run, liveness, &state);
         settled &= related_run.state.is_terminal() && liveness == RunOwnerLiveness::Stopped;
     }
 
     let cause_liveness = run_owner_liveness(&run);
-    let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
+    let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?;
     session.note_run(&run, cause_liveness, &state);
     settled &= cause_liveness == RunOwnerLiveness::Stopped;
     let descendants_settled = state
@@ -464,7 +461,7 @@ fn child_dispatch_token(
     rows
 }
 
-fn blocked_candidates(runtime: &OrbitRuntime) -> Result<TaskCandidates, AutomationError> {
+fn blocked_candidates(runtime: &Stored) -> Result<TaskCandidates, AutomationError> {
     let candidates = task::task_candidates(
         runtime,
         &orbit_store::contract::TaskListFilter {

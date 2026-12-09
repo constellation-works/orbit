@@ -39,6 +39,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::auto_approval_opted_out;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 std::thread_local! {
@@ -167,11 +168,11 @@ pub(crate) fn resident_write_workspace(
     else {
         return Ok(rt.clone());
     };
-    let (home_ids, grant) = live_cycle_home_grant_local(rt, run_id)
+    let (home_ids, grant) = live_cycle_home_grant_local(rt.stored(), run_id)
         .ok_or_else(|| refused("resident_cycle_stale", "no live resident cycle"))?;
-    let in_home = !resident_workspace_ids(rt, &selector).is_disjoint(&home_ids);
-    let allowed = covered_workspaces_from_grant(rt, home_ids, &grant);
-    ensure_named_workspaces_in_scope(rt, &allowed, input)?;
+    let in_home = !resident_workspace_ids(rt.stored(), &selector).is_disjoint(&home_ids);
+    let allowed = covered_workspaces_from_grant(rt.stored(), home_ids, &grant);
+    ensure_named_workspaces_in_scope(rt.stored(), &allowed, input)?;
     require_right(&grant, tool, right)?;
     if in_home {
         return Ok(rt.clone());
@@ -202,7 +203,7 @@ pub(crate) fn resident_write_workspace(
 /// Locate the registered workspace holding `run_id` as a
 /// `resident_cycle_pipeline` run when `rt` does not hold it.
 pub(super) fn resident_cycle_home_target(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Option<FederatedWorkspaceTarget> {
     let catalog = rt.workspace_catalog()?;
@@ -235,7 +236,7 @@ pub(super) fn canonical_workspace_ids(rt: &Base) -> Result<BTreeSet<String>, Orb
 }
 
 #[cfg(unix)]
-pub(crate) fn resident_workspace_is_local(rt: &OrbitRuntime, selector: &str) -> bool {
+pub(crate) fn resident_workspace_is_local(rt: &Stored, selector: &str) -> bool {
     canonical_workspace_ids(rt.base())
         .is_ok_and(|ids| !ids.is_disjoint(&resident_workspace_ids(rt, selector)))
 }
@@ -245,7 +246,7 @@ pub(crate) fn resident_workspace_is_local(rt: &OrbitRuntime, selector: &str) -> 
 /// canonical workspace ID resolved by the catalog. Checkout directory
 /// labels and registered names are never included as IDs, and unknown or
 /// ambiguous selectors return an empty set.
-pub(super) fn resident_workspace_ids(rt: &OrbitRuntime, selector: &str) -> BTreeSet<String> {
+pub(super) fn resident_workspace_ids(rt: &Stored, selector: &str) -> BTreeSet<String> {
     let selector = selector.trim();
     if selector.is_empty() {
         return BTreeSet::new();
@@ -271,7 +272,7 @@ pub(super) fn resident_workspace_ids(rt: &OrbitRuntime, selector: &str) -> BTree
 }
 
 pub(super) fn live_cycle_home_grant_local(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Option<(BTreeSet<String>, ResidentCycleGrant)> {
     let run = crate::app::run::show_job_run_observed(rt, run_id).ok()?;
@@ -292,7 +293,7 @@ pub(super) fn live_cycle_home_grant_local(
 }
 
 pub(crate) fn live_cycle_home_grant(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Option<(BTreeSet<String>, ResidentCycleGrant)> {
     let run_id = run_id.trim();
@@ -308,7 +309,7 @@ pub(crate) fn live_cycle_home_grant(
             let catalog = rt.workspace_catalog()?;
             let target = resident_cycle_home_target(rt, run_id)?;
             let foreign = crate::runtime::from_kernel(catalog.open_observational(&target).ok()?);
-            let (mut home_ids, grant) = live_cycle_home_grant_local(&foreign, run_id)?;
+            let (mut home_ids, grant) = live_cycle_home_grant_local(foreign.stored(), run_id)?;
             home_ids.insert(target.workspace_id);
             Some((home_ids, grant))
         }
@@ -317,7 +318,7 @@ pub(crate) fn live_cycle_home_grant(
 }
 
 fn covered_workspaces_from_grant(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     home_ids: BTreeSet<String>,
     grant: &ResidentCycleGrant,
 ) -> BTreeSet<String> {
@@ -330,7 +331,7 @@ fn covered_workspaces_from_grant(
 
 /// Whether `run_id` holds a mandate's live cycle in this workspace or
 /// another workspace in the registered catalog.
-pub(crate) fn is_live_resident_cycle_run(rt: &OrbitRuntime, run_id: &str) -> bool {
+pub(crate) fn is_live_resident_cycle_run(rt: &Stored, run_id: &str) -> bool {
     live_cycle_home_grant(rt, run_id).is_some()
 }
 
@@ -340,7 +341,7 @@ pub(crate) fn is_live_resident_cycle_run(rt: &OrbitRuntime, run_id: &str) -> boo
 /// `input` address. Returns `Ok(false)` when `run_id` is not a live cycle
 /// so non-resident and stale callers fall through to operator capability.
 pub(crate) fn resident_cycle_drain_status_allowed(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     tool: &str,
     input: &Value,
@@ -355,7 +356,7 @@ pub(crate) fn resident_cycle_drain_status_allowed(
             "resident_scope_refused",
             format!(
                 "workspace `{}` is outside the resident mandate's authority",
-                rt.workspace_label()
+                rt.base().workspace_label()
             ),
         ));
     }
@@ -376,7 +377,7 @@ pub(crate) fn resident_cycle_drain_status_allowed(
 /// write: it only lets `orbit.attention` read the runtime kinds for these
 /// workspaces.
 pub(crate) fn resident_cycle_attention_scope(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: Option<&str>,
 ) -> Option<BTreeSet<String>> {
     let run_id = run_id.map(str::trim).filter(|id| !id.is_empty())?;
@@ -441,7 +442,7 @@ fn check_resident_cycle_grant(
     let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(ResidentCallAdmission::Proceed);
     };
-    let run = match crate::app::run::show_job_run_observed(rt, run_id) {
+    let run = match crate::app::run::show_job_run_observed(rt.stored(), run_id) {
         Ok(run) => run,
         Err(error) => {
             // Only a run that does not exist is not a resident cycle.
@@ -457,7 +458,7 @@ fn check_resident_cycle_grant(
                 if class == ResidentCallClass::Read {
                     return Ok(ResidentCallAdmission::Proceed);
                 }
-                let Some(target) = resident_cycle_home_target(rt, run_id) else {
+                let Some(target) = resident_cycle_home_target(rt.stored(), run_id) else {
                     return Ok(ResidentCallAdmission::Proceed);
                 };
                 if tool != RESIDENT_FRICTION_UPDATE_TOOL
@@ -529,8 +530,8 @@ fn check_resident_cycle_grant_for(
     cross_workspace: bool,
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let ResidentCall { tool, input, .. } = call;
-    let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)?;
-    let history = task::get_task_history(rt, &task_id)?;
+    let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt.stored(), run_id)?;
+    let history = task::get_task_history(rt.stored(), &task_id)?;
     let grant = live_cycle_from_history(&history)?
         .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
         .and_then(|live| cycle_grant(&history, &live.cycle))
@@ -540,7 +541,8 @@ fn check_resident_cycle_grant_for(
                 "this run holds no live resident cycle; it may only read",
             )
         })?;
-    let allowed = covered_workspaces_from_grant(rt, canonical_workspace_ids(rt.base())?, &grant);
+    let allowed =
+        covered_workspaces_from_grant(rt.stored(), canonical_workspace_ids(rt.base())?, &grant);
     if cross_workspace {
         let target_ids = canonical_workspace_ids(target.base())?;
         if target_ids.is_disjoint(&allowed) {
@@ -551,7 +553,7 @@ fn check_resident_cycle_grant_for(
             ));
         }
     }
-    ensure_named_workspaces_in_scope(rt, &allowed, input)?;
+    ensure_named_workspaces_in_scope(rt.stored(), &allowed, input)?;
     // A grant is frozen at admission, but the deadline remains effective
     // during a live cycle, including when it is subsequently shortened.
     if matches!(
@@ -619,7 +621,7 @@ fn check_resident_cycle_grant_for(
                 require_right(&grant, tool, ResidentRight::Promote)?;
             } else if !(has_promote && has_promote_held)
                 && let Some(id) = subject_of(input)
-                && let Ok(target) = task::get_task(rt, &id)
+                && let Ok(target) = task::get_task(rt.stored(), &id)
             {
                 let held =
                     target.status == TaskStatus::Proposed && auto_approval_opted_out(&target.tags);
@@ -757,7 +759,7 @@ fn refuse_done_with_open_pull_request(rt: &OrbitRuntime, input: &Value) -> Resul
     let Some(id) = subject_of(input) else {
         return Ok(());
     };
-    let task = match task::get_task(rt, &id) {
+    let task = match task::get_task(rt.stored(), &id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => return Ok(()),
         Err(error) => return Err(error),
@@ -781,7 +783,7 @@ fn refuse_done_with_open_pull_request(rt: &OrbitRuntime, input: &Value) -> Resul
 }
 
 fn ensure_named_workspaces_in_scope(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     allowed: &BTreeSet<String>,
     input: &Value,
 ) -> Result<(), OrbitError> {
@@ -882,7 +884,7 @@ fn open_resident_action(
     };
     // Number under the assignment lock so concurrent calls get distinct keys.
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let rows = action_rows(&task::get_task_history(rt, task_id)?, &grant.cycle);
+        let rows = action_rows(&task::get_task_history(rt.stored(), task_id)?, &grant.cycle);
         if tool == TaskVerb::ResumeDelivery.tool_name() && rows.iter().any(|row| row.tool == tool) {
             return Err(refused(
                 "resident_recovery_limit",
@@ -891,7 +893,7 @@ fn open_resident_action(
         }
         let next = rows.len() + 1;
         row.key = format!("resident:{task_id}:{}:{next}", grant.cycle);
-        append_resident_action_row(rt, task_id, &row)
+        append_resident_action_row(rt.stored(), task_id, &row)
     })?;
     Ok(ResidentCallAdmission::Ledgered(ResidentActionTicket {
         ledger_runtime: cross_workspace.then(|| Box::new(rt.clone())),
@@ -902,7 +904,7 @@ fn open_resident_action(
 }
 
 pub(super) fn append_resident_action_row(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     row: &ResidentActionRow,
 ) -> Result<(), OrbitError> {
@@ -967,12 +969,12 @@ pub(crate) fn close_resident_action(
             if let Some(error) = take_resident_action_close_failure() {
                 Err(error)
             } else {
-                append_resident_action_row(ledger, &task_id, &row)
+                append_resident_action_row(ledger.stored(), &task_id, &row)
             }
         }
         #[cfg(not(feature = "test-support"))]
         {
-            append_resident_action_row(ledger, &task_id, &row)
+            append_resident_action_row(ledger.stored(), &task_id, &row)
         }
     };
     if result.is_err() || outcome.is_err() {

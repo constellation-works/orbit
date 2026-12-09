@@ -97,7 +97,7 @@ fn run_leaf(pair: &Pair, leaf: &str) -> Result<DispatchOutcome, orbit_engine::Di
 }
 
 fn due(pair: &Pair, drain: &str) {
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, drain)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap();
     assert!(!state.pull_drain.pull_auth_recovery.is_empty());
@@ -106,7 +106,7 @@ fn due(pair: &Pair, drain: &str) {
             incident.exclusion.next_probe_at = Some(Utc::now() - chrono::Duration::seconds(1));
         }
     }
-    orbit_core::app::run::write_run_state(&pair.follower, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), drain, &state).unwrap();
 }
 
 fn auth_probe_backoff_recovery_and_later_leaf_run_in_the_same_drain() {
@@ -191,7 +191,7 @@ fn auth_probe_backoff_recovery_fixture(binary: &str) {
     due(&pair, &drain);
     let failed = pair.pass(&drain);
     assert_eq!(failed["admitted"], 0);
-    let incident = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let incident = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -214,7 +214,7 @@ fn auth_probe_backoff_recovery_fixture(binary: &str) {
     );
     due(&pair, &drain);
     pair.pass(&drain);
-    let second = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let second = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -269,7 +269,7 @@ fn auth_probe_backoff_recovery_fixture(binary: &str) {
         std::fs::read_to_string(pair.follower_repo.join("probe-stdin")).unwrap(),
         "Reply with exactly ORBIT_AUTH_OK."
     );
-    let state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap();
     let recovery = state.pull_drain.pull_auth_recovery.values().next().unwrap();

@@ -263,9 +263,10 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
             .any(|option| option["id"] == "land"),
         "task detail receives the same land option as decision list"
     );
-    let baseline = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
-    let comments = task::get_task_comments(&f.runtime, &f.task).unwrap();
+    let baseline =
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let comments = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
     let green = forge.0.lock().unwrap().pull.clone();
     for condition in [
         "head",
@@ -301,15 +302,15 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         };
         assert!(error.contains(expected), "{condition}: {error}");
         assert_eq!(
-            serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
             baseline
         );
         assert_eq!(
-            task::get_task_history(&f.runtime, &f.task).unwrap(),
+            task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
             history
         );
         assert_eq!(
-            task::get_task_comments(&f.runtime, &f.task).unwrap(),
+            task::get_task_comments(f.runtime.stored(), &f.task).unwrap(),
             comments
         );
         assert_eq!(
@@ -353,10 +354,10 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(answered.resolution.unwrap().answered_by, "human:owner");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         history
             .iter()
@@ -386,7 +387,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         "owner decision attaches typed settlement evidence"
     );
     assert!(
-        task::get_task_comments(&f.runtime, &f.task)
+        task::get_task_comments(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|c| c.by == "human:owner" && c.message.contains("Owner accepts the candidate"))
@@ -464,8 +465,8 @@ fn a_competing_decision_before_the_merge_refuses_the_landing() {
             "{competitor}: {error}"
         );
         assert_eq!(forge.0.lock().unwrap().merges, 0, "{competitor}: no merge");
-        let current = task::get_task(&f.runtime, &f.task).unwrap();
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert!(
             !history
                 .iter()
@@ -512,11 +513,11 @@ fn a_competing_decision_during_the_merge_settles_from_the_merge() {
     );
     assert_eq!(forge.0.lock().unwrap().merges, 1);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "external_merge_settled")
@@ -547,7 +548,7 @@ fn requeued_failure_handoff_settles_after_external_merge() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     assert!(
@@ -560,11 +561,11 @@ fn requeued_failure_handoff_settles_after_external_merge() {
     assert_eq!(settled[0].previous_status, TaskStatus::Backlog);
     assert_eq!(settled[0].merge_commit, MERGE);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert!(
-        !task::get_task_history(&f.runtime, &f.task)
+        !task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "forced")
@@ -665,7 +666,7 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
     );
     assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -699,7 +700,7 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
             "{field}"
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Blocked
         );
     }
@@ -710,10 +711,10 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
     assert_eq!(settled[0].pr_number, 17);
     assert_eq!(settled[0].merge_commit, MERGE);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let entry = history
         .iter()
         .find(|entry| entry.event == "external_merge_settled")
@@ -766,10 +767,10 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
         "the moved head is not merged"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
-    let recorded = task::get_task_history(&f.runtime, &f.task)
+    let recorded = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "landing_follow_up")
@@ -795,7 +796,7 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(forge.0.lock().unwrap().merges, 1);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -873,7 +874,7 @@ fn a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard() 
         .blockers
         .head_sha = "b".repeat(40);
     let holders = |f: &Fixture| {
-        task::list_tasks(&f.runtime)
+        task::list_tasks(f.runtime.stored())
             .unwrap()
             .into_iter()
             .filter(|holder| {
@@ -888,7 +889,7 @@ fn a_moved_stopped_publication_that_stood_thirty_minutes_asks_for_the_discard() 
     assert!(holders(&f).is_empty(), "a stop judged now has not stood");
 
     // The same stop, as first recorded thirty-one minutes ago.
-    let recorded = task::get_task_history(&f.runtime, &f.task)
+    let recorded = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == task::LANDING_FOLLOW_UP_EVENT)
@@ -948,10 +949,10 @@ fn a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head(
     assert_eq!(settled.pr_number, 17);
     assert_eq!(settled.merge_commit, merge);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let note = history
         .iter()
         .find(|entry| entry.event == "external_merge_settled")
@@ -977,8 +978,11 @@ fn a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure
             missing_origin.to_str().unwrap(),
         ],
     );
-    let before = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
-    let history_before = task::get_task_history(&f.runtime, &f.task).unwrap().len();
+    let before =
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
+    let history_before = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .len();
 
     let error = task::settle_externally_merged_task(&f.runtime, &f.task)
         .unwrap_err()
@@ -988,11 +992,13 @@ fn a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure
         "{error}"
     );
     assert_eq!(
-        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
         before
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .len(),
         history_before
     );
 }
@@ -1024,7 +1030,7 @@ fn a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle() 
         "the owner pass refuses it too"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
 }
@@ -1124,7 +1130,7 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -1144,13 +1150,13 @@ fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
         yaml + "    - id: landing_push\n      target: 'activity:git_push'\n      when: '{{ false }}'\n",
     )
     .unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     state.record_step(8, JobRunState::Success, Some(Value::Null), None);
     state.record_step_skipped(8, true);
     state.pipeline["landing_push"] = Value::Null;
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     f.state = state;
     let head = f.head.clone();
     let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
@@ -1160,7 +1166,7 @@ fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
     assert_eq!(settled.pr_number, 17);
     assert_eq!(settled.merge_commit, merge);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -1171,7 +1177,7 @@ fn record_passing_review_certificate(
     base_commit: &str,
     reviewed_head: &str,
 ) {
-    let task = task::get_task(&fx.runtime, task_id).unwrap();
+    let task = task::get_task(fx.runtime.stored(), task_id).unwrap();
     let digest = orbit_automation::review::combined_task_meaning_digest(&[(
         task_id.to_string(),
         orbit_automation::review::task_meaning_digest(&task).unwrap(),
@@ -1276,7 +1282,7 @@ fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
         task::settle_externally_merged_task(&f.runtime, &f.task)
             .expect("accepted review covers the merged head");
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Done
         );
     }
@@ -1311,7 +1317,7 @@ fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
         &f.repo,
         &["worktree", "remove", "--force", checkout.to_str().unwrap()],
     );
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     // The handoff proof publishes the refreshed commit. The review certificate
@@ -1326,7 +1332,7 @@ fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
     let output = &mut state.failure_activity_checkpoint.as_mut().unwrap().output;
     output["head_sha"] = json!(&refreshed);
     output["push"]["local_sha"] = json!(&refreshed);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     f.state = state;
     f.head = refreshed;
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
@@ -1425,10 +1431,10 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
         );
         assert_eq!(forge.0.lock().unwrap().merges, 1, "the handoff lands once");
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Done
         );
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -1454,9 +1460,10 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
         .unwrap()
         .expect("the block-triage request");
     assert!(offered.answers.iter().any(|answer| answer.id == "land"));
-    let task_before = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
-    let history_before = task::get_task_history(&f.runtime, &f.task).unwrap();
-    let comments_before = task::get_task_comments(&f.runtime, &f.task).unwrap();
+    let task_before =
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
+    let history_before = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let comments_before = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
     let marker = f._root.path().join("landing-lock");
     let log = f._root.path().join("fetch-log");
     install_fetch_log(&f, &marker, &log);
@@ -1465,12 +1472,12 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
     let error = orbit_core::test_support::with_handoff_landing_lock_probe(marker, || {
         orbit_core::test_support::with_decision_answer_checkpoint(
             move || {
-                let mut state = orbit_core::app::run::read_run_state(&runtime, &run_id)
+                let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &run_id)
                     .unwrap()
                     .unwrap();
                 state.failure_activity_checkpoint.as_mut().unwrap().output["head_sha"] =
                     json!("f".repeat(40));
-                orbit_core::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(runtime.stored(), &run_id, &state).unwrap();
             },
             || land(&f, &request),
         )
@@ -1483,15 +1490,15 @@ fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
     );
     assert_eq!(forge.0.lock().unwrap().merges, 0);
     assert_eq!(
-        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
         task_before
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history_before
     );
     assert_eq!(
-        task::get_task_comments(&f.runtime, &f.task).unwrap(),
+        task::get_task_comments(f.runtime.stored(), &f.task).unwrap(),
         comments_before
     );
     let stored = task::get_decision_request(&f.runtime, &request.id)
@@ -1526,7 +1533,7 @@ fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
     squash_merged_at(&mut f, &checkout, &head);
     assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
 }

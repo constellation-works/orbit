@@ -313,10 +313,8 @@ impl RuntimeKernel {
         self.base().unlocked_context_paths()
     }
 
-    /// The lease policy this runtime opened with: whether path leases are
-    /// accepted and the per-class guards a request is held to.
     pub(crate) fn lease_policy(&self) -> &crate::base::config::lease_policy::LeasePolicy {
-        self.base().settings().lease_policy()
+        self.base().lease_policy()
     }
 
     /// Whether this runtime accepts path lease operations at all; `false`
@@ -416,6 +414,14 @@ impl RuntimeKernel {
     /// may run at once, and the config keys an arm may override.
     pub fn experiment_settings(&self) -> &orbit_config::ExperimentSettings {
         self.base().settings().experiments()
+    }
+}
+
+impl Base {
+    /// The lease policy this runtime opened with: whether path leases are
+    /// accepted and the per-class guards a request is held to.
+    pub(crate) fn lease_policy(&self) -> &crate::base::config::lease_policy::LeasePolicy {
+        self.settings().lease_policy()
     }
 }
 

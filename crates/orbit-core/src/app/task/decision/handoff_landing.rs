@@ -135,7 +135,7 @@ impl AdmittedHandoffLanding<'_> {
         // the receipt head, certificate identity and digest still the ones
         // just judged. Nothing is written, and the lock is released before
         // the forge call.
-        let reviewed = task::get_task(rt, &request.task_id)?;
+        let reviewed = task::get_task(rt.stored(), &request.task_id)?;
         let reviewed_head = task::handoff_receipt(rt, &reviewed)?.map(|receipt| receipt.head_sha);
         let review = crate::app::port::TaskReview(rt)
             .prepare_handoff_landing_review(&reviewed, reviewed_head.as_deref())?;
@@ -178,7 +178,7 @@ impl AdmittedHandoffLanding<'_> {
                 Ok(())
             })?;
         let merge_commit = match audited_forge_merge(
-            rt,
+            rt.stored(),
             forge,
             repo,
             number,
@@ -216,7 +216,7 @@ impl AdmittedHandoffLanding<'_> {
                 Ok((answer, _)) => with_derived_answer(local, answer, &request),
                 Err(_) => local,
             };
-            let current = task::get_task(rt, &request.task_id)?;
+            let current = task::get_task(rt.stored(), &request.task_id)?;
             if current.status != TaskStatus::Blocked {
                 return Ok(());
             }
@@ -435,7 +435,7 @@ pub(super) fn admit_handoff_landing<'rt>(
         ));
     }
     landing_answers(request, answer_id)?;
-    let task = task::get_task(rt, &request.task_id)?;
+    let task = task::get_task(rt.stored(), &request.task_id)?;
     if request.gate != DecisionGate::BlockTriage || task.status != TaskStatus::Blocked {
         return Err(handoff_answer_refused(
             "the task is not blocked on a block decision",
@@ -451,9 +451,13 @@ pub(super) fn admit_handoff_landing<'rt>(
             "the task specification changed after publication",
         ));
     }
-    if task::get_task_history(rt, &task.id)?.iter().any(|entry| {
-        entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && entry.at >= request.raised_at
-    }) {
+    if task::get_task_history(rt.stored(), &task.id)?
+        .iter()
+        .any(|entry| {
+            entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT
+                && entry.at >= request.raised_at
+        })
+    {
         return Err(handoff_answer_refused("the candidate was discarded"));
     }
     if !crate::app::port::TaskReview(rt).confirm_handoff_landing_review(

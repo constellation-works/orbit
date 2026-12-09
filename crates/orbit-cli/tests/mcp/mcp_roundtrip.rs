@@ -1257,7 +1257,7 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             "agent deletion must be capability-denied through {path}: {result:?}"
         );
         assert!(
-            task::get_task(&runtime, task_id).is_ok(),
+            task::get_task(runtime.stored(), task_id).is_ok(),
             "{path} deleted the task"
         );
     }
@@ -1281,7 +1281,7 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             let path = format!("{entry:?}/{transport:?}");
             assert!(result.is_err(), "agent deletion reached {path}: {result:?}");
             assert!(
-                task::get_task(&runtime, task_id).is_ok(),
+                task::get_task(runtime.stored(), task_id).is_ok(),
                 "{path} deleted the task"
             );
         }
@@ -1303,7 +1303,7 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
         )
         .expect("operator reaches task deletion");
         assert!(
-            task::get_task(&runtime, task_id).is_err(),
+            task::get_task(runtime.stored(), task_id).is_err(),
             "operator deletion must persist"
         );
     }
@@ -2184,7 +2184,8 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         state.record_step(index, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
-    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).expect("write run checkpoints");
+    orbit_core::app::run::write_run_state(runtime.stored(), RUN_ID, &state)
+        .expect("write run checkpoints");
 
     let delivery = |client: &mut McpClient, run_id: Option<&str>| {
         let mut input = json!({ "id": task_id, "field": "delivery" });
@@ -2272,7 +2273,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     client.update_task(&task_id, json!({ "status": "backlog", "model": "codex" }));
     drop(client);
     let store = runtime.sqlite_store().unwrap();
-    let mut source = orbit_core::app::run::show_job_run_observed(&runtime, RUN_ID).unwrap();
+    let mut source = orbit_core::app::run::show_job_run_observed(runtime.stored(), RUN_ID).unwrap();
     source.state = JobRunState::Failed;
     store
         .write(|tx| tx.job_run().put(&workspace_id, &source, None))
@@ -2285,7 +2286,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         .as_object_mut()
         .unwrap()
         .remove("complete_pr");
-    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), RUN_ID, &state).unwrap();
     let record = |run_id: &str, index: u32, id: &str, at| {
         store
             .write(|tx| {
@@ -2324,8 +2325,8 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     orbit_core::app::run::wait_pipeline_runs(&runtime, resumed_ids, 10, 1, Some("fixture"))
         .unwrap();
     let mut resumed =
-        orbit_core::app::run::show_job_run_observed(&runtime, &submitted.run_id).unwrap();
-    let mut inherited = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
+        orbit_core::app::run::show_job_run_observed(runtime.stored(), &submitted.run_id).unwrap();
+    let mut inherited = orbit_core::app::run::read_run_state(runtime.stored(), &resumed.run_id)
         .unwrap()
         .unwrap();
     let completed = json!({"phase":"complete", "merge":{"merged":true,
@@ -2342,7 +2343,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         json!({"head_before":HEAD, "head_after":"4".repeat(40)}),
     );
     inherited.compact_for_terminal(JobRunState::Success);
-    orbit_core::app::run::write_run_state(&runtime, &resumed.run_id, &inherited).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &resumed.run_id, &inherited).unwrap();
     // This is the first executed step of the resumed tail, not logical step 0.
     record(&resumed.run_id, 0, "complete_pr", resumed.created_at);
     resumed.state = JobRunState::Success;
@@ -2370,7 +2371,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         ],
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&runtime, RUN_ID)
+        orbit_core::app::run::read_run_state(runtime.stored(), RUN_ID)
             .unwrap()
             .unwrap(),
         state
@@ -6208,7 +6209,8 @@ fn mcp_operator_requeue_shares_discard_admission() {
         );
         pipeline.pipeline["push"] =
             json!({"branch": format!("orbit/{id}-aaaa1111"), "head_sha": "abc"});
-        core_run::write_run_state(&runtime, &run.run_id, &pipeline).expect("write pipeline state");
+        core_run::write_run_state(runtime.stored(), &run.run_id, &pipeline)
+            .expect("write pipeline state");
         if let Some(pr) = pr_number {
             orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
@@ -6281,7 +6283,7 @@ esac
     let mut client = workspace.serve_with_args(&["--operator"]);
 
     // Blank reason hits the shared core reason invariant and keeps tool error shape.
-    let review_history_before = task::get_task_history(&runtime, &review_id).unwrap();
+    let review_history_before = task::get_task_history(runtime.stored(), &review_id).unwrap();
     let blank = client.assert_tool_error(
         "orbit_task_recover",
         json!({
@@ -6300,7 +6302,9 @@ esac
         "{blank}"
     );
     assert_eq!(
-        task::get_task_history(&runtime, &review_id).unwrap().len(),
+        task::get_task_history(runtime.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -6323,11 +6327,13 @@ esac
         "{no_discard}"
     );
     assert_eq!(
-        task::get_task(&runtime, &review_id).unwrap().status,
+        task::get_task(runtime.stored(), &review_id).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(
-        task::get_task_history(&runtime, &review_id).unwrap().len(),
+        task::get_task_history(runtime.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -6354,10 +6360,10 @@ esac
         "{discarded}"
     );
     assert_eq!(std::fs::read_to_string(&closed_pr).unwrap().trim(), "17");
-    let task_after = task::get_task(&runtime, &review_id).unwrap();
+    let task_after = task::get_task(runtime.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
     assert!(!task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
-    let history_after = task::get_task_history(&runtime, &review_id).unwrap();
+    let history_after = task::get_task_history(runtime.stored(), &review_id).unwrap();
     assert!(
         history_after
             .iter()
@@ -6376,7 +6382,7 @@ esac
             .any(|e| e.event == "pull_request_closed")
     );
     assert!(
-        task::get_task_comments(&runtime, &review_id)
+        task::get_task_comments(runtime.stored(), &review_id)
             .unwrap()
             .iter()
             .any(|c| c.message.contains("discard stale review over MCP"))
@@ -6400,7 +6406,7 @@ esac
         ),
         (&review_id, TaskStatus::Backlog, "no candidate to discard"),
     ] {
-        let before_history = task::get_task_history(&runtime, id).unwrap();
+        let before_history = task::get_task_history(runtime.stored(), id).unwrap();
         let refused = client.assert_tool_error(
             "orbit_task_recover",
             json!({
@@ -6419,11 +6425,11 @@ esac
             "{id}: {refused}"
         );
         assert_eq!(
-            task::get_task(&runtime, id).unwrap().status,
+            task::get_task(runtime.stored(), id).unwrap().status,
             expected_status
         );
         assert_eq!(
-            task::get_task_history(&runtime, id).unwrap().len(),
+            task::get_task_history(runtime.stored(), id).unwrap().len(),
             before_history.len()
         );
     }

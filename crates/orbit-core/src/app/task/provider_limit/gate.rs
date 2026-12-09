@@ -57,6 +57,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{CrewPools, TaskCrewPoolPort, TaskExperimentPort};
+use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::{base_backoff, same_provider};
 use crate::runtime::run_input::non_empty;
 
@@ -286,7 +287,7 @@ pub(crate) fn provider_limit_waits(
 /// comment prefix. The reassignment's own history entry shares that
 /// timestamp, so it never counts.
 pub(crate) fn provider_limit_reassignment_overridden(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<bool, OrbitError> {
     let history = task::get_task_history(rt, &task.id)?;
@@ -507,7 +508,7 @@ pub(in crate::app::task) fn provider_limited_candidates(
     let explicit = explicit_task_crew(rt, task)?;
     let auto_reassign = explicit
         && auto_task_minted(&task.tags)
-        && !provider_limit_reassignment_overridden(rt, task)?;
+        && !provider_limit_reassignment_overridden(rt.stored(), task)?;
     if (gate.explicit_crews == ProviderLimitExplicitCrews::Pool || !explicit || auto_reassign)
         && let Some((pool, pool_source)) =
             crate::app::port::TaskJob(rt).complexity_pool_members(task.complexity, pools)?

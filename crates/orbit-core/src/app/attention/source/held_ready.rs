@@ -105,7 +105,7 @@ pub(super) fn ready_since(subject: &Subject<'_>, history: &[TaskHistoryEntry]) -
         .dependencies()
         .iter()
         .filter_map(|id| {
-            task::observe_listed_task_row(subject.runtime, id)
+            task::observe_listed_task_row(subject.runtime.stored(), id)
                 .ok()
                 .flatten()
         })

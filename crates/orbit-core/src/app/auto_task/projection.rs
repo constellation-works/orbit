@@ -14,6 +14,7 @@ use super::scheduler::open_auto_task_instances_from_tasks;
 use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
 use crate::app::auto_task::ScheduleDisplayState;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::{OrbitRuntime, Task};
 
@@ -154,7 +155,7 @@ fn last_fire_json(
     // lives in scheduler-owned automation state and receipts instead. A
     // leftover cursor from an earlier time schedule must not shadow it.
     if matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
-        return delivery_last_fire_json(runtime, definition);
+        return delivery_last_fire_json(runtime.stored(), definition);
     }
     // A condition mints through its fire records, never the slot cursor.
     if matches!(definition.schedule, AutoTaskSchedule::Condition { .. }) {
@@ -172,7 +173,9 @@ fn last_fire_json(
                 "skip_reason": skip.reason,
             }),
             (Some(fire), _) => match fire.action_id {
-                Some(task) => fired_json(runtime, fire.observed_at.to_rfc3339(), Some(task))?,
+                Some(task) => {
+                    fired_json(runtime.stored(), fire.observed_at.to_rfc3339(), Some(task))?
+                }
                 None => json!({
                     "kind": "fired",
                     "at": fire.observed_at.to_rfc3339(),
@@ -200,7 +203,7 @@ fn last_fire_json(
     let Some(at) = &cursor.last_fired_at else {
         return Ok(Value::Null);
     };
-    fired_json(runtime, at.clone(), cursor.last_task_id.clone())
+    fired_json(runtime.stored(), at.clone(), cursor.last_task_id.clone())
 }
 
 /// The latest delivery fire from scheduler-owned records: the active
@@ -208,7 +211,7 @@ fn last_fire_json(
 /// newest accepted receipt's task. Only bounded time/task/status fields are projected;
 /// no run ids, logs or step output are read.
 fn delivery_last_fire_json(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Result<Value, OrbitError> {
     // Without a registered machine identity this host owns no delivery
@@ -298,11 +301,7 @@ fn delivery_last_fire_json(
     }
 }
 
-fn fired_json(
-    runtime: &OrbitRuntime,
-    at: String,
-    task_id: Option<String>,
-) -> Result<Value, OrbitError> {
+fn fired_json(runtime: &Stored, at: String, task_id: Option<String>) -> Result<Value, OrbitError> {
     let task_status = match task_id.as_deref() {
         Some(task_id) => match task::get_task(runtime, task_id) {
             Ok(task) => Some(task.status),

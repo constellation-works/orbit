@@ -20,6 +20,7 @@ use crate::app::review::operator_input;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 // ---------------------------------------------------------------------------
 // Owner operator console [ORB-12516]
@@ -187,7 +188,7 @@ fn distributed_claim_console_filtered_at(
         state,
         detail,
     };
-    let claims = match inspect_owner_claims(rt, profile)? {
+    let claims = match inspect_owner_claims(rt.stored(), profile)? {
         OwnerClaimRead::Owner(claims) => claims,
         OwnerClaimRead::Replica(error) => {
             return Ok(serde_json::json!({
@@ -265,7 +266,7 @@ fn distributed_claim_console_filtered_at(
                 )
             });
         let mut row = claim_json(claim, &facts, handoff, local_machine.as_deref());
-        let current = claim_is_current_on_task(rt, claim);
+        let current = claim_is_current_on_task(rt.stored(), claim);
         row["current"] = serde_json::json!(current);
         row["recover_targets"] = claim_recover_targets_json(rt, claim, current)?;
         rows.push(row);
@@ -297,7 +298,7 @@ pub fn approve_handoff_as_operator(
     approver: &str,
     request_id: &str,
 ) -> Result<serde_json::Value, OrbitError> {
-    let (claim, accepted) = console_handoff(rt, handoff_id)?;
+    let (claim, accepted) = console_handoff(rt.stored(), handoff_id)?;
     expected.check(&accepted.handoff.candidate)?;
     let observation = HandoffObservation {
         footprint_widening: accepted.handoff.footprint_widening.clone(),
@@ -350,7 +351,7 @@ pub fn revoke_handoff_as_operator(
         candidate_commit: expected.candidate_commit.trim().to_string(),
         base_commit: expected.base_commit.trim().to_string(),
     };
-    let (claim, accepted) = console_handoff(rt, handoff_id)?;
+    let (claim, accepted) = console_handoff(rt.stored(), handoff_id)?;
     expected.check(&accepted.handoff.candidate)?;
     let context = ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
@@ -408,7 +409,7 @@ pub fn recover_claim_as_operator<'a>(
     let request_id = operator_input::scoped_replay_key(replay_scope, claim_id, &request_key);
     let expected_phase = expected_phase.trim();
     rt.ensure_coordination_task_write_permitted()?;
-    let claim = task::resolve_execution_claims(rt)?
+    let claim = task::resolve_execution_claims(rt.stored())?
         .into_iter()
         .find(|claim| claim.claim.claim_id == claim_id)
         .ok_or_else(|| OrbitError::ClaimRefused {
@@ -424,7 +425,7 @@ pub fn recover_claim_as_operator<'a>(
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
         crate::app::task::ensure_claim_recovery_target(
             rt,
-            &task::get_task(rt, &claim.claim.task_id)?,
+            &task::get_task(rt.stored(), &claim.claim.task_id)?,
             status,
         )?;
     }
@@ -464,7 +465,7 @@ pub fn recover_claim_as_operator<'a>(
 /// Use the same latest `pulled_by` identity as the store's claim authority,
 /// rather than a claim's phase or creation time. A failed claim can remain
 /// in history after a newer pull; unreadable provenance proves no currency.
-fn claim_is_current_on_task(rt: &OrbitRuntime, claim: &ClaimInspection) -> bool {
+fn claim_is_current_on_task(rt: &Stored, claim: &ClaimInspection) -> bool {
     let Ok(history) = task::get_task_history(rt, &claim.claim.task_id) else {
         return false;
     };
@@ -491,7 +492,7 @@ fn claim_recover_targets_json(
     }
     // A task this owner cannot read offers no target rather than failing
     // the whole console; the recovery itself reports why.
-    let Ok(task) = task::get_task(rt, &claim.claim.task_id) else {
+    let Ok(task) = task::get_task(rt.stored(), &claim.claim.task_id) else {
         return Ok(serde_json::json!([]));
     };
     let targets = crate::app::task::claim_recovery_targets(rt, &task);
@@ -508,7 +509,7 @@ fn claim_recover_targets_json(
 /// an interrupted coordination commit is settled before an operator decides
 /// anything from what it shows.
 fn console_handoff(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
 ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;

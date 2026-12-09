@@ -36,7 +36,7 @@ pub(crate) fn record_completion_core_quota_hold(
     step_id: &str,
     quota: &GithubCoreQuotaHold,
 ) -> Result<bool, OrbitError> {
-    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(false);
     };
     let Some(input) = run.input.as_ref() else {
@@ -56,16 +56,16 @@ pub(crate) fn record_completion_core_quota_hold(
     {
         return Ok(false);
     }
-    let task = task::get_task(rt, task_id)?;
-    owner_source_identity(rt, &run, &task)?;
+    let task = task::get_task(rt.stored(), task_id)?;
+    owner_source_identity(rt.stored(), &run, &task)?;
     if task.status != TaskStatus::Review || task.job_run_id.as_deref() != Some(run_id) {
         return Ok(false);
     }
-    let history = task::get_task_history(rt, task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     if pr_completion_has_mutation_provenance(&history) {
         return Ok(false);
     }
-    let state = crate::app::run::read_run_state(rt, run_id)?
+    let state = crate::app::run::read_run_state(rt.stored(), run_id)?
         .ok_or_else(|| refuse("completion state missing"))?;
     let job = source_repair_definition(rt, &run)?;
     if !is_completion_prefix(&job, &state, step_id) {
@@ -145,7 +145,7 @@ pub(super) fn submit_resident_quota_completion(
     // This is a fresh watch after a verified reset. Other completion
     // budgets and all publication, validation and review receipts stay
     // bound to their original checkpoint.
-    let pr = task::get_task(rt, task_id)?;
+    let pr = task::get_task(rt.stored(), task_id)?;
     let number = pr
         .github_pr_number()
         .ok_or_else(|| refuse("completion PR missing"))?;
@@ -163,8 +163,8 @@ pub(super) fn check_resident_quota_decisions(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
-    let task = task::get_task(rt, task_id)?;
-    let history = task::get_task_history(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     refuse_open_resident_decisions(rt, &task, &history, Utc::now(), |_| false)?;
     if task.status != TaskStatus::Review
         || task
@@ -184,7 +184,7 @@ pub(super) fn check_resident_delivery_recovery(
     task_id: &str,
     action_key: &str,
 ) -> Result<(), OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     // A review task is admitted here only provisionally: the caller must
     // still prove its published pull request conflicts with its base
     // ([`require_resident_review_conflict`]).
@@ -203,7 +203,7 @@ pub(super) fn check_resident_delivery_recovery(
             "a security task requires an operator to authorize source repair",
         ));
     }
-    let entries = task::get_task_history(rt, task_id)?;
+    let entries = task::get_task_history(rt.stored(), task_id)?;
     let now = Utc::now();
     let reservations = source_repair_reservations(&entries)
         .map_err(|error| refuse(format!("unreadable repair reservation: {error}")))?;
@@ -269,7 +269,7 @@ fn refuse_open_resident_decisions(
         rt,
         task,
         history,
-        &task::get_task_comments(rt, &task.id)?,
+        &task::get_task_comments(rt.stored(), &task.id)?,
         now,
     )?;
     if let Some(request) = requests

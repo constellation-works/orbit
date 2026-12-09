@@ -20,6 +20,7 @@ use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams, effective_actor_label,
     pending_resolves_history,
 };
+use crate::runtime::Stored;
 
 /// Task history event recording that the PR closure of a desktop request's
 /// terminal transition ran. Its note is `desktop_request=<id>`.
@@ -156,7 +157,7 @@ pub fn desktop_task_write(
         DesktopTaskOperation::Create { .. } => unreachable!(),
     };
     // Slow PR observation precedes the bundle lock; the locked revision guards the linkage.
-    for entry in task::get_task_history(rt, &id)?
+    for entry in task::get_task_history(rt.stored(), &id)?
         .iter()
         .filter(|h| h.event == "desktop_mutation")
     {
@@ -170,14 +171,14 @@ pub fn desktop_task_write(
         }
     }
     let pull_request = if let DesktopTaskOperation::Review { verdict, .. } = &request.operation {
-        desktop_observe_pr_head(rt, &task::get_task(rt, &id)?, verdict)?
+        desktop_observe_pr_head(rt, &task::get_task(rt.stored(), &id)?, verdict)?
     } else {
         None
     };
     let head = pull_request.as_ref().map(|pr| pr.head.clone());
     let mut outcome = None;
     rt.stores().tasks().with_task_write_lock(&id, &mut || {
-        for entry in task::get_task_history(rt, &id)?
+        for entry in task::get_task_history(rt.stored(), &id)?
             .iter()
             .filter(|h| h.event == "desktop_mutation")
         {
@@ -199,7 +200,7 @@ pub fn desktop_task_write(
                 task_id: id.clone(),
             });
         }
-        let task = task::get_task(rt, &id)?;
+        let task = task::get_task(rt.stored(), &id)?;
         let mut fields = DesktopTaskFields::default();
         let mut crew_source = None;
         let mut comment = None;
@@ -260,9 +261,12 @@ pub fn desktop_task_write(
                 )?;
                 crew_source = validated.crew_source;
                 let v = validated.params;
-                if let Some(edit) =
-                    crate::app::task::pilot::pilot_requirement_edit_history(rt, &task, &v, &actor)?
-                {
+                if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
+                    rt.stored(),
+                    &task,
+                    &v,
+                    &actor,
+                )? {
                     append_history.push(edit);
                 }
                 fields = DesktopTaskFields {
@@ -288,7 +292,7 @@ pub fn desktop_task_write(
             DesktopTaskOperation::Review {
                 verdict, complete, ..
             } => {
-                desktop_validate_verdict(rt, &task, verdict, pull_request.as_ref())?;
+                desktop_validate_verdict(rt.stored(), &task, verdict, pull_request.as_ref())?;
                 if *complete {
                     if verdict.decision != DesktopReviewDecision::Accept {
                         return Err(invalid("changes requested cannot complete a task"));
@@ -369,7 +373,7 @@ pub(in crate::app::task) fn desktop_write_result(
     session: &ToolSessionContext,
 ) -> Result<DesktopTaskWriteResult, OrbitError> {
     let refresh = || {
-        let task = desktop_side_effect_task(rt, id)?;
+        let task = desktop_side_effect_task(rt.stored(), id)?;
         rt.stores().task_records().index_task(&task);
         if let Some(request_id) = request_id {
             desktop_close_transition_prs(rt, request_id, &task);
@@ -388,7 +392,7 @@ pub(in crate::app::task) fn desktop_write_result(
     })
 }
 
-fn desktop_side_effect_task(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitError> {
+fn desktop_side_effect_task(rt: &Stored, id: &str) -> Result<Task, OrbitError> {
     #[cfg(test)]
     if FAIL_SIDE_EFFECT_READ.with(|fail| fail.replace(false)) {
         return Err(OrbitError::Execution(
@@ -402,7 +406,7 @@ fn desktop_side_effect_task(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitEr
 /// unless a [`DESKTOP_PR_CLOSURE_EVENT`] records that the pass already
 /// ran. A later status decision wins over the request's transition.
 fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task) {
-    let history = match task::get_task_history(rt, &task.id) {
+    let history = match task::get_task_history(rt.stored(), &task.id) {
         Ok(history) => history,
         Err(error) => {
             tracing::warn!(
@@ -468,7 +472,7 @@ fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task
     )
     .with_note(Some(format!("desktop_request={request_id}")))
     .with_decision(Some(TaskDecision::DesktopMutation(receipt)));
-    if let Err(error) = task::append_system_history(rt, &task.id, vec![entry]) {
+    if let Err(error) = task::append_system_history(rt.stored(), &task.id, vec![entry]) {
         tracing::warn!(
             task_id = %task.id,
             %error,

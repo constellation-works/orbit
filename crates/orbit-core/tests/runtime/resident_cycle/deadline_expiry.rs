@@ -128,7 +128,9 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         "{after}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &mandate).unwrap().status,
+        task::get_task(fx.runtime.stored(), &mandate)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     let status_notice = call(
@@ -146,7 +148,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         status_notice["notice"]["closed"]["cause"], "resident_mandate_ended",
         "{status_notice}"
     );
-    let summary = task::get_task(&fx.runtime, &mandate)
+    let summary = task::get_task(fx.runtime.stored(), &mandate)
         .unwrap()
         .execution_summary;
     assert!(summary.contains("Workload: two slices remain"), "{summary}");
@@ -155,7 +157,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         summary.contains("approval (task") && summary.contains("decision-1"),
         "{summary}"
     );
-    let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     let control_note: Value = history
         .iter()
         .rev()
@@ -176,7 +178,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
     // A mandate whose deadline is still ahead is untouched, and expiring
     // again changes nothing.
     assert_ne!(
-        task::get_task(&fx.runtime, &ahead).unwrap().status,
+        task::get_task(fx.runtime.stored(), &ahead).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(shown(&fx, &ahead)["state"], "active");

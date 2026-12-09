@@ -22,7 +22,7 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -46,7 +46,7 @@ pub(crate) struct PullRequestMergeAttribution<'a> {
 /// Merge `number` at `head_sha` through `forge`, auditing the request and its
 /// outcome.
 pub(crate) fn audited_forge_merge(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     forge: &dyn TaskPrForge,
     repo_root: &Path,
     number: u64,
@@ -102,7 +102,7 @@ pub(crate) fn audited_forge_merge(
 /// outcome. The engine names its run and step in
 /// [`orbit_engine::PR_MERGE_ATTRIBUTION_FIELD`].
 pub(crate) fn audited_private_vcs_merge(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let named = |field: &str| {
@@ -139,7 +139,7 @@ pub(crate) fn audited_private_vcs_merge(
         request.clone(),
     )?;
     let outcome = orbit_engine::run_private_vcs_operation(
-        runtime.env(),
+        runtime.base().env(),
         orbit_engine::PRIVATE_VCS_PR_MERGE,
         input,
     );
@@ -198,7 +198,7 @@ fn merged_fields(mut request: Value, detail: Value) -> Value {
 }
 
 fn record_merge_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     attribution: &PullRequestMergeAttribution<'_>,
     pull_request: &str,
     phase: &str,
@@ -227,7 +227,7 @@ fn record_merge_outcome(
 }
 
 fn record_merge_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     attribution: &PullRequestMergeAttribution<'_>,
     pull_request: &str,
     phase: &str,
@@ -243,7 +243,7 @@ fn record_merge_audit(
     if let (Value::Object(payload), Value::Object(detail)) = (&mut payload, detail) {
         payload.extend(detail);
     }
-    let workspace_id = runtime.workspace_id().ok();
+    let workspace_id = runtime.base().workspace_id().ok();
     record_system_audit_event(
         runtime,
         SystemAuditEvent {

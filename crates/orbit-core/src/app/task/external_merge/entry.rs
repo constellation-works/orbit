@@ -12,6 +12,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::app::task::{TaskListFilter, TaskPublicationPort};
+use crate::runtime::Stored;
 
 /// Settle every task whose delivery PR is among the forge's most recently
 /// merged ones (the owner pass; see the module docs). One task that cannot
@@ -20,11 +21,11 @@ pub fn settle_externally_merged_tasks(
     rt: &OrbitRuntime,
 ) -> Result<Vec<ExternalMergeSettlement>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let mut candidates = Vec::new();
     let mut claims_cache = None;
     for status in SETTLEABLE_STATUSES {
-        for task in settleable_tasks(rt, status)? {
+        for task in settleable_tasks(rt.stored(), status)? {
             if let Ok(candidate) =
                 settlement_candidate_with_claims(rt, task, &carried, &mut claims_cache)
             {
@@ -78,8 +79,8 @@ pub(crate) fn settle_externally_merged_task_as(
     actor: Option<&str>,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
-    let task = task::get_task(rt, id)?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let task = task::get_task(rt.stored(), id)?;
     let candidate =
         settlement_candidate(rt, task, &carried).map_err(|reason| refusal::refused(id, &reason))?;
 
@@ -102,7 +103,7 @@ pub(crate) fn settle_externally_merged_task_as(
             }
             (None, _) => format!(
                 "none of its delivery pull requests is merged into its target branch {}",
-                delivery_target_branch(rt, &candidate.task)
+                delivery_target_branch(rt.stored(), &candidate.task)
             ),
         };
         return Err(refusal::refused(id, &reason));
@@ -122,8 +123,8 @@ pub(super) fn backlog_delivery(
         return Ok(BacklogDelivery::OwnerPublication(number));
     }
     if let Some(receipt) = task::handoff_receipt(rt, task)?
-        && task::current_run_requeue_stands(task, &task::get_task_history(rt, &task.id)?)
-        && task::get_task(rt, &task.id)?.spec_digest_matches(&receipt.task_spec_digest)
+        && task::current_run_requeue_stands(task, &task::get_task_history(rt.stored(), &task.id)?)
+        && task::get_task(rt.stored(), &task.id)?.spec_digest_matches(&receipt.task_spec_digest)
         && let Ok(number) = receipt.pull_request.parse()
     {
         return Ok(BacklogDelivery::FailureHandoff(number));
@@ -142,7 +143,7 @@ pub(super) fn backlog_delivery(
 /// The other settleable statuses stay on the hydrated list: each is a
 /// task a run is already touching, and settlement reads fields the
 /// envelope does not carry.
-fn settleable_tasks(rt: &OrbitRuntime, status: TaskStatus) -> Result<Vec<Task>, OrbitError> {
+fn settleable_tasks(rt: &Stored, status: TaskStatus) -> Result<Vec<Task>, OrbitError> {
     if status != TaskStatus::Backlog {
         return rt
             .stores()

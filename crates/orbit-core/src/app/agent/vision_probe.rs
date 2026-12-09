@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
+use crate::runtime::Stored;
 use crate::unit::executor::declared_image_input;
 
 /// The catalog job one probe run submits.
@@ -169,7 +170,7 @@ pub fn vision_probe(
     // the crews already launched.
     if explicit {
         for crew in &selected {
-            if let VisionCapability::Unable(_, _, reason) = vision_capability(rt, crew)? {
+            if let VisionCapability::Unable(_, _, reason) = vision_capability(rt.stored(), crew)? {
                 return Err(OrbitError::InvalidInput(format!(
                     "image_input_unavailable: executor `{}`: {reason}",
                     crew.assignment.provider
@@ -192,7 +193,7 @@ pub fn vision_probe(
             detail: None,
             hold: None,
         };
-        match vision_capability(rt, crew)? {
+        match vision_capability(rt.stored(), crew)? {
             VisionCapability::Unable(result, mode, reason) => {
                 if explicit {
                     return Err(OrbitError::InvalidInput(format!(
@@ -229,7 +230,7 @@ pub fn vision_probe(
             None,
             None,
         )?;
-        let checks = canary_checks_for_runs(rt, &run_ids)?;
+        let checks = canary_checks_for_runs(rt.stored(), &run_ids)?;
         for readout in waited.results {
             let entry = &readout.entry;
             let Some(&index) = launched.get(&entry.run_id) else {
@@ -250,7 +251,7 @@ pub fn vision_probe(
         }
     }
     for row in &mut rows {
-        row.hold = visual_hold(rt, &row.crew)?;
+        row.hold = visual_hold(rt.stored(), &row.crew)?;
     }
     Ok(VisionProbeReport { started_at, rows })
 }
@@ -258,12 +259,12 @@ pub fn vision_probe(
 /// The crew's visual hold, when its newest canary checks are
 /// [`VISUAL_HOLD_CONSECUTIVE_MISSES`] or more misses and the backoff
 /// since the last of them has not elapsed.
-pub fn visual_hold(rt: &OrbitRuntime, crew: &str) -> Result<Option<VisualHold>, OrbitError> {
+pub fn visual_hold(rt: &Stored, crew: &str) -> Result<Option<VisualHold>, OrbitError> {
     let history = canary_checks_for_crew(rt, crew)?;
     Ok(visual_hold_from(&history, Utc::now()))
 }
 
-fn vision_capability(rt: &OrbitRuntime, crew: &Crew) -> Result<VisionCapability, OrbitError> {
+fn vision_capability(rt: &Stored, crew: &Crew) -> Result<VisionCapability, OrbitError> {
     let executor = crew.assignment.provider.as_str();
     if !Provider::parse(executor).is_ok_and(Provider::has_cli_runtime) {
         return Ok(VisionCapability::Unable(
@@ -296,10 +297,10 @@ fn vision_capability(rt: &OrbitRuntime, crew: &Crew) -> Result<VisionCapability,
 
 /// Newest canary check per `(run_id, crew)` for the listed probe runs.
 fn canary_checks_for_runs(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_ids: &[String],
 ) -> Result<BTreeMap<(String, String), CanaryCheck>, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let rows = rt
         .sqlite_store()?
         .read()?
@@ -329,8 +330,8 @@ fn canary_checks_for_runs(
 }
 
 /// Canary checks for `crew`, newest first.
-fn canary_checks_for_crew(rt: &OrbitRuntime, crew: &str) -> Result<Vec<CanaryCheck>, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+fn canary_checks_for_crew(rt: &Stored, crew: &str) -> Result<Vec<CanaryCheck>, OrbitError> {
+    let workspace_id = rt.base().workspace_id()?;
     let rows = rt
         .sqlite_store()?
         .read()?

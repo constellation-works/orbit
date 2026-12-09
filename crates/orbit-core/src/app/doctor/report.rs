@@ -26,6 +26,7 @@ use crate::OrbitRuntime;
 use crate::app::port::DoctorWorkspaceConvergence;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The checks after the workspace ones, in report order.
 const REPORT_PROBES: &[DoctorProbe] = &[
@@ -41,9 +42,11 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("worker-containment", |probe| {
         worker_containment_row(probe.runtime.base())
     }),
-    DoctorProbe::many("script-grants", |probe| script_grant_rows(probe.runtime)),
+    DoctorProbe::many("script-grants", |probe| {
+        script_grant_rows(probe.runtime.stored())
+    }),
     DoctorProbe::many("provider", |probe| {
-        routed_provider_rows(probe.runtime, probe.env)
+        routed_provider_rows(probe.runtime.stored(), probe.env)
     }),
     DoctorProbe::many("provider-auth", |probe| provider_auth_rows(probe.runtime)),
     DoctorProbe::one("github-auth", |probe| {
@@ -301,10 +304,10 @@ pub fn doctor_row_json(row: &WorkspaceDoctorResult) -> Value {
 /// config warning. Provider auth is deliberately not probed: a status command
 /// may refresh credentials or call the network, while `doctor` must stay fast
 /// and read-only.
-fn routed_provider_rows(runtime: &OrbitRuntime, env: &Env) -> Vec<WorkspaceDoctorResult> {
+fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResult> {
     let config = match ResolvedConfig::load(
         env,
-        &ConfigRoots::new(runtime.global_root(), runtime.shared_root()),
+        &ConfigRoots::new(runtime.base().global_root(), runtime.base().shared_root()),
     ) {
         Ok(config) => config,
         Err(error) => {
@@ -358,7 +361,7 @@ fn routed_provider_rows(runtime: &OrbitRuntime, env: &Env) -> Vec<WorkspaceDocto
                 duration_ms: 0,
             },
             Ok(Some(def)) => match def.command.as_deref() {
-                Some(program) => match runtime.locate_provider_launcher(program) {
+                Some(program) => match runtime.base().locate_provider_launcher(program) {
                     Some(path) => WorkspaceDoctorResult {
                         check_name,
                         status: WorkspaceDoctorStatus::Ok,

@@ -14,8 +14,8 @@ const HUMAN_ACTION: &str = "Fix the review gate, then requeue the task.";
 
 fn request(fixture: &Fixture, task: &str) -> FinalRecoveryRequest {
     let observed = task::final_recovery_revision(
-        &fixture.runtime,
-        &task::get_task(&fixture.runtime, task).unwrap(),
+        fixture.runtime.stored(),
+        &task::get_task(fixture.runtime.stored(), task).unwrap(),
     )
     .unwrap();
     FinalRecoveryRequest {

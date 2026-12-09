@@ -8,11 +8,11 @@ use std::path::Path;
 use super::*;
 
 pub(super) fn escalate(f: &Fixture, id: &str) {
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: id.into(),
-        observed: task::final_recovery_revision(&f.runtime, &task).unwrap(),
+        observed: task::final_recovery_revision(f.runtime.stored(), &task).unwrap(),
         repo_root: f.repo.clone(),
         base_ref: "origin/main".into(),
         completion: FinalRecoveryCompletion::Review,
@@ -98,7 +98,7 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     let head = generations::publish_and_stop(&f, id, 1, true);
     escalate(&f, id);
     let before =
-        serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, id).unwrap())
+        serde_json::to_value(orbit_core::app::run::read_run_state(f.runtime.stored(), id).unwrap())
             .unwrap();
     let mut inspect = f.request("inspect");
     inspect["id"] = json!(id);
@@ -142,12 +142,12 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     let next_head = generations::publish_and_cancel(&f, next_id, 2);
     assert_ne!(next_head, head);
     assert_eq!(
-        serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, id).unwrap())
+        serde_json::to_value(orbit_core::app::run::read_run_state(f.runtime.stored(), id).unwrap())
             .unwrap(),
         before
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")
@@ -175,10 +175,10 @@ fn scheduled_failed_publication_waits_before_source_repair() {
     };
     set_schedule("2099-01-01T00:00:00Z");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
-    let before_history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let before_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let before_runs = orbit_core::app::run::list_job_runs(&f.runtime, JobRunListParams::default())
         .unwrap()
         .len();
@@ -198,11 +198,13 @@ fn scheduled_failed_publication_waits_before_source_repair() {
     .unwrap_err();
     assert!(matches!(error, OrbitError::TaskScheduled { .. }), "{error}");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .len(),
         before_history.len()
     );
     assert_eq!(
@@ -330,7 +332,7 @@ fn escalated_handoff(
     run.pid = Some(std::process::id());
     published_owner::save_run(&f, &run);
     orbit_core::app::run::write_run_state(
-        &f.runtime,
+        f.runtime.stored(),
         &run.run_id,
         &orbit_types::workflow::PipelineState::new(
             run.run_id.clone(),
@@ -506,7 +508,7 @@ fn escalated_handoff(
         assert!(error.to_string().contains("required validation"), "{error}");
         (8, "validate", "candidate_validate", error, parent)
     };
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     let diagnostic = fail_sync.then(|| json!({"error":error.to_string()}));
@@ -519,14 +521,14 @@ fn escalated_handoff(
     if let Some(diagnostic) = diagnostic {
         state.record_pipeline_output(failed_step, diagnostic);
     }
-    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
     f.source = run.clone();
     // Escalated permits the real terminal hook; direct Requeued suppresses it.
     match infra {
         None => escalate(&f, &run.run_id),
         Some(class) => {
             infra_escalate(&f, &run.run_id, failed_step, &checkout, class);
-            state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+            state = orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap();
         }
@@ -560,13 +562,13 @@ fn escalated_handoff(
         failed_step.into(),
         handoff.clone(),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
     f.head = handoff["head_sha"].as_str().unwrap().into();
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefName"] = json!(f.branch);
     answer["headRefOid"] = json!(f.head);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    run = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
+    run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id).unwrap();
     run.state = JobRunState::Failed;
     run.pid = None;
     run.finished_at = Some(Utc::now());
@@ -595,7 +597,7 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
     assert_eq!(binding["head_sha"], f.head);
     assert_ne!(binding["head_sha"], old_head);
     let before = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
     let input = f.submit(binding);
@@ -650,7 +652,7 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
     assert_eq!(validated["commands"].as_array().unwrap().len(), 1);
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap()
         )
         .unwrap(),
         before
@@ -658,12 +660,13 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
 }
 
 pub(super) fn refused_without_writes(f: &Fixture, source: &str, binding: &Value, case: &str) {
-    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
-    let state =
-        serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, source).unwrap())
-            .unwrap();
+    let task = serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
+    let state = serde_json::to_value(
+        orbit_core::app::run::read_run_state(f.runtime.stored(), source).unwrap(),
+    )
+    .unwrap();
     let history =
-        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
+        serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap();
     let mut inspect = f.request("inspect");
     inspect["id"] = json!(source);
     let mut submit = f.submit(binding.clone());
@@ -683,18 +686,20 @@ pub(super) fn refused_without_writes(f: &Fixture, source: &str, binding: &Value,
         );
     }
     assert_eq!(
-        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
         task,
         "{case}: task changed"
     );
     assert_eq!(
-        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap(),
         history,
         "{case}: authority reserved"
     );
     assert_eq!(
-        serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, source).unwrap())
-            .unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(f.runtime.stored(), source).unwrap()
+        )
+        .unwrap(),
         state,
         "{case}: receipt rewritten"
     );
@@ -720,7 +725,7 @@ fn failed_push_refusals_preserve_task_and_receipts() {
     )
     .unwrap()["binding"]
         .clone();
-    let original = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let original = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     for (name, index) in [
@@ -732,7 +737,7 @@ fn failed_push_refusals_preserve_task_and_receipts() {
     ] {
         let mut state = original.clone();
         state.step_states.insert(index, JobRunState::Failed);
-        orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
         refused_without_writes(&f, id, &binding, name);
     }
     for (name, field, value, index) in [
@@ -747,11 +752,11 @@ fn failed_push_refusals_preserve_task_and_receipts() {
         state
             .step_outputs
             .insert(index, state.pipeline[name].clone());
-        orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
         refused_without_writes(&f, id, &binding, field);
     }
-    orbit_core::app::run::write_run_state(&f.runtime, id, &original).unwrap();
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), id, &original).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     for case in ["live", "foreign", "copied_admission"] {
         let mut changed = run.clone();
         match case {
@@ -806,7 +811,7 @@ fn failed_push_refusals_preserve_task_and_receipts() {
         })
         .unwrap();
     provider_refusals(&f, id, &binding);
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     for scope in [false, true] {
         let params = if scope {
             orbit_core::app::task::TaskUpdateParams {
@@ -873,7 +878,8 @@ fn handoff_refusals_require_the_exact_durable_publication() {
     ] {
         let mut state = f.state.clone();
         state.failure_activity_checkpoint.as_mut().unwrap().output[field] = json!("contradictory");
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+            .unwrap();
         refused_without_writes(&f, &f.source.run_id, &binding, field);
     }
     for case in [
@@ -895,10 +901,11 @@ fn handoff_refusals_require_the_exact_durable_publication() {
             "parent" => receipt.output["preservation_commit_created"] = json!(false),
             _ => unreachable!(),
         }
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+            .unwrap();
         refused_without_writes(&f, &f.source.run_id, &binding, case);
     }
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
     provider_refusals(&f, &f.source.run_id, &binding);
     git(&f.repo, &["branch", &f.branch, &f.base]);
     refused_without_writes(
@@ -989,7 +996,7 @@ fn settle_and_publish_reviewer(
 
 pub(super) fn configure_before_pr_review(f: &Fixture, id: &str) {
     use orbit_types::workflow::{REVIEW_CONTRACT_VERSION, ReviewAdmission, ReviewTiming};
-    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     let policy = f.runtime.operation_policy();
     assert!(policy.review_before_pr.value);
     run.input.as_mut().unwrap()["review"] = json!(ReviewAdmission {
@@ -1016,7 +1023,7 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
     for preservation in [false, true] {
         let (f, reviewed) = handoff_fixture(Some(preservation));
         let before = serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
         )
         .unwrap();
         let binding = f.inspect();
@@ -1034,7 +1041,7 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
-        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["completion"], "review");
         assert_eq!(run.input.as_ref().unwrap()["auto_fix"], false);
         f.start_actions(id);
@@ -1059,7 +1066,7 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
             "reviewer correction\n"
         );
         assert_eq!(checkout.join("qa-fixed.txt").exists(), preservation);
-        let state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        let state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
             .unwrap()
             .unwrap();
         for step in ["review_gate_settle", "review_validate", "push", "pr_open"] {
@@ -1083,14 +1090,14 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
             "workspace_path":checkout,"base":"main","base_sync":"remote","mode":"pr","base_sha":setup["base_sha"]}));
         assert_eq!(admitted["applies"], true, "fresh review is required");
         assert_eq!(
-            task::get_task(&f.runtime, &f.task)
+            task::get_task(f.runtime.stored(), &f.task)
                 .unwrap()
                 .github_pr_number(),
             Some("17")
         );
         assert_eq!(
             serde_json::to_value(
-                orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap()
             )
             .unwrap(),
             before
@@ -1158,10 +1165,11 @@ fn reviewer_handoffs_refuse_unproven_transitions_without_writes() {
                 state.step_outputs.insert(index, state.pipeline[id].clone());
             }
         }
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+            .unwrap();
         refused_without_writes(&f, &f.source.run_id, &binding, case);
     }
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &original).unwrap();
     let path = f
         ._root
         .path()
@@ -1206,11 +1214,12 @@ fn reviewer_handoffs_refuse_unproven_transitions_without_writes() {
             _ => unreachable!(),
         }
         std::fs::write(&path, serde_yaml::to_string(&job).unwrap()).unwrap();
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+            .unwrap();
         refused_without_writes(&f, &f.source.run_id, &binding, case);
     }
     std::fs::write(&path, clean_job).unwrap();
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &original).unwrap();
     provider_refusals(&f, &f.source.run_id, &binding);
 
     // Two extra commits cannot masquerade as the hook's single preservation
@@ -1228,7 +1237,7 @@ fn reviewer_handoffs_refuse_unproven_transitions_without_writes() {
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(descendant);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     refused_without_writes(&f, &f.source.run_id, &binding, "arbitrary descendant");
 }
 
@@ -1261,7 +1270,7 @@ pub(super) fn escalated_completion_fixture() -> (Fixture, PathBuf, Value) {
     assert_eq!(output["decision"], "review_completion_failure");
     assert_eq!(output["candidate_preserved"], true);
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     state.record_step(
@@ -1271,7 +1280,7 @@ pub(super) fn escalated_completion_fixture() -> (Fixture, PathBuf, Value) {
         Some(json!("completion observation failed")),
     );
     state.record_failure_activity("pr_failure_handoff".into(), "complete_pr".into(), output);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     f.source.state = JobRunState::Failed;
     f.source.pid = None;
     f.source.finished_at = Some(Utc::now());
@@ -1284,9 +1293,9 @@ fn escalated_completion_receipt_requires_explicit_rework_authority() {
     let (f, _, _) = escalated_completion_fixture();
     // A real completion-preservation receipt has a distinct contract. It is
     // retained, never rewritten into a blocked-publication receipt for admission.
-    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap();
     let history =
-        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
+        serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -1295,11 +1304,11 @@ fn escalated_completion_receipt_requires_explicit_rework_authority() {
     .unwrap_err();
     assert!(error.to_string().contains("unmet_acceptance"), "{error}");
     assert_eq!(
-        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(f.runtime.stored(), &f.task).unwrap()).unwrap(),
         task
     );
     assert_eq!(
-        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap(),
         history
     );
     f.assert_original();
@@ -1374,13 +1383,13 @@ fn certify_chase(
         "recovery_attempt": attempt,
     });
     authority.issue(run_id, step_id, &payload).unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     state
         .rebase_recovery_checkpoints
         .insert(step_id.into(), payload.clone());
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     payload
 }
 
@@ -1491,7 +1500,7 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
     let tip = chase_origin_main(&checkout);
     let certified = certify_chase(&f, &source, "sync_base", &checkout, &published, &tip, &base);
     super::published_owner::requeue(&mut f);
-    let original = orbit_core::app::run::read_run_state(&f.runtime, &source)
+    let original = orbit_core::app::run::read_run_state(f.runtime.stored(), &source)
         .unwrap()
         .unwrap();
     let (run, setup) = super::published_owner::next(&f);
@@ -1507,9 +1516,10 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
     };
     let refuses = |case: &str, reason: &str| {
         let history =
-            serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
+            serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+                .unwrap();
         let state = serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &source).unwrap(),
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &source).unwrap(),
         )
         .unwrap();
         let error = execute_deterministic_action(
@@ -1526,13 +1536,14 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
         assert!(error.to_string().contains(reason), "{case}: {error}");
         assert_eq!(remote_head(), published, "{case}: published branch moved");
         assert_eq!(
-            serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+                .unwrap(),
             history,
             "{case}: task history written"
         );
         assert_eq!(
             serde_json::to_value(
-                orbit_core::app::run::read_run_state(&f.runtime, &source).unwrap()
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &source).unwrap()
             )
             .unwrap(),
             state,
@@ -1545,7 +1556,7 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
             .into_iter()
             .map(|(step, checkpoint)| (step.to_string(), checkpoint))
             .collect();
-        orbit_core::app::run::write_run_state(&f.runtime, &source, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &source, &state).unwrap();
     };
     let moved = "retained local branch moved";
     let edited = |field: &str, value: Value| {

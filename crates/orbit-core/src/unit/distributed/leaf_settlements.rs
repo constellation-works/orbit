@@ -18,8 +18,8 @@ use orbit_types::workflow::{
 };
 use serde::Serialize;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
 /// Events a failure or release settlement leaves as the claim's last event
@@ -410,7 +410,7 @@ pub(crate) struct LateClaimAttribution {
 /// first recovers an interrupted coordination commit; without it the
 /// read is strictly read-only and refuses while one is pending.
 pub fn leaf_settlements(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<chrono::DateTime<chrono::Utc>>,
     reconcile: bool,
 ) -> Result<Vec<LeafSettlement>, OrbitError> {
@@ -437,7 +437,7 @@ pub fn leaf_settlements(
 /// Every settlement a claimed leaf sent this owner, typed handoffs
 /// included, in no order. Strictly read-only unless `reconcile`.
 pub(crate) fn settled_leaves(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     reconcile: bool,
 ) -> Result<Vec<LeafSettlement>, OrbitError> {
     let claims = if reconcile {
@@ -454,7 +454,7 @@ pub(crate) fn settled_leaves(
 /// out (its last event is no failure or release settlement), by claim.
 /// Strictly read-only.
 pub(crate) fn scorecard_claims(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<(Vec<LeafSettlement>, Vec<LateClaimAttribution>), OrbitError> {
     let claims = task::inspect_execution_claims(rt)?;
     let late = claims

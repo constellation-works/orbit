@@ -86,11 +86,11 @@ struct RuntimeRepairEnv<'a> {
 
 impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        task::get_task_history(self.runtime, task_id)
+        task::get_task_history(self.runtime.stored(), task_id)
     }
 
     fn read_disposition_artifact(&self, task_id: &str) -> Result<Option<Vec<u8>>, OrbitError> {
-        let manifest = task::get_task_artifact_manifest(self.runtime, task_id)?;
+        let manifest = task::get_task_artifact_manifest(self.runtime.stored(), task_id)?;
         // A listed but missing blob is unreadable evidence, not a legacy record.
         let Some(file) = manifest
             .iter()
@@ -98,7 +98,7 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
         else {
             return Ok(None);
         };
-        let artifact = task::get_task_artifact(self.runtime, task_id, &file.path)?
+        let artifact = task::get_task_artifact(self.runtime.stored(), task_id, &file.path)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Artifact, &file.path))?;
         verify_sha256_digest(
             &sha256_hex(&artifact.content),
@@ -116,7 +116,7 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     }
 
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        crate::app::run::read_run_state(self.runtime, run_id)
+        crate::app::run::read_run_state(self.runtime.stored(), run_id)
     }
 
     fn is_ancestor(&self, older: &str, newer: &str) -> bool {
@@ -432,7 +432,7 @@ where
         });
         let hold = if field(&group.alerts[0], "tool_name").eq_ignore_ascii_case("codeql") {
             local_bundle
-                .get_or_insert_with(|| LocalCodeqlBundle::probe(runtime))
+                .get_or_insert_with(|| LocalCodeqlBundle::probe(runtime.stored()))
                 .hold_for(&group.alerts[0])
         } else {
             None
@@ -448,7 +448,7 @@ where
                 });
                 let key = hold.prerequisite_key();
                 if !bundle_holds.contains_key(&key) {
-                    let existing = open_prerequisite(runtime, &key)?;
+                    let existing = open_prerequisite(runtime.stored(), &key)?;
                     bundle_holds.insert(
                         key.clone(),
                         PlannedBundleHold {

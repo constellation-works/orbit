@@ -46,6 +46,7 @@ use super::helpers::is_automation_actor;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::is_requeue_record;
+use crate::runtime::Stored;
 use crate::runtime::run::transport::ClaimOwner;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -90,7 +91,7 @@ pub(crate) fn steer_task_prompt(
     comments: &[TaskComment],
 ) -> Result<Option<Value>, OrbitError> {
     let state = rt.stores().jobs().read_run_state(run_id)?;
-    let mut watermark = steering_watermark(rt, &task.id, state.as_ref())?;
+    let mut watermark = steering_watermark(rt.stored(), &task.id, state.as_ref())?;
     let round = state
         .as_ref()
         .and_then(|state| state.steering_rounds.get(&task.id)?.last());
@@ -103,7 +104,7 @@ pub(crate) fn steer_task_prompt(
         // guidance omitted from ordinary task context. An admitted
         // round also carries the candidate source the gate inherited.
         let outstanding: BTreeSet<_> = inherited_outstanding(
-            rt,
+            rt.stored(),
             run_id,
             &task.id,
             comments,
@@ -177,7 +178,7 @@ pub(crate) fn steering_gate_reading(
     if !rt.mid_run_steering().enabled {
         return Ok(SteeringGateReading::Disabled);
     }
-    let reading = read_steering_gate(rt, run_id, task_id, candidate_source);
+    let reading = read_steering_gate(rt.stored(), run_id, task_id, candidate_source);
     if !rt.stored().task().held_by_owner() {
         return reading;
     }
@@ -190,7 +191,7 @@ pub(crate) fn steering_gate_reading(
 }
 
 fn read_steering_gate(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     task_id: &str,
     candidate_source: Option<&str>,
@@ -222,7 +223,7 @@ fn read_steering_gate(
 /// started is outstanding. A carried candidate from a run this store does
 /// not hold for the task, with no claim baseline either, is unresolved.
 fn inherited_outstanding(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     task_id: &str,
     comments: &[TaskComment],
@@ -241,7 +242,7 @@ fn inherited_outstanding(
     };
     // A claimed leaf's prompts record on its owner, never in this
     // machine's run state.
-    let claimed = rt.stored().task().held_by_owner();
+    let claimed = rt.task().held_by_owner();
     let mut run = record(run_id)?;
     let mut carried = candidate_source;
     let mut unresolved = None;
@@ -313,22 +314,19 @@ fn inherited_outstanding(
 /// run's own, or for a claimed leaf the one its owner holds for its
 /// claim.
 fn steering_watermark(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     state: Option<&PipelineState>,
 ) -> Result<Option<SteeringWatermark>, OrbitError> {
-    if rt.stored().task().held_by_owner() {
+    if rt.task().held_by_owner() {
         return Ok(owner_claim_steering(rt, task_id)?.claim);
     }
     Ok(state.and_then(|state| state.steering_watermarks.get(task_id).cloned()))
 }
 
 /// A claimed leaf's steering records, read from its owner.
-fn owner_claim_steering(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> Result<ClaimSteeringReading, OrbitError> {
-    rt.stored().task().claim_steering(task_id)
+fn owner_claim_steering(rt: &Stored, task_id: &str) -> Result<ClaimSteeringReading, OrbitError> {
+    rt.task().claim_steering(task_id)
 }
 
 /// Record that `step_id` built a prompt for `task_id` with no steering
@@ -351,7 +349,7 @@ fn record_steering_snapshot(
             },
         );
     }
-    update_steering_watermark(rt, run_id, |state| {
+    update_steering_watermark(rt.stored(), run_id, |state| {
         state.record_steering_snapshot(task_id, step_id, newest);
     })
 }
@@ -393,7 +391,7 @@ fn record_steering_delivery(
         "truncated": truncated,
     });
     task::append_system_history(
-        rt,
+        rt.stored(),
         task_id,
         vec![
             TaskHistoryEntry::new(
@@ -404,7 +402,7 @@ fn record_steering_delivery(
             .with_note(Some(note.to_string())),
         ],
     )?;
-    update_steering_watermark(rt, run_id, |state| {
+    update_steering_watermark(rt.stored(), run_id, |state| {
         state.record_steering_delivery(task_id, step_id, through, delivered);
     })
 }
@@ -423,7 +421,7 @@ pub(crate) fn admit_steering_round(
 ) -> Result<SteeringRoundAdmission, OrbitError> {
     let max_rounds = rt.mid_run_steering().max_rounds;
     let mut admission = None;
-    update_steering_watermark(rt, run_id, |state| {
+    update_steering_watermark(rt.stored(), run_id, |state| {
         let rounds = state
             .steering_rounds
             .entry(task_id.to_string())
@@ -465,7 +463,7 @@ pub(crate) fn admit_steering_round(
 }
 
 fn update_steering_watermark(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     mut apply: impl FnMut(&mut PipelineState),
 ) -> Result<(), OrbitError> {

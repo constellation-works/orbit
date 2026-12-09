@@ -47,7 +47,7 @@ fn pilot_skip_target(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Option<PilotSkipTarget>, OrbitError> {
-    let comments = crate::app::task::pilot::get_task_pilot_comments(rt, &task.id)?;
+    let comments = crate::app::task::pilot::get_task_pilot_comments(rt.stored(), &task.id)?;
     let latest = super::pilot_receipts(&comments).next();
     let receipt = latest.map(|(_, receipt)| receipt.operation_id.to_string());
     // An undecodable receipt still counts as an assessment; it only has

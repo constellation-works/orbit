@@ -26,8 +26,8 @@ use super::{
     DEFAULT_MAX_TASKS, MAX_MAX_TASKS, OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_DEFERRED,
     OUTCOME_HINT_RATE_LIMITED, SUPPORTED_SCHEMA_VERSION,
 };
-use crate::OrbitRuntime;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Stored;
 use crate::unit::sweep_filing::bounded_u64;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     IncompleteWaiter, split_waiters_of_deferred_leaves,
@@ -63,7 +63,7 @@ pub(super) struct FilingSnapshot<'a> {
 /// failure whose evidence stayed incomplete is filed here, through
 /// `add_task`, before anything else is decided.
 pub(super) fn prepare_snapshot<'a, L, F>(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &'a Value,
     lookup: &L,
     add_task: &mut F,
@@ -261,6 +261,7 @@ where
     let (complete, infrastructure) = split_declared_infrastructure(
         complete,
         &runtime
+            .base()
             .settings()
             .pr_settings()
             .ci_infrastructure_signatures,

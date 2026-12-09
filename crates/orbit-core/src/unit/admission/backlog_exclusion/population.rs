@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::BacklogSnapshot;
 use super::ordering::MAX_TASK_PARENT_CHAIN_DEPTH;
-use crate::OrbitRuntime;
 use crate::app::task::{TaskListFilter, metadata_task};
+use crate::runtime::Stored;
 
 impl BacklogSnapshot {
     /// Add the tasks in `ids` that the snapshot's population left out, at any
@@ -26,7 +26,7 @@ impl BacklogSnapshot {
     /// `false`.
     pub(crate) fn include_tasks<'a>(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         ids: impl IntoIterator<Item = &'a String>,
         observed: bool,
     ) -> Result<(), OrbitError> {
@@ -35,7 +35,7 @@ impl BacklogSnapshot {
             .filter(|id| !self.task_lookup.contains_key(*id) && validate_orb_task_id(id).is_ok())
             .cloned()
             .collect::<BTreeSet<_>>();
-        if missing.is_empty() || !runtime.stored().task().reads_visible() {
+        if missing.is_empty() || !runtime.task().reads_visible() {
             return Ok(());
         }
         let envelopes = envelopes_for_ids(runtime.stores().tasks(), &missing, observed)?;

@@ -37,7 +37,7 @@ pub(super) fn read_stalled_reviews(
             && task.github_pr_number().is_some()
             && filter.matches_task(Some(&item::attention_task(task)), Some(&task.id))
     }) {
-        match task::observe_listed_task_row(runtime, &task.id) {
+        match task::observe_listed_task_row(runtime.stored(), &task.id) {
             Ok(Some(row)) => rows.push(row),
             Ok(None) => degrade(format!("{}: current task row unavailable", task.id)),
             Err(error) => degrade(format!("{}: {error}", task.id)),

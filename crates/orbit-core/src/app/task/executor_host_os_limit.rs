@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Whether `crew`'s executor can run on a host whose OS is `os`.
 ///
@@ -53,7 +54,7 @@ pub(crate) fn crew_runs_on_host(
 /// ordinary effective-OS intersection. Admission keeps
 /// [`crew_runs_on_host`].
 pub(crate) fn crew_runs_on_serving_host(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
 ) -> bool {

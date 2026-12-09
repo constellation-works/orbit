@@ -32,7 +32,7 @@ impl HostEnvironment for EngineHost<'_> {
         owed: &[orbit_types::workflow::OwedCriterion],
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        validation::admit_owed_criteria(self.runtime, task_id, run_id, owed)
+        validation::admit_owed_criteria(self.runtime.stored(), task_id, run_id, owed)
     }
 
     fn outstanding_owed_criteria(
@@ -40,7 +40,7 @@ impl HostEnvironment for EngineHost<'_> {
         task_id: &str,
         run_id: Option<&str>,
     ) -> Result<Vec<usize>, OrbitError> {
-        validation::outstanding_owed_criteria(self.runtime, task_id, run_id)
+        validation::outstanding_owed_criteria(self.runtime.stored(), task_id, run_id)
     }
 
     fn required_validation_commands(&self) -> Vec<String> {
@@ -92,7 +92,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn refresh_persistence_after_cli_provider(&self) -> Result<(), OrbitError> {
-        host_metadata::refresh_persistence_after_cli_provider(self.runtime)
+        host_metadata::refresh_persistence_after_cli_provider(self.runtime.stored())
     }
 
     fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
@@ -112,22 +112,22 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn worktree_gc_task_lookup_scope(&self, run_id: &str) -> Option<String> {
-        gc::worktree_gc_task_lookup_scope(self.runtime, run_id)
+        gc::worktree_gc_task_lookup_scope(self.runtime.stored(), run_id)
     }
 
     fn settled_claim_for_worktree_gc(&self, run_id: &str) -> Option<String> {
-        gc::worktree_gc_settled_claim(self.runtime, run_id)
+        gc::worktree_gc_settled_claim(self.runtime.stored(), run_id)
     }
 
     fn live_claim_for_worktree_gc(&self, run_id: &str) -> Option<String> {
-        gc::worktree_gc_live_claim(self.runtime, run_id)
+        gc::worktree_gc_live_claim(self.runtime.stored(), run_id)
     }
 
     fn gc_scratch(
         &self,
         retention_hours: u64,
     ) -> Result<Option<orbit_engine::ScratchGcReport>, OrbitError> {
-        gc::gc_scratch_by_age(self.runtime, retention_hours).map(Some)
+        gc::gc_scratch_by_age(self.runtime.stored(), retention_hours).map(Some)
     }
 
     fn cancel_job_run(&self, run_id: &str) -> Result<(), OrbitError> {
@@ -135,39 +135,39 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn resolved_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
-        invocation::resolved_agent_model_pair(self.runtime, agent_cli)
+        invocation::resolved_agent_model_pair(self.runtime.stored(), agent_cli)
     }
 
     fn invocation_records(
         &self,
         query: InvocationQuery,
     ) -> Result<Vec<InvocationRecord>, OrbitError> {
-        invocation::invocation_records(self.runtime, query)
+        invocation::invocation_records(self.runtime.stored(), query)
     }
 
     fn record_provider_limit(
         &self,
         observation: &ProviderLimitObservation,
     ) -> Result<(), OrbitError> {
-        invocation::record_provider_limit(self.runtime, observation)
+        invocation::record_provider_limit(self.runtime.stored(), observation)
     }
 
     fn record_provider_usage_reading(
         &self,
         observations: &[ProviderLimitObservation],
     ) -> Result<(), OrbitError> {
-        invocation::record_provider_usage_reading(self.runtime, observations)
+        invocation::record_provider_usage_reading(self.runtime.stored(), observations)
     }
 
     fn activity_implementer_identity(
         &self,
         input: &Value,
     ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        invocation::activity_implementer_identity(self.runtime, input)
+        invocation::activity_implementer_identity(self.runtime.stored(), input)
     }
 
     fn resolved_crew_model(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
-        crew::resolved_crew_model(self.runtime, run_id)
+        crew::resolved_crew_model(self.runtime.stored(), run_id)
     }
 
     fn run_tool_with_context(

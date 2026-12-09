@@ -43,6 +43,7 @@ use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, PullAdmissionFit, PullUnfitWor
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::{
     AdmissionReservationRequest, ForecastDecision, ForecastGap, ForecastPoints, HostLoadForecast,
     pending_pull_reservation_id,
@@ -88,7 +89,7 @@ impl PullWorkFit {
     /// with exactly the lookup used to reserve it for the next request.
     pub(crate) fn record_forecast(
         mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         run_id: &str,
         sent: bool,
         receipt: Option<&AdmissionReceipt>,
@@ -101,7 +102,7 @@ impl PullWorkFit {
             admitted.push(request.task_id);
         }
         runtime.record_admission_forecast(&AdmissionForecastRecord {
-            workspace_id: runtime.workspace_id()?,
+            workspace_id: runtime.base().workspace_id()?,
             run_id: run_id.to_string(),
             forecast_at: self.accuracy.at,
             mode: self.record.mode,
@@ -246,7 +247,7 @@ pub(crate) fn reconcile_pull_capacity(
         | LocalPullPhase::Refused
         | LocalPullPhase::Settled
         | LocalPullPhase::Settling => {
-            release_pull_capacity(rt, &record.request)?;
+            release_pull_capacity(rt.stored(), &record.request)?;
             return Ok(true);
         }
         LocalPullPhase::Claimed => {}
@@ -255,7 +256,7 @@ pub(crate) fn reconcile_pull_capacity(
     let Some(receipt) = record.receipt.as_ref() else {
         return Ok(false);
     };
-    let Some(request) = pulled_claim_reservation(rt, receipt)? else {
+    let Some(request) = pulled_claim_reservation(rt.stored(), receipt)? else {
         return Ok(false);
     };
     let settings = rt.auto_concurrency_settings();
@@ -295,16 +296,16 @@ pub(crate) fn reconcile_pull_capacity(
 /// forecast contribution. Unknown transport outcomes keep the placeholder
 /// until a receipt is recovered or the normal five-minute TTL expires.
 pub(crate) fn release_pull_capacity(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &AdmissionRequest,
 ) -> Result<(), OrbitError> {
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let pending = pending_pull_reservation_id(&request.request_id);
     rt.release_admission_reservations(&[(&workspace, &pending)])
 }
 
 fn pulled_claim_reservation(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     receipt: &AdmissionReceipt,
 ) -> Result<Option<AdmissionReservationRequest>, OrbitError> {
     let Some(task) = receipt.task.as_ref().filter(|_| receipt.claim.is_some()) else {
@@ -318,7 +319,7 @@ fn pulled_claim_reservation(
         .complexity
         .or_else(|| local.as_ref().and_then(|local| local.complexity));
     let lookup = ProfileLookup::new(
-        rt.workspace_id()?,
+        rt.base().workspace_id()?,
         work_class(tags),
         complexity.map(|complexity| complexity.as_str().to_string()),
         tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG),

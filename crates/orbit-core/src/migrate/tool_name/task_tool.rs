@@ -12,9 +12,9 @@ use super::{
     AUTO_TASK_TOOL_NAME_MIGRATION_MARKER, TASK_ENVELOPE_BATCH, TOOL_NAME_MIGRATION_MARKER,
     TOOL_NAMES_MIGRATION_ACTOR, ToolNameRewrite,
 };
-use crate::OrbitRuntime;
 use crate::app::auto_task::cursor_state_path;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Rewrite the pre-family tool names in this checkout's auto-task
 /// definitions under the cursor lock, and record each rewrite.
@@ -49,14 +49,14 @@ pub(crate) fn heal_local_auto_task_tool_names_best_effort(rt: &Base) {
 /// the stored task changed. A host that cannot write the task (a
 /// follower, a read-only store) leaves it to the owner; admission reads
 /// the old names as family actions either way.
-pub(crate) fn heal_task_tool_names(rt: &OrbitRuntime, task: &Task) -> bool {
+pub(crate) fn heal_task_tool_names(rt: &Stored, task: &Task) -> bool {
     if !task_needs_tool_name_migration(&task.required_tools, &task.granted_tools) {
         return false;
     }
     migrate_task_tool_names_by_id(rt, &task.id)
 }
 
-fn migrate_task_tool_names_by_id(rt: &OrbitRuntime, id: &str) -> bool {
+fn migrate_task_tool_names_by_id(rt: &Stored, id: &str) -> bool {
     if rt.ensure_coordination_task_write_permitted().is_err() {
         return false;
     }
@@ -89,7 +89,7 @@ fn migrate_task_tool_names_by_id(rt: &OrbitRuntime, id: &str) -> bool {
 
 /// Rewrite every task in this workspace whose stored `required_tools` or
 /// `granted_tools` names a pre-family operation. Returns how many changed.
-pub(crate) fn migrate_stored_task_tool_names(rt: &OrbitRuntime) -> Result<usize, OrbitError> {
+pub(crate) fn migrate_stored_task_tool_names(rt: &Stored) -> Result<usize, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let store = rt.stores().tasks();
     let ids = match store.registered_task_bundle_ids()? {
@@ -133,12 +133,12 @@ pub(crate) fn migrate_stored_task_tool_names(rt: &OrbitRuntime) -> Result<usize,
 /// A root whose pass fails keeps no marker and retries on the next open;
 /// the failure never fails the open, since every reader still accepts the
 /// old names.
-pub(crate) fn migrate_pre_family_tool_names_on_open(rt: &OrbitRuntime) {
-    let global_state = rt.global_root().join("state");
+pub(crate) fn migrate_pre_family_tool_names_on_open(rt: &Stored) {
+    let global_state = rt.base().global_root().join("state");
     run_plugin_manifest_migration_once(&global_state, || {
         crate::migrate::tool_name::migrate_plugin_manifest_tool_names(rt).map(|_| ())
     });
-    let workspace_state = rt.paths().state_dir.clone();
+    let workspace_state = rt.base().paths().state_dir.clone();
     run_once(
         &workspace_state,
         TOOL_NAME_MIGRATION_MARKER,

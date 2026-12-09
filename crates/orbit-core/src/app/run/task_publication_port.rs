@@ -12,7 +12,7 @@ use crate::app::task::{NativePublicationIdentity, TaskPublicationPort};
 
 impl TaskPublicationPort for TaskPort<'_> {
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {
-        crate::app::run::unbound_publication_on_record_with(self.0, task, None)
+        crate::app::run::unbound_publication_on_record_with(self.0.stored(), task, None)
     }
 
     fn observe_unbound_publication(
@@ -20,11 +20,11 @@ impl TaskPublicationPort for TaskPort<'_> {
         task: &Task,
         history: &[TaskHistoryEntry],
     ) -> Result<bool, OrbitError> {
-        crate::app::run::unbound_publication_on_record_with(self.0, task, Some(history))
+        crate::app::run::unbound_publication_on_record_with(self.0.stored(), task, Some(history))
     }
 
     fn check_failure_handoff_requeue(&self, task: &Task) -> Result<(), OrbitError> {
-        crate::app::run::failure_handoff_local_gate(self.0, task).map(|_| ())
+        crate::app::run::failure_handoff_local_gate(self.0.stored(), task).map(|_| ())
     }
 
     fn check_escalated_publication_requeue(&self, task: &Task) -> Result<(), OrbitError> {
@@ -32,7 +32,7 @@ impl TaskPublicationPort for TaskPort<'_> {
     }
 
     fn held_forge_observation_resume(&self, task: &Task) -> Result<Option<String>, OrbitError> {
-        crate::app::run::held_forge_observation_source(self.0, task)
+        crate::app::run::held_forge_observation_source(self.0.stored(), task)
     }
 
     fn published_owner_preservation(
@@ -105,7 +105,7 @@ impl TaskPublicationPort for TaskPort<'_> {
         task: &Task,
         entry: TaskHistoryEntry,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        crate::app::run::preservation_to_append_with(self.0, task, entry, None)
+        crate::app::run::preservation_to_append_with(self.0.stored(), task, entry, None)
     }
 
     fn observe_preservation_append(
@@ -114,7 +114,7 @@ impl TaskPublicationPort for TaskPort<'_> {
         entry: TaskHistoryEntry,
         history: &[TaskHistoryEntry],
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        crate::app::run::preservation_to_append_with(self.0, task, entry, Some(history))
+        crate::app::run::preservation_to_append_with(self.0.stored(), task, entry, Some(history))
     }
 
     fn native_publication_identity(

@@ -33,8 +33,8 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskPilotState, declares_no_foot
 use std::collections::BTreeMap;
 
 use super::exclusions::clears_complexity_gate;
-use crate::OrbitRuntime;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 use crate::runtime::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
 /// The history event recording which readiness gates and lock conflicts an
@@ -66,7 +66,7 @@ pub(in crate::unit::admission) fn operator_overridden_gates(
 /// files it held, ordered by holder. A reservation that can no longer be read
 /// is named by its id alone.
 pub(in crate::unit::admission) fn lock_conflict_gate(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     conflicts: &[TaskLockConflict],
 ) -> String {
     let mut holders: BTreeMap<(&'static str, &str), Vec<&str>> = BTreeMap::new();
@@ -101,7 +101,7 @@ pub(in crate::unit::admission) fn lock_conflict_gate(
 
 /// The tasks an active reservation holds files for, when it can be read and
 /// names any.
-fn reservation_task_ids(runtime: &OrbitRuntime, reservation_id: &str) -> Option<Vec<String>> {
+fn reservation_task_ids(runtime: &Stored, reservation_id: &str) -> Option<Vec<String>> {
     let workspace_id = workspace_task_reservation_id(runtime.base()).ok()?;
     let reservation = runtime
         .stores()
@@ -123,7 +123,7 @@ fn reservation_task_ids(runtime: &OrbitRuntime, reservation_id: &str) -> Option<
 
 /// Record that `actor`'s explicit ship of `task_id` overrode `gates`.
 pub(in crate::unit::admission) fn record_readiness_override(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     gates: &[String],
     actor: &str,

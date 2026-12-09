@@ -57,11 +57,11 @@ fn a_restricted_pull_drain_claims_only_allowed_crews_on_every_refill_and_resume(
         .finalize_job_run(&drain, JobRunState::Failed, Utc::now(), None)
         .unwrap();
     let resumed = pair.run_drain_with_input(input);
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap();
     state.run_id = resumed.clone();
-    orbit_core::app::run::write_run_state(&pair.follower, &resumed, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &resumed, &state).unwrap();
     let next_leaf = pair.running_leaf(&resumed, 1);
     pair.leaf_fails_with(&next_leaf, "candidate validation failed");
     for _ in 0..3 {

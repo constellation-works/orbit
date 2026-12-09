@@ -207,11 +207,11 @@ impl Claimed {
 }
 
 fn edit_run_state(pair: &Pair, leaf: &str, edit: impl FnOnce(&mut PipelineState)) {
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), leaf)
         .unwrap()
         .expect("the leaf's pipeline state");
     edit(&mut state);
-    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), leaf, &state).unwrap();
 }
 
 /// Record `outputs` as the steps `leaf` completed, the way its pipeline
@@ -278,7 +278,7 @@ fn settlement_of(pair: &Pair, leaf: &str) -> Value {
 }
 
 fn settlements(pair: &Pair) -> Vec<LeafSettlement> {
-    orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap()
+    orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false).unwrap()
 }
 
 #[track_caller]
@@ -300,7 +300,7 @@ fn assert_acct(record: &LeafSettlement, outcome: &str, counts: bool, reason: &st
 }
 
 fn pull_failure_class(pair: &Pair, leaf: &str) -> Option<ClaimFailureClass> {
-    orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, leaf)
+    orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), leaf)
         .unwrap()
         .expect("claimed leaf")
         .failure_class
@@ -383,7 +383,7 @@ fn assert_calm(pair: &Pair, drain: &str, ctx: &str) {
 #[track_caller]
 fn assert_no_blocked_recovery(pair: &Pair, ctx: &str) {
     assert!(
-        task::blocked_recovery_view(&pair.wire.owner, Utc::now())
+        task::blocked_recovery_view(pair.wire.owner.stored(), Utc::now())
             .unwrap()
             .is_empty(),
         "{ctx}"
@@ -1038,9 +1038,13 @@ fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
 
     let later = chrono::Utc::now() + chrono::Duration::minutes(1);
     assert!(
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, Some(later), false)
-            .unwrap()
-            .is_empty(),
+        orbit_core::unit::distributed::leaf_settlements(
+            pair.wire.owner.stored(),
+            Some(later),
+            false
+        )
+        .unwrap()
+        .is_empty(),
         "`since` bounds the scan window"
     );
 }
@@ -1077,7 +1081,7 @@ fn hydrate_report(
     after_claim_id: Option<String>,
 ) -> LeafHydrationReport {
     orbit_core::unit::distributed::hydrate_leaf_run_evidence(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         &LeafHydrationRequest {
             recheck,
             limit,
@@ -1138,7 +1142,7 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
     let worker = bound_to(&pair.wire.owner, &pair, &leaf, Arc::new(NoWorkerRoute));
     let observer = FollowerShow::new(&pair);
     let error = orbit_core::unit::distributed::hydrate_leaf_run_evidence(
-        &worker,
+        worker.stored(),
         &LeafHydrationRequest::default(),
         &observer,
     )
@@ -1430,7 +1434,7 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
 
     // A continuation outside the selection is refused, not silently restarted.
     let error = orbit_core::unit::distributed::hydrate_leaf_run_evidence(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         &LeafHydrationRequest {
             limit: Some(1),
             after_claim_id: Some("claim_not_selected".into()),
@@ -2404,7 +2408,7 @@ fn an_owner_lock_timeout_is_retried_and_never_settles_as_a_base_conflict() {
     let retried_read = || {
         orbit_core::test_support::with_owner_read_retry_wait(
             |_| std::thread::sleep(Duration::from_millis(1)),
-            || task::get_task(&bound, &ctx.task),
+            || task::get_task(bound.stored(), &ctx.task),
         )
     };
 
@@ -2546,7 +2550,7 @@ fn a_provider_refusal_releases_the_claim_under_an_owner_provider_hold() {
             "the provider works here, so the window keeps the crew"
         );
 
-        let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+        let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
         let entry = history.last().expect("history");
         assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
         assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");
@@ -2885,7 +2889,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
     assert_eq!(valid_seeded["base_sha"], base_v2);
     run_worker(&bound_valid, &leaf_valid).expect("matching branch proceeds through worker setup");
     assert_eq!(pair.run_state(&leaf_valid), JobRunState::Success);
-    let valid_state = orbit_core::app::run::read_run_state(&pair.follower, &leaf_valid)
+    let valid_state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf_valid)
         .unwrap()
         .unwrap();
     assert_eq!(

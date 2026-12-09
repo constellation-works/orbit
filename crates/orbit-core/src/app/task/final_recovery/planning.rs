@@ -148,7 +148,7 @@ pub(super) fn plan(
         },
         FinalRecoveryDecision::Requeue { reason, after } => {
             let bound = request.requeue_bound;
-            let recent = recent_requeues(rt, &task.id, bound.window)?;
+            let recent = recent_requeues(rt.stored(), &task.id, bound.window)?;
             if recent >= bound.max_requeues {
                 let limit = format!(
                     "requeue refused: final recovery already requeued this task {recent} \
@@ -156,7 +156,7 @@ pub(super) fn plan(
                     bound.window.num_hours(),
                     bound.max_requeues
                 );
-                let history = task::get_task_history(rt, &task.id)?;
+                let history = task::get_task_history(rt.stored(), &task.id)?;
                 let mut waits = super::wait::wait_history(&history);
                 let reason = match after {
                     Some(after) => format!("Latest requested wait: {after}. {}", reason.trim()),

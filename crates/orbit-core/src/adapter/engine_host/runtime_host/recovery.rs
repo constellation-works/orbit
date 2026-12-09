@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use super::checkpoints::StepCheckpoint;
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 pub(super) fn source_repair_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::SourceRepairAdmission>, OrbitError> {
     crate::app::run::get_job_run_backend(runtime, run_id)?
@@ -29,7 +30,7 @@ pub(super) fn final_recovery_log_tail(
 }
 
 pub(super) fn validate_step_recovery_mutation(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     task_ids: &[String],
@@ -48,7 +49,7 @@ pub(super) fn checkpoint_step(
     runtime: &OrbitRuntime,
     checkpoint: &StepCheckpoint<'_>,
 ) -> Result<(), orbit_engine::DispatchError> {
-    super::checkpoints::checkpoint_step(runtime, checkpoint)?;
+    super::checkpoints::checkpoint_step(runtime.stored(), checkpoint)?;
     // The step is durable, so this is a safe point to yield to an upgrade.
     crate::app::run::yield_run_at_step_boundary(runtime, checkpoint.run_id);
     Ok(())
@@ -121,7 +122,7 @@ pub(super) fn acquire_deferred_footprint(
 }
 
 pub(super) fn admit_final_recovery(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     request: &orbit_engine::FinalRecoveryAdmissionRequest,
 ) -> Result<orbit_engine::FinalRecoveryAdmission, OrbitError> {

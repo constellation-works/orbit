@@ -9,9 +9,9 @@ use orbit_store::contract::{ClaimInspection, ClaimRun};
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskRow;
 use crate::app::task::job_run_is_locally_navigable;
+use crate::runtime::Stored;
 
 /// The branch and worktree path a run's `worktree` step recorded.
 #[derive(Debug, Default)]
@@ -52,7 +52,7 @@ enum WorktreeRead {
     Unreadable,
 }
 
-fn read_recorded_run_worktree(rt: &OrbitRuntime, run_id: &str) -> WorktreeRead {
+fn read_recorded_run_worktree(rt: &Stored, run_id: &str) -> WorktreeRead {
     match crate::app::run::read_run_state(rt, run_id) {
         Ok(Some(state)) => WorktreeRead::Recorded(RecordedRunWorktree::of_state(&state)),
         Ok(None) => WorktreeRead::Absent,
@@ -66,7 +66,7 @@ fn read_recorded_run_worktree(rt: &OrbitRuntime, run_id: &str) -> WorktreeRead {
 /// The branch and worktree path `run_id`'s `worktree` step recorded in
 /// this machine's job store. Empty when the run or the step is absent,
 /// and when the state cannot be read (that failure is logged).
-pub(crate) fn recorded_run_worktree(rt: &OrbitRuntime, run_id: &str) -> RecordedRunWorktree {
+pub(crate) fn recorded_run_worktree(rt: &Stored, run_id: &str) -> RecordedRunWorktree {
     match read_recorded_run_worktree(rt, run_id) {
         WorktreeRead::Recorded(recorded) => recorded,
         WorktreeRead::Absent | WorktreeRead::Unreadable => RecordedRunWorktree::default(),
@@ -79,7 +79,7 @@ pub(crate) fn recorded_run_worktree(rt: &OrbitRuntime, run_id: &str) -> Recorded
 /// a state that cannot be read leave their task out: the list never reads
 /// the claim journal per row.
 pub fn local_run_branches<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     rows: impl IntoIterator<Item = &'a TaskRow>,
 ) -> std::collections::BTreeMap<String, String> {
     let machine = rt.automation_machine_identity();
@@ -123,7 +123,7 @@ pub fn local_run_branches<'a>(
 /// bound to that machine and run: the values its follower reported when
 /// it settled. A run with the same id in this machine's store is a
 /// different run and is never read for it.
-pub fn job_run_worktree(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
+pub fn job_run_worktree(rt: &Stored, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
     let task = &row.task;
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
@@ -149,7 +149,7 @@ pub fn job_run_worktree(rt: &OrbitRuntime, row: &TaskRow) -> Result<Option<Value
 }
 
 fn foreign_run_worktree(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: &str,
     location: Option<&orbit_types::task::ExecutionLocation>,

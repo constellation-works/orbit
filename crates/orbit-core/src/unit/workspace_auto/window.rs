@@ -5,8 +5,8 @@ use serde::Deserialize;
 use serde::de::Deserializer;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::MAX_DRAIN_WINDOW_SECONDS;
+use crate::runtime::Stored;
 
 /// Decoded drain-window input. Callers past `decode_drain_window_request`
 /// see only this value: an echoed stamp, or a duration still to be stamped.
@@ -225,7 +225,7 @@ impl<'de> Deserialize<'de> for CoercedDrainRunId {
 /// construction: an in-flight child is held by `invoke_and_wait`, not by the
 /// window.
 pub(crate) fn drain_window(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -286,7 +286,7 @@ fn decode_drain_window_request(
     fields.into_request(action)
 }
 
-fn read_drain_state(runtime: &OrbitRuntime, run_id: Option<&str>) -> Option<PipelineState> {
+fn read_drain_state(runtime: &Stored, run_id: Option<&str>) -> Option<PipelineState> {
     let run_id = run_id?;
     crate::app::run::read_run_state(runtime, run_id)
         .ok()

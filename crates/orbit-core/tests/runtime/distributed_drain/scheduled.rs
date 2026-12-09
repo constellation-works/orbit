@@ -32,7 +32,7 @@ fn a_scheduled_task_is_claimed_by_no_follower_before_its_time() {
     assert_eq!(idle["admitted"], 0, "{idle}");
     assert_eq!(pair.owner_status(&scheduled), "backlog");
     assert!(!pair.owner_has_claim_for_task(&scheduled));
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

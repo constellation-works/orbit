@@ -85,10 +85,13 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
                 .unwrap()
         };
         let before = ledger();
-        let manifest = task::get_task_artifact(runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+        let manifest =
+            task::get_task_artifact(runtime.stored(), &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+                .unwrap()
+                .unwrap();
+        let status = task::get_task(runtime.stored(), &fixture.task_id)
             .unwrap()
-            .unwrap();
-        let status = task::get_task(runtime, &fixture.task_id).unwrap().status;
+            .status;
         let mut input = fixture.input.clone();
         input["preflight"] = json!(preflight);
         let refusal = orbit_core::test_support::EngineHost::new(runtime)
@@ -149,7 +152,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
         );
         assert_eq!(ledger(), before, "no new review or budget reset");
         assert_eq!(
-            task::get_task_artifact(runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+            task::get_task_artifact(runtime.stored(), &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -157,7 +160,9 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             "no new review manifest"
         );
         assert_eq!(
-            task::get_task(runtime, &fixture.task_id).unwrap().status,
+            task::get_task(runtime.stored(), &fixture.task_id)
+                .unwrap()
+                .status,
             status
         );
         let metrics = orbit_core::app::run::pipeline_reliability(

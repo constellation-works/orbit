@@ -121,7 +121,7 @@ impl TaskOsReadout {
             crews,
             human_crews,
             limits: runtime.executor_host_os_limits()?,
-            fleet: crate::unit::host_label::fleet_label_hosts(runtime),
+            fleet: crate::unit::host_label::fleet_label_hosts(runtime.stored()),
             tag_label_requirements: runtime.tag_label_requirements().clone(),
         })
     }

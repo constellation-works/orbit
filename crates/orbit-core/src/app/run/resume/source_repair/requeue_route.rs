@@ -7,9 +7,9 @@ use orbit_types::workflow::{self, FailureHandoffDecision, PipelineState};
 use std::collections::BTreeSet;
 
 use super::refuse_active_task_deliveries;
-use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// The route for a blocked task whose stopped run never published. No
@@ -23,7 +23,7 @@ const UNPUSHED_REQUEUE_ROUTE: &str = concat!(
 
 /// A blocked task's stopped run whose delivery recovery was refused.
 pub(super) struct RefusedRecovery<'a> {
-    pub(super) rt: &'a OrbitRuntime,
+    pub(super) rt: &'a Stored,
     pub(super) task_id: &'a str,
     pub(super) source_id: &'a str,
 }

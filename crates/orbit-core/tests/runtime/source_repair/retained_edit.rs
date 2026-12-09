@@ -130,7 +130,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     let id = result["run_id"].as_str().unwrap().to_string();
     assert_eq!(result["completion"], "review");
     f.wait(&id);
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, &id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(admitted["completion"], "review");
     assert_eq!(admitted["auto_fix"], false);
@@ -149,7 +149,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     assert_eq!(replayed["run_id"], id.as_str());
     assert_eq!(replayed["replayed"], true);
     let reservations = |f: &Fixture| {
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "source_repair_reserved")
@@ -171,7 +171,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
         "{merged}"
     );
     assert!(merged.ends_with("final recovery edit"), "{merged}");
-    let resumed = orbit_core::app::run::read_run_state(&f.runtime, &id)
+    let resumed = orbit_core::app::run::read_run_state(f.runtime.stored(), &id)
         .unwrap()
         .unwrap()
         .pipeline["resume_candidate"]
@@ -183,7 +183,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
         resumed["repair"]["retained_patch"]["sha256"],
         bound["sha256"]
     );
-    let applied = task::get_task_history(&f.runtime, &f.task)
+    let applied = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "source_repair_retained_patch_applied")
@@ -193,9 +193,13 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     assert_eq!(applied[0]["source_run_id"], f.source.run_id);
     assert_eq!(applied[0]["sha256"], bound["sha256"]);
     assert_eq!(applied[0]["run_id"], id.as_str());
-    let log = task::get_task_artifact(&f.runtime, &f.task, &format!("validation/{id}/0.json"))
-        .unwrap()
-        .unwrap();
+    let log = task::get_task_artifact(
+        f.runtime.stored(),
+        &f.task,
+        &format!("validation/{id}/0.json"),
+    )
+    .unwrap()
+    .unwrap();
     let log: Value = serde_json::from_slice(&log.content).unwrap();
     assert_eq!(log["tested_head"], repaired);
     assert_eq!(log["exit_code"], 0);

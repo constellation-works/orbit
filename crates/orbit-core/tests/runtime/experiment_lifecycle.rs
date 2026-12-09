@@ -67,7 +67,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &enabled_runtime,
+        enabled_runtime.stored(),
         "admission-recovery",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -102,7 +102,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
     let captured_arm = recovered_disabled["assignments"][0]["arm"].as_str();
     assert!(matches!(captured_arm, Some("control" | "treatment")));
     assert_eq!(
-        experiment::task_experiments(&stale_runtime, &disabled_task.id).unwrap()[0]
+        experiment::task_experiments(stale_runtime.stored(), &disabled_task.id).unwrap()[0]
             .arm
             .as_deref(),
         captured_arm
@@ -138,7 +138,7 @@ fn enabled_population_miss_stays_final_across_retries() {
     };
     let start = |name: &str, tag: &str, overlay: serde_json::Value| {
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             name,
             ExperimentDefinitionInput {
                 arms: Some(json!([
@@ -206,14 +206,14 @@ fn enabled_population_miss_stays_final_across_retries() {
         "a retry after the edit enrolled the task: {retried}"
     );
     assert!(
-        experiment::task_experiments(&runtime, &missed)
+        experiment::task_experiments(runtime.stored(), &missed)
             .unwrap()
             .is_empty()
     );
 
     let contested = add("Task in two crew experiments", &["contested"]);
     submit_experiment_capture(&runtime, &job_path, &contested);
-    let rows = experiment::task_experiments(&runtime, &contested).unwrap();
+    let rows = experiment::task_experiments(runtime.stored(), &contested).unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].experiment, first_crew);
     assert!(rows[0].arm.is_some(), "{rows:?}");
@@ -223,7 +223,7 @@ fn enabled_population_miss_stays_final_across_retries() {
         Some("surface_conflict")
     );
     submit_experiment_capture(&runtime, &job_path, &contested);
-    let retried_rows = experiment::task_experiments(&runtime, &contested).unwrap();
+    let retried_rows = experiment::task_experiments(runtime.stored(), &contested).unwrap();
     assert_eq!(
         (
             retried_rows[0].arm.as_deref(),
@@ -260,7 +260,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &enabled_runtime,
+        enabled_runtime.stored(),
         "disabled-after-start",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -305,7 +305,8 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
 
     let sticky_capture = submit_experiment_capture(&enabled_runtime, &job_path, &sticky_task.id);
     assert_eq!(sticky_capture["assignments"].as_array().unwrap().len(), 1);
-    let sticky_rows = experiment::task_experiments(&enabled_runtime, &sticky_task.id).unwrap();
+    let sticky_rows =
+        experiment::task_experiments(enabled_runtime.stored(), &sticky_task.id).unwrap();
 
     // Turn experiments off without pausing the running experiment, then open a
     // fresh runtime that reads the disabled setting.
@@ -319,7 +320,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     let fresh_capture = submit_experiment_capture(&disabled_runtime, &job_path, &fresh_task.id);
     assert!(fresh_capture["assignments"].as_array().unwrap().is_empty());
     assert!(
-        experiment::task_experiments(&disabled_runtime, &fresh_task.id)
+        experiment::task_experiments(disabled_runtime.stored(), &fresh_task.id)
             .unwrap()
             .is_empty()
     );
@@ -328,7 +329,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     let kept_capture = submit_experiment_capture(&disabled_runtime, &job_path, &sticky_task.id);
     assert_eq!(kept_capture["assignments"], sticky_capture["assignments"]);
     assert_eq!(
-        experiment::task_experiments(&disabled_runtime, &sticky_task.id).unwrap(),
+        experiment::task_experiments(disabled_runtime.stored(), &sticky_task.id).unwrap(),
         sticky_rows
     );
 }
@@ -372,7 +373,7 @@ fn start_refuses_after_experiments_are_disabled_on_an_open_runtime() {
         "start must refuse on the current config, got {error:?}"
     );
     assert_eq!(
-        experiment::experiment_view(&stale_runtime, &experiment_id)
+        experiment::experiment_view(stale_runtime.stored(), &experiment_id)
             .unwrap()
             .status,
         "draft"
@@ -465,7 +466,7 @@ fn start_refuses_legacy_step_local_primary() {
         matches!(&error, OrbitError::InvalidInput(message) if message.contains("implement_tokens") && message.contains("step-local") && message.contains("choose a whole-task metric") && message.contains("total_tokens")),
         "start must refuse a step-local stored primary with the whole-task alternatives, got {error:?}"
     );
-    let legacy = experiment::experiment_view(&runtime, &legacy_id).unwrap();
+    let legacy = experiment::experiment_view(runtime.stored(), &legacy_id).unwrap();
     assert_eq!(legacy.status, "draft");
     assert!(
         legacy.events.iter().all(|event| event.kind != "started"),
@@ -491,7 +492,7 @@ fn start_refuses_legacy_step_local_primary() {
         "a refused start enrolled the task: {capture}"
     );
     assert!(
-        experiment::task_experiments(&runtime, &task.id)
+        experiment::task_experiments(runtime.stored(), &task.id)
             .unwrap()
             .is_empty()
     );
@@ -536,7 +537,8 @@ fn submit_experiment_capture(
         Some("experiment-lifecycle-test"),
     )
     .unwrap();
-    let run = orbit_core::app::run::show_job_run_observed(runtime, &submitted.run_id).unwrap();
+    let run =
+        orbit_core::app::run::show_job_run_observed(runtime.stored(), &submitted.run_id).unwrap();
     run.input.unwrap()["experiment_capture"].clone()
 }
 
@@ -576,7 +578,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
         actor.clone(),
     )
     .unwrap();
-    let retire_only = experiment::experiment_view(&runtime, &retire_only_id)
+    let retire_only = experiment::experiment_view(runtime.stored(), &retire_only_id)
         .unwrap()
         .events
         .pop()
@@ -596,7 +598,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
         actor.clone(),
     )
     .unwrap();
-    let weight_only = experiment::experiment_view(&runtime, &weight_only_id)
+    let weight_only = experiment::experiment_view(runtime.stored(), &weight_only_id)
         .unwrap()
         .events
         .pop()
@@ -616,7 +618,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
         actor,
     )
     .unwrap();
-    let combined = experiment::experiment_view(&runtime, &combined_id)
+    let combined = experiment::experiment_view(runtime.stored(), &combined_id)
         .unwrap()
         .events
         .pop()
@@ -635,7 +637,7 @@ fn started_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor
 
 fn draft_experiment(runtime: &OrbitRuntime, name: &str, actor: ExperimentActor) -> String {
     experiment::create_experiment(
-        runtime,
+        runtime.stored(),
         name,
         ExperimentDefinitionInput {
             arms: Some(json!([

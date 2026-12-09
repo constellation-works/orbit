@@ -140,7 +140,7 @@ pub(crate) fn redraw_unrunnable_pool_crew(
         return Ok(None);
     }
     let pools = auto_crew_pools_for_input(rt, &Value::Null)?;
-    let automatic = task_crew_source(rt, task)?.filter(CrewSource::is_automatic);
+    let automatic = task_crew_source(rt.stored(), task)?.filter(CrewSource::is_automatic);
     // Members are filtered by the executor's OS, not this host's: an
     // owner on another OS still offers a member only the executor runs.
     let host = PoolHost::Executor(os);

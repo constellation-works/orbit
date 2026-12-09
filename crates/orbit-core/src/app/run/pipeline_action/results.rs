@@ -12,8 +12,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -226,7 +226,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Field<T> {
 }
 
 pub(crate) fn pipeline_success_guard(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -350,7 +350,7 @@ fn parent_run_id(input: &Value) -> Option<&str> {
 /// The leaf failure a failed child entry stands for: the root cause its run
 /// recorded, else the child run itself. A child whose run is not recorded
 /// still stands for itself; an entry without a run id stands for nothing.
-fn entry_root_cause(runtime: &OrbitRuntime, entry: &CheckedEntry) -> Option<RunRootCause> {
+fn entry_root_cause(runtime: &Stored, entry: &CheckedEntry) -> Option<RunRootCause> {
     let status = entry.status.valid()?;
     if status.is_success() || status.is_held() {
         return None;
@@ -460,7 +460,7 @@ fn record_pipeline_results(action: &str, input: &Value) -> Result<Value, Dispatc
 /// Parent run state still owns child linkage; this audit row owns the batch's
 /// exact result list and aggregate counts for durable history readers.
 pub(crate) fn record_pipeline_results_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
     output: &Value,

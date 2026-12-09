@@ -128,7 +128,7 @@ pub(super) fn bind_source_publication_with(
                     let local_sha = oid.to_string();
                     let remote_head = read_remote_head().ok().flatten();
                     if remote_head.as_deref() == Some(local_sha.as_str()) {
-                        let history = crate::app::task::get_task_history(rt, &task.id)?;
+                        let history = crate::app::task::get_task_history(rt.stored(), &task.id)?;
                         let proof = base_only_merge::authenticate_base_only_merge(
                             repo,
                             &source,
@@ -181,7 +181,7 @@ pub(super) fn bind_source_publication_with(
                 && preserved_review.is_none()
                 && let Some(remote_head) = remote_head
             {
-                let history = crate::app::task::get_task_history(rt, &task.id)?;
+                let history = crate::app::task::get_task_history(rt.stored(), &task.id)?;
                 let proof = base_only_merge::authenticate_base_only_merge(
                     repo,
                     &source,
@@ -291,7 +291,7 @@ fn held_commit_explains_tip_with(
     for listed in runs {
         // The filtered list omits steps; `footprint_held` judges them, so
         // reload the full run exactly as `predecessor()` does.
-        let Some(run) = crate::app::run::get_job_run_backend(rt, &listed.run_id)? else {
+        let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)? else {
             continue;
         };
         if !super::published_owner::footprint_held(&run) {
@@ -302,7 +302,7 @@ fn held_commit_explains_tip_with(
         {
             continue;
         }
-        let Ok(Some(state)) = crate::app::run::read_run_state(rt, &run.run_id) else {
+        let Ok(Some(state)) = crate::app::run::read_run_state(rt.stored(), &run.run_id) else {
             continue;
         };
         if state

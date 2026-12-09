@@ -312,7 +312,7 @@ impl App for ReviewApp {
 /// links, within the bounded resume chain. Review admission and evidence
 /// receipt must agree on the checkpoint owner's authority.
 pub(crate) fn resumes_owner(
-    runtime: &crate::OrbitRuntime,
+    runtime: &crate::runtime::Stored,
     run_id: &str,
     owner: &str,
 ) -> Result<bool, OrbitError> {
@@ -363,13 +363,13 @@ pub(crate) fn automation_error(error: orbit_automation::AutomationError) -> Orbi
 /// The tool chokepoint supplies operator authorization; managed leaves are
 /// refused here as well, including an accidentally elevated run.
 pub(crate) fn reset_review(
-    runtime: &crate::OrbitRuntime,
+    runtime: &crate::runtime::Stored,
     input: &serde_json::Value,
 ) -> Result<serde_json::Value, OrbitError> {
     use orbit_common::protocol::tool_input::required_string;
     use orbit_store::contract::ReviewResetRequest;
     if orbit_common::governance::authorization::agent_context_declared(
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
     ) {
         return Err(OrbitError::CapabilityDenied(
             "managed agents cannot reset review budgets".into(),
@@ -380,7 +380,7 @@ pub(crate) fn reset_review(
     let reason = required_string(input, &["reason"], "reason")?;
     task::get_task(runtime, &id)?;
     runtime.ensure_coordination_task_write_permitted()?;
-    let actor = runtime.actor().resolve_write_label(None, None)?;
+    let actor = runtime.base().actor().resolve_write_label(None, None)?;
     let adopt = input
         .get("adopt_configured_budget")
         .and_then(serde_json::Value::as_bool)
@@ -388,13 +388,13 @@ pub(crate) fn reset_review(
     let ledger = runtime.sqlite_store()?.write(|tx| {
         crate::app::review::ledger::review_reset(
             tx,
-            &runtime.workspace_id()?,
+            &runtime.base().workspace_id()?,
             &ReviewResetRequest {
                 lineage_key: &lineage,
                 task_id: &id,
                 reason: &reason,
                 actor: &actor,
-                budget: adopt.then(|| runtime.operation_policy().review_budget()),
+                budget: adopt.then(|| runtime.base().operation_policy().review_budget()),
                 now: chrono::Utc::now(),
             },
         )

@@ -208,7 +208,7 @@ pub(super) fn land_tasks_and_evaluate(
         .unwrap()
         .unwrap();
     evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
-    let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let before = store
         .read()
@@ -583,7 +583,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let baselined = store
         .read()
@@ -706,7 +706,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let baselined = store
         .read()

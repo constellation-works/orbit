@@ -8,7 +8,7 @@ use orbit_core::app::task;
 use super::*;
 
 fn status(fx: &Fixture, id: &str) -> TaskStatus {
-    task::get_task(&fx.runtime, id).unwrap().status
+    task::get_task(fx.runtime.stored(), id).unwrap().status
 }
 
 fn stop(fx: &Fixture, id: &str) -> Value {
@@ -75,14 +75,20 @@ fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
     let written = attach(&valid, &body.to_string());
     assert_eq!(status(&fx, &valid), TaskStatus::InProgress, "{written}");
     assert_eq!(
-        task::get_task(&fx.runtime, &valid).unwrap().crew.as_deref(),
+        task::get_task(fx.runtime.stored(), &valid)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("sol")
     );
     let mut edited = body.clone();
     edited["crew"] = json!("other");
     attach(&valid, &edited.to_string());
     assert_eq!(
-        task::get_task(&fx.runtime, &valid).unwrap().crew.as_deref(),
+        task::get_task(fx.runtime.stored(), &valid)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("other")
     );
 }
@@ -149,7 +155,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["handoff"], "review", "{finished}");
     fx.stop_run(&run, JobRunState::Success);
-    let task = task::get_task(&fx.runtime, &mandate).unwrap();
+    let task = task::get_task(fx.runtime.stored(), &mandate).unwrap();
     assert_eq!(task.status, TaskStatus::Review);
     assert!(
         task.execution_summary.contains("Nothing to do yet."),

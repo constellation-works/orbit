@@ -95,7 +95,7 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     let mut relations = allowed_relations();
     relations.push(relation(TaskRelationType::SpawnedFrom, &target));
     let source = add_task(&runtime, "Spawned", relations);
-    task::delete_task(&runtime, &target).expect("delete target");
+    task::delete_task(runtime.stored(), &target).expect("delete target");
     let workspace_id = runtime.workspace_id().expect("workspace id");
 
     // Deleting the target drops the generated rows that named it, so the
@@ -155,7 +155,7 @@ fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() 
     let mut relations = allowed_relations();
     relations.push(relation(TaskRelationType::SpawnedFrom, &target));
     let source = add_task(&runtime, "Spawned", relations);
-    task::delete_task(&runtime, &target).expect("delete target");
+    task::delete_task(runtime.stored(), &target).expect("delete target");
     let workspace_id = runtime.workspace_id().expect("workspace id");
     let bundle = orbit_cmd::task_store_partition_path(&temp.path().join("global"), &workspace_id)
         .join(&source);

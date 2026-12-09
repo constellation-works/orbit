@@ -80,7 +80,9 @@ fn embedded_serve_preserves_workspace_after_config_changes() {
             ));
             assert_eq!(updated["id"], task.id);
             assert_eq!(
-                task::get_task(&fixture.runtime, &task.id).unwrap().title,
+                task::get_task(fixture.runtime.stored(), &task.id)
+                    .unwrap()
+                    .title,
                 "Updated through embedded server",
                 "HTTP writes must use the supplied runtime's storage partition"
             );

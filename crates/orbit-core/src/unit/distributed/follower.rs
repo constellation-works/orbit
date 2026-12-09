@@ -58,6 +58,7 @@ use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The drain run-input key holding the owner's validation gates as its probe
 /// reported them at submission, or `null` when an older owner reported none.
@@ -234,7 +235,7 @@ pub(crate) struct PullPassRecord<'a> {
 /// counters in the same write, with every reason an idle answer gave for
 /// a task it kept off this host.
 pub(crate) fn record_pull_pass(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     pass: PullPassRecord<'_>,
 ) -> Result<DrainAdmissionPass, OrbitError> {
@@ -340,7 +341,7 @@ pub(crate) fn record_pull_pass(
 /// is an error: the caller must not admit without the record. Retry runs
 /// are never fresh authorizations, including legacy zero-window runs
 /// whose checkpoint predates `pull_single_pass`.
-pub(crate) fn take_pull_single_pass(rt: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+pub(crate) fn take_pull_single_pass(rt: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     // Resume and replay links are immutable run metadata. Check them
     // before the state transaction so a legacy checkpoint with no marker
     // cannot be mistaken for a newly submitted zero-window drain.
@@ -396,7 +397,7 @@ pub fn submit_workspace_pull_run(
         crate::app::run::canonical_allowed_crews(rt, request.allowed_crews)?,
     )?;
     // A host that would refuse every leaf claims nothing: no run exists yet.
-    super::entry::preflight_git_protection(rt)?;
+    super::entry::preflight_git_protection(rt.stored())?;
     let (destination, owner_gates) = resolve_pull_destination(rt, request.selector, None)?;
     let mut input = json!({
         "for_seconds": request.for_seconds.unwrap_or(0),
@@ -421,7 +422,7 @@ pub fn submit_workspace_pull_run(
         trigger,
     )?;
     // [ORB-25965] A hand start of a pull drain lifts this replica's pause.
-    crate::app::run::record_drain_start_intent(rt, start_trigger);
+    crate::app::run::record_drain_start_intent(rt.stored(), start_trigger);
     if let Some(drift) = drift {
         tracing::warn!("pull drain {}: {drift}", submitted.run_id);
     }
@@ -440,7 +441,7 @@ pub fn pull_drain_checkout_refusal(rt: &Base) -> Option<OrbitError> {
 /// drain `run_id` recorded them from the owner's probe at submission.
 /// `None` when they match, or when the drain predates the record. `orbit
 /// run auto --pull` and `orbit doctor` report it as a warning.
-pub fn pull_gate_drift(rt: &OrbitRuntime, run_id: &str) -> Result<Option<String>, OrbitError> {
+pub fn pull_gate_drift(rt: &Stored, run_id: &str) -> Result<Option<String>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()

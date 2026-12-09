@@ -45,7 +45,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     workflow: &str,
     honour_schedule: bool,
 ) -> Result<Task, OrbitError> {
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
         match crate::app::task::pilot::pilot_admission_hold(rt, id)? {
             Some(crate::app::task::pilot::PilotAdmissionHold::StaleAssessment(detail)) => {
@@ -83,7 +83,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     // its time, unless an operator's explicit-ship override names
     // that time. This one check covers explicit ship, the gate's dispatch
     // re-check and worktree admission.
-    if honour_schedule && let Some(hold) = task::schedule_hold(rt, &task)? {
+    if honour_schedule && let Some(hold) = task::schedule_hold(rt.stored(), &task)? {
         return Err(hold.refusal(id));
     }
     if let Some(wait) = task::recovery_wait(rt, &task)? {
@@ -128,7 +128,9 @@ pub(crate) fn admit_task_for_workflow_as_system(
     } else {
         workflow
     };
-    task::with_task_write_locked(rt, id, || admit_task_for_workflow_locked(rt, id, workflow))
+    task::with_task_write_locked(rt.stored(), id, || {
+        admit_task_for_workflow_locked(rt, id, workflow)
+    })
 }
 
 /// Admit under the per-task write lock: start a `backlog` task, or

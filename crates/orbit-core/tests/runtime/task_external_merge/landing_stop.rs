@@ -129,7 +129,7 @@ fn owner_pass(fx: &Fixture) -> Vec<String> {
 }
 
 fn holders(fx: &Fixture) -> Vec<Task> {
-    task::list_tasks(&fx.runtime)
+    task::list_tasks(fx.runtime.stored())
         .unwrap()
         .into_iter()
         .filter(|task| task.tags.iter().any(|tag| tag == LANDING_STOP_DECISION_TAG))
@@ -154,7 +154,7 @@ fn open_requests(fx: &Fixture, task: &str) -> Vec<DecisionRequest> {
 }
 
 fn asks(fx: &Fixture, task: &str) -> Vec<LandingStopAsked> {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == LANDING_STOP_ASKED_EVENT)
@@ -415,7 +415,7 @@ fn asked(extra_config: &str, answer: MergeabilityAnswer) -> (Fixture, String, Ta
 }
 
 fn assert_archived(fx: &Fixture, holder: &Task, case: &str) {
-    let holder = task::get_task(&fx.runtime, &holder.id).unwrap();
+    let holder = task::get_task(fx.runtime.stored(), &holder.id).unwrap();
     assert_eq!(holder.status, TaskStatus::Archived, "{case}");
     let raised = requests(fx, &holder.id);
     assert!(

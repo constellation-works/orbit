@@ -3,9 +3,9 @@ use orbit_store::contract::InvocationInsertParams;
 use orbit_types::workflow::Provider;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::task_context;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The canonical name of `provider`, lower-cased as given when it is not a
 /// known one.
@@ -17,7 +17,7 @@ fn canonical_provider(provider: &str) -> String {
 }
 
 pub(super) fn persist_invocation_trace(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     job_run_id: &str,
     activity_id: &str,
     input: &Value,
@@ -31,7 +31,7 @@ pub(super) fn persist_invocation_trace(
         trace,
     } = invocation;
     let (provider, model) = (provider.as_str(), model.as_deref());
-    let (agent, model) = runtime.invocation_agent_model_identity(
+    let (agent, model) = runtime.base().invocation_agent_model_identity(
         provider,
         model,
         trace.provider_model.as_deref(),
@@ -58,35 +58,35 @@ pub(super) fn persist_invocation_trace(
 }
 
 pub(super) fn resolved_agent_model_pair(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     agent_cli: &str,
 ) -> Option<orbit_types::identity::AgentModelPair> {
     runtime.configured_agent_model_pair(agent_cli)
 }
 
 pub(super) fn invocation_records(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     query: orbit_store::contract::InvocationQuery,
 ) -> Result<Vec<orbit_store::contract::InvocationRecord>, orbit_common::OrbitError> {
-    crate::runtime::RuntimeKernel::invocation_records(runtime, query)
+    runtime.invocation_records(query)
 }
 
 pub(super) fn record_provider_limit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     observation: &orbit_types::telemetry::ProviderLimitObservation,
 ) -> Result<(), orbit_common::OrbitError> {
-    crate::runtime::RuntimeKernel::record_provider_limit(runtime, observation).map(|_| ())
+    runtime.record_provider_limit(observation).map(|_| ())
 }
 
 pub(super) fn record_provider_usage_reading(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     observations: &[orbit_types::telemetry::ProviderLimitObservation],
 ) -> Result<(), orbit_common::OrbitError> {
-    crate::runtime::RuntimeKernel::record_provider_usage_reading(runtime, observations)
+    runtime.record_provider_usage_reading(observations)
 }
 
 pub(super) fn activity_implementer_identity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
 ) -> Result<(Option<String>, Option<String>), orbit_common::OrbitError> {
     runtime.implementer_identity_for_activity_input(input)
@@ -100,7 +100,7 @@ pub(super) fn provider_cli_config(
 }
 
 pub(super) fn begin_agent_execution(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     activity_id: &str,
     provider: &str,

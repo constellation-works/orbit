@@ -38,7 +38,7 @@ fn runtime_on(os: HostOs) -> (TempDir, OrbitRuntime) {
 fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        task::list_task_metadata(runtime).unwrap().len()
+        task::list_task_metadata(runtime.stored()).unwrap().len()
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
@@ -96,7 +96,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
         .insert_job_run(job, 1, chrono::Utc::now(), Some(input), None)
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -167,7 +167,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         "{wave}"
     );
     // `orbit run show` reads the wait off the drain's last pass.
-    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
+    let pass = orbit_core::app::run::read_run_state(linux.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -255,7 +255,7 @@ fn retagging_applies_at_the_next_admission_and_a_retag_leaves_a_running_task_unt
         "host_os_mismatch"
     );
     assert_eq!(
-        task::get_task(&linux, &running.id).unwrap().status,
+        task::get_task(linux.stored(), &running.id).unwrap().status,
         TaskStatus::InProgress
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
@@ -289,7 +289,7 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
         "{add}"
     );
     assert!(
-        task::list_tasks(&runtime).unwrap().is_empty(),
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
         "nothing was created"
     );
 
@@ -306,7 +306,7 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
         "{update}"
     );
     assert_eq!(
-        task::get_task(&runtime, &valid.id).unwrap().tags,
+        task::get_task(runtime.stored(), &valid.id).unwrap().tags,
         vec!["os:linux".to_string()]
     );
 }

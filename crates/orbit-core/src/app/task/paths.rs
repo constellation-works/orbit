@@ -12,10 +12,12 @@ use orbit_types::workspace::WorkspacePaths;
 use std::path::{Path, PathBuf};
 
 use super::base_revision::{TreeEntryKind, tree_entry_kind_at};
+#[cfg(test)]
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::paths::find_linked_worktree_root;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 pub(crate) use crate::runtime::base::path::declared_context::canonicalize_context_files_for_read;
 
@@ -107,7 +109,7 @@ impl SelectorRejection {
 
 /// The creation grant `task`'s history holds for its current scope.
 pub(crate) fn context_creation_state(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<ContextCreationState, OrbitError> {
     let history = task::get_task_history(rt, &task.id)?;
@@ -234,7 +236,7 @@ pub(crate) fn authorize_files_with_existing_parents(
 /// accepted for any caller, so re-sending a declared creation target
 /// needs no new opt-out; the returned authorization pins that grant.
 pub(crate) fn ensure_context_selectors_exist_for_task_write(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     owner_run_id: Option<&str>,
     selectors: &[String],
@@ -293,7 +295,7 @@ pub(crate) fn ensure_context_selectors_exist_for_task_write(
 /// Whether the managed run `run_id` admitted `task_id`: the task carries
 /// that run as its `job_run_id`. An unknown task is not owned; the write
 /// that follows reports it as not found.
-fn run_owns_task(rt: &OrbitRuntime, run_id: &str, task_id: &str) -> Result<bool, OrbitError> {
+fn run_owns_task(rt: &Stored, run_id: &str, task_id: &str) -> Result<bool, OrbitError> {
     match task::get_task(rt, task_id) {
         Ok(task) => Ok(task.job_run_id.as_deref() == Some(run_id)),
         Err(OrbitError::NotFound { .. }) => Ok(false),

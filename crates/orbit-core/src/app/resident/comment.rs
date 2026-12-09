@@ -17,6 +17,7 @@ use super::{resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Stored;
 
 const MAX_CHECKPOINT_REFUSAL_CHARS: usize = 500;
 
@@ -58,9 +59,9 @@ pub(crate) fn validate_resident_comment_write(
         ));
     }
     ensure_resident_comment_assignment(rt, task)?;
-    let comments = task::get_task_comments(rt, &task.id)?;
+    let comments = task::get_task_comments(rt.stored(), &task.id)?;
     if let Some(cycle) = record.cycle() {
-        let live = live_cycle_from_history(&task::get_task_history(rt, &task.id)?)?;
+        let live = live_cycle_from_history(&task::get_task_history(rt.stored(), &task.id)?)?;
         let live = live
             .as_ref()
             .filter(|live| live.cycle == cycle && live.expires_at > Utc::now())
@@ -125,16 +126,21 @@ pub(crate) fn append_resident_checkpoint_for_run(
 ) -> Result<Value, OrbitError> {
     let initial_message = serde_json::to_string(&record)
         .map_err(|error| invalid(format!("serialize checkpoint: {error}")))?;
-    let attempt = task::with_task_write_locked(rt, task_id, || {
+    let attempt = task::with_task_write_locked(rt.stored(), task_id, || {
         try_append_resident_checkpoint(rt, task_id, &mut record, &initial_message, agent, model)
     });
     match &attempt {
         Ok(_) => {
-            clear_resident_checkpoint_refusal_on_accept(rt, task_id, caller_run_id, Some(&record));
+            clear_resident_checkpoint_refusal_on_accept(
+                rt.stored(),
+                task_id,
+                caller_run_id,
+                Some(&record),
+            );
         }
         Err(error) => {
             record_resident_checkpoint_refusal_if_live(
-                rt,
+                rt.stored(),
                 task_id,
                 caller_run_id,
                 Some(&record),
@@ -159,8 +165,8 @@ fn try_append_resident_checkpoint(
         return Err(invalid("checkpoint requires a resident.checkpoint record"));
     };
     if let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt, task_id) {
-        let history = task::get_task_history(rt, task_id)?;
-        let comments = task::get_task_comments(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
+        let comments = task::get_task_comments(rt.stored(), task_id)?;
         let prior = super::due::checkpoints(task_id, &comments);
         let mut forced_continuity = None;
         let mut reason = None;
@@ -237,7 +243,7 @@ fn try_append_resident_checkpoint(
 }
 
 fn resolve_live_cycle_for_refusal(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     caller_run_id: Option<&str>,
     record: Option<&Value>,
@@ -278,7 +284,7 @@ fn resolve_live_cycle_for_refusal(
 /// terminal synthesis can surface the cause and field without writing to
 /// the mandate task on a refused attempt.
 pub(crate) fn record_resident_checkpoint_refusal_if_live(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     caller_run_id: Option<&str>,
     record: Option<&Value>,
@@ -330,7 +336,7 @@ pub(crate) fn record_resident_checkpoint_refusal_if_live(
 }
 
 pub(crate) fn clear_resident_checkpoint_refusal_on_accept(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     caller_run_id: Option<&str>,
     record: Option<&Value>,

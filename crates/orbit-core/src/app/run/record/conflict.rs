@@ -195,7 +195,7 @@ fn cleanup_after_terminal_write(
     // [ORB-13890] A run never ends holding a review attempt open.
     // Idempotent, so not gated on `Finalized` either.
     ReviewAdmissionHook::release_run_review_attempts(
-        &crate::app::port::JobReview(rt),
+        &crate::app::port::JobReview(rt.stored()),
         run_id,
         finished_at,
     );
@@ -290,7 +290,7 @@ fn persist_terminal_outcome_conflict(
     )?;
 
     super::audit_record::record_pipeline_audit(
-        rt,
+        rt.stored(),
         TERMINAL_OUTCOME_CONFLICT_AUDIT,
         Some(run_id),
         None,

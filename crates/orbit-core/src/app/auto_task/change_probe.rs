@@ -16,18 +16,18 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus, TaskType};
 use orbit_types::workflow::{SWEEP_CURSOR_ARTIFACT, SkipIfUnchanged, SweepCursorRecord};
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Resolve the precondition against this workspace's checkout and task store.
 pub(crate) fn probe_change_since_last_sweep(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     precondition: &SkipIfUnchanged,
 ) -> Result<ChangeProbe, OrbitError> {
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let tip = match source.verify_branch(&precondition.reference) {
         Ok(revision) => revision.commit,
@@ -98,7 +98,7 @@ fn unknown(reason: String) -> ChangeProbe {
 /// only when the current tags select nothing, newer `created_at` winning and
 /// the lexicographically smaller id breaking a tie.
 pub(super) fn newest_completed_sweep(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     precondition: &SkipIfUnchanged,
 ) -> Result<Option<Task>, OrbitError> {
     if let Some(task) = newest_completed_tagged(runtime, &precondition.cursor.tags)? {
@@ -110,10 +110,7 @@ pub(super) fn newest_completed_sweep(
     newest_completed_tagged(runtime, &precondition.cursor.legacy_tags)
 }
 
-fn newest_completed_tagged(
-    runtime: &OrbitRuntime,
-    tags: &[String],
-) -> Result<Option<Task>, OrbitError> {
+fn newest_completed_tagged(runtime: &Stored, tags: &[String]) -> Result<Option<Task>, OrbitError> {
     if tags.is_empty() {
         return Ok(None);
     }
@@ -137,7 +134,7 @@ pub(super) fn select_sweep(mut candidates: Vec<Task>) -> Option<Task> {
 /// Read and validate one sweep's cursor artifact. `Ok(None)` means the sweep
 /// recorded none; `Err` carries why an existing one is unusable.
 pub(super) fn read_cursor(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
 ) -> Result<Option<SweepCursorRecord>, String> {
     let artifact = task::get_task_artifact(runtime, task_id, SWEEP_CURSOR_ARTIFACT)

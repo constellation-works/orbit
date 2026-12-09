@@ -13,6 +13,7 @@ use super::super::inspect::{PluginSummary, show_plugin, summary_for_installed};
 use super::workspace::workspace_plugin_toggles;
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, recorded_page_actions, recorded_program_grants,
     verify_install_path,
@@ -40,7 +41,7 @@ pub(in crate::app::plugin) fn verified_install_path(
 
 /// The recorded row for `name`, or the diagnostic naming what to do instead.
 pub(in crate::app::plugin) fn installed_plugin(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     name: &str,
 ) -> Result<InstalledPlugin, OrbitError> {
     runtime

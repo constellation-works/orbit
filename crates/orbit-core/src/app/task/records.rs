@@ -417,7 +417,7 @@ pub(crate) fn mutate_execution_claim_guarded(
 /// Refuse a worker whose claim could no longer take its own update: the
 /// read-side fence that matches [`mutate_execution_claim`]'s.
 pub(crate) fn verify_worker_claim(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     context: &orbit_store::contract::ClaimInvocation,
 ) -> Result<(), OrbitError> {
     rt.stores().task_coordination().verify_worker_claim(context)
@@ -426,26 +426,26 @@ pub(crate) fn verify_worker_claim(
 /// A claimed worker's mid-run steering records, behind the same fence
 /// as [`verify_worker_claim`].
 pub(crate) fn worker_claim_steering(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     context: &orbit_store::contract::ClaimInvocation,
 ) -> Result<orbit_store::contract::ClaimSteeringReading, OrbitError> {
     rt.stores().tasks().worker_claim_steering(context)
 }
 
 pub fn inspect_execution_claims(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
     rt.stores().tasks().inspect_execution_claims()
 }
 
 pub fn inspect_live_execution_claims(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
     rt.stores().tasks().inspect_live_execution_claims()
 }
 
 pub fn inspect_task_execution_claims(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task_id: &str,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
     rt.stores().tasks().inspect_task_execution_claims(task_id)
@@ -454,7 +454,7 @@ pub fn inspect_task_execution_claims(
 /// Repairing counterpart of [`inspect_execution_claims`] for live
 /// commands: an interrupted coordination commit is recovered first.
 pub fn resolve_execution_claims(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
     rt.stores().task_coordination().resolve_execution_claims()
 }
@@ -463,7 +463,7 @@ pub fn resolve_execution_claims(
 /// live commands: an interrupted coordination commit is recovered first.
 #[cfg(feature = "test-support")]
 pub fn resolve_live_execution_claims(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
     rt.stores().tasks().resolve_live_execution_claims()
 }
@@ -471,7 +471,7 @@ pub fn resolve_live_execution_claims(
 /// Repairing counterpart of [`inspect_task_execution_claims`] for
 /// live commands: an interrupted coordination commit is recovered first.
 pub fn resolve_task_execution_claims(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task_id: &str,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
     rt.stores().tasks().resolve_task_execution_claims(task_id)
@@ -482,10 +482,10 @@ pub fn resolve_task_execution_claims(
 /// The store checks the current claim inside the same boundary that queues
 /// or retains the receipt. Settlement writes receipts still deferred.
 pub(crate) fn record_deferred_branch_observation(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     observation: &orbit_store::contract::DeferredBranchObservation,
 ) -> Result<orbit_store::contract::BranchObservationOutcome, OrbitError> {
-    let tasks = rt.stored().task().writer()?;
+    let tasks = rt.task().writer()?;
     let outcome = tasks.record_deferred_branch_observation(observation)?;
     // A retained receipt lands an artifact (and maybe a comment)
     // outside `update_task`, and both are indexed search fields now:

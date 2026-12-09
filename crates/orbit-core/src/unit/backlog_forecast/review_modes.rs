@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::OrbitRuntime;
 use crate::app::task::TaskReviewPort;
+use crate::runtime::Stored;
 use crate::runtime::run::cost::InvocationSpend;
 
 /// Coverage key for a historical checkpoint the strict decoder refused.
@@ -86,7 +87,7 @@ impl ReviewHistory {
         let mut modes: HashMap<String, BTreeSet<ReviewMode>> = HashMap::new();
         let mut gaps: BTreeMap<String, ReviewEvidenceGap> = BTreeMap::new();
         for (run_id, invocations) in by_run {
-            let run = crate::app::run::get_job_run_backend(runtime, run_id)?;
+            let run = crate::app::run::get_job_run_backend(runtime.stored(), run_id)?;
             // Pilots, sweeps and coordinators are separate work, even when
             // linked to the delivered task. Missing runs remain unknown.
             if run
@@ -95,7 +96,7 @@ impl ReviewHistory {
             {
                 continue;
             }
-            let enforced = enforced_review_mode(runtime, run.as_ref(), &invocations)?;
+            let enforced = enforced_review_mode(runtime.stored(), run.as_ref(), &invocations)?;
             if let Some(gap) = enforced.gap {
                 gaps.entry(gap.run_id.clone()).or_insert(gap);
             }
@@ -139,7 +140,7 @@ impl ReviewHistory {
             let run = task
                 .job_run_id
                 .as_deref()
-                .map(|run| crate::app::run::get_job_run_backend(runtime, run))
+                .map(|run| crate::app::run::get_job_run_backend(runtime.stored(), run))
                 .transpose()?
                 .flatten();
             let captured = run
@@ -147,7 +148,7 @@ impl ReviewHistory {
                 .and_then(|run| run.input.as_ref())
                 .and_then(|input| ReviewAdmission::from_run_input(input).ok().flatten());
             if let Some(run) = &run {
-                let checkpoint = forecast_checkpoint(runtime, &run.run_id)?;
+                let checkpoint = forecast_checkpoint(runtime.stored(), &run.run_id)?;
                 if let Some(gap) = unreadable_gap(&run.run_id, &checkpoint) {
                     return Ok((
                         ReviewMode::Unknown,
@@ -226,10 +227,7 @@ fn decided(mode: ReviewMode) -> EnforcedReview {
     EnforcedReview { mode, gap: None }
 }
 
-fn forecast_checkpoint(
-    runtime: &OrbitRuntime,
-    run_id: &str,
-) -> Result<ForecastCheckpoint, OrbitError> {
+fn forecast_checkpoint(runtime: &Stored, run_id: &str) -> Result<ForecastCheckpoint, OrbitError> {
     match crate::app::run::read_run_state(runtime, run_id) {
         Ok(None) => Ok(ForecastCheckpoint::Missing),
         Ok(Some(state)) => Ok(ForecastCheckpoint::Readable(Box::new(state))),
@@ -262,7 +260,7 @@ fn unreadable_gap(run_id: &str, checkpoint: &ForecastCheckpoint) -> Option<Revie
 }
 
 fn enforced_review_mode(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: Option<&JobRun>,
     invocations: &[&InvocationSpend],
 ) -> Result<EnforcedReview, OrbitError> {

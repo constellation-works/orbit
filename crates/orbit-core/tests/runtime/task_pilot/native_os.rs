@@ -86,7 +86,9 @@ fn assess(workspace: &Workspace, task: &Task, required_os: Option<Value>) {
 }
 
 fn tags(workspace: &Workspace, task: &Task) -> Vec<String> {
-    task::get_task(&workspace.runtime, &task.id).unwrap().tags
+    task::get_task(workspace.runtime.stored(), &task.id)
+        .unwrap()
+        .tags
 }
 
 fn needs_macos(criterion: usize) -> Value {
@@ -170,7 +172,7 @@ fn assert_native_os_wait(workspace: &Workspace, task: &Task, criterion: usize) {
 }
 
 fn resolutions(workspace: &Workspace, task: &Task) -> Vec<String> {
-    task::get_task_history(&workspace.runtime, &task.id)
+    task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "native_os_requirement_resolved")
@@ -188,7 +190,7 @@ fn a_native_os_finding_tags_an_untagged_task_for_that_os() {
     );
     assert_eq!(exclusion(&workspace, &task), None);
     assess(&workspace, &task, Some(needs_macos(2)));
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["requirements"],
@@ -662,7 +664,7 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
 
     let applied = apply_findings(&workspace, &task, needs_owner("FIXTURE-MACHINE"));
     assert_eq!(applied["applied_count"], 1, "{applied}");
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["machine"],
@@ -790,7 +792,7 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
             Some(json!({"required_machine": []})),
         );
         assert_eq!(applied["applied_count"], 1, "{criterion}: {applied}");
-        let comments = task::get_task_comments(&portable_ws.runtime, &portable.id).unwrap();
+        let comments = task::get_task_comments(portable_ws.runtime.stored(), &portable.id).unwrap();
         let audit =
             super::pilot_audit(&portable_ws.runtime, &portable.id, comments.last().unwrap());
         assert!(audit["native_os_hold"].is_null(), "{criterion}: {audit}");
@@ -892,7 +894,7 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
         })),
     );
     assert_eq!(applied["applied_count"], 1, "{applied}");
-    let comments = task::get_task_comments(&post_deploy_ws.runtime, &owed_task.id).unwrap();
+    let comments = task::get_task_comments(post_deploy_ws.runtime.stored(), &owed_task.id).unwrap();
     let audit = super::pilot_audit(
         &post_deploy_ws.runtime,
         &owed_task.id,
@@ -944,7 +946,8 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
         empty_missing_owner["applied_count"], 1,
         "{empty_missing_owner}"
     );
-    let comments = task::get_task_comments(&headless_ws.runtime, &headless_task.id).unwrap();
+    let comments =
+        task::get_task_comments(headless_ws.runtime.stored(), &headless_task.id).unwrap();
     let audit = super::pilot_audit(
         &headless_ws.runtime,
         &headless_task.id,
@@ -1055,12 +1058,12 @@ fn assert_unapplied_conflict(workspace: &Workspace, task: &Task, before: &Task, 
         "no assessment is recorded: {applied}"
     );
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
         *before,
         "tags, crew, complexity and status are unchanged"
     );
     assert!(
-        task::get_task_history(&workspace.runtime, &task.id)
+        task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),
@@ -1073,11 +1076,11 @@ fn a_pilot_os_tag_conflicting_with_the_explicit_crew_is_refused_unapplied() {
     on(&mut workspace, HostOs::Macos);
     let task = muse_task(&workspace, &[]);
     assert_eq!(task.crew.as_deref(), Some("muse-wonder"));
-    let before = task::get_task(&workspace.runtime, &task.id).unwrap();
-    let history_len = task::get_task_history(&workspace.runtime, &task.id)
+    let before = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
+    let history_len = task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .len();
-    let comments_len = task::get_task_comments(&workspace.runtime, &task.id)
+    let comments_len = task::get_task_comments(workspace.runtime.stored(), &task.id)
         .unwrap()
         .len();
 
@@ -1085,13 +1088,13 @@ fn a_pilot_os_tag_conflicting_with_the_explicit_crew_is_refused_unapplied() {
 
     assert_unapplied_conflict(&workspace, &task, &before, &applied);
     assert_eq!(
-        task::get_task_history(&workspace.runtime, &task.id)
+        task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .len(),
         history_len
     );
     assert_eq!(
-        task::get_task_comments(&workspace.runtime, &task.id)
+        task::get_task_comments(workspace.runtime.stored(), &task.id)
             .unwrap()
             .len(),
         comments_len,
@@ -1122,7 +1125,7 @@ fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
         Some("fixture"),
         "the low pool draw assigns the unrestricted crew"
     );
-    let before = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let before = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
 
     // A medium assessment redraws from the medium pool, whose only member
     // is the macOS-only crew. The existing `os:linux` tag filters it before
@@ -1139,7 +1142,7 @@ fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
         applied["task_outcomes"][0]["outcome"], "applied",
         "{applied}"
     );
-    let kept = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let kept = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(kept.crew.as_deref(), Some("fixture"));
     assert_eq!(
         kept.crew_source
@@ -1160,7 +1163,7 @@ fn compatible_and_unrestricted_pilot_assignments_still_apply() {
     // The macOS-only crew intersects the tag the finding adds.
     let muse = muse_task(&workspace, &[]);
     assess(&workspace, &muse, Some(needs_macos(1)));
-    let kept = task::get_task(&workspace.runtime, &muse.id).unwrap();
+    let kept = task::get_task(workspace.runtime.stored(), &muse.id).unwrap();
     assert_eq!(kept.tags, ["os:macos"]);
     assert_eq!(kept.crew.as_deref(), Some("muse-wonder"));
 
@@ -1171,7 +1174,7 @@ fn compatible_and_unrestricted_pilot_assignments_still_apply() {
         &[],
     );
     assess(&workspace, &fixture, Some(needs_linux(1)));
-    let kept = task::get_task(&workspace.runtime, &fixture.id).unwrap();
+    let kept = task::get_task(workspace.runtime.stored(), &fixture.id).unwrap();
     assert_eq!(kept.tags, ["os:linux"]);
     assert_eq!(kept.crew.as_deref(), Some("fixture"));
 }
@@ -1237,7 +1240,7 @@ fn a_verified_cfg_gate_on_a_named_test_routes_to_that_os() {
             "evidence": evidence,
         }])),
     );
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["requirements"],
@@ -1405,7 +1408,7 @@ fn a_security_task_with_a_guide_cited_codeql_rule_routes_to_linux() {
             "criterion": 2, "os": "linux", "evidence": guide_evidence(),
         }])),
     );
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["requirements"],

@@ -14,7 +14,8 @@ use super::*;
 fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
     // The real worker performs admission and persists the selection. An empty
     // job snapshot isolates that boundary from providers and delivery actions.
-    let mut run = orbit_core::app::run::show_job_run_observed(&pair.follower, run_id).unwrap();
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(pair.follower.stored(), run_id).unwrap();
     std::fs::create_dir_all(&pair.follower.paths().job_runs_dir).unwrap();
     std::fs::write(pair.follower.paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
         format!("schemaVersion: 2\nkind: Job\nmetadata:\n  name: {}\nspec:\n  state: enabled\n  steps: []\n", run.job_id)).unwrap();
@@ -52,7 +53,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             reason: None,
         };
         let experiment = experiment::create_experiment(
-            owner,
+            owner.stored(),
             "claimed-authority",
             ExperimentDefinitionInput {
                 mode: Some("live".into()),
@@ -138,7 +139,10 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             )
             .unwrap();
             assert_eq!(
-                task::get_task(owner, task).unwrap().crew.as_deref(),
+                task::get_task(owner.stored(), task)
+                    .unwrap()
+                    .crew
+                    .as_deref(),
                 Some("luna")
             );
         }
@@ -189,7 +193,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         )
         .unwrap();
         execute_empty_claim_worker(&pair, &bound, &first);
-        let selection = orbit_core::app::run::read_run_state(&bound, &first)
+        let selection = orbit_core::app::run::read_run_state(bound.stored(), &first)
             .unwrap()
             .unwrap()
             .crew_selection
@@ -202,7 +206,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // A restarted worker uses its persisted selection after conclusion.
         execute_empty_claim_worker(&pair, &bound, &first);
         assert_eq!(
-            orbit_core::app::run::read_run_state(&bound, &first)
+            orbit_core::app::run::read_run_state(bound.stored(), &first)
                 .unwrap()
                 .unwrap()
                 .crew_selection,
@@ -265,7 +269,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "fixture operator".into(),
         )
         .unwrap();
-        let pinned = task::get_task(owner, &claim.task_id).unwrap();
+        let pinned = task::get_task(owner.stored(), &claim.task_id).unwrap();
         assert_eq!(pinned.crew.as_deref(), Some("sol"));
         assert_eq!(
             pinned
@@ -275,7 +279,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
                 .as_deref(),
             Some("explicit")
         );
-        let readout = experiment::experiment_readout(owner, &experiment.id, None).unwrap();
+        let readout = experiment::experiment_readout(owner.stored(), &experiment.id, None).unwrap();
         let treatment = readout
             .arms
             .iter()
@@ -288,7 +292,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "the fresh suppressed claim cannot borrow its old owner's treatment; the settled original claim retains its actual treatment"
         );
         assert!(
-            experiment::task_experiments(&pair.follower, &claim.task_id)
+            experiment::task_experiments(pair.follower.stored(), &claim.task_id)
                 .unwrap()
                 .is_empty()
         );

@@ -18,6 +18,7 @@ use crate::app::task::{
     build_task_comments, crew_assigned_history, effective_actor_label,
     normalize_context_files_for_write,
 };
+use crate::runtime::Stored;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
 
@@ -247,7 +248,11 @@ pub fn add_task_with_options(
     // before anything is stored, naming the labels and the known sets.
     let requires_labels =
         normalize_host_labels(params.requires_labels.clone(), REQUIRES_LABELS_FIELD)?;
-    crate::unit::host_label::refuse_unservable_labels(rt, &normalized_tags, &requires_labels)?;
+    crate::unit::host_label::refuse_unservable_labels(
+        rt.stored(),
+        &normalized_tags,
+        &requires_labels,
+    )?;
     let provenance_prefix = provenance_title_prefix(&normalized_tags);
     // A system filer, or a sweep finding its provenance tag marks, is
     // automation unless the caller stated an origin. Any other filing
@@ -403,7 +408,7 @@ pub fn add_task_with_options(
     )?;
     let task = match &crew_assignment {
         Some(assignment) if !replayed => {
-            record_creation_crew_provenance(rt, task, assignment, digest)?
+            record_creation_crew_provenance(rt.stored(), task, assignment, digest)?
         }
         _ => task,
     };
@@ -420,7 +425,7 @@ pub fn add_task_with_options(
 /// still records where its crew came from. A desktop create reports the
 /// committed id as an accepted write instead.
 fn record_creation_crew_provenance(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: Task,
     assignment: &CreationCrewAssignment,
     digest: Option<&str>,

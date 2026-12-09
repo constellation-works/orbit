@@ -365,7 +365,7 @@ fn build_runtime(
     if !write_free && !read_only && !managed_run_context_from_env(&env) {
         // Records an earlier release wrote with pre-family tool names
         // converge once per root, with no manual step [ORB-23552].
-        crate::migrate::tool_name::migrate_pre_family_tool_names_on_open(&runtime);
+        crate::migrate::tool_name::migrate_pre_family_tool_names_on_open(runtime.stored());
     }
     Ok(runtime)
 }

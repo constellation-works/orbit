@@ -22,7 +22,7 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -44,7 +44,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         "task_pilot_pipeline",
         json!({"task_ids": [task_id]}),
     );
-    let mut state = orbit_core::app::run::read_run_state(runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .expect("read drain state")
         .expect("drain state");
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -55,7 +55,8 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(runtime, &drain, &state).expect("record pilot dispatch");
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state)
+        .expect("record pilot dispatch");
     (drain, pilot)
 }
 
@@ -160,10 +161,12 @@ fn unchanged_task_gets_exactly_one_ordinary_approval() {
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
-    let history = task::get_task_history(runtime, &task.id).expect("history");
+    let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
     let approvals = history
         .iter()
         .filter(|entry| entry.event == "proposal_approved")

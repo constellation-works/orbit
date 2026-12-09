@@ -31,6 +31,7 @@ use super::filing::field;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Stored;
 use crate::unit::sweep_filing::{digest, display};
 
 /// Tag every bundle prerequisite carries.
@@ -91,8 +92,8 @@ impl LocalCodeqlBundle {
     /// Ask the owner host's CodeQL CLI for its version. Runs in the same
     /// environment owner-side repository tooling uses, so a sweep started by
     /// a service manager with a minimal PATH still finds the bundle.
-    pub(super) fn probe(runtime: &OrbitRuntime) -> Self {
-        let env = runtime.validation_environment().env;
+    pub(super) fn probe(runtime: &Stored) -> Self {
+        let env = runtime.base().validation_environment().env;
         let version = run_codeql(&env, &["version", "--format=json"])
             .and_then(|stdout| serde_json::from_slice::<Value>(&stdout).ok())
             .and_then(|value| {
@@ -226,12 +227,12 @@ fn query_rule_id(path: &Path) -> Option<String> {
 }
 
 /// The owner host's display name, as operator attention names it.
-fn owner_host_name(runtime: &OrbitRuntime) -> String {
+fn owner_host_name(runtime: &Stored) -> String {
     runtime
         .automation_execution_location()
         .and_then(|location| location.machine_name.clone())
         .or_else(|| {
-            orbit_config::load_machine_settings(&runtime.global_root())
+            orbit_config::load_machine_settings(&runtime.base().global_root())
                 .ok()
                 .and_then(|machine| machine.name)
         })
@@ -241,7 +242,7 @@ fn owner_host_name(runtime: &OrbitRuntime) -> String {
 
 /// The open prerequisite already holding repairs for `key`, if any.
 pub(super) fn open_prerequisite(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     key: &str,
 ) -> Result<Option<OrbitId>, OrbitError> {
     let tag = format!("{CODEQL_PREREQUISITE_KEY_PREFIX}{key}");
@@ -339,7 +340,7 @@ pub(super) fn report_bundle_drift(
         hosted = display(&hold.hosted_version),
         host = display(&hold.host),
     );
-    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
     let known = frictions.tags()?;
     let tags = FRICTION_TAGS
         .iter()

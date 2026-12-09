@@ -29,6 +29,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
+use crate::runtime::Stored;
 use crate::unit::crew_pool::RECONCILIATION_FOLLOW_UP_TAG_PREFIX;
 
 /// An authenticated step of one admitted attempt.
@@ -49,7 +50,7 @@ fn refused(message: impl Into<String>) -> OrbitError {
 }
 
 fn authenticate(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Admitted, OrbitError> {
@@ -73,9 +74,10 @@ fn authenticate(
         .sqlite_store()?
         .read()
         .and_then(|snapshot| {
-            snapshot
-                .review()
-                .reconciliation(&runtime.workspace_id()?, &admission.reconciliation_id)
+            snapshot.review().reconciliation(
+                &runtime.base().workspace_id()?,
+                &admission.reconciliation_id,
+            )
         })?
         .filter(|record| {
             record.reconciliation_id == reconciliation_id && record.binding.task_id == task_id
@@ -103,7 +105,7 @@ pub(crate) fn prepare(
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
-    let admitted = authenticate(runtime, input, run_id)?;
+    let admitted = authenticate(runtime.stored(), input, run_id)?;
     let record = &admitted.record;
     if record.runs_settled() {
         return Err(refused(format!(
@@ -157,7 +159,7 @@ pub(crate) fn validate(
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
-    let admitted = authenticate(runtime, input, run_id)?;
+    let admitted = authenticate(runtime.stored(), input, run_id)?;
     if admitted.record.runs_settled() {
         return Err(refused("this reconciliation already settled"));
     }
@@ -239,12 +241,16 @@ pub(crate) fn validate(
             .map(|command| command.command.clone())
             .collect::<Vec<_>>(),
     });
-    update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
-        if record.validation.is_none() {
-            record.validation = Some(validation.clone());
-        }
-        Ok(Change::Changed)
-    })?;
+    update_reconciliation(
+        runtime.stored(),
+        &admitted.record.reconciliation_id,
+        |record| {
+            if record.validation.is_none() {
+                record.validation = Some(validation.clone());
+            }
+            Ok(Change::Changed)
+        },
+    )?;
     Ok(summary)
 }
 
@@ -350,7 +356,7 @@ pub(crate) fn settle(
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
-    let admitted = authenticate(runtime, input, run_id)?;
+    let admitted = authenticate(runtime.stored(), input, run_id)?;
     if admitted.record.runs_settled() {
         return Ok(outcome_view(&admitted.record));
     }
@@ -380,12 +386,16 @@ pub(crate) fn settle(
                     recorded_at: Utc::now(),
                 };
                 let recorded = review.clone();
-                update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
-                    if record.review.is_none() {
-                        record.review = Some(recorded.clone());
-                    }
-                    Ok(Change::Changed)
-                })?;
+                update_reconciliation(
+                    runtime.stored(),
+                    &admitted.record.reconciliation_id,
+                    |record| {
+                        if record.review.is_none() {
+                            record.review = Some(recorded.clone());
+                        }
+                        Ok(Change::Changed)
+                    },
+                )?;
                 review
             }
             Err(reason) => {
@@ -426,13 +436,17 @@ pub(crate) fn settle(
         )?)
     };
     let outcome = decision.outcome;
-    let record = update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
-        if record.outcome.is_none() {
-            record.outcome = Some(outcome.clone());
-            record.follow_up_task_id = follow_up.clone();
-        }
-        Ok(Change::Changed)
-    })?;
+    let record = update_reconciliation(
+        runtime.stored(),
+        &admitted.record.reconciliation_id,
+        |record| {
+            if record.outcome.is_none() {
+                record.outcome = Some(outcome.clone());
+                record.follow_up_task_id = follow_up.clone();
+            }
+            Ok(Change::Changed)
+        },
+    )?;
     conclude(runtime, &record, &admitted.run_id)?;
     Ok(outcome_view(&record))
 }
@@ -606,7 +620,7 @@ fn file_follow_up(
         record.reconciliation_id
     );
     let found = task::task_candidates(
-        runtime,
+        runtime.stored(),
         &TaskListFilter {
             tags: vec![tag.clone()],
             ..Default::default()
@@ -616,7 +630,7 @@ fn file_follow_up(
     if let Some(task) = found.items.first() {
         return Ok(task.id.clone());
     }
-    let original = task::get_task(runtime, &record.binding.task_id)?;
+    let original = task::get_task(runtime.stored(), &record.binding.task_id)?;
     let pull_request = &record.binding.pull_request;
     let task = task::add_task(
         runtime,
@@ -664,12 +678,16 @@ fn refuse(
         reason: reason.to_string(),
         next_step: next_step.to_string(),
     };
-    let record = update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
-        if record.outcome.is_none() {
-            record.outcome = Some(outcome.clone());
-        }
-        Ok(Change::Changed)
-    })?;
+    let record = update_reconciliation(
+        runtime.stored(),
+        &admitted.record.reconciliation_id,
+        |record| {
+            if record.outcome.is_none() {
+                record.outcome = Some(outcome.clone());
+            }
+            Ok(Change::Changed)
+        },
+    )?;
     conclude(runtime, &record, &admitted.run_id)?;
     Ok(record)
 }
@@ -722,7 +740,7 @@ fn conclude(
         None,
     )?;
     crate::app::run::record_pipeline_audit(
-        runtime,
+        runtime.stored(),
         RECONCILIATION_AUDIT,
         Some(run_id),
         None,

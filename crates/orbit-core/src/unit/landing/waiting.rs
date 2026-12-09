@@ -24,7 +24,7 @@ pub(super) fn retry_waiting_landing(
         || attempt.attempt == 0
         || now.signed_duration_since(attempt.updated_at).num_seconds()
             < 60 * (1_i64 << (attempt.attempt - 1))
-        || dispatch::landing_job_is_live(rt, attempt)?
+        || dispatch::landing_job_is_live(rt.stored(), attempt)?
     {
         return Ok(None);
     }
@@ -40,7 +40,7 @@ pub(super) fn retry_waiting_landing(
     let Some(gate) = refusal.waiting_gate else {
         return Ok(None);
     };
-    let context = context::handoff_landing_context(rt, &attempt.handoff_id)?;
+    let context = context::handoff_landing_context(rt.stored(), &attempt.handoff_id)?;
     if !orbit_engine::landing_wait_gate_cleared(&rt.engine_host(), &context, gate)? {
         return Ok(None);
     }

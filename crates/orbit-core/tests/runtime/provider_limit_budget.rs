@@ -177,7 +177,7 @@ impl Fixture {
         observed_at: DateTime<Utc>,
     ) {
         orbit_core::runtime::record_provider_limit(
-            &self.runtime,
+            self.runtime.stored(),
             &ProviderLimitObservation {
                 provider: "grok".into(),
                 account: None,

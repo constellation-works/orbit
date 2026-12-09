@@ -34,6 +34,7 @@ use crate::app::task::final_recovery::mechanical_bound;
 use crate::app::task::final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, base_red_block_episode, base_red_owner, operator_only_requeue,
 };
+use crate::runtime::Stored;
 
 /// History event a recheck settlement appends, naming its kind and why.
 pub const BLOCKED_TASK_RECHECKED_EVENT: &str = "blocked_task_rechecked";
@@ -79,8 +80,15 @@ pub fn recheck_blocked_tasks(
 ) -> Result<Vec<BlockedRecheckSettlement>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let mut settled = Vec::new();
-    let blocked =
-        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?;
+    let blocked = task::list_tasks_filtered(
+        rt.stored(),
+        Some(TaskStatus::Blocked),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )?;
     for task in blocked {
         match settle_external_merge_of(rt, &task.id) {
             Ok(Some(settlement)) => {
@@ -99,7 +107,7 @@ pub fn recheck_blocked_tasks(
     // Infrastructure blocks: the requeues write their own cleared note;
     // the recheck adds its uniform entry.
     let mut cleared = Vec::new();
-    match task::requeue_cleared_infra_blocked_tasks(rt) {
+    match task::requeue_cleared_infra_blocked_tasks(rt.stored()) {
         Ok(tasks) => cleared.extend(tasks.into_iter().map(|task| {
             let why = format!(
                 "the provider launcher `{}` for `{}` resolves again",
@@ -120,7 +128,7 @@ pub fn recheck_blocked_tasks(
         Err(error) => warn_left_blocked("*", "transient infrastructure", &error),
     }
     for (task_id, why) in cleared {
-        record_recheck(rt, &task_id, RecheckKind::InfraCleared, &why, None)?;
+        record_recheck(rt.stored(), &task_id, RecheckKind::InfraCleared, &why, None)?;
         settled.push(BlockedRecheckSettlement {
             task_id,
             kind: RecheckKind::InfraCleared,
@@ -143,7 +151,7 @@ fn settle_external_merge_of(
         "its delivery pull request #{} merged into {} as {} outside Orbit",
         settlement.pr_number, settlement.base_branch, settlement.merge_commit
     );
-    record_recheck(rt, task_id, RecheckKind::ExternalMerge, &why, None)?;
+    record_recheck(rt.stored(), task_id, RecheckKind::ExternalMerge, &why, None)?;
     Ok(Some(BlockedRecheckSettlement {
         task_id: task_id.to_string(),
         kind: RecheckKind::ExternalMerge,
@@ -155,7 +163,7 @@ fn settle_green_checks_of(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let Some(number) = task
         .github_pr_number()
         .and_then(|number| number.parse::<u64>().ok())
@@ -164,14 +172,14 @@ fn settle_green_checks_of(
     };
     // Cheap gate before any forge read: a run failure that recorded a
     // base-red failure must have blocked this episode.
-    let history = task::get_task_history(rt, task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     let Some(episode) = base_red_block_episode(&history) else {
         return Ok(None);
     };
-    if operator_only_requeue(rt, &task).is_some() {
+    if operator_only_requeue(rt.stored(), &task).is_some() {
         return Ok(None);
     }
-    if mechanical_bound(rt, &task, "recheck").is_err() {
+    if mechanical_bound(rt.stored(), &task, "recheck").is_err() {
         return Ok(None);
     }
     let forge = rt.task_pr_forge();
@@ -199,7 +207,7 @@ fn settle_green_checks_of(
     );
     let mut settled = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = task::get_task(rt, task_id)?;
+        let current = task::get_task(rt.stored(), task_id)?;
         if current.status != TaskStatus::Blocked || current.updated_at != task.updated_at {
             return Ok(());
         }
@@ -240,7 +248,7 @@ fn settle_green_checks_of(
 /// Append the recheck entry (and nothing else) to a task a settlement
 /// already moved.
 fn record_recheck(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     kind: RecheckKind,
     why: &str,

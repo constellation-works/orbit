@@ -18,7 +18,7 @@ pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl JobAutomationPort for JobPort<'_> {
     fn run_bundle_crews(&self, run: &JobRun, input: &Value) -> BundleCrews {
-        bundle_crews(self.0, run, input)
+        bundle_crews(self.0.stored(), run, input)
     }
 
     fn source_repository(&self) -> Result<String, OrbitError> {
@@ -32,7 +32,7 @@ impl JobAutomationPort for JobPort<'_> {
 
     fn pilot_routine_warning(&self) -> Option<String> {
         self.0.automation_machine_identity()?;
-        task_pilot_warning(self.0, &FootprintPilots::load(self.0))
+        task_pilot_warning(self.0.stored(), &FootprintPilots::load(self.0.stored()))
     }
 
     fn pilot_holder_run(&self, task_id: &str) -> Result<Option<String>, OrbitError> {

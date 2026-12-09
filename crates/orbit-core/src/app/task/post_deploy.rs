@@ -23,6 +23,7 @@ use super::{TaskRecordUpdateParams, TaskUpdateParams};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Stored;
 
 /// Why an operator's post-deploy record was refused before any task was
 /// read. Each surface renders these through its own refusal contract.
@@ -106,7 +107,7 @@ impl PostDeployOperatorRecord {
 /// its criterion post-deploy for the same host. This is the only way a
 /// criterion goes unmet at handoff; every other one still fails.
 pub(crate) fn check_owed_criteria(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     owed: &[OwedCriterion],
 ) -> Result<(), OrbitError> {
@@ -147,14 +148,14 @@ pub(crate) fn check_owed_criteria(
 /// it as the task's owed record; a claimed leaf only checks it, because
 /// the owner checks it again and records it when it accepts the handoff.
 pub(crate) fn admit_owed_criteria(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: &str,
     owed: &[OwedCriterion],
 ) -> Result<(), OrbitError> {
     let task = task::get_task(rt, task_id)?;
     check_owed_criteria(rt, &task, owed)?;
-    if owed.is_empty() || rt.stored().task().held_by_owner() {
+    if owed.is_empty() || rt.task().held_by_owner() {
         return Ok(());
     }
     let note = serde_json::to_string(&PostDeployOwed {
@@ -179,7 +180,7 @@ pub(crate) fn admit_owed_criteria(
 /// The criteria of the task's current owed record that no operator has
 /// recorded met; with `run_id`, only when that run made the record.
 pub(crate) fn outstanding_owed_criteria(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {
@@ -201,7 +202,7 @@ pub fn record_post_deploy_as_human(
 ) -> Result<Task, OrbitError> {
     if record.criterion == 0 {
         // Index 0 names no criterion and has no canonical comment form.
-        task::get_task(rt, task_id)?;
+        task::get_task(rt.stored(), task_id)?;
         return Err(criterion_not_owed(task_id, 0));
     }
     let params = TaskUpdateParams {
@@ -216,7 +217,7 @@ pub fn record_post_deploy_as_human(
 /// update path calls this; a worker's comment of the same shape records
 /// nothing.
 pub(crate) fn post_deploy_resolution(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     comment: Option<&str>,
     actor: &str,

@@ -21,14 +21,14 @@ use super::*;
 fn republish_through_failure_handoff(f: &mut Fixture, historical: &str, pr_number: Value) {
     // The fixture's illustrative historical run also recorded `pr_open` for
     // pull request 17, which would retire the reference on its own.
-    let mut earlier = orbit_core::app::run::read_run_state(&f.runtime, historical)
+    let mut earlier = orbit_core::app::run::read_run_state(f.runtime.stored(), historical)
         .unwrap()
         .unwrap();
     for key in ["push", "pr_open"] {
         earlier.pipeline.as_object_mut().unwrap().remove(key);
     }
-    orbit_core::app::run::write_run_state(&f.runtime, historical, &earlier).unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    orbit_core::app::run::write_run_state(f.runtime.stored(), historical, &earlier).unwrap();
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     for key in ["push", "pr_open"] {
@@ -45,7 +45,7 @@ fn republish_through_failure_handoff(f: &mut Fixture, historical: &str, pr_numbe
             "pr_number": pr_number,
         }),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
 }
 
 /// A delivery whose `[BLOCKED]` failure-handoff pull request 17 an operator
@@ -143,7 +143,7 @@ fn retired_failure_handoff_rewrite_does_not_discard_again() {
             "recorded as {recorded}"
         );
         answer(&f, &open_request(&f), "1").unwrap();
-        let task = task::get_task(&f.runtime, &f.task).unwrap();
+        let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert_eq!(task.description, "A changed task");
         assert_eq!(task.github_pr_number(), Some("17"));

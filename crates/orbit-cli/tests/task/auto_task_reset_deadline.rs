@@ -99,7 +99,7 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
     );
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let original = store
         .read()

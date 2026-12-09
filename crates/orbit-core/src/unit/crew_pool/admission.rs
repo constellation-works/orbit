@@ -30,6 +30,7 @@ use crate::app::task::ProviderLimit;
 use crate::app::task::TaskRecords;
 use crate::app::task::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::non_empty;
 
@@ -84,7 +85,7 @@ struct ProviderLimitWrite {
 /// an explicit audited correction may replace it. Preparation jobs do not
 /// admit an implementation and must not suppress pre-admission rerating.
 pub(super) fn task_crew_has_admitted_delivery(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<bool, OrbitError> {
     if !matches!(
@@ -220,7 +221,7 @@ pub(crate) fn install_auto_crew_admission(
 /// Discovery uses only a durable selection for this task, never a crew
 /// belonging to a sibling or an unadmitted activity input override.
 pub(crate) fn admitted_task_crew_for_input(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     input: &Value,
     task_id: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -281,7 +282,7 @@ fn capture_auto_task_selection(
     task_id: &str,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<Option<AdmissionTaskWrites>, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let writes = capture_task_crew_selection(rt, input, &task, random)?;
     // A claimed leaf's task lives in its owner's store: the owner writes
     // its crew back when the leaf settles.
@@ -401,7 +402,7 @@ pub(crate) fn capture_task_crew_selection(
     if reason == Some(RedrawReason::Allowlist)
         && let Some(original) = task.crew.as_deref()
         && original != selected.crew.name
-        && let Some(automatic) = task_crew_source(rt, task)?
+        && let Some(automatic) = task_crew_source(rt.stored(), task)?
     {
         let note = format!(
             "crew redrawn from {automatic} (`{original}`) to {automatic} (`{}`) at admission under the crew allowlist",
@@ -541,7 +542,7 @@ fn provider_limit_reassignment_plan(
     };
     let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     let limit = gate.limit_for(&crew)?.describe();
-    match task::provider_limit_reassignment_overridden(rt, task) {
+    match task::provider_limit_reassignment_overridden(rt.stored(), task) {
         Ok(true) => return None,
         Ok(false) => {}
         Err(error) => {
@@ -583,7 +584,7 @@ fn persist_provider_limit_reassignment(
     let pool = reresolve_auto_candidates(
         rt,
         pool,
-        &task_auto_effort_subject(&task::get_task(rt, task_id)?),
+        &task_auto_effort_subject(&task::get_task(rt.stored(), task_id)?),
     )?;
     let Some(replacement_candidate) = pool
         .iter()
@@ -606,16 +607,16 @@ fn persist_provider_limit_reassignment(
     );
     let mut recorded = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = task::get_task(rt, task_id)?;
+        let current = task::get_task(rt.stored(), task_id)?;
         if current.crew.as_deref() != Some(plan.original.as_str())
             || !matches!(current.status, TaskStatus::Backlog | TaskStatus::Proposed)
             || !auto_task_minted(&current.tags)
             || !task::explicit_task_crew(rt, &current)?
-            || task::provider_limit_reassignment_overridden(rt, &current)?
+            || task::provider_limit_reassignment_overridden(rt.stored(), &current)?
         {
             return Ok(());
         }
-        match task::inspect_task_execution_claims(rt, task_id) {
+        match task::inspect_task_execution_claims(rt.stored(), task_id) {
             Ok(claims)
                 if claims
                     .iter()
@@ -686,7 +687,7 @@ pub(crate) fn apply_admission_task_writes(rt: &OrbitRuntime, writes: AdmissionTa
     let task_id = writes.task_id.as_str();
     if let Some(redraw) = writes.usage_pressure
         && let Err(error) = persist_usage_pressure_redraw(
-            rt,
+            rt.stored(),
             task_id,
             &redraw.original,
             &redraw.source,
@@ -718,7 +719,7 @@ pub(crate) fn apply_admission_task_writes(rt: &OrbitRuntime, writes: AdmissionTa
         );
     }
     if let Some(crew) = writes.crew
-        && let Err(error) = write_back_admitted_task_crew(rt, task_id, &crew)
+        && let Err(error) = write_back_admitted_task_crew(rt.stored(), task_id, &crew)
     {
         tracing::warn!(
             task_id,
@@ -734,7 +735,7 @@ pub(crate) fn apply_admission_task_writes(rt: &OrbitRuntime, writes: AdmissionTa
 /// never relabelled as a pool draw. Revalidates under the task write
 /// lock that the crew and its source are still the ones drawn from.
 fn persist_usage_pressure_redraw(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     original: &str,
     source: &CrewSource,

@@ -85,6 +85,7 @@ use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
+use crate::runtime::Stored;
 
 impl Judgement {
     /// Check every baseline claim in the report and return the holds the
@@ -526,13 +527,13 @@ pub(super) fn baseline_red_refusal(holds: &[BaselineRedHold], attempt_id: &str) 
 /// A host gate's known red is the claim's own validation verdict, which
 /// `pr_open` and the handoff already carry, so it is not recorded twice.
 pub(super) fn record_known_red(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_ids: &[String],
     known_red: &[HostKnownRed],
 ) -> Result<(), OrbitError> {
     // The accepted certificate carries these decisions to the owner, which
     // records them atomically with the handoff. A leaf owns no task history.
-    if runtime.stored().task().held_by_owner() {
+    if runtime.task().held_by_owner() {
         return Ok(());
     }
     for known in known_red
@@ -568,7 +569,7 @@ pub(super) fn record_known_red(
                     {
                         return Ok(());
                     }
-                    runtime.with_mutation(|| {
+                    runtime.base().with_mutation(|| {
                         let updated = runtime.stores().task_records().update(
                             task_id,
                             TaskRecordUpdateParams {

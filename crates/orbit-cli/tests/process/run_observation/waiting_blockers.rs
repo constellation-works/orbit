@@ -220,7 +220,7 @@ fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {
         let mut state = PipelineState::new(id.clone(), job.into(), json!({}));
         state.pull_drain.drain_last_pass =
             Some(serde_json::from_value::<DrainAdmissionPass>(pass).unwrap());
-        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), &id, &state).unwrap();
         let before = fixture.json(&["run", "show", &id, "--no-reconcile", "--json"]);
         let shown = text(&["run", "show", &id, "--no-reconcile"]);
         assert!(shown.contains(&format!("Task {locked}: context_lock_conflict blocked-by={holder} (in-progress), {other_holder} (in-progress)")), "{shown}");

@@ -49,7 +49,7 @@ fn a_linux_follower_leaves_a_muse_crew_and_a_macos_follower_claims_it() {
     );
     assert_eq!(pair.owner_task(&muse)["crew"], "muse-wonder");
 
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

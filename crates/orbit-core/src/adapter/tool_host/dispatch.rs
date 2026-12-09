@@ -133,7 +133,7 @@ fn run_audited_task_mutation<T>(
         };
         let role = task::resolve_task_mutation_audit_role(runtime.base(), agent, model);
         task::record_task_mutation_audit(
-            runtime,
+            runtime.stored(),
             TaskMutationAudit {
                 verb: audit.verb,
                 target_id: target_id.as_deref(),
@@ -286,7 +286,7 @@ fn execute_admitted(
         super::worker_tools::execute(runtime, session_context, action, &input)?
     {
         super::artifact_redaction::finish_tool_response(
-            runtime,
+            runtime.stored(),
             action,
             &mut result,
             redaction_report,
@@ -626,13 +626,13 @@ fn execute_admitted(
                 let parsed = serde_json::from_str::<Value>(comment).ok();
                 match &result {
                     Ok(_) => resident::clear_resident_checkpoint_refusal_on_accept(
-                        runtime,
+                        runtime.stored(),
                         target_id,
                         task_scope.run_id.as_deref(),
                         parsed.as_ref(),
                     ),
                     Err(error) => resident::record_resident_checkpoint_refusal_if_live(
-                        runtime,
+                        runtime.stored(),
                         target_id,
                         task_scope.run_id.as_deref(),
                         parsed.as_ref(),
@@ -709,7 +709,7 @@ fn execute_admitted(
         }),
     }?;
     super::artifact_redaction::finish_tool_response(
-        runtime,
+        runtime.stored(),
         action,
         &mut response,
         redaction_report,

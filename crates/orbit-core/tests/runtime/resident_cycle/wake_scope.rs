@@ -283,7 +283,7 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
     let result = fx.begin_cycle(&skip, now + Duration::hours(3));
     assert_eq!(result["cycle_count"], 0, "{result}");
     assert_eq!(result["skip_reason"], "unchanged", "{result}");
-    let comments = task::get_task_comments(&fx.runtime, &mandate).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &mandate).unwrap();
     let checkpoint = comments
         .iter()
         .filter_map(|comment| {
@@ -356,7 +356,7 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
         checkpoint["checkpoint"]["continuity"], "resumed",
         "{checkpoint}"
     );
-    let stored = task::get_task_comments(&fx.runtime, &mandate)
+    let stored = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .iter()
         .filter_map(
@@ -477,7 +477,7 @@ fn a_sweep_coinciding_with_the_heartbeat_skips_when_nothing_changed() {
         assert_eq!(result["skip_reason"], "unchanged", "{result}");
         fx.stop_run(&run, JobRunState::Success);
     }
-    let launches = task::get_task_history(&fx.runtime, &mandate)
+    let launches = task::get_task_history(fx.runtime.stored(), &mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "resident_model_launched")
@@ -913,7 +913,7 @@ fn a_coinciding_sweep_does_not_skip_when_attention_is_degraded_and_skips_once_co
 
     // Once the pending commit is cleared, the complete read matches the
     // earlier complete baseline and records `unchanged`.
-    task::get_task_history(&other_runtime, &other_task).unwrap();
+    task::get_task_history(other_runtime.stored(), &other_task).unwrap();
     let run = fx.cycle_run(&mandate, "hourly-4");
     let result = fx.begin_cycle(&run, now + Duration::minutes(244));
     assert_eq!(result["cycle_count"], 0, "{result}");

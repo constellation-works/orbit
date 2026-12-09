@@ -18,6 +18,7 @@ use crate::app::run::{
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
 };
@@ -185,21 +186,21 @@ pub(super) fn review_layer(
 fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let run = if observed {
-        crate::app::run::show_job_run_observed(runtime, &id)?
+        crate::app::run::show_job_run_observed(runtime.stored(), &id)?
     } else {
         crate::app::run::show_job_run(runtime, &id)?
     };
-    let state = crate::app::run::read_run_state(runtime, &run.run_id)
+    let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
         .ok()
         .flatten();
     let recovery = runtime.collect_run_recovery_attempts(&run.run_id).ok();
     // An unreadable invocation store shows every activity as `unavailable`,
     // never as a failed read of the run.
-    let evidence =
-        crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
-    let url = crate::runtime::run_permalink_url(runtime, &run);
+    let evidence = crate::app::run::activity_invocation_evidence(runtime.stored(), &run.run_id)
+        .unwrap_or_default();
+    let url = crate::runtime::run_permalink_url(runtime.stored(), &run);
     let mut value = run_json_enriched(
-        runtime,
+        runtime.stored(),
         &run,
         state.as_ref(),
         Some(&evidence),
@@ -269,12 +270,12 @@ fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
     )?;
     // Default list stays the enriched projection. A summary mode, if added,
     // must be an explicit opt-in and cannot replace this path [ORB-11625].
-    let (items, _reads) = project_workflow_run_list(runtime, &runs)?;
+    let (items, _reads) = project_workflow_run_list(runtime.stored(), &runs)?;
     Ok(json!({ "items": items }))
 }
 
 fn project_workflow_run_list(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     runs: &[JobRun],
 ) -> Result<(Vec<Value>, RunListProjectionReads), OrbitError> {
     let reads = RunListProjectionReads {
@@ -362,7 +363,7 @@ fn parse_limit(input: &Value) -> Result<usize, OrbitError> {
 /// [ORB-12255] A worker that left the record empty still has its steps in
 /// the audit trail; `steps_source` names which one answered.
 fn run_json_enriched(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &JobRun,
     state: Option<&PipelineState>,
     evidence: Option<&[ActivityInvocationEvidence]>,

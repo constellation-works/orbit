@@ -50,14 +50,14 @@ pub(super) fn assess_with(
     // would raise the architecture ratchet.
     if let Some(current) = pre_current {
         named_step::attach_rejected_named_steps(&mut assessment, current, &|id| {
-            let task = match task::get_task(context.runtime, id) {
+            let task = match task::get_task(context.runtime.stored(), id) {
                 Ok(task) => task,
                 Err(error) => {
                     tracing::debug!(%error, %id, "named step task was not readable");
                     return None;
                 }
             };
-            let note = match task::get_task_history(context.runtime, id) {
+            let note = match task::get_task_history(context.runtime.stored(), id) {
                 Ok(history) => named_step::closure_note(&history, task.status),
                 Err(error) => {
                     tracing::debug!(%error, %id, "named step history was not readable");

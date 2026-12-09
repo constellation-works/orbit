@@ -184,14 +184,15 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
     fixture.assert_status("done");
     admit(owner, &attempt);
 
-    let bytes = task::get_task_artifact(owner, &fixture.task, COVERAGE_ARTIFACT)
+    let bytes = task::get_task_artifact(owner.stored(), &fixture.task, COVERAGE_ARTIFACT)
         .unwrap()
         .unwrap()
         .content;
-    let witness_bytes = task::get_task_artifact(owner, &fixture.task, EVIDENCE_AUTHORITY_ARTIFACT)
-        .unwrap()
-        .expect("the owner stamps the claimed submission")
-        .content;
+    let witness_bytes =
+        task::get_task_artifact(owner.stored(), &fixture.task, EVIDENCE_AUTHORITY_ARTIFACT)
+            .unwrap()
+            .expect("the owner stamps the claimed submission")
+            .content;
     let witness: EvidenceSubmission = serde_json::from_slice(&witness_bytes).unwrap();
     assert_eq!(
         witness,
@@ -377,7 +378,7 @@ fn a_claimed_no_diff_expected_skip_runs_no_validation_and_the_owner_lands_it() {
         let accepted = fixture.accepted(&handoff);
         if completion == "review" {
             assert!(
-                orbit_core::app::review::landing_start_requests(owner)
+                orbit_core::app::review::landing_start_requests(owner.stored())
                     .unwrap()
                     .is_empty(),
                 "{job}"
@@ -522,8 +523,11 @@ fn owner_refuses_a_no_diff_expected_skip_for_an_untagged_task() {
     );
     fixture.assert_status("in-progress");
     assert!(
-        orbit_core::app::review::accepted_task_handoff(&fixture.pair.wire.owner, &handoff.claim_id)
-            .is_err()
+        orbit_core::app::review::accepted_task_handoff(
+            fixture.pair.wire.owner.stored(),
+            &handoff.claim_id
+        )
+        .is_err()
     );
     fixture.assert_no_blocked();
 }
@@ -568,7 +572,7 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
         .unwrap()
         .clone();
     assert!(
-        task::get_task_comments(&owner, id)
+        task::get_task_comments(owner.stored(), id)
             .unwrap()
             .iter()
             .any(|comment| comment.message.contains(&binding.claim_id)
@@ -576,14 +580,14 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
         "the finding records the claim and run that filed it"
     );
 
-    let before = task::list_tasks(&owner).unwrap().len();
+    let before = task::list_tasks(owner.stored()).unwrap().len();
     let prefix = culprit.split('-').next().unwrap();
     let missing = file(&format!("{prefix}-999999")).unwrap_err().to_string();
     assert!(
         missing.contains("not a task in the claimed task's workspace"),
         "a culprit outside the owner's workspace is refused: {missing}"
     );
-    assert_eq!(task::list_tasks(&owner).unwrap().len(), before);
+    assert_eq!(task::list_tasks(owner.stored()).unwrap().len(), before);
 
     let unfiled = json!([{
         "title": "A finding the owner refused",
@@ -736,7 +740,7 @@ fn no_diff_retains_owner_completion_authority() {
     fixture.settle(&handoff).unwrap();
     fixture.assert_status("review");
     assert!(
-        orbit_core::app::review::landing_start_requests(&fixture.pair.wire.owner)
+        orbit_core::app::review::landing_start_requests(fixture.pair.wire.owner.stored())
             .unwrap()
             .is_empty()
     );
@@ -804,7 +808,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
             }
             "missing_log" => {
                 let artifact = task::get_task_artifact(
-                    &fixture.pair.wire.owner,
+                    fixture.pair.wire.owner.stored(),
                     &fixture.task,
                     "no-diff.json",
                 )
@@ -822,7 +826,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     )
                     .unwrap();
                 let error = task::get_task_artifact(
-                    &fixture.bound,
+                    fixture.bound.stored(),
                     &fixture.task,
                     "implementation-validation.json",
                 )
@@ -853,7 +857,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     panic!("NoDiff")
                 };
                 let artifact = task::get_task_artifact(
-                    &fixture.pair.wire.owner,
+                    fixture.pair.wire.owner.stored(),
                     &fixture.task,
                     &evidence.path,
                 )
@@ -891,17 +895,20 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     .unwrap();
                 evidence.sha256 = sha256_hex(&content);
                 // Exercise the executor's named inline read too, before owner settlement.
-                let error = task::get_task_artifact(&fixture.bound, &fixture.task, &evidence.path)
-                    .unwrap_err();
+                let error =
+                    task::get_task_artifact(fixture.bound.stored(), &fixture.task, &evidence.path)
+                        .unwrap_err();
                 assert!(error.to_string().contains("inline read limit"), "{error}");
             }
             "truncated_checkpoint" => {
                 let HandoffDelivery::NoDiff { evidence } = &handoff.candidate.delivery else {
                     panic!("NoDiff")
                 };
-                let manifest =
-                    task::get_task_artifact_manifest(&fixture.pair.wire.owner, &fixture.task)
-                        .unwrap();
+                let manifest = task::get_task_artifact_manifest(
+                    fixture.pair.wire.owner.stored(),
+                    &fixture.task,
+                )
+                .unwrap();
                 let file = manifest
                     .iter()
                     .find(|file| file.path == evidence.path)
@@ -960,7 +967,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
         fixture.assert_status("in-progress");
         assert!(
             orbit_core::app::review::accepted_task_handoff(
-                &fixture.pair.wire.owner,
+                fixture.pair.wire.owner.stored(),
                 &handoff.claim_id
             )
             .is_err()
@@ -1001,20 +1008,23 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
     assert!(error.to_string().contains("validation log"), "{error}");
     fixture.assert_status("in-progress");
     for path in ["../no-diff.json", "/no-diff.json"] {
-        let error = task::get_task_artifact(&fixture.bound, &fixture.task, path).unwrap_err();
+        let error =
+            task::get_task_artifact(fixture.bound.stored(), &fixture.task, path).unwrap_err();
         assert!(
             error.to_string().contains("artifact path"),
             "{path}: {error}"
         );
     }
-    let error = task::get_task_artifact(&fixture.bound, "ORB-99999", "no-diff.json").unwrap_err();
+    let error =
+        task::get_task_artifact(fixture.bound.stored(), "ORB-99999", "no-diff.json").unwrap_err();
     assert!(
         error.to_string().contains("worker task binding mismatch"),
         "{error}"
     );
     fixture.evidence_reads.lock().unwrap().clear();
     *fixture.lose_evidence_read.lock().unwrap() = true;
-    let error = task::get_task_artifact(&fixture.bound, &fixture.task, "no-diff.json").unwrap_err();
+    let error =
+        task::get_task_artifact(fixture.bound.stored(), &fixture.task, "no-diff.json").unwrap_err();
     assert!(
         matches!(error, OrbitError::OutcomeUnknown { .. }),
         "{error}"
@@ -1025,7 +1035,7 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
         "an unknown artifact read is neither retried nor replaced by bulk or missing evidence"
     );
     assert!(
-        task::get_task_artifact(&fixture.bound, &fixture.task, "no-diff.json")
+        task::get_task_artifact(fixture.bound.stored(), &fixture.task, "no-diff.json")
             .unwrap()
             .is_some()
     );
@@ -1399,7 +1409,8 @@ fn a_claimed_known_red_log_is_accepted_only_on_the_owners_own_base_run() {
             fixture.assert_status("backlog");
             assert!(known_red.is_empty(), "{known_red:?}");
             assert!(
-                orbit_core::app::review::accepted_task_handoff(owner, &handoff.claim_id).is_err()
+                orbit_core::app::review::accepted_task_handoff(owner.stored(), &handoff.claim_id)
+                    .is_err()
             );
         }
         fixture.assert_no_blocked();
@@ -1631,8 +1642,11 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
     assert_eq!(red.runs(), 0, "an off-branch report runs no owner command");
     assert_eq!(pair.owner_status(task), "in-progress");
     assert!(
-        orbit_core::app::review::accepted_task_handoff(&pair.wire.owner, &delivered.claim_id)
-            .is_err()
+        orbit_core::app::review::accepted_task_handoff(
+            pair.wire.owner.stored(),
+            &delivered.claim_id
+        )
+        .is_err()
     );
     assert!(
         pair.owner_task(task)["history"]
@@ -1697,12 +1711,15 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
         );
         let claim = pair.owner_claim(&handoff.claim_id);
         let follower =
-            orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &fixture.leaf)
+            orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &fixture.leaf)
                 .unwrap()
                 .unwrap();
         assert!(
-            orbit_core::app::review::accepted_task_handoff(&pair.wire.owner, &handoff.claim_id)
-                .is_err(),
+            orbit_core::app::review::accepted_task_handoff(
+                pair.wire.owner.stored(),
+                &handoff.claim_id
+            )
+            .is_err(),
             "{case}: the leaf's log is never accepted"
         );
         let Some(verdict) = contradiction else {
@@ -1715,7 +1732,12 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
                     && refused.reason.contains("lacked a tool"),
                 "{case}: {refused:?}"
             );
-            assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 1);
+            assert_eq!(
+                pending_pull_settlements(pair.follower.stored())
+                    .unwrap()
+                    .count,
+                1
+            );
 
             // The follower delivers the same settlement again once its
             // backoff elapses, and the owner answers the same.
@@ -1726,10 +1748,12 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
                 2,
                 "{case}"
             );
-            let follower =
-                orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &fixture.leaf)
-                    .unwrap()
-                    .unwrap();
+            let follower = orbit_core::unit::distributed::pull_leaf_claim(
+                pair.follower.stored(),
+                &fixture.leaf,
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(follower.settlement_phase, "settling", "{case}");
             assert_eq!(
                 follower.settlement_refusal.map(|refused| refused.refusals),
@@ -1761,7 +1785,9 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
             "{case}: {refusal}"
         );
         assert_eq!(
-            pending_pull_settlements(&pair.follower).unwrap().count,
+            pending_pull_settlements(pair.follower.stored())
+                .unwrap()
+                .count,
             0,
             "{case}: the slot is free"
         );
@@ -1904,7 +1930,9 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
         assert_eq!(red.runs(), leaf_runs + 1, "settle retries reuse the cut");
     }
     fixture.assert_status("in-progress");
-    assert!(orbit_core::app::review::accepted_task_handoff(&owner, &handoff.claim_id).is_err());
+    assert!(
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &handoff.claim_id).is_err()
+    );
     assert!(
         fixture.pair.owner_task(&fixture.task)["history"]
             .as_array()
@@ -2031,10 +2059,13 @@ fn overlapping_required_command_and_replay_settle_with_separate_valid_evidence()
             );
 
             let reference = &handoff.validation[1];
-            let artifact =
-                task::get_task_artifact(&fixture.pair.wire.owner, &fixture.task, &reference.path)
-                    .unwrap()
-                    .unwrap();
+            let artifact = task::get_task_artifact(
+                fixture.pair.wire.owner.stored(),
+                &fixture.task,
+                &reference.path,
+            )
+            .unwrap()
+            .unwrap();
             let original: Value = serde_json::from_slice(&artifact.content).unwrap();
             let mut invalid = original.clone();
             invalid["run_id"] = json!("another-run");
@@ -2125,10 +2156,13 @@ fn a_report_free_already_resolved_checkpoint_requires_its_replay_log() {
         let handoff = fixture.prepare_handoff();
         let mut missing = handoff.clone();
         missing.validation.retain(|reference| {
-            let artifact =
-                task::get_task_artifact(&fixture.pair.wire.owner, &fixture.task, &reference.path)
-                    .unwrap()
-                    .unwrap();
+            let artifact = task::get_task_artifact(
+                fixture.pair.wire.owner.stored(),
+                &fixture.task,
+                &reference.path,
+            )
+            .unwrap()
+            .unwrap();
             let log: HandoffValidationLog = serde_json::from_slice(&artifact.content).unwrap();
             log.command != Replay::host_command()
         });
@@ -2144,7 +2178,7 @@ fn a_report_free_already_resolved_checkpoint_requires_its_replay_log() {
         fixture.assert_status("in-progress");
         assert!(
             orbit_core::app::review::accepted_task_handoff(
-                &fixture.pair.wire.owner,
+                fixture.pair.wire.owner.stored(),
                 &handoff.claim_id
             )
             .is_err()
@@ -2171,10 +2205,13 @@ fn a_report_free_already_resolved_checkpoint_keeps_owner_identity_guards() {
         let HandoffDelivery::NoDiff { evidence } = &mut handoff.candidate.delivery else {
             panic!("expected NoDiff")
         };
-        let artifact =
-            task::get_task_artifact(&fixture.pair.wire.owner, &fixture.task, &evidence.path)
-                .unwrap()
-                .unwrap();
+        let artifact = task::get_task_artifact(
+            fixture.pair.wire.owner.stored(),
+            &fixture.task,
+            &evidence.path,
+        )
+        .unwrap()
+        .unwrap();
         let mut checkpoint: Value = serde_json::from_slice(&artifact.content).unwrap();
         checkpoint[field] = json!(value);
         let content = serde_json::to_vec(&checkpoint).unwrap();
@@ -2191,7 +2228,7 @@ fn a_report_free_already_resolved_checkpoint_keeps_owner_identity_guards() {
         fixture.assert_status("in-progress");
         assert!(
             orbit_core::app::review::accepted_task_handoff(
-                &fixture.pair.wire.owner,
+                fixture.pair.wire.owner.stored(),
                 &handoff.claim_id
             )
             .is_err(),

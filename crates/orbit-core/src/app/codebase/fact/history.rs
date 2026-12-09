@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use super::block_cause::{SettledFailure, classify_block, entry_marks_run};
 use super::scan::entered;
 use super::types::{Anchor, Block};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// What one task's history, comments and failed claim settlements say,
 /// apart from its envelope: everything a scan otherwise rereads the bundle
@@ -42,7 +42,7 @@ impl HistoryFacts {
     /// derive its facts. The flag is false when a read failed: the facts
     /// then stand for an empty history and must not be stored.
     pub(in crate::app::codebase) fn compute(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         id: &str,
         settlements: &[SettledFailure],
     ) -> (Self, bool) {

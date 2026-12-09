@@ -41,6 +41,7 @@ use crate::app::task::TaskDispatchPort;
 use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };
+use crate::runtime::Stored;
 use crate::runtime::stored::friction::FrictionReach;
 
 /// Events that may own an inherited failure within the current block episode.
@@ -63,7 +64,7 @@ pub(super) enum FrictionRef<'a> {
 /// The shared requeue bound's count before one more requeue or resume,
 /// refused when unreadable (fail closed) or exhausted.
 pub(in crate::app::task) fn mechanical_bound(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     step: &str,
 ) -> Result<(usize, FinalRecoveryRequeueBound), String> {
@@ -94,7 +95,7 @@ pub(super) fn plan_resume_run(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "resume_run";
-        let history = task::get_task_history(rt, &task.id).map_err(|e| e.to_string())?;
+        let history = task::get_task_history(rt.stored(), &task.id).map_err(|e| e.to_string())?;
         let blocking = blocking_run_of(task, &history);
         if blocking.as_deref() != Some(run_id) && request.run_id != run_id {
             return Err(format!(
@@ -102,7 +103,7 @@ pub(super) fn plan_resume_run(
                 blocking.as_deref().unwrap_or("none recorded")
             ));
         }
-        if let Some(reason) = operator_only_requeue(rt, task) {
+        if let Some(reason) = operator_only_requeue(rt.stored(), task) {
             return Err(format!("{STEP} refused: {reason}"));
         }
         let marker = format!("source_run_id={run_id}");
@@ -120,7 +121,7 @@ pub(super) fn plan_resume_run(
                  repeats the same failure"
             ));
         }
-        let (recent, bound) = mechanical_bound(rt, task, STEP)?;
+        let (recent, bound) = mechanical_bound(rt.stored(), task, STEP)?;
         // The resume path validates resumability before it inserts a run or
         // readmits the task, so its refusal changes nothing either.
         let resumed_run_id = crate::app::port::TaskJob(rt)
@@ -167,7 +168,7 @@ pub(super) fn plan_rerun_ci(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "rerun_ci";
-        if let Some(reason) = operator_only_requeue(rt, task) {
+        if let Some(reason) = operator_only_requeue(rt.stored(), task) {
             return Err(format!("{STEP} refused: {reason}"));
         }
         // Before any forge effect: a requeue whose publication the next
@@ -182,7 +183,7 @@ pub(super) fn plan_rerun_ci(
         {
             return Ok(plan);
         }
-        let history = task::get_task_history(rt, &task.id).map_err(|e| e.to_string())?;
+        let history = task::get_task_history(rt.stored(), &task.id).map_err(|e| e.to_string())?;
         let marker = format!("head={head_sha}");
         if history.iter().any(|entry| {
             entry.event == FINAL_RECOVERY_CI_RERUN_EVENT
@@ -196,7 +197,7 @@ pub(super) fn plan_rerun_ci(
                  once"
             ));
         }
-        let (recent, bound) = mechanical_bound(rt, task, STEP)?;
+        let (recent, bound) = mechanical_bound(rt.stored(), task, STEP)?;
         let number = task
             .github_pr_number()
             .and_then(|number| number.parse::<u64>().ok())
@@ -319,7 +320,7 @@ pub(super) fn plan_friction_reported(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "friction_reported";
-        let store = crate::runtime::stored::friction::store_for(rt)
+        let store = crate::runtime::stored::friction::store_for(rt.stored())
             .map_err(|error| format!("{STEP} refused: {error}"))?;
         let (record, filed) = match friction {
             FrictionRef::Existing(reference) => {
@@ -383,10 +384,7 @@ pub(super) fn plan_friction_reported(
 /// Why only an operator may requeue `task`, when only one may: a security
 /// tag, or a run another machine executed whose evidence this owner cannot
 /// read.
-pub(in crate::app::task) fn operator_only_requeue(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<String> {
+pub(in crate::app::task) fn operator_only_requeue(runtime: &Stored, task: &Task) -> Option<String> {
     if let Some(tag) = task
         .tags
         .iter()

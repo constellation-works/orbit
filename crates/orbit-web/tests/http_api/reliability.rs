@@ -94,7 +94,7 @@ fn record_echo(runtime: &OrbitRuntime, id: &str, job_id: &str, leaf_run_id: &str
         step: Some("implement".into()),
         code: Some("validation_failed".into()),
     });
-    orbit_core::app::run::write_run_state(runtime, id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), id, &state).unwrap();
 }
 
 fn set_unknown_state(runtime: &OrbitRuntime, id: &str) {

@@ -10,11 +10,11 @@
 //! refuses every step on this host.
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantState;
 
-pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> {
     let statuses = match runtime.script_statuses() {
         Ok(statuses) => statuses,
         Err(error) => {

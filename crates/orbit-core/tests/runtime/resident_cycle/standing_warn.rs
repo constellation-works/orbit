@@ -404,7 +404,7 @@ fn an_operator_checkpoint_labelled_like_a_synthesized_one_keeps_its_escalation()
         "escalate",
         "{fourth}"
     );
-    let comments = task::get_task_comments(&fx.runtime, &mandate).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &mandate).unwrap();
     assert!(
         comments.iter().any(|comment| comment.by == "system"
             && comment.message.contains("ran out of time before the rerun")),

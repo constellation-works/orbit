@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::policy::{self, TextMode};
 use super::{ArtifactRedactionReport, audit, sanitize};
-use crate::OrbitRuntime;
 use crate::app::resident;
+use crate::runtime::Stored;
 
 pub(in super::super) fn sanitize_tool_input(
     action: OrbitBuiltinAction,
@@ -74,7 +74,7 @@ pub(in super::super) fn sanitize_tool_input(
 }
 
 pub(in super::super) fn finish_tool_response(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: OrbitBuiltinAction,
     response: &mut Value,
     report: &mut ArtifactRedactionReport,

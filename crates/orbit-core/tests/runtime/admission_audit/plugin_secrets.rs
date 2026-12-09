@@ -75,8 +75,13 @@ fn a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them() {
     for plugin in ["demo", "other"] {
         enable_plugin(&fixture.runtime, plugin, &PluginEnableOptions::default()).expect("enable");
     }
-    let status = set_plugin_secret(&fixture.runtime, "demo", "api_key", &value("demo-key-3e1"))
-        .expect("set a declared secret");
+    let status = set_plugin_secret(
+        fixture.runtime.stored(),
+        "demo",
+        "api_key",
+        &value("demo-key-3e1"),
+    )
+    .expect("set a declared secret");
     assert!(status.set);
     // A stored value under a name the manifest does not declare — what an
     // older manifest could have left — is never delivered.
@@ -112,7 +117,7 @@ fn a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them() {
 
     let rows = |tool: &str| {
         orbit_core::app::audit::list_audit_events(
-            &runtime,
+            runtime.stored(),
             None,
             Some(tool.to_string()),
             None,
@@ -178,12 +183,12 @@ fn a_masked_sandbox_refuses_secret_verbs_and_removal_without_changing_anything()
         &fixture,
         PluginSpecFixture::new("demo", "demo").declaring_secrets(TWO_SECRETS),
     );
-    set_plugin_secret(&fixture.runtime, "demo", "api_key", &value("x")).expect("set");
+    set_plugin_secret(fixture.runtime.stored(), "demo", "api_key", &value("x")).expect("set");
     let sentinel = mask_secret_store(&fixture);
 
-    assert_not_visible(list_plugin_secrets(&fixture.runtime, "demo"));
+    assert_not_visible(list_plugin_secrets(fixture.runtime.stored(), "demo"));
     assert_not_visible(set_plugin_secret(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         "demo",
         "refresh_token",
         &value("y"),

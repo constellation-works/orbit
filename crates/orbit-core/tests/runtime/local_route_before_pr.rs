@@ -196,7 +196,7 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
         )
         .expect("drain run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -241,7 +241,7 @@ fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
         )
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave}");
-    let pass = orbit_core::app::run::read_run_state(runtime, &drain)
+    let pass = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

@@ -11,6 +11,7 @@ use super::validation::{bounded_text, criteria, invalid};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskPublicationPort, TaskReviewPort};
+use crate::runtime::Stored;
 
 /// The pull request a desktop review binds to, read from the provider by its
 /// exact identity.
@@ -40,7 +41,7 @@ enum PullRequestSource {
 }
 
 pub(super) fn desktop_validate_verdict(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     verdict: &DesktopReviewVerdict,
     pull_request: Option<&DesktopPullRequest>,
@@ -159,7 +160,7 @@ fn desktop_pull_request_source(
         .iter()
         .filter(|r| r.system == GITHUB_PR_EXTERNAL_REF_SYSTEM)
         .collect();
-    let foreign = desktop_foreign_execution(rt, task)?;
+    let foreign = desktop_foreign_execution(rt.stored(), task)?;
     if let Some((number, accepted)) = foreign
         .as_ref()
         .and_then(|foreign| foreign.pull_request_handoff())

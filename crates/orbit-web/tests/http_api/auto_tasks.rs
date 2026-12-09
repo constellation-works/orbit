@@ -73,7 +73,7 @@ fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     .unwrap();
     if status == TaskStatus::Archived {
         task::archive_task_as_operator(&fixture.runtime, &task.id, false).unwrap();
-        task::get_task(&fixture.runtime, &task.id).unwrap()
+        task::get_task(fixture.runtime.stored(), &task.id).unwrap()
     } else {
         task
     }
@@ -260,7 +260,7 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
                 assert_eq!(row["may_create_open_duplicate"], json!(open), "{name}");
                 assert_eq!(
                     orbit_core::app::auto_task::open_auto_task_instance(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         &orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), name)
                             .unwrap()
                             .unwrap()
@@ -490,9 +490,12 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
 
             // Malformed trigger state is independent of malformed time cursors.
             for name in ["delivery", "disabled"] {
-                let consumer =
-                    orbit_core::app::automation::consumer_key(&fixture.runtime, "auto-task", name)
-                        .unwrap();
+                let consumer = orbit_core::app::automation::consumer_key(
+                    fixture.runtime.stored(),
+                    "auto-task",
+                    name,
+                )
+                .unwrap();
                 fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection().execute(
                         "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
@@ -632,7 +635,7 @@ fn delete_audits(
     status: AuditEventStatus,
 ) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some("auto_task.delete".into()),
@@ -648,7 +651,7 @@ fn mint_audits(
     status: AuditEventStatus,
 ) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some("auto_task.mint".into()),
@@ -713,7 +716,7 @@ fn mint_requires_acknowledgement_before_authorization_and_audits_request_flag() 
                 "denied row records the request's acknowledgement flag: {denied_args}"
             );
             assert!(
-                task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
+                task::list_tasks_by_tags(fixture.runtime.stored(), &[auto_task_tag("manual-mint")])
                     .unwrap()
                     .is_empty(),
                 "unacknowledged mint must not create a task"
@@ -744,7 +747,7 @@ fn mint_requires_acknowledgement_before_authorization_and_audits_request_flag() 
                 })
             );
             assert_eq!(
-                task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
+                task::list_tasks_by_tags(fixture.runtime.stored(), &[auto_task_tag("manual-mint")])
                     .unwrap()
                     .len(),
                 1

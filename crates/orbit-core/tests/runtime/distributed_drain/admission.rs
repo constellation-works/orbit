@@ -26,13 +26,13 @@ fn drain_pair(pair: Pair, start: fn(&Pair) -> String) -> (Pair, String) {
 }
 
 fn drain_state(pair: &Pair, drain: &str) -> PipelineState {
-    orbit_core::app::run::read_run_state(&pair.follower, drain)
+    orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap()
 }
 
 fn recorded_pass(runtime: &OrbitRuntime, drain: &str) -> DrainAdmissionPass {
-    orbit_core::app::run::read_run_state(runtime, drain)
+    orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -166,7 +166,7 @@ fn pull_admission_preserves_execution_machine_name() {
         assert_eq!(leaf.executed_on, Some(location.clone()));
         let task = pair.owner_task(&pair.tasks[0]);
         assert_eq!(task["job_run_machine"], json!(location));
-        let history = task::get_task_history(&pair.wire.owner, &pair.tasks[0]).unwrap();
+        let history = task::get_task_history(pair.wire.owner.stored(), &pair.tasks[0]).unwrap();
         let pulled = history
             .iter()
             .find(|entry| entry.event == "pulled_by")
@@ -568,7 +568,7 @@ fn unreadable_cancel_state_fails_visibly_without_admission() {
             Ok(())
         })
         .unwrap();
-    let read_error = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let read_error = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap_err()
         .to_string();
 
@@ -585,7 +585,7 @@ fn unreadable_cancel_state_fails_visibly_without_admission() {
     assert_no_calls(&pair, &["orbit.drain.probe", "orbit.task.pull"]);
     assert_no_admission(&pair);
 
-    orbit_core::app::run::write_run_state(&pair.follower, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &drain, &state).unwrap();
     let recovered = pair.pass(&drain);
     assert!(recovered["error"].is_null(), "{recovered}");
     assert_eq!(recovered["cancelling"], true, "{recovered}");
@@ -1010,7 +1010,7 @@ fn breaker(pair: &Pair, drain: &str) -> PullBreaker {
 
 /// Let the breaker's cooldown pass, as the clock would.
 fn cooldown_passes(pair: &Pair, drain: &str) {
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, drain)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap();
     let breaker = state
@@ -1019,7 +1019,7 @@ fn cooldown_passes(pair: &Pair, drain: &str) {
         .as_mut()
         .expect("an open breaker");
     breaker.half_open_at = Utc::now() - chrono::Duration::seconds(1);
-    orbit_core::app::run::write_run_state(&pair.follower, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), drain, &state).unwrap();
 }
 
 /// [ORB-15639] An open breaker does not latch for the drain's life: once its
@@ -1940,7 +1940,12 @@ fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
     pair.wire.lose_next_reply("orbit.drain.claim.settle");
     let owed = pair.pass(&drain);
     assert!(error_of(&owed).contains("dropped"), "{owed}");
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 1);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        1
+    );
 
     probe.sustain_memory(&pair.follower, 96.0);
     let held = pair.pass(&drain);
@@ -1948,7 +1953,9 @@ fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
     assert_eq!(held["sleep_seconds"], 30, "a throttled drain polls: {held}");
     assert_eq!(pulls(&pair), 1, "no new claim");
     assert_eq!(
-        pending_pull_settlements(&pair.follower).unwrap().count,
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
         0,
         "the owed settlement is delivered while throttled"
     );
@@ -2216,7 +2223,7 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        owner,
+        owner.stored(),
         &local_drain.run_id,
         &PipelineState::new(local_drain.run_id.clone(), local_drain.job_id, json!({})),
     )
@@ -2433,8 +2440,9 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
             .expect("gate dispatch")
     };
     let audit_reason = |command: &str| {
-        let events = orbit_core::app::audit::list_audit_events(owner, None, None, None, None, 1000)
-            .expect("audit events");
+        let events =
+            orbit_core::app::audit::list_audit_events(owner.stored(), None, None, None, None, 1000)
+                .expect("audit events");
         let event = events
             .iter()
             .find(|event| event.command == command)
@@ -2484,7 +2492,9 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
         "task-pilot".into(),
     );
     assert_eq!(
-        task::get_task_comments(owner, &malformed).unwrap().len(),
+        task::get_task_comments(owner.stored(), &malformed)
+            .unwrap()
+            .len(),
         1,
         "the malformed receipt must be recorded"
     );
@@ -2785,7 +2795,7 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
     // The workspace-local read the claim used before cannot see it; the
     // owner-qualified dependency lookup can.
     assert!(
-        task::get_task(&owner_a, &prerequisite).is_err(),
+        task::get_task(owner_a.stored(), &prerequisite).is_err(),
         "the prerequisite is not in the dependent's workspace"
     );
     let resolved = RunLifecycle::get_dependency_task(
@@ -3138,7 +3148,7 @@ fn a_perf_claim_in_one_workspace_blocks_another_workspaces_perf_pull_on_the_same
         "must not grant overlapping perf claim on {FOLLOWER}: {pull_idle}"
     );
     assert_eq!(
-        task::get_task(&owner_b, &waiting_b).unwrap().status,
+        task::get_task(owner_b.stored(), &waiting_b).unwrap().status,
         TaskStatus::Backlog
     );
 

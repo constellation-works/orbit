@@ -145,7 +145,8 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
         },
     )
     .unwrap();
-    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+    f.source =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id).unwrap();
     f.source.state = JobRunState::Held;
     f.source.finished_at = Some(Utc::now());
     f.source.pid = None;
@@ -254,14 +255,14 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     let (mut f, calls) = held_fixture(false);
     let source = f.source.run_id.clone();
     let history = |fixture: &Fixture| {
-        task::get_task_artifact_manifest(&fixture.runtime, &fixture.task)
+        task::get_task_artifact_manifest(fixture.runtime.stored(), &fixture.task)
             .unwrap()
             .into_iter()
             .find(|entry| entry.path == REVIEW_GATE_ARTIFACT)
             .unwrap()
     };
     let original_review = history(&f);
-    let prefix = orbit_core::app::run::read_run_state(&f.runtime, &source)
+    let prefix = orbit_core::app::run::read_run_state(f.runtime.stored(), &source)
         .unwrap()
         .unwrap();
     let original_pr = std::fs::read(&f.answer).unwrap();
@@ -269,13 +270,13 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     capacity(&f, 0);
     let mut changed = prefix.clone();
     changed.pipeline["validate"]["forged"] = json!(true);
-    orbit_core::app::run::write_run_state(&f.runtime, &source, &changed).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &source, &changed).unwrap();
     let refusal = resident_call(&f, "edited-checkpoint", &["recover"], false).unwrap_err();
     assert!(
         refusal.contains("quota hold checkpoints changed"),
         "{refusal}"
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &source, &prefix).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &source, &prefix).unwrap();
     for (label, rights, expected) in [
         ("limited-right", &["refresh"][..], "resident_right_refused"),
         (
@@ -330,7 +331,7 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     };
     assert_eq!(children(), 0);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
 
@@ -346,8 +347,8 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     let run_id = submission["run_id"].as_str().unwrap();
     f.wait(run_id);
     f.start_actions(run_id);
-    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, run_id).unwrap();
-    let seeded = orbit_core::app::run::read_run_state(&f.runtime, run_id)
+    f.source = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), run_id).unwrap();
+    let seeded = orbit_core::app::run::read_run_state(f.runtime.stored(), run_id)
         .unwrap()
         .unwrap();
     assert!(!seeded.completion_deadlines.contains_key("17"));
@@ -364,7 +365,7 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     assert!(result.unwrap().success);
     assert_eq!(started, ["complete_pr"]);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(history(&f), original_review);
@@ -388,7 +389,7 @@ pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
         refusal.contains("core quota remains exhausted"),
         "{refusal}"
     );
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let decision = DecisionRequest::new(
         f.task.clone(),
         DecisionGate::ReviewApproval,
@@ -419,7 +420,7 @@ pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
         "{refusal}"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
 }

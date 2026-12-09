@@ -237,7 +237,7 @@ fn an_activity_pool_draw_is_frozen_per_run_and_skips_disabled_and_limited_crews(
     // A crew at a provider limit is skipped while another member is left,
     // and the recorded draw says so.
     orbit_core::runtime::record_provider_limit(
-        &fx.runtime,
+        fx.runtime.stored(),
         &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
@@ -508,7 +508,7 @@ fn activity_draws_record_pressure_without_changing_filters_or_frozen_choices() {
 /// Puts `provider` at its five-hour limit on this host.
 fn exhaust(fx: &Fixture, provider: &str) {
     orbit_core::runtime::record_provider_limit(
-        &fx.runtime,
+        fx.runtime.stored(),
         &ProviderLimitObservation {
             provider: provider.into(),
             account: None,

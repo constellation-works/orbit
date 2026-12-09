@@ -179,7 +179,7 @@ fn request(
     FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: RUN_ID.to_string(),
-        observed: task::final_recovery_revision(runtime, task).expect("observe task"),
+        observed: task::final_recovery_revision(runtime.stored(), task).expect("observe task"),
         repo_root: repo.to_path_buf(),
         base_ref: "main".to_string(),
         completion,
@@ -197,7 +197,7 @@ fn apply(
 
 /// The one comment the applier wrote for this run's decision.
 fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = task::get_task_comments(runtime, task_id)
+    let comments = task::get_task_comments(runtime.stored(), task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -210,14 +210,16 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
 /// the store. Two snapshots compare equal only when none of the three changed.
 fn persisted_snapshot(runtime: &OrbitRuntime, task_id: &str) -> Value {
     json!({
-        "task": task::get_task(runtime, task_id).expect("read task"),
-        "comments": task::get_task_comments(runtime, task_id).expect("read comments"),
-        "history": task::get_task_history(runtime, task_id).expect("read history"),
+        "task": task::get_task(runtime.stored(), task_id).expect("read task"),
+        "comments": task::get_task_comments(runtime.stored(), task_id).expect("read comments"),
+        "history": task::get_task_history(runtime.stored(), task_id).expect("read history"),
     })
 }
 
 fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    task::get_task(runtime, task_id).expect("read task").status
+    task::get_task(runtime.stored(), task_id)
+        .expect("read task")
+        .status
 }
 
 fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
@@ -238,7 +240,7 @@ fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
             evidence_commit: on_main.clone(),
         }
     );
-    let completed = task::get_task(&runtime, &done.id).expect("read task");
+    let completed = task::get_task(runtime.stored(), &done.id).expect("read task");
     assert_eq!(completed.status, TaskStatus::Done);
     assert!(
         !completed.execution_summary.trim().is_empty(),
@@ -402,7 +404,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     let bound = FinalRecoveryRequeueBound::default().max_requeues;
     for attempt in 1..=bound {
-        let current = task::get_task(&runtime, &task.id).expect("read task");
+        let current = task::get_task(runtime.stored(), &task.id).expect("read task");
         let output = if attempt == 1 {
             json!({"decision": "requeue", "reason": "Base is red.", "after": "base_green"})
         } else {
@@ -425,7 +427,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
         .expect("restart task");
     }
 
-    let current = task::get_task(&runtime, &task.id).expect("read task");
+    let current = task::get_task(runtime.stored(), &task.id).expect("read task");
     let outcome = apply(&runtime, &run(bound + 1, &current), requeue);
     let FinalRecoveryOutcome::Escalated {
         reason: Some(reason),
@@ -489,7 +491,7 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
         None,
     )
     .expect("archive task");
-    let archived = task::get_task(&runtime, &settled.id).expect("read task");
+    let archived = task::get_task(runtime.stored(), &settled.id).expect("read task");
     let outcome = apply(
         &runtime,
         &request(

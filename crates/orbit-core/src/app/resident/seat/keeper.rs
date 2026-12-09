@@ -288,7 +288,7 @@ impl ResidentSeats<'_> {
         &self,
         task_id: &str,
     ) -> Result<Option<(Vec<ResidentRight>, u64)>, OrbitError> {
-        let history = task::get_task_history(self.0, task_id)?;
+        let history = task::get_task_history(self.0.stored(), task_id)?;
         let authority = ResidentAuthority::from_history(&history).map_err(|error| {
             OrbitError::Execution(format!(
                 "the mandate's authority record is unreadable, so it cannot change: {error}"
@@ -594,7 +594,7 @@ impl ResidentSeats<'_> {
     ) -> Result<(), OrbitError> {
         let workspace_id = self.0.workspace_id().ok();
         record_system_audit_event(
-            self.0,
+            self.0.stored(),
             SystemAuditEvent {
                 execution_id_prefix: "audit-resident-keeper",
                 command: "resident",

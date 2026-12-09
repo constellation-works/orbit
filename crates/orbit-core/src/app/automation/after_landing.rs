@@ -27,6 +27,7 @@ use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// The auto-task definition after-landing review runs through.
@@ -348,7 +349,7 @@ pub(crate) fn minted_review_crew(
     if let ([only], [_]) = (eligible.as_slice(), pool.as_slice()) {
         return Ok(Some(only.name.clone()));
     }
-    let implementers = delivery_implementers(runtime, &attempt.batch.deliveries);
+    let implementers = delivery_implementers(runtime.stored(), &attempt.batch.deliveries);
     crate::app::port::AutomationReview(runtime)
         .draw_after_landing_reviewer(
             &eligible,
@@ -381,7 +382,7 @@ pub(crate) fn review_crew_overrides_definition(
 
 /// The crews recorded on the tasks `deliveries` landed. A task this checkout
 /// cannot read adds nothing: independence is a preference, not a gate.
-fn delivery_implementers(runtime: &OrbitRuntime, deliveries: &[Delivery]) -> BTreeSet<String> {
+fn delivery_implementers(runtime: &Stored, deliveries: &[Delivery]) -> BTreeSet<String> {
     deliveries
         .iter()
         .flat_map(|delivery| delivery.task_ids.iter())
@@ -482,10 +483,10 @@ pub(crate) fn after_landing_health(
         ));
     }
 
-    let ownership = super::ownership::resolve(runtime, declared.owner_machine.as_deref());
+    let ownership = super::ownership::resolve(runtime.stored(), declared.owner_machine.as_deref());
     health.owned_here = ownership.owned_here;
     health.owner_machine = ownership.owner_machine.clone();
-    if let Some(refusal) = inspect::delivery_ownership_refusal(runtime, &definition) {
+    if let Some(refusal) = inspect::delivery_ownership_refusal(runtime.stored(), &definition) {
         health.problems.push(refusal.mismatch());
     }
 
@@ -655,7 +656,7 @@ pub(crate) fn after_landing_health(
             .receipts
             .iter()
             .max_by_key(|receipt| receipt.accepted_at)
-        && let Ok(task) = task::get_task(runtime, &receipt.action_id)
+        && let Ok(task) = task::get_task(runtime.stored(), &receipt.action_id)
     {
         health.last_batch_minted_at = Some(task.created_at);
     }

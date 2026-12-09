@@ -282,7 +282,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         );
     }
     // Prove the query counter observes actual reads, rather than a disabled target.
-    task::get_task(&runtime, &task_id).unwrap();
+    task::get_task(runtime.stored(), &task_id).unwrap();
     assert!(
         !std::fs::read_to_string(&log).unwrap().is_empty(),
         "task-query tracing must be active"

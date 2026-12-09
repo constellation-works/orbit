@@ -16,6 +16,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 /// How one requester orders its candidates: the live census, the
@@ -51,7 +52,7 @@ impl DispatchOrder {
 /// replaced by `capability`, or `None` when the census cannot be read
 /// and carries no usage pressure.
 pub(crate) fn executor_census(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     requester: &str,
     capability: ExecutorCapability,
 ) -> Option<ExecutorCensus> {
@@ -67,7 +68,7 @@ pub(crate) fn executor_census(
         None if pressure => Some(ExecutorCensus::new(requester, capability, Vec::new())),
         None => None,
     }
-    .map(|census| census.with_tag_label_requirements(rt.tag_label_requirements().clone()))
+    .map(|census| census.with_tag_label_requirements(rt.base().tag_label_requirements().clone()))
 }
 
 /// The owner-local dispatch order: the owner is the requester, declared
@@ -78,7 +79,7 @@ pub(crate) fn owner_dispatch_order(
     limits: &BTreeMap<String, ExecutorOsLimit>,
 ) -> DispatchOrder {
     let census = rt.automation_machine_identity().and_then(|owner| {
-        let live = live_census(rt)?;
+        let live = live_census(rt.stored())?;
         let own = live
             .iter()
             .find(|entry| entry.machine_id == owner)?
@@ -101,7 +102,7 @@ pub(crate) fn owner_dispatch_order(
 /// no claim that would keep it live; a follower's drain is remote, so
 /// its row ages out by `seen_at` and its claims alone. `None`, with a
 /// warning, when the census cannot be read.
-fn live_census(rt: &OrbitRuntime) -> Option<Vec<ExecutorCensusEntry>> {
+fn live_census(rt: &Stored) -> Option<Vec<ExecutorCensusEntry>> {
     let mut live = match rt.stores().tasks().live_executor_census(Utc::now()) {
         Ok(live) => live,
         Err(error) => {
@@ -119,7 +120,7 @@ fn live_census(rt: &OrbitRuntime) -> Option<Vec<ExecutorCensusEntry>> {
     Some(live)
 }
 
-fn drain_running(rt: &OrbitRuntime, run_id: &str) -> bool {
+fn drain_running(rt: &Stored, run_id: &str) -> bool {
     matches!(
         rt.stores().jobs().get_job_run(run_id),
         Ok(Some(run)) if !run.state.is_terminal()

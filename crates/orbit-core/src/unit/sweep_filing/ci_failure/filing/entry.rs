@@ -31,7 +31,7 @@ pub(crate) fn file_ci_failure_tasks(
             .find_map(|key| input.get(key).and_then(Value::as_str));
         if output.get("stage").and_then(Value::as_str) == Some("collection_or_investigation") {
             crate::app::run::record_run_deferral(
-                runtime,
+                runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred because collection was incomplete due to \
@@ -44,7 +44,7 @@ pub(crate) fn file_ci_failure_tasks(
             );
         } else if output["rate_limit"].is_object() {
             crate::app::run::record_run_deferral(
-                runtime,
+                runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred to GitHub's rate-limit reset",
@@ -52,7 +52,7 @@ pub(crate) fn file_ci_failure_tasks(
             );
         } else {
             crate::app::run::record_run_deferral(
-                runtime,
+                runtime.stored(),
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred current failures with incomplete evidence to a later \
@@ -77,7 +77,7 @@ where
     L: DuplicateTaskLookup + ?Sized,
     F: FnMut(TaskAddParams) -> Result<String, OrbitError>,
 {
-    let mut snapshot = match prepare_snapshot(runtime, input, lookup, &mut add_task)? {
+    let mut snapshot = match prepare_snapshot(runtime.stored(), input, lookup, &mut add_task)? {
         SnapshotPreparation::Finished(output) => return Ok(output),
         SnapshotPreparation::Ready(snapshot) => *snapshot,
     };
@@ -86,7 +86,7 @@ where
     // Retain before either return. One claimed owner or one bad receipt must
     // not drop landing repairs, and a later lookup failure must not lose the
     // observations already classified.
-    let retention = retain_branch_observations(runtime, &snapshot.branch_observations);
+    let retention = retain_branch_observations(runtime.stored(), &snapshot.branch_observations);
     note_branch_retention(&mut snapshot.audit, &retention);
 
     if clusters.is_empty() {
@@ -100,7 +100,7 @@ where
     let fold = dependency_fold(&clusters, &owners, snapshot.max_tasks);
     let mut deferred_attribution = retention.deferred_attribution;
     let filed = file_clusters(
-        runtime,
+        runtime.stored(),
         &clusters,
         owners,
         &fold,

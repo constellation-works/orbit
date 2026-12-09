@@ -67,13 +67,13 @@ pub(crate) fn consolidate_code_scanning_tasks(
         .unwrap_or_default();
     let max_groups = bounded_u64(input, "max_groups", DEFAULT_MAX_GROUPS, MAX_GROUPS)? as usize;
 
-    let mut tasks = task::list_tasks_by_tags(runtime, &[CODE_SCANNING_TAG.to_string()])?;
+    let mut tasks = task::list_tasks_by_tags(runtime.stored(), &[CODE_SCANNING_TAG.to_string()])?;
     tasks.sort_by(|left, right| left.id.cmp(&right.id));
 
     let mut skipped = Vec::new();
     let mut sources = Vec::new();
     for task in &tasks {
-        let history = task::get_task_history(runtime, &task.id)?;
+        let history = task::get_task_history(runtime.stored(), &task.id)?;
         match classify(task, &history) {
             Ok(Some(source)) => sources.push(source),
             Ok(None) => {}
@@ -278,8 +278,8 @@ fn apply_one(
     entry: &mut Value,
 ) -> Result<(), OrbitError> {
     for source_id in &consolidation.source_ids {
-        let source = task::get_task(runtime, source_id)?;
-        let history = task::get_task_history(runtime, source_id)?;
+        let source = task::get_task(runtime.stored(), source_id)?;
+        let history = task::get_task_history(runtime.stored(), source_id)?;
         if !matches!(classify(&source, &history), Ok(Some(_))) {
             entry["applied"] = json!(false);
             entry["not_applied_reason"] = json!("source_task_started");

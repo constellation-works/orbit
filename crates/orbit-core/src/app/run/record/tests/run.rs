@@ -38,7 +38,7 @@ pub(crate) fn running_run_without_state(runtime: &OrbitRuntime, job_id: &str) ->
         .expect("insert drain");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark drain running before its first checkpoint");
-    crate::app::run::get_job_run_backend(runtime, &run.run_id)
+    crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap()
 }

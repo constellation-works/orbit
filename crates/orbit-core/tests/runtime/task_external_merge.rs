@@ -293,7 +293,7 @@ fn a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_
         (TaskStatus::Blocked, &MERGE_COMMIT.to_string()),
         "blocked settlement identity"
     );
-    let task = task::get_task(&fx.runtime, &merged).unwrap();
+    let task = task::get_task(fx.runtime.stored(), &merged).unwrap();
     assert_eq!(task.status, TaskStatus::Done, "merged task done");
     assert!(
         task.execution_summary.contains("#4937") && task.execution_summary.contains(MERGE_COMMIT),
@@ -406,7 +406,7 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
     .unwrap();
     fx.merge(4940, &task, BOT, LANDING);
     assert!(
-        task::get_task(&fx.runtime, &task)
+        task::get_task(fx.runtime.stored(), &task)
             .unwrap()
             .external_refs
             .is_empty(),
@@ -505,8 +505,9 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
 
         // A human merged the handoff's own PR into its landing branch.
         fx.merge(4930, task, "alice", LANDING);
-        let requests = orbit_core::app::review::landing_start_requests(&fx.runtime).unwrap();
-        let attempts = landing::landing_attempts(&fx.runtime).unwrap();
+        let requests =
+            orbit_core::app::review::landing_start_requests(fx.runtime.stored()).unwrap();
+        let attempts = landing::landing_attempts(fx.runtime.stored()).unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].state, LandingStartState::Revoked);
         assert_eq!(attempts[0].state, LandingAttemptState::Stopped);
@@ -535,7 +536,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             ),
             "revoked settlement"
         );
-        let settled = task::get_task(&fx.runtime, task).unwrap();
+        let settled = task::get_task(fx.runtime.stored(), task).unwrap();
         assert_eq!(settled.status, TaskStatus::Done, "revoked task done");
         assert!(
             settled
@@ -571,7 +572,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
         );
 
         // The claim settled in the same write and protects nothing.
-        let claims = task::inspect_execution_claims(&fx.runtime).unwrap();
+        let claims = task::inspect_execution_claims(fx.runtime.stored()).unwrap();
         for state in claims.iter().filter(|state| state.claim.task_id == task) {
             assert!(!state.claim.phase.is_unsettled(), "{state:?}");
             assert!(!state.claim.phase.protects_footprint(), "{state:?}");
@@ -579,10 +580,13 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
         }
         // No authorization, landing request or attempt was added or reopened.
         assert_eq!(
-            orbit_core::app::review::landing_start_requests(&fx.runtime).unwrap(),
+            orbit_core::app::review::landing_start_requests(fx.runtime.stored()).unwrap(),
             requests
         );
-        assert_eq!(landing::landing_attempts(&fx.runtime).unwrap(), attempts);
+        assert_eq!(
+            landing::landing_attempts(fx.runtime.stored()).unwrap(),
+            attempts
+        );
         assert!(
             fx.settle_all().is_empty(),
             "a settled task does not settle twice"
@@ -594,7 +598,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
     for authority in [Authority::Stopped, Authority::Revoked] {
         let fx = Fixture::new();
         let handoff = fx.handed_off(4939, authority);
-        let before = landing::landing_attempts(&fx.runtime).unwrap();
+        let before = landing::landing_attempts(fx.runtime.stored()).unwrap();
         let error = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
             .unwrap_err()
             .to_string();
@@ -613,7 +617,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
             assert!(error.contains("operator revoked"), "{error}");
         }
         assert_eq!(
-            landing::landing_attempts(&fx.runtime).unwrap(),
+            landing::landing_attempts(fx.runtime.stored()).unwrap(),
             before,
             "{authority:?}"
         );
@@ -1432,7 +1436,7 @@ fn blocked_task_without_plan_and_merged_pr_recovers_via_remedy() {
                     .put(&fx.runtime.workspace_id().unwrap(), &source, None)
             })
             .unwrap();
-        orbit_core::app::run::write_run_state(&fx.runtime, &source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &source.run_id, &state).unwrap();
         orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task,
@@ -1791,7 +1795,8 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
         let handoff = fx.handed_off(4938, Authority::Stopped);
         let repo = fx.runtime.paths().repo_root.clone();
         let accepted =
-            orbit_core::app::review::accepted_task_handoff(&fx.runtime, &handoff.claim_id).unwrap();
+            orbit_core::app::review::accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+                .unwrap();
         let candidate = &accepted.handoff.candidate;
         let remote = fx._root.path().join("remote.git");
         let remote_str = remote.to_str().unwrap().to_string();
@@ -1854,16 +1859,17 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "stopped landed",
             );
             assert_eq!(
-                landing::landing_attempts(&fx.runtime).unwrap()[0].state,
+                landing::landing_attempts(fx.runtime.stored()).unwrap()[0].state,
                 LandingAttemptState::Merged,
                 "stopped attempt merged"
             );
             assert_eq!(
-                orbit_core::app::review::landing_start_requests(&fx.runtime).unwrap()[0].state,
+                orbit_core::app::review::landing_start_requests(fx.runtime.stored()).unwrap()[0]
+                    .state,
                 LandingStartState::Completed,
                 "stopped request completed"
             );
-            let settled_entry = task::get_task_history(&fx.runtime, &handoff.task)
+            let settled_entry = task::get_task_history(fx.runtime.stored(), &handoff.task)
                 .unwrap()
                 .into_iter()
                 .find(|r| r.event == EXTERNAL_MERGE_SETTLED_EVENT)

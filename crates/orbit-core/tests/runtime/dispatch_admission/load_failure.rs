@@ -41,7 +41,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
     )
@@ -81,7 +81,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
     if !at_load {
         record_started_step(runtime, &run.run_id, "commit");
     }
-    let mut state = orbit_core::app::run::read_run_state(runtime, drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap();
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -92,7 +92,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
         false,
         now,
     ));
-    orbit_core::app::run::write_run_state(runtime, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), drain, &state).unwrap();
     run.run_id.to_string()
 }
 

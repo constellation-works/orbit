@@ -308,7 +308,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     // Negative control after the cold search: canonical reads still reject
     // these same bytes. If hydration takes that path, the ten-hit assertion
     // above fails, independently of the host's filesystem or CPU speed.
-    let error = task::get_task(&runtime, &matching_ids[0]).unwrap_err();
+    let error = task::get_task(runtime.stored(), &matching_ids[0]).unwrap_err();
     assert!(
         matches!(&error, OrbitError::TaskBundleCorrupt { reason, .. }
             if reason.contains("artifact manifest sha256 mismatch")),
@@ -382,7 +382,7 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
     };
     for phase in ["indexed", "reindexed"] {
         if phase == "reindexed" {
-            orbit_core::app::search::search_reindex(&runtime).unwrap();
+            orbit_core::app::search::search_reindex(runtime.stored()).unwrap();
         }
         assert!(
             found("ÉN").contains(&unicode.id),

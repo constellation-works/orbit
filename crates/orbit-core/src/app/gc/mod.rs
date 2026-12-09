@@ -176,22 +176,22 @@ impl App for GcApp {
                 estimate_bytes,
                 reclaim,
             )?),
-            Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(runtime, confirm)?),
+            Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(runtime.stored(), confirm)?),
             Command::Deployments { confirm, keep } => {
                 Outcome::Deployments(gc_deployments(runtime.base(), confirm, keep)?)
             }
             Command::Audit {
                 confirm,
                 older_than_days,
-            } => Outcome::Audit(gc_audit(runtime, confirm, older_than_days)?),
+            } => Outcome::Audit(gc_audit(runtime.stored(), confirm, older_than_days)?),
             Command::Runs {
                 confirm,
                 older_than_days,
-            } => Outcome::Runs(gc_runs(runtime, confirm, older_than_days)?),
+            } => Outcome::Runs(gc_runs(runtime.stored(), confirm, older_than_days)?),
             Command::Journal {
                 confirm,
                 older_than_days,
-            } => Outcome::Journal(gc_journal(runtime, confirm, older_than_days)?),
+            } => Outcome::Journal(gc_journal(runtime.stored(), confirm, older_than_days)?),
         })
     }
 }

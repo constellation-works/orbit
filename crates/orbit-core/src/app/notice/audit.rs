@@ -5,7 +5,7 @@ use orbit_store::contract::NoticeRow;
 use orbit_types::record::{AuthorClass, Notice};
 use orbit_types::telemetry::AuditEventStatus;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -30,7 +30,7 @@ impl NoticeAudit {
 
     /// Record the outcome. An audit failure is logged, never raised: it
     /// must not turn a committed write into a reported failure.
-    pub(super) fn record(mut self, runtime: &OrbitRuntime, result: &Result<String, &OrbitError>) {
+    pub(super) fn record(mut self, runtime: &Stored, result: &Result<String, &OrbitError>) {
         let status = match result {
             Ok(id) => {
                 self.target = Some(id.clone());
@@ -59,7 +59,7 @@ impl NoticeAudit {
             );
         }
         let tool_name = format!("orbit.notice.{}", self.verb);
-        let workspace_id = runtime.workspace_id().ok();
+        let workspace_id = runtime.base().workspace_id().ok();
         if let Err(error) = record_system_audit_event(
             runtime,
             SystemAuditEvent {

@@ -161,7 +161,7 @@ impl ConsensusReader<'_> {
                 now,
             )?;
             let revision =
-                ResidentAuthority::from_history(&task::get_task_history(rt, mandate)?)
+                ResidentAuthority::from_history(&task::get_task_history(rt.stored(), mandate)?)
                     .map_err(|error| {
                         OrbitError::Execution(format!("invalid resident authority record: {error}"))
                     })?

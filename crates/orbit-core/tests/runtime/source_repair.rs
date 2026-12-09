@@ -177,7 +177,9 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         error.to_string().contains("cancelled"),
         "generic resume retains its terminal-state boundary: {error}"
     );
-    let crew_source = task::get_task(&f.runtime, &f.task).unwrap().crew_source;
+    let crew_source = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .crew_source;
     let input = f.submit(f.inspect());
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
@@ -187,7 +189,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     assert_eq!(
         run.retry_source_run_id.as_deref(),
         Some(f.source.run_id.as_str())
@@ -197,7 +199,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         json!(crew_source),
         "source recovery must retain normal crew provenance, not invent an explicit override"
     );
-    let reserved = task::get_task_history(&f.runtime, &f.task)
+    let reserved = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "source_repair_reserved")
@@ -208,7 +210,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     );
     assert_eq!(run.input.as_ref().unwrap()["completion"], "review");
     assert_eq!(run.input.as_ref().unwrap()["auto_fix"], false);
-    let state = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     assert!(
@@ -409,8 +411,12 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                             .insert(index, f.state.pipeline[step].clone());
                     }
                 }
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state)
-                    .unwrap();
+                orbit_core::app::run::write_run_state(
+                    f.runtime.stored(),
+                    &f.source.run_id,
+                    &f.state,
+                )
+                .unwrap();
                 // Re-inspection also refuses a self-consistent but foreign chain.
                 let error = orbit_core::adapter::tool_execution::run_tool_as_human(
                     &f.runtime,
@@ -443,7 +449,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     "submit {case}: {error}"
                 );
                 assert!(
-                    !task::get_task_history(&f.runtime, &f.task)
+                    !task::get_task_history(f.runtime.stored(), &f.task)
                         .unwrap()
                         .iter()
                         .any(|e| e.event == "source_repair_reserved"),
@@ -479,8 +485,12 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             }
             "missing_checkpoint" => {
                 f.state.pipeline.as_object_mut().unwrap().remove("push");
-                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state)
-                    .unwrap();
+                orbit_core::app::run::write_run_state(
+                    f.runtime.stored(),
+                    &f.source.run_id,
+                    &f.state,
+                )
+                .unwrap();
             }
             "foreign" => {
                 // The normal upsert preserves the trusted origin. Corrupt it
@@ -545,7 +555,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             "submit {case}: {error}"
         );
         assert!(
-            !task::get_task_history(&f.runtime, &f.task)
+            !task::get_task_history(f.runtime.stored(), &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "source_repair_reserved"),
@@ -590,7 +600,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
-        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["review"]["timing"], timing);
         assert_eq!(
             run.input.as_ref().unwrap()["__source_repair"]["review"],
@@ -682,12 +692,12 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
                     .contains("lacks this run's successful publication"),
                 "{refused}"
             );
-            let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+            let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
                 .unwrap()
                 .unwrap();
             state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
             state.record_pipeline_output("push", pushed);
-            orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
             f.action("candidate_validate",json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
             let published = f.action("git_push", followup);
             assert_eq!(published["force_with_lease"], true);
@@ -739,7 +749,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
                 .unwrap_err();
             assert!(error.to_string().contains("review_gate_blocked"), "{error}");
             assert_eq!(
-                task::get_task(&f.runtime, &f.task).unwrap().status,
+                task::get_task(f.runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Review
             );
         } else {
@@ -772,7 +782,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     assert_eq!(results.0["run_id"], results.1["run_id"]);
     let id = results.0["run_id"].as_str().unwrap();
     f.wait(id);
-    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     run.state = JobRunState::Cancelled;
     run.finished_at = Some(Utc::now());
     f.runtime
@@ -791,7 +801,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     .unwrap();
     assert_eq!(replay["run_id"], id);
     assert_eq!(replay["state"], "cancelled");
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
         history
             .iter()
@@ -824,7 +834,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         "{error}"
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")
@@ -886,7 +896,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
             "{error}"
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Review
         );
         f.assert_original();
@@ -912,7 +922,8 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
         let before = git(&checkout, &["branch", "--show-current"]);
         if case == "cancelled" {
-            let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+            let mut run =
+                orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
             run.state = JobRunState::Cancelled;
             run.finished_at = Some(Utc::now());
             f.runtime
@@ -1002,7 +1013,7 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         "{error}"
     );
     assert!(
-        !task::get_task_history(&f.runtime, &f.task)
+        !task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "source_repair_reserved")

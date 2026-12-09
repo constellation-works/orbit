@@ -70,7 +70,7 @@ impl PilotRequest {
         let mut unsupported = Vec::new();
         let mut by_crew: Vec<(Option<String>, Vec<String>)> = Vec::new();
         for task_id in &self.task_ids {
-            let task = task::get_task(runtime, task_id)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
             if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
                 unsupported.push(format!("{} (status {})", task.id, task.status));
             }

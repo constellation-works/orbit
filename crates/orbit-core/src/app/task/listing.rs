@@ -17,6 +17,7 @@ use crate::app::task::{
     task_listing_field_json,
 };
 use crate::app::tool_fields::parse_task_priority;
+use crate::runtime::Stored;
 
 pub(super) fn statuses(input: &OperationInput) -> Result<Vec<TaskStatus>, OrbitError> {
     input
@@ -159,10 +160,10 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
                     object.insert(
                         "pilot_warnings".into(),
                         json!(crate::app::task::pilot::task_pilot_warning_findings(
-                            runtime,
+                            runtime.stored(),
                             &row.task,
                             &row.comments,
-                            &|id: &str| task::warning_prerequisite_is_done(runtime, id),
+                            &|id: &str| task::warning_prerequisite_is_done(runtime.stored(), id),
                         )),
                     );
                 }
@@ -203,7 +204,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         payload["warnings"] = json!(warnings);
     }
     if empty {
-        let unindexed = crate::migrate::task_bundle::unindexed_task_bundle_count(runtime)?;
+        let unindexed = crate::migrate::task_bundle::unindexed_task_bundle_count(runtime.stored())?;
         if unindexed > 0 {
             payload["unindexed_bundle_count"] = json!(unindexed);
         }
@@ -278,10 +279,7 @@ pub(super) fn projection_fields(
 /// `orbit.task.eligible`: candidates whose lock surface overlaps no
 /// `in-progress` / `review` task's surface. `conflicting` is present only with
 /// `explain`.
-pub(super) fn eligible(
-    runtime: &OrbitRuntime,
-    input: &OperationInput,
-) -> Result<Value, OrbitError> {
+pub(super) fn eligible(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError> {
     let eligibility = task::task_eligibility(
         runtime,
         &TaskEligibilityQuery {

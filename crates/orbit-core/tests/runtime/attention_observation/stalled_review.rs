@@ -99,7 +99,7 @@ fn attention(runtime: &OrbitRuntime, id: &str) -> Value {
 }
 
 fn projection(runtime: &OrbitRuntime, id: &str) -> Option<Value> {
-    let row = task::observe_task_row(runtime, id).unwrap();
+    let row = task::observe_task_row(runtime.stored(), id).unwrap();
     let detail = orbit_core::app::run::delivery_attention(runtime, &row).unwrap();
     assert_eq!(
         orbit_core::app::run::delivery_attention_map(runtime, [&row])
@@ -306,7 +306,7 @@ fn failed_delivery_clears_on_repaired_open_head() {
         "landing_review".into(),
         json!({}),
     );
-    orbit_core::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run_id, &state).unwrap();
     assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
     assert_eq!(
         projection(&runtime, &id).unwrap()["stalled_kind"],

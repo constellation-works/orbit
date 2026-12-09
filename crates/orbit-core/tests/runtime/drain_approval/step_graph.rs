@@ -30,7 +30,7 @@ impl Workspace {
                 return found;
             }
             if Instant::now() >= deadline {
-                let state = orbit_core::app::run::read_run_state(&self.runtime, drain)
+                let state = orbit_core::app::run::read_run_state(self.runtime.stored(), drain)
                     .unwrap()
                     .unwrap();
                 let children = state
@@ -115,7 +115,7 @@ impl Workspace {
 
     /// The children of `drain` running `job`, oldest first.
     pub(super) fn children(&self, drain: &str, job: &str) -> Vec<String> {
-        orbit_core::app::run::read_run_state(&self.runtime, drain)
+        orbit_core::app::run::read_run_state(self.runtime.stored(), drain)
             .unwrap()
             .map(|state| {
                 state
@@ -208,7 +208,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
 
     // The first pass starts the pilot, and admission does not wait for it.
     let pilot = workspace.claimed_pilot(&drain, 0);
-    let initial_input = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let initial_input = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .initial_input;
@@ -274,7 +274,8 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     )
     .unwrap();
     workspace.wait_for(&drain, "the drain loop to end", || {
-        let state = orbit_core::app::run::read_run_state(&workspace.runtime, &drain).unwrap()?;
+        let state =
+            orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain).unwrap()?;
         (state.pipeline["drain"]["broke"] == true).then_some(())
     });
     // approval_join polls live pilots for up to its 3600s bound, so a claimed
@@ -297,7 +298,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     // before the release marker and temporary root are removed.
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+        orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
             .unwrap()
             .unwrap()
             .child_dispatches
@@ -341,7 +342,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
         workspace.run(&drain).input.as_ref().unwrap()["auto_concurrency"],
         "enforce"
     );
-    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -359,7 +360,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     );
 
     assert_eq!(workspace.status(&late), TaskStatus::Backlog);
-    let report = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let report = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

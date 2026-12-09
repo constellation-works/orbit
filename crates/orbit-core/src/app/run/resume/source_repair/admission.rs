@@ -37,6 +37,7 @@ use crate::app::run::resume::resume_lineage_run_ids;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 #[derive(Deserialize)]
@@ -138,12 +139,12 @@ struct SourceRepairSubmission<'a> {
 
 impl SourceRepairSubmission<'_> {
     fn resolve_reservation_decision(&self) -> Result<ReservationDecision, OrbitError> {
-        let reservations = history(self.rt, self.request.task_id)?;
+        let reservations = history(self.rt.stored(), self.request.task_id)?;
         let prior = reservations
             .iter()
             .find(|record| record.request_key == self.request.request_key);
         let originals = orbit_types::workflow::source_repair_reservations(&task::get_task_history(
-            self.rt,
+            self.rt.stored(),
             self.request.task_id,
         )?)
         .map_err(|err| refuse(err.to_string()))?;
@@ -213,7 +214,7 @@ impl SourceRepairSubmission<'_> {
             return Ok(None);
         };
         let Some(run) = source_repair_linked_run(
-            self.rt,
+            self.rt.stored(),
             self.request.task_id,
             self.request.source_id,
             self.request.request_key,
@@ -240,7 +241,7 @@ impl SourceRepairSubmission<'_> {
         // A lost spawn reply can leave the durable run without its
         // post-insert link. Append the corroborated link, never start
         // another worker or rewrite the original receipt.
-        if !task::get_task_history(self.rt, self.request.task_id)?
+        if !task::get_task_history(self.rt.stored(), self.request.task_id)?
             .iter()
             .any(|entry| {
                 entry.event == SOURCE_REPAIR_LINKED
@@ -289,11 +290,12 @@ impl SourceRepairSubmission<'_> {
         if let Some(wait) = task::recovery_wait(self.rt, &task)? {
             return Err(OrbitError::InvalidInput(wait.detail()));
         }
-        if let Some(hold) = task::schedule_hold(self.rt, &task)? {
+        if let Some(hold) = task::schedule_hold(self.rt.stored(), &task)? {
             return Err(hold.refusal(&task.id));
         }
-        let source_state = crate::app::run::read_run_state(self.rt, self.request.source_id)?
-            .ok_or_else(|| refuse("source checkpoints missing"))?;
+        let source_state =
+            crate::app::run::read_run_state(self.rt.stored(), self.request.source_id)?
+                .ok_or_else(|| refuse("source checkpoints missing"))?;
         if super::inline_publication::requires_fresh_rework_authority(&source, &source_state) {
             if self.request.unmet_acceptance.is_none()
                 || self.request.policy_digest.as_deref()
@@ -330,9 +332,9 @@ impl SourceRepairSubmission<'_> {
         }
         // Resolve all deterministic lifecycle, lineage and policy prerequisites
         // before appending either reservation or fresh consent.
-        let (ancestors, lineage) = resume_lineage_run_ids(self.rt, &source)?;
+        let (ancestors, lineage) = resume_lineage_run_ids(self.rt.stored(), &source)?;
         let mut fresh = json!({"task_ids":[task.id]});
-        crate::app::port::JobReview(self.rt).install_review_admission(
+        crate::app::port::JobReview(self.rt.stored()).install_review_admission(
             workflow::TASK_PR_PIPELINE_JOB,
             &mut fresh,
             None,
@@ -360,7 +362,7 @@ impl SourceRepairSubmission<'_> {
         let authorization = match decision {
             ReservationDecision::New { existing } => {
                 let spent = pr_auto_fix_attempts(
-                    &task::get_task_history(self.rt, &task.id)?,
+                    &task::get_task_history(self.rt.stored(), &task.id)?,
                     &self.request.binding.pull_request,
                 )
                 .len()
@@ -556,7 +558,7 @@ pub(crate) fn submit_delivery_recovery(
         // A refusal of a blocked task whose stopped run never published names
         // the requeue route; the refusal and its admission are unchanged.
         let refused = RefusedRecovery {
-            rt,
+            rt: rt.stored(),
             task_id,
             source_id,
         };
@@ -590,7 +592,7 @@ pub(crate) fn submit_delivery_recovery(
             }
             DeliveryRecoveryAuthority::Operator { actor, provenance } => {
                 let key = format!("operator-resume:{source_id}");
-                let prior = history(rt, task_id)?
+                let prior = history(rt.stored(), task_id)?
                     .into_iter()
                     .find(|record| record.request_key == key);
                 // A replay answers with its recorded run, even after the task
@@ -600,7 +602,7 @@ pub(crate) fn submit_delivery_recovery(
                     Some(record) => record.binding,
                     None => {
                         if !matches!(
-                            task::get_task(rt, task_id)?.status,
+                            task::get_task(rt.stored(), task_id)?.status,
                             TaskStatus::Blocked | TaskStatus::Review
                         ) {
                             return Err(refuse(
@@ -650,7 +652,7 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     {
         Some((retry_id, retry, _)) => (retry_id, retry),
         None => {
-            let Some(source) = crate::app::run::get_job_run_backend(rt, bound_id)? else {
+            let Some(source) = crate::app::run::get_job_run_backend(rt.stored(), bound_id)? else {
                 return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
             };
             (bound_id.to_string(), source)
@@ -658,7 +660,7 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     };
     let source_id = source_id.as_str();
     let source_state = Some(source.state);
-    let Some(state) = crate::app::run::read_run_state(rt, source_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), source_id)? else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     };
     if !repairable_published_source(rt, &source, &task.id)? {
@@ -720,7 +722,7 @@ fn source_rework_policy(
     )
     .map_err(|e| refuse(e.to_string()))?;
     let mut fresh = json!({"task_ids":[]});
-    crate::app::port::JobReview(rt).install_review_admission(
+    crate::app::port::JobReview(rt.stored()).install_review_admission(
         workflow::TASK_PR_PIPELINE_JOB,
         &mut fresh,
         None,
@@ -752,7 +754,7 @@ pub(crate) fn validate_source_repair_admission(
             "claimed executions cannot apply operator source repair",
         ));
     }
-    let run = crate::app::run::get_job_run_backend(rt, run_id)?
+    let run = crate::app::run::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| refuse("repair run missing"))?;
     let record: SourceRepairAdmission = serde_json::from_value(
         run.input
@@ -763,10 +765,10 @@ pub(crate) fn validate_source_repair_admission(
     )
     .map_err(|e| refuse(e.to_string()))?;
     let binding = &record.binding;
-    let task = task::get_task(rt, &binding.task_id)?;
-    let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
+    let task = task::get_task(rt.stored(), &binding.task_id)?;
+    let source = crate::app::run::get_job_run_backend(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let state = crate::app::run::read_run_state(rt, &binding.source_run_id)?
+    let state = crate::app::run::read_run_state(rt.stored(), &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     let definition = source_repair_definition(rt, &source)?;
     if super::inline_publication::requires_fresh_rework_authority(&source, &state)
@@ -812,7 +814,7 @@ pub(crate) fn validate_source_repair_admission(
     }
     if !super::adoption::admitted_task_matches(
         &task,
-        &task::get_task_history(rt, &task.id)?,
+        &task::get_task_history(rt.stored(), &task.id)?,
         run_id,
         record.authorized_at,
         &binding.task_digest,
@@ -840,8 +842,8 @@ pub(crate) fn validate_source_repair_admission(
         || !repairable_published_source(rt, &source, &task.id)?
         || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
         || rt.stores().jobs().local_pull_for_run(run_id)?.is_some()
-        || !task::resolve_task_execution_claims(rt, &task.id)?.is_empty()
-        || !history(rt, &task.id)?
+        || !task::resolve_task_execution_claims(rt.stored(), &task.id)?.is_empty()
+        || !history(rt.stored(), &task.id)?
             .iter()
             .any(|r| digest(r).ok() == digest(&record).ok())
     {
@@ -886,13 +888,13 @@ pub(crate) fn source_repair_request(
                 None
             };
             let mut fresh = json!({"task_ids":[request.task_id]});
-            crate::app::port::JobReview(rt).install_review_admission(
+            crate::app::port::JobReview(rt.stored()).install_review_admission(
                 workflow::TASK_PR_PIPELINE_JOB,
                 &mut fresh,
                 None,
                 false,
             )?;
-            let source_state = crate::app::run::read_run_state(rt, &source_id)?
+            let source_state = crate::app::run::read_run_state(rt.stored(), &source_id)?
                 .ok_or_else(|| refuse("source checkpoints missing"))?;
             let policy_digest = if super::inline_publication::requires_fresh_rework_authority(
                 &source,
@@ -907,7 +909,7 @@ pub(crate) fn source_repair_request(
                 None
             };
             let reservations = orbit_types::workflow::source_repair_reservations(
-                &task::get_task_history(rt, &request.task_id)?,
+                &task::get_task_history(rt.stored(), &request.task_id)?,
             )
             .map_err(|e| refuse(e.to_string()))?;
             let mut inspection = json!({
@@ -915,7 +917,8 @@ pub(crate) fn source_repair_request(
                 "review":fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY],
                 "policy_digest":policy_digest,
                 "reservations":reservations,
-                "reservation_digests":source_repair_reservation_digests(rt, &request.task_id)?,
+                "reservation_digests":
+                    source_repair_reservation_digests(rt.stored(), &request.task_id)?,
             });
             // The exact bytes the binding's digest names, for the operator
             // to review before submitting: text when they are valid UTF-8,
@@ -1096,9 +1099,9 @@ fn observe_source_repair(
     adopt_retained: bool,
     allow_base_only_merge: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-    let source = crate::app::run::get_job_run_backend(rt, source_id)?
+    let source = crate::app::run::get_job_run_backend(rt.stored(), source_id)?
         .ok_or_else(|| refuse("source run missing"))?;
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let local = rt
         .automation_machine_identity()
         .ok_or_else(|| refuse("local machine identity unavailable"))?;
@@ -1120,7 +1123,7 @@ fn observe_source_repair(
             .as_ref()
             .is_none_or(|origin| origin.machine_id != local)
         || rt.stores().jobs().local_pull_for_run(source_id)?.is_some()
-        || !task::resolve_task_execution_claims(rt, task_id)?.is_empty()
+        || !task::resolve_task_execution_claims(rt.stored(), task_id)?.is_empty()
         || source.input.as_ref().is_none_or(|input| {
             input.get("claimed").and_then(Value::as_bool) == Some(true)
                 || carried_task_ids(input) != BTreeSet::from([task_id.to_string()])
@@ -1138,21 +1141,21 @@ fn observe_source_repair(
     let mut held_retry_lineage = None;
     if source.state == JobRunState::Held {
         if task.job_run_id.as_deref() != Some(source_id) {
-            held_retry_lineage = held_completion_retry_lineage(rt, &source, &task, None)?;
+            held_retry_lineage = held_completion_retry_lineage(rt.stored(), &source, &task, None)?;
             if held_retry_lineage.is_none() {
                 return Err(refuse("held publication is no longer the task's bound run"));
             }
         }
         require_current_requeue_source(
-            rt,
+            rt.stored(),
             &task,
             &source,
             source_id,
-            &task::get_task_history(rt, task_id)?,
+            &task::get_task_history(rt.stored(), task_id)?,
         )?;
     } else if task.job_run_id.as_deref() == Some(source_id)
         && !(source.state == JobRunState::Failed
-            && crate::app::run::read_run_state(rt, source_id)?
+            && crate::app::run::read_run_state(rt.stored(), source_id)?
                 .as_ref()
                 .is_some_and(super::inline_publication::kept_inline_publication))
     {
@@ -1170,16 +1173,17 @@ fn observe_source_repair(
         if let Some(listed) = newest
             .first()
             .filter(|run| run.run_id != source_id && run.state == JobRunState::Held)
-            && let Some(held) = crate::app::run::get_job_run_backend(rt, &listed.run_id)?
+            && let Some(held) = crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id)?
             && (held.retry_source_run_id.as_deref() == Some(source_id)
-                || held_completion_retry_lineage(rt, &held, &task, Some(source_id))?.is_some())
+                || held_completion_retry_lineage(rt.stored(), &held, &task, Some(source_id))?
+                    .is_some())
         {
             require_current_requeue_source(
-                rt,
+                rt.stored(),
                 &task,
                 &source,
                 source_id,
-                &task::get_task_history(rt, task_id)?,
+                &task::get_task_history(rt.stored(), task_id)?,
             )?;
         }
     }
@@ -1192,7 +1196,7 @@ fn observe_source_repair(
             "a resumed source's task must remain bound to its original checkpoint owner",
         ));
     }
-    let state = crate::app::run::read_run_state(rt, source_id)?
+    let state = crate::app::run::read_run_state(rt.stored(), source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     let inline = source.state == JobRunState::Failed
         && super::inline_publication::kept_inline_publication(&state);
@@ -1379,7 +1383,7 @@ pub(super) fn task_pr_association(task: &Task, number: &str, url: &str) -> Resul
     Ok(())
 }
 
-fn history(runtime: &OrbitRuntime, task: &str) -> Result<Vec<SourceRepairAdmission>, OrbitError> {
+fn history(runtime: &Stored, task: &str) -> Result<Vec<SourceRepairAdmission>, OrbitError> {
     orbit_types::workflow::source_repair_authorizations(&task::get_task_history(runtime, task)?)
         .map_err(|error| refuse(format!("unreadable repair reservation: {error}")))
 }

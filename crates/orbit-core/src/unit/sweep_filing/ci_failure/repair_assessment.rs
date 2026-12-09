@@ -18,6 +18,7 @@ use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 
@@ -153,7 +154,7 @@ impl<'a> Assessor<'a> {
                 return Err("assessment_budget_exhausted".into());
             }
             self.remaining -= 1;
-            let owner = task::get_task(self.runtime, &candidate.id)
+            let owner = task::get_task(self.runtime.stored(), &candidate.id)
                 .map_err(|_| "completed_owner_unavailable")?;
             match self.verify(&owner, cluster) {
                 Ok(evidence) => return Ok(Some((owner.id, evidence))),
@@ -201,7 +202,7 @@ impl<'a> Assessor<'a> {
         {
             return Err("invalid_artifact_reference".into());
         }
-        let manifest = task::get_task_artifact_manifest(self.runtime, &owner.id)
+        let manifest = task::get_task_artifact_manifest(self.runtime.stored(), &owner.id)
             .map_err(|_| "artifact_manifest_unavailable")?;
         let entry = manifest
             .iter()
@@ -210,7 +211,7 @@ impl<'a> Assessor<'a> {
         if entry.size_bytes > MAX_ARTIFACT_BYTES as u64 {
             return Err("artifact_budget_exhausted".into());
         }
-        let artifact = task::get_task_artifact(self.runtime, &owner.id, path)
+        let artifact = task::get_task_artifact(self.runtime.stored(), &owner.id, path)
             .map_err(|_| "artifact_unavailable")?
             .ok_or("artifact_missing")?;
         if artifact.content.len() > MAX_ARTIFACT_BYTES {
@@ -234,9 +235,10 @@ impl<'a> Assessor<'a> {
     fn verify_delivery(&self, owner: &Task, assessment: &RepairAssessment) -> AssessmentResult<()> {
         let run = crate::app::run::show_job_run(self.runtime, &assessment.delivery_run_id)
             .map_err(|_| "delivery_run_unavailable")?;
-        let state = crate::app::run::read_run_state(self.runtime, &assessment.delivery_run_id)
-            .map_err(|_| "delivery_state_unavailable")?
-            .ok_or("delivery_state_missing")?;
+        let state =
+            crate::app::run::read_run_state(self.runtime.stored(), &assessment.delivery_run_id)
+                .map_err(|_| "delivery_state_unavailable")?
+                .ok_or("delivery_state_missing")?;
         let completion = state
             .step_output(assessment.delivery_step_index)
             .ok_or("delivery_step_missing")?;
@@ -473,7 +475,7 @@ fn validate_results(
 /// converge without appending comments or rewriting the owner's task meaning.
 /// Returns one `deferred_attribution` entry per run while a claim holds it.
 pub(super) fn retain(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     owner: &str,
     cluster: &FailureCluster,
     evidence: &Value,

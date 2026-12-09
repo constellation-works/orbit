@@ -172,7 +172,7 @@ fn host_using(proc_root: &Path, used: u64) {
 }
 
 fn admission_fit(pair: &Pair, drain: &str) -> Option<PullAdmissionFit> {
-    orbit_core::app::run::read_run_state(&pair.follower, drain)
+    orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -455,7 +455,8 @@ fn shadow_and_off_followers_request_without_a_list() {
                 "{records:?}"
             );
             let report =
-                orbit_core::unit::workspace_auto::forecast_accuracy(&pair.follower).unwrap();
+                orbit_core::unit::workspace_auto::forecast_accuracy(pair.follower.stored())
+                    .unwrap();
             let counts = &report.drains[0];
             assert_eq!(
                 (
@@ -718,7 +719,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     "an expired request must reacquire capacity before re-send"
                 );
                 assert!(pair.leaf_runs().is_empty());
-                let counters = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+                let counters = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
                     .unwrap()
                     .unwrap()
                     .pull_drain
@@ -754,7 +755,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     "{shown}"
                 );
                 let report = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-                    &pair.follower,
+                    pair.follower.stored(),
                     AccuracySelection {
                         since: Utc::now() - ChronoDuration::minutes(1),
                         last: None,
@@ -965,7 +966,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 .unwrap();
 
             let report = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-                &pair.follower,
+                pair.follower.stored(),
                 AccuracySelection {
                     since: record.forecast_at - ChronoDuration::minutes(1),
                     last: None,
@@ -1140,7 +1141,7 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
         assert!(pass["error"].is_null(), "{pass}");
         assert_eq!(pass["admitted"], 0, "{pass}");
         assert_eq!(pair.wire.calls("orbit.task.pull").len(), sends);
-        let counters = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+        let counters = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
             .unwrap()
             .unwrap()
             .pull_drain

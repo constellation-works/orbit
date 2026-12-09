@@ -58,7 +58,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     .unwrap();
                 let seeded =
                     PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone());
-                crate::app::run::write_run_state(&runtime, &run.run_id, &seeded).unwrap();
+                crate::app::run::write_run_state(runtime.stored(), &run.run_id, &seeded).unwrap();
                 let held = final_state == JobRunState::Held;
                 let hold = held.then(|| ReviewEvidenceHold {
                     schema_version: 1,
@@ -144,7 +144,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 })
                 .expect("ORB-14525: a summary fault must not escape before terminal finalization");
 
-                let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+                let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
                     .unwrap()
                     .unwrap();
                 assert_eq!(stored.state, final_state, "{options:?}, {fault:?}");
@@ -152,7 +152,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 match fault {
                     SummaryFault::State => {
                         assert_eq!(
-                            crate::app::run::read_run_state(&runtime, &run.run_id)
+                            crate::app::run::read_run_state(runtime.stored(), &run.run_id)
                                 .unwrap()
                                 .unwrap(),
                             seeded
@@ -177,7 +177,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     SummaryFault::Diagnostic => {
                         assert!(stored.steps.is_empty(), "the diagnostic fault must fire");
                         assert_eq!(
-                            crate::app::run::read_run_state(&runtime, &run.run_id)
+                            crate::app::run::read_run_state(runtime.stored(), &run.run_id)
                                 .unwrap()
                                 .unwrap()
                                 .pipeline,
@@ -258,7 +258,7 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
                 .mark_job_run_running(&run.run_id, started, std::process::id())
                 .unwrap();
             let seeded = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone());
-            crate::app::run::write_run_state(&runtime, &run.run_id, &seeded).unwrap();
+            crate::app::run::write_run_state(runtime.stored(), &run.run_id, &seeded).unwrap();
             let result = V2JobRunResult {
                 run_id: run.run_id.clone(),
                 job_name: run.job_id.clone(),
@@ -285,12 +285,12 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             )
             .unwrap();
 
-            let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+            let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
                 .unwrap()
                 .unwrap();
             let case = format!("{job}, as_error={as_error}: {:?}", stored.steps);
             let deferred = crate::app::audit::audit_failure_incidents(
-                &runtime,
+                runtime.stored(),
                 &orbit_store::contract::FailureIncidentQuery::default(),
             )
             .unwrap()
@@ -382,7 +382,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
         .mark_job_run_running(&run.run_id, started, std::process::id())
         .unwrap();
     crate::app::run::write_run_state(
-        &runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     )
@@ -410,7 +410,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
         V2RunFinalizationOptions::DETACHED_WORKER,
     )
     .unwrap();
-    let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+    let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(stored.state, JobRunState::Held);
@@ -445,7 +445,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         .mark_job_run_running(&run.run_id, started, std::process::id())
         .unwrap();
     crate::app::run::write_run_state(
-        &runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     )
@@ -506,7 +506,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         V2RunFinalizationOptions::DETACHED_WORKER,
     )
     .unwrap();
-    let stored = crate::app::run::get_job_run_backend(&runtime, &run.run_id)
+    let stored = crate::app::run::get_job_run_backend(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     let state_of = |id: &str| {

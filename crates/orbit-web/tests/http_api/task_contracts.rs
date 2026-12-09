@@ -269,7 +269,7 @@ fn assert_journal_aborted_by_core_read(fixture: &Fixture, journal_id: &str, task
             .unwrap()
     };
     assert_eq!(state(), "prepared");
-    task::get_task(&fixture.runtime, task_id).unwrap();
+    task::get_task(fixture.runtime.stored(), task_id).unwrap();
     assert_eq!(state(), "aborted");
 }
 
@@ -638,7 +638,7 @@ fn update_task_refuses_to_fabricate_or_reopen_a_completion() {
 
 /// Selectors the task's latest creation grant names, `None` when it has none.
 fn creation_grant(runtime: &OrbitRuntime, task_id: &str) -> Option<Value> {
-    let history = task::get_task_history(runtime, task_id).expect("task history");
+    let history = task::get_task_history(runtime.stored(), task_id).expect("task history");
     let grant = history
         .iter()
         .rev()
@@ -1001,7 +1001,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     },
                 )
                 .unwrap();
-            let blocked_at = task::get_task_history(runtime, &task.id)
+            let blocked_at = task::get_task_history(runtime.stored(), &task.id)
                 .unwrap()
                 .into_iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -1027,7 +1027,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     },
                 )
                 .unwrap();
-            let blocked = task::get_task(runtime, &task.id).unwrap();
+            let blocked = task::get_task(runtime.stored(), &task.id).unwrap();
 
             let machine_name = Some("http-fixture".to_string());
             let claim = fixture_store::contract::ExecutionClaim {
@@ -1357,7 +1357,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                     "complete_pr".to_string(),
                     json!({}),
                 );
-                orbit_core::app::run::write_run_state(runtime, run_id, &doc)
+                orbit_core::app::run::write_run_state(runtime.stored(), run_id, &doc)
                     .expect("write run state");
             };
             seed_run(
@@ -1489,7 +1489,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
             );
             // The retained ledger is unchanged: admission and push remain,
             // with their original attempt and budget.
-            let history = task::get_task_history(runtime, &recovered.id).expect("history");
+            let history = task::get_task_history(runtime.stored(), &recovered.id).expect("history");
             let events = |name: &str| {
                 history
                     .iter()
@@ -1803,7 +1803,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             );
             let expiry_events = || {
                 orbit_core::app::audit::list_audit_events(
-                    runtime,
+                    runtime.stored(),
                     None,
                     Some("orbit.task.locks.reserve".into()),
                     None,
@@ -2464,7 +2464,9 @@ fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
                 "retired POST comment must be ignored: {unscheduled_body}"
             );
 
-            let count_before = task::list_tasks(&fixture.runtime).expect("tasks").len();
+            let count_before = task::list_tasks(fixture.runtime.stored())
+                .expect("tasks")
+                .len();
 
             // Invalid holds, malformed/local schedules, invalid status/complexity,
             // body workspace, and unauthorized operator-only fields write nothing.
@@ -2499,7 +2501,9 @@ fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
                 );
             }
 
-            let count_after = task::list_tasks(&fixture.runtime).expect("tasks").len();
+            let count_after = task::list_tasks(fixture.runtime.stored())
+                .expect("tasks")
+                .len();
             assert_eq!(
                 count_after, count_before,
                 "refused HTTP creates must not write tasks"

@@ -81,8 +81,12 @@ impl WaitingOwner {
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
         let accepted =
-            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
-        if landing::landing_attempts(runtime).unwrap().is_empty() {
+            orbit_core::app::review::accepted_task_handoff(runtime.stored(), &delivered.claim_id)
+                .unwrap();
+        if landing::landing_attempts(runtime.stored())
+            .unwrap()
+            .is_empty()
+        {
             let context = ClaimInvocation::trusted_operator(
                 delivered.task_id.clone(),
                 delivered.claim_id.clone(),
@@ -130,7 +134,7 @@ impl WaitingOwner {
     }
 
     fn attempt(&self) -> LandingAttempt {
-        landing::landing_attempts(&self.owner.pair.wire.owner)
+        landing::landing_attempts(self.owner.pair.wire.owner.stored())
             .unwrap()
             .remove(0)
     }
@@ -283,12 +287,16 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
             "the owner requested the merge"
         );
         assert_eq!(
-            landing::landing_attempt_record(&fixture.owner.pair.wire.owner, &fixture.handoff, 1)
-                .unwrap(),
+            landing::landing_attempt_record(
+                fixture.owner.pair.wire.owner.stored(),
+                &fixture.handoff,
+                1
+            )
+            .unwrap(),
             Some(stopped)
         );
         let history =
-            task::get_task_history(&fixture.owner.pair.wire.owner, &fixture.task).unwrap();
+            task::get_task_history(fixture.owner.pair.wire.owner.stored(), &fixture.task).unwrap();
         let note = history
             .iter()
             .find(|entry| entry.event == "landing_retry_reserved")
@@ -336,7 +344,7 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
             }
         }
         let history =
-            task::get_task_history(&fixture.owner.pair.wire.owner, &fixture.task).unwrap();
+            task::get_task_history(fixture.owner.pair.wire.owner.stored(), &fixture.task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -498,7 +506,7 @@ fn a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox() {
     assert_eq!(reopened[0].attempt, 2);
     assert!(reopened[0].submitted);
     let runtime = &unrecorded.owner.pair.wire.owner;
-    let archived = landing::landing_attempt_record(runtime, &unrecorded.handoff, 1)
+    let archived = landing::landing_attempt_record(runtime.stored(), &unrecorded.handoff, 1)
         .unwrap()
         .expect("the terminal attempt is archived");
     assert_eq!(archived.state, LandingAttemptState::Stopped);
@@ -509,7 +517,7 @@ fn a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox() {
             .is_some_and(|evidence| evidence.contains("retained for guarded recovery")),
         "{archived:?}"
     );
-    let history = task::get_task_history(runtime, &unrecorded.task).unwrap();
+    let history = task::get_task_history(runtime.stored(), &unrecorded.task).unwrap();
     assert!(
         history
             .iter()
@@ -573,7 +581,8 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
         let accepted =
-            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
+            orbit_core::app::review::accepted_task_handoff(runtime.stored(), &delivered.claim_id)
+                .unwrap();
         let context = ClaimInvocation::trusted_operator(
             delivered.task_id.clone(),
             delivered.claim_id.clone(),
@@ -653,7 +662,7 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     // The fixture's dispatch opened one landing job per handoff. Ending both
     // jobs leaves each handoff open without a live job, so the next pass
     // reaches the landing path for both.
-    let attempts = landing::landing_attempts(runtime).unwrap();
+    let attempts = landing::landing_attempts(runtime.stored()).unwrap();
     assert_eq!(
         attempts.len(),
         2,

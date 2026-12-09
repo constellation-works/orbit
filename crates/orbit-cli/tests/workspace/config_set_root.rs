@@ -644,7 +644,7 @@ fn config_set_refusals_match_shared_admission_without_writes() {
         );
     }
     let events = orbit_core::app::audit::list_audit_events_filtered(
-        &runtime,
+        runtime.stored(),
         &orbit_core::test_support::fixture_store::AuditEventFilter::default(),
     )
     .unwrap();

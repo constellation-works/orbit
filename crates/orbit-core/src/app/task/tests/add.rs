@@ -14,7 +14,7 @@ fn creation_provenance_failure_keeps_one_task() {
     }
     let (_root, runtime) = test_runtime();
     let crew_history = |id: &str| {
-        task::get_task_history(&runtime, id)
+        task::get_task_history(runtime.stored(), id)
             .expect("creation history")
             .iter()
             .filter(|entry| entry.event == "crew_assigned")
@@ -32,7 +32,7 @@ fn creation_provenance_failure_keeps_one_task() {
             system_created: true,
             ..Default::default()
         };
-        let before = task::list_tasks(&runtime).expect("tasks").len();
+        let before = task::list_tasks(runtime.stored()).expect("tasks").len();
         fail_next_update();
         let id = match task::add_task_with_options(
             &runtime,
@@ -47,7 +47,7 @@ fn creation_provenance_failure_keeps_one_task() {
             Err(OrbitError::DesktopWriteAccepted { task_id, .. }) if digest.is_some() => task_id,
             Err(error) => panic!("{key:?}: the committed create must be reported: {error}"),
         };
-        let task = task::get_task(&runtime, &id).expect("the reported task exists");
+        let task = task::get_task(runtime.stored(), &id).expect("the reported task exists");
         assert!(task.crew.is_some(), "{key:?}: the create drew a crew");
         assert_eq!(
             crew_history(&id),
@@ -55,7 +55,7 @@ fn creation_provenance_failure_keeps_one_task() {
             "{key:?}: the injected fault hit provenance"
         );
         assert_eq!(
-            task::list_tasks(&runtime).expect("tasks").len(),
+            task::list_tasks(runtime.stored()).expect("tasks").len(),
             before + 1,
             "{key:?}: the failed provenance write leaves exactly one task"
         );
@@ -73,7 +73,10 @@ fn creation_provenance_failure_keeps_one_task() {
             .map(|(task, _)| task)
             .expect("keyed retry replays");
             assert_eq!(retry.id, id, "{key:?}: the retry returns the original task");
-            assert_eq!(task::list_tasks(&runtime).expect("tasks").len(), before + 1);
+            assert_eq!(
+                task::list_tasks(runtime.stored()).expect("tasks").len(),
+                before + 1
+            );
         }
     }
 }
@@ -115,7 +118,7 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
             .expect("keyed creation succeeds")
         };
         let task = create();
-        let history = task::get_task_history(&runtime, &task.id).expect("creation history");
+        let history = task::get_task_history(runtime.stored(), &task.id).expect("creation history");
         assert_eq!(
             history
                 .iter()
@@ -127,7 +130,7 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
         let replay = create();
         assert_eq!(replay, task, "replay preserves the task and its revision");
         assert_eq!(
-            task::get_task_history(&runtime, &task.id).expect("replayed history"),
+            task::get_task_history(runtime.stored(), &task.id).expect("replayed history"),
             history,
             "ORB-14352: a lost-reply retry appends no history"
         );
@@ -141,19 +144,19 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
             },
         )
         .expect("operator reassigns crew");
-        let history = task::get_task_history(&runtime, &task.id).expect("operator history");
+        let history = task::get_task_history(runtime.stored(), &task.id).expect("operator history");
         assert_eq!(
             create(),
             reassigned,
             "replay retains the operator's crew and revision"
         );
         assert_eq!(
-            task::get_task_history(&runtime, &task.id).expect("final history"),
+            task::get_task_history(runtime.stored(), &task.id).expect("final history"),
             history,
             "replay must not append stale creation provenance"
         );
     }
-    assert_eq!(task::list_tasks(&runtime).expect("tasks").len(), 2);
+    assert_eq!(task::list_tasks(runtime.stored()).expect("tasks").len(), 2);
 }
 
 fn seed_implement_activity(runtime: &crate::OrbitRuntime) -> std::path::PathBuf {
@@ -223,7 +226,9 @@ fn filing_refuses_an_unliftable_disallowed_required_tool() {
     assert_unliftable_refusal(&message, "orbit.auto_task:update");
     assert!(message.contains("mutating"), "{message}");
     assert!(
-        task::list_tasks(&runtime).expect("tasks").is_empty(),
+        task::list_tasks(runtime.stored())
+            .expect("tasks")
+            .is_empty(),
         "a refused requirement is not stored"
     );
 }
@@ -314,7 +319,7 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
         "the filed task carries no requirements"
     );
 
-    let before = task::list_tasks(&runtime).expect("tasks").len();
+    let before = task::list_tasks(runtime.stored()).expect("tasks").len();
     let error = task::add_task(
         &runtime,
         TaskAddParams {
@@ -330,7 +335,7 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
         "the catalog error names the file: {message}"
     );
     assert_eq!(
-        task::list_tasks(&runtime).expect("tasks").len(),
+        task::list_tasks(runtime.stored()).expect("tasks").len(),
         before,
         "a refused requirement is not stored"
     );

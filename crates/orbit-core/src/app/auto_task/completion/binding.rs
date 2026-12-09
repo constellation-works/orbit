@@ -80,7 +80,7 @@ fn bound_completion_outcome(
         Ok(None) => return BoundCompletion::Ordinary,
         Err(hold) => return BoundCompletion::Held(hold),
     };
-    let task = match task::get_task(runtime, task_id) {
+    let task = match task::get_task(runtime.stored(), task_id) {
         Ok(task) => task,
         Err(error) => {
             return BoundCompletion::Held(format!("task {task_id} is unreadable: {error}"));
@@ -102,10 +102,10 @@ pub(super) fn validate_completion(
     task: &Task,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskCompletionReceipt, String> {
-    let trusted = trust::trusted_identity(runtime, step, checked, record, task)?;
+    let trusted = trust::trusted_identity(runtime.stored(), step, checked, record, task)?;
     let completed_at = trusted.completed_at;
     let (candidate, evidence, artifacts, authority) =
-        trust::admitted_evidence(runtime, contract, &trusted)?;
+        trust::admitted_evidence(runtime.stored(), contract, &trusted)?;
     let (verdict, adapter_digest) = adapter::run_adapter(
         runtime,
         step,

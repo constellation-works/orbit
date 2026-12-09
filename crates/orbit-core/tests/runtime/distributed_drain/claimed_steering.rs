@@ -35,7 +35,7 @@ fn operator_comment(owner: &OrbitRuntime, task: &str, message: &str) -> CommentL
         "human:operator".into(),
     )
     .expect("an operator comments on the owner's task");
-    let comments = task::get_task_comments(owner, task).unwrap();
+    let comments = task::get_task_comments(owner.stored(), task).unwrap();
     CommentLogMark {
         position: (comments.len() - 1) as u64,
         at: comments.last().unwrap().at,
@@ -51,7 +51,7 @@ fn outstanding(reading: SteeringGateReading) -> Vec<CommentLogMark> {
 }
 
 fn owner_deliveries(owner: &OrbitRuntime, task: &str) -> Vec<Value> {
-    task::get_task_history(owner, task)
+    task::get_task_history(owner.stored(), task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "steering_delivered")

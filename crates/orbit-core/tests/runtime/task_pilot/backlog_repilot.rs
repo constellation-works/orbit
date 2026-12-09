@@ -40,7 +40,9 @@ fn assessed_backlog_with(workspace: &Workspace, warning: bool) -> Task {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     task
@@ -196,16 +198,17 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 // Record a creation grant independently of any selector or
                 // requirement edit. The assessed file is absent from the
                 // checkout but is still in the pinned source.
-                let before = task::get_task(&workspace.runtime, &task.id).unwrap();
+                let before = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
                 assert_eq!(before.context_files, ["file:README.md"]);
                 std::fs::remove_file(workspace.repo.join("README.md")).unwrap();
-                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+                let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
                 update_as(&workspace, &task, field, json!(before.context_files));
-                let after = task::get_task(&workspace.runtime, &task.id).unwrap();
+                let after = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
                 assert_eq!(after.context_files, before.context_files);
                 assert_eq!(after.acceptance_criteria, before.acceptance_criteria);
                 assert!(
-                    task::get_task_history(&workspace.runtime, &task.id).unwrap()[history.len()..]
+                    task::get_task_history(workspace.runtime.stored(), &task.id).unwrap()
+                        [history.len()..]
                         .iter()
                         .any(|entry| entry.event == "context_creation_authorized")
                 );
@@ -302,7 +305,9 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 "{refused}"
             );
             assert_eq!(
-                task::get_task(&workspace.runtime, &task.id).unwrap().status,
+                task::get_task(workspace.runtime.stored(), &task.id)
+                    .unwrap()
+                    .status,
                 TaskStatus::Backlog
             );
         }
@@ -531,7 +536,7 @@ fn context_files_edit_repilots_a_held_backlog_task() {
         json!(["file:README.md", "file:Cargo.toml"]),
     );
     assert!(selected_for_repilot(&workspace, &task));
-    let edit = task::get_task_history(&workspace.runtime, &task.id)
+    let edit = task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "pilot_context_files_edited")
@@ -633,7 +638,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         )
         .unwrap();
     assert!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files
             .contains(&"file:src/widened.rs".to_string())
@@ -646,7 +651,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         &task,
         "context_files",
         json!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files
         ),

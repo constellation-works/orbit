@@ -52,8 +52,8 @@ pub(super) fn owner_publication_revision(
     let history = match rt.stores().task_history().task_history_stamp(&task.id)? {
         Some(stamp) => stamp,
         None => {
-            let history =
-                serde_json::to_vec(&task::get_task_history(rt, &task.id)?).map_err(|error| {
+            let history = serde_json::to_vec(&task::get_task_history(rt.stored(), &task.id)?)
+                .map_err(|error| {
                     OrbitError::Store(format!("could not encode task history: {error}"))
                 })?;
             blake3::hash(&history).to_hex().to_string()
@@ -119,15 +119,15 @@ fn write_revoked_handoff_settlement(
             landing.head_sha
         ));
     }
-    if let Some(live) = task::live_task_run(rt, observed) {
+    if let Some(live) = task::live_task_run(rt.stored(), observed) {
         return Err(refusal::refused(id, &live));
     }
     if let Some(owed) = settlement_hold(rt, id, observed.status, Some(revoked)) {
         return Err(refusal::refused(id, &owed));
     }
-    task::ensure_mutation_proposals_applied(rt, observed)
+    task::ensure_mutation_proposals_applied(rt.stored(), observed)
         .map_err(|error| refusal::refused(id, &error.to_string()))?;
-    task::ensure_resolves_are_workspace_local(rt, observed)?;
+    task::ensure_resolves_are_workspace_local(rt.stored(), observed)?;
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let context = external_handoff_settlement_context(
         rt,
@@ -152,7 +152,7 @@ fn write_revoked_handoff_settlement(
         },
     )
     .map_err(|error| refusal::refused(id, &error.to_string()))?;
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     tracing::info!(
         target: "orbit.core.external_merge",
         task_id = id,
@@ -198,8 +198,8 @@ pub(super) fn write_external_merge_settlement_as(
             (landed, note, None, backlog_delivery, owner_revision)
         }
     };
-    let task = task::with_task_write_locked(rt, id, || {
-        let task = task::get_task(rt, id)?;
+    let task = task::with_task_write_locked(rt.stored(), id, || {
+        let task = task::get_task(rt.stored(), id)?;
         if task.status != observed.status {
             return Err(refusal::refused(
                 id,
@@ -218,7 +218,7 @@ pub(super) fn write_external_merge_settlement_as(
                 "the task changed after the merge was matched",
             ));
         }
-        if let Some(live) = task::live_task_delivery(rt, &task) {
+        if let Some(live) = task::live_task_delivery(rt.stored(), &task) {
             return Err(refusal::refused(id, &live));
         }
         if task.status == TaskStatus::Backlog {
@@ -227,7 +227,7 @@ pub(super) fn write_external_merge_settlement_as(
             let current = settlement_candidate(
                 rt,
                 task.clone(),
-                &crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?,
+                &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {
@@ -236,7 +236,7 @@ pub(super) fn write_external_merge_settlement_as(
                         && owner_publication_revision(rt, &task)?.as_ref() == owner_revision
                 }
                 Some(BacklogDelivery::FailureHandoff(_)) => {
-                    delivery_target_branch(rt, &task) == landing.base_branch
+                    delivery_target_branch(rt.stored(), &task) == landing.base_branch
                 }
                 None => false,
             };
@@ -253,14 +253,14 @@ pub(super) fn write_external_merge_settlement_as(
             }
         }
         if let Some(rescue) = rescue {
-            check_recovered_merge(rt, &task, rescue, landing)?;
+            check_recovered_merge(rt.stored(), &task, rescue, landing)?;
         }
         if let Some(owed) = settlement_hold(rt, id, task.status, None) {
             return Err(refusal::refused(id, &owed));
         }
-        task::ensure_mutation_proposals_applied(rt, &task)
+        task::ensure_mutation_proposals_applied(rt.stored(), &task)
             .map_err(|error| refusal::refused(id, &error.to_string()))?;
-        task::ensure_resolves_are_workspace_local(rt, &task)?;
+        task::ensure_resolves_are_workspace_local(rt.stored(), &task)?;
         let mut external_refs = task.external_refs.clone();
         push_external_ref_if_missing(
             &mut external_refs,

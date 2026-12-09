@@ -487,7 +487,8 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     assert!(!trace_output.contains(&alice));
     assert!(!trace_output.contains(&format!("%6F{}", &alice[1..])));
     let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 100).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 100)
+            .unwrap();
     let intake: Vec<_> = events
         .iter()
         .filter(|event| {

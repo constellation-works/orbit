@@ -20,9 +20,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::auth_recovery::relogin_hint;
-use crate::OrbitRuntime;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::canonical_provider;
 use crate::unit::crew_pool::complexity_crews_key;
 
@@ -144,10 +144,7 @@ impl RunCrewLookup {
 ///
 /// A store error yields an empty list and a warning, the same way a
 /// provider-limit read does, so one bad scan cannot blank readiness.
-pub(crate) fn provider_auth_failures(
-    rt: &OrbitRuntime,
-    now: DateTime<Utc>,
-) -> Vec<ProviderAuthFailure> {
+pub(crate) fn provider_auth_failures(rt: &Stored, now: DateTime<Utc>) -> Vec<ProviderAuthFailure> {
     match project_provider_auth_failures(rt, now) {
         Ok(items) => items,
         Err(error) => {
@@ -158,7 +155,7 @@ pub(crate) fn provider_auth_failures(
 }
 
 fn project_provider_auth_failures(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<ProviderAuthFailure>, OrbitError> {
     let since = now - WINDOW;
@@ -339,7 +336,7 @@ fn unavailable_providers(
 /// Read special jobs' assignments in one bounded batch. Without such a
 /// job in the projection, no pipeline state is read.
 pub(crate) fn recorded_run_crews<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     runs: impl Iterator<Item = &'a JobRun>,
 ) -> Result<RunCrewLookup, OrbitError> {
     let ids = runs
@@ -373,7 +370,7 @@ pub(crate) fn account_of_crew(rt: &Base, name: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn fix_command(rt: &OrbitRuntime, provider: &str) -> String {
+fn fix_command(rt: &Stored, provider: &str) -> String {
     let declared = rt
         .get_executor_def(provider)
         .ok()
@@ -384,7 +381,7 @@ fn fix_command(rt: &OrbitRuntime, provider: &str) -> String {
     declared.unwrap_or_else(|| relogin_hint(provider))
 }
 
-pub(crate) fn fallback_host(rt: &OrbitRuntime) -> String {
+pub(crate) fn fallback_host(rt: &Stored) -> String {
     let Some(location) = rt.automation_execution_location() else {
         return "this host".to_string();
     };

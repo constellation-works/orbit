@@ -324,7 +324,7 @@ fn check_task_pilot_request(
             },
         ));
     }
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     if !pilot_assessable_status(task.status)
         && !(allow_blocked && task.status == TaskStatus::Blocked)
     {

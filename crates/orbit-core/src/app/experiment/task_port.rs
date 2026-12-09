@@ -13,7 +13,7 @@ impl TaskExperimentPort for TaskPort<'_> {
         &self,
         task_id: &str,
     ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-        super::assignment::task_experiments(self.0, task_id)
+        super::assignment::task_experiments(self.0.stored(), task_id)
     }
 
     fn task_has_experiment_crew_pool(&self, task_id: &str) -> Result<bool, OrbitError> {

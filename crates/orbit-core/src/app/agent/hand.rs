@@ -41,6 +41,7 @@ use crate::app::codebase::{PilotRuns, actor_kind};
 use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
 use crate::app::task::{self, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// A hand's verb on the task.
 const PILOTED: &str = "piloted";
@@ -135,8 +136,8 @@ impl Hand {
 /// have named.
 pub fn task_handled_by(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Value> {
     let mut hands = piloted_hands(rt, row);
-    hands.extend(reviewed_hands(rt, row));
-    hands.extend(recovered_hands(rt, row));
+    hands.extend(reviewed_hands(rt.stored(), row));
+    hands.extend(recovered_hands(rt.stored(), row));
     hands.sort_by_key(|hand| hand.at);
     // The crew each hand shows: its recorded crew without the effort,
     // else the one crew running its recorded model, else none.
@@ -187,7 +188,7 @@ pub(crate) fn task_recorded_crews(rt: &Base, task: &Task) -> Map<String, Value> 
 
 fn piloted_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
     let comments = match crate::app::task::pilot::observe_task_pilot_comments(
-        rt,
+        rt.stored(),
         &row.task.id,
         &row.comments,
     ) {
@@ -213,7 +214,7 @@ fn piloted_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
         .map(|assessment| {
             let mut hand = Hand::new(PILOTED, assessment.at);
             if let Some(run) = runs.attribute(
-                rt,
+                rt.stored(),
                 row.task.id.as_str(),
                 assessment.run_id.as_deref(),
                 assessment.at,
@@ -229,7 +230,7 @@ fn piloted_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
         .collect()
 }
 
-fn reviewed_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
+fn reviewed_hands(rt: &Stored, row: &TaskRow) -> Vec<Hand> {
     let settlements = fact::review_settlement_facts(&row.history, &row.comments);
     if settlements.is_empty() {
         return Vec::new();
@@ -255,7 +256,7 @@ fn reviewed_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
 
 /// Each attempt's run in the lineage of the task's latest gate
 /// certificate. Empty when the task has none or it cannot be read.
-fn review_attempt_runs(rt: &OrbitRuntime, row: &TaskRow) -> HashMap<String, String> {
+fn review_attempt_runs(rt: &Stored, row: &TaskRow) -> HashMap<String, String> {
     if !row
         .artifacts
         .iter()
@@ -274,7 +275,7 @@ fn review_attempt_runs(rt: &OrbitRuntime, row: &TaskRow) -> HashMap<String, Stri
         let ledger = rt.sqlite_store()?.read().and_then(|snapshot| {
             snapshot
                 .review()
-                .ledger(&rt.workspace_id()?, &certificate.lineage_key)
+                .ledger(&rt.base().workspace_id()?, &certificate.lineage_key)
         })?;
         Ok(ledger
             .map(|ledger| {
@@ -292,7 +293,7 @@ fn review_attempt_runs(rt: &OrbitRuntime, row: &TaskRow) -> HashMap<String, Stri
     })
 }
 
-fn recovered_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
+fn recovered_hands(rt: &Stored, row: &TaskRow) -> Vec<Hand> {
     let mut hands = Vec::new();
     for entry in &row.history {
         if let Some(hand) = final_recovery_hand(rt, entry) {
@@ -316,7 +317,7 @@ fn recovered_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
 /// A final-recovery decision that brought the task back: completed it
 /// on a covering commit or requeued it. A triage requeue records the same
 /// decision; its marker is its hand.
-fn final_recovery_hand(rt: &OrbitRuntime, entry: &TaskHistoryEntry) -> Option<Hand> {
+fn final_recovery_hand(rt: &Stored, entry: &TaskHistoryEntry) -> Option<Hand> {
     if entry.event != FINAL_RECOVERY_DECIDED_EVENT {
         return None;
     }
@@ -342,7 +343,7 @@ fn final_recovery_hand(rt: &OrbitRuntime, entry: &TaskHistoryEntry) -> Option<Ha
 }
 
 /// The model of the run's latest recovery invocation at or before `at`.
-fn recovery_model(rt: &OrbitRuntime, run_id: &str, at: DateTime<Utc>) -> Option<String> {
+fn recovery_model(rt: &Stored, run_id: &str, at: DateTime<Utc>) -> Option<String> {
     let records = rt
         .workspace_invocation_records(InvocationQuery {
             job_run_id: Some(run_id.to_string()),

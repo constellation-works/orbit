@@ -7,11 +7,11 @@ use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskS
 use serde_json::Value;
 
 use super::PILOT_WARNING_TRIAGED_EVENT;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRow;
 use crate::app::task::pilot::{HeldPilotWarnings, held_pilot_warnings};
+use crate::runtime::Stored;
 
 /// Whether a task's pilot warning hold awaits triage, and why not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +71,7 @@ impl PilotWarningCandidacy {
 
 /// `task`'s pilot-warning candidacy, from its current comments and history.
 pub(crate) fn pilot_warning_candidacy_of(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<PilotWarningCandidacy, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(rt, &task.id)?;
@@ -91,7 +91,7 @@ pub(crate) fn pilot_warning_candidacy_of(
 }
 
 pub(crate) fn observe_pilot_warning_candidacy(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     row: &TaskRow,
 ) -> Result<PilotWarningCandidacy, OrbitError> {
     let comments =

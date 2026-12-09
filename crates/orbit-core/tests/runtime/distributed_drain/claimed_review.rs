@@ -396,13 +396,15 @@ impl ReviewedLeaf {
         } else {
             "review_gate_settle"
         };
-        let mut state = orbit_core::app::run::read_run_state(&self.pair.follower, &self.leaf)
-            .unwrap()
-            .unwrap_or_else(|| {
-                PipelineState::new(self.leaf.clone(), LEAF_JOB.to_string(), json!({}))
-            });
+        let mut state =
+            orbit_core::app::run::read_run_state(self.pair.follower.stored(), &self.leaf)
+                .unwrap()
+                .unwrap_or_else(|| {
+                    PipelineState::new(self.leaf.clone(), LEAF_JOB.to_string(), json!({}))
+                });
         state.pipeline[step] = json!({"gate": "awaiting_evidence", "evidence_hold": hold});
-        orbit_core::app::run::write_run_state(&self.pair.follower, &self.leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.pair.follower.stored(), &self.leaf, &state)
+            .unwrap();
         let now = Utc::now();
         jobs.complete_job_run_step(
             &self.leaf,
@@ -552,7 +554,7 @@ impl ReviewedLeaf {
     /// recorded a certificate for `attempt_id`.
     fn owner_evidence(&self, attempt_id: &str) -> (Vec<(String, Vec<u8>)>, bool) {
         let owner = &self.pair.wire.owner;
-        let artifacts = task::get_task_artifacts(owner, &self.task)
+        let artifacts = task::get_task_artifacts(owner.stored(), &self.task)
             .unwrap()
             .into_iter()
             .map(|artifact| (artifact.path, artifact.content))
@@ -572,7 +574,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn owner_artifact(&self, path: &str) -> Option<Vec<u8>> {
-        task::get_task_artifact(&self.pair.wire.owner, &self.task, path)
+        task::get_task_artifact(self.pair.wire.owner.stored(), &self.task, path)
             .unwrap()
             .map(|artifact| artifact.content)
     }
@@ -653,8 +655,8 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
     );
     let typed: orbit_types::workflow::ReviewCertificate =
         serde_json::from_slice(&certificate).unwrap();
-    let history_rows = task::get_task_history(owner, &leaf.task).unwrap();
-    let comments = task::get_task_comments(owner, &leaf.task).unwrap();
+    let history_rows = task::get_task_history(owner.stored(), &leaf.task).unwrap();
+    let comments = task::get_task_comments(owner.stored(), &leaf.task).unwrap();
     let records = orbit_types::task::recorded_review_settlements(&history_rows, &comments);
     assert_eq!(records.len(), 1, "typed and display records count once");
     assert_eq!(
@@ -674,11 +676,11 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
         "claimed publication replays"
     );
     assert_eq!(
-        task::get_task_history(owner, &leaf.task).unwrap(),
+        task::get_task_history(owner.stored(), &leaf.task).unwrap(),
         history_rows
     );
     assert_eq!(
-        task::get_task_comments(owner, &leaf.task).unwrap(),
+        task::get_task_comments(owner.stored(), &leaf.task).unwrap(),
         comments
     );
     let history = leaf
@@ -775,14 +777,14 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
         failures: vec!["suite::broken".into()],
     });
     leaf.put_report(&report);
-    let local_before = task::get_task(&leaf.pair.follower, &leaf.task);
+    let local_before = task::get_task(leaf.pair.follower.stored(), &leaf.task);
     assert!(local_before.is_err(), "the claimed task has no local row");
     let settled = leaf
         .settle()
         .expect("known red never writes the absent local task");
     assert_eq!(settled["gate"], "passed", "{settled}");
     assert_eq!(leaf.settle().unwrap(), settled, "leaf settlement replays");
-    assert!(task::get_task(&leaf.pair.follower, &leaf.task).is_err());
+    assert!(task::get_task(leaf.pair.follower.stored(), &leaf.task).is_err());
     let certificate: ReviewCertificate =
         serde_json::from_slice(&leaf.owner_artifact(REVIEW_GATE_ARTIFACT).unwrap()).unwrap();
     assert_eq!(certificate.known_red.len(), 1);
@@ -792,7 +794,7 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
     leaf.owner_accepts(evidence.clone(), &head).unwrap();
     leaf.owner_accepts(evidence, &head)
         .expect("owner acceptance replays");
-    let history = task::get_task_history(&leaf.pair.wire.owner, &leaf.task).unwrap();
+    let history = task::get_task_history(leaf.pair.wire.owner.stored(), &leaf.task).unwrap();
     let decisions = history
         .iter()
         .filter(|entry| entry.event == KNOWN_RED_VALIDATION_EVENT)
@@ -804,7 +806,7 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
             certificate.known_red[0].validation.clone(),
         ))]
     );
-    assert!(task::get_task(&leaf.pair.follower, &leaf.task).is_err());
+    assert!(task::get_task(leaf.pair.follower.stored(), &leaf.task).is_err());
 }
 
 /// A reviewer that rejects the candidate stops the leaf before it pushes,
@@ -835,7 +837,7 @@ fn a_rejected_claimed_review_blocks_the_task_on_the_owner() {
     );
     // [ORB-21840] A rejected candidate is no designed wait: it still counts.
     let listed = serde_json::to_value(
-        orbit_core::unit::distributed::leaf_settlements(&leaf.pair.wire.owner, None, false)
+        orbit_core::unit::distributed::leaf_settlements(leaf.pair.wire.owner.stored(), None, false)
             .unwrap(),
     )
     .unwrap();
@@ -920,9 +922,12 @@ fn a_claimed_landing_review_refusal_records_its_pending_decision() {
             claim["settlement"]["review_decision_pending"], true,
             "{claim}"
         );
-        let records =
-            orbit_core::unit::distributed::leaf_settlements(&leaf.pair.wire.owner, None, false)
-                .unwrap();
+        let records = orbit_core::unit::distributed::leaf_settlements(
+            leaf.pair.wire.owner.stored(),
+            None,
+            false,
+        )
+        .unwrap();
         let json = serde_json::to_value(&records).unwrap();
         assert_eq!(json[0]["kind"], "fail", "{json}");
         assert_eq!(json[0]["failure_class"], "candidate", "{json}");
@@ -1035,7 +1040,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "in-progress");
     let owner = &leaf.pair.wire.owner;
-    let latest = task::get_task_history(owner, &leaf.task)
+    let latest = task::get_task_history(owner.stored(), &leaf.task)
         .unwrap()
         .into_iter()
         .rev()
@@ -1044,7 +1049,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     assert_eq!(latest.event, "review_awaiting_evidence");
     // [ORB-21840] The named evidence hold keeps its own accounting outcome.
     let listed = serde_json::to_value(
-        orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap(),
+        orbit_core::unit::distributed::leaf_settlements(owner.stored(), None, false).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -1098,7 +1103,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         );
         assert_eq!(leaf.pair.owner_status(&leaf.task), "in-progress");
         assert_eq!(
-            task::get_task_history(&leaf.pair.wire.owner, &leaf.task)
+            task::get_task_history(leaf.pair.wire.owner.stored(), &leaf.task)
                 .unwrap()
                 .last()
                 .unwrap()
@@ -1123,7 +1128,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
             .strip_suffix(".json")
             .expect("the evidence artifact is JSON")
     );
-    let log = task::get_task_artifact(owner, &leaf.task, &log_path)
+    let log = task::get_task_artifact(owner.stored(), &leaf.task, &log_path)
         .unwrap()
         .expect("the owner's run log is attached");
     let log: serde_json::Value = serde_json::from_slice(&log.content).unwrap();
@@ -1136,7 +1141,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
     assert_eq!(
-        task::get_task_history(owner, &leaf.task)
+        task::get_task_history(owner.stored(), &leaf.task)
             .unwrap()
             .last()
             .unwrap()

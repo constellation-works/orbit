@@ -55,12 +55,12 @@ fn same_pr_publication_retains_each_refused_observation() {
         Some(repaired_head.as_str())
     );
     let push_hash = sha256_hex(pushed.to_string().as_bytes());
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
     state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
     state.record_pipeline_output("push", pushed);
-    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(repaired_head);
     // gh pr view serializes GraphQL fields. A REST provisional merge SHA is
@@ -144,7 +144,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         )
         .unwrap_err();
         assert!(error.to_string().contains(field), "named refusal: {error}");
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         let records: Vec<_> = history
             .iter()
             .filter(|entry| entry.event == "source_repair_publication_refused")
@@ -248,7 +248,7 @@ fn same_pr_publication_retains_each_refused_observation() {
             }
             _ => unreachable!(),
         }
-        orbit_core::app::run::write_run_state(&f.runtime, id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, &changed).unwrap();
         let error = execute_deterministic_action(
             &orbit_core::test_support::EngineHost::new(&f.runtime),
             "pr_open",
@@ -260,7 +260,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         )
         .unwrap_err();
         assert!(error.to_string().contains("number"), "{case}: {error}");
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         let record = history
             .iter()
             .rev()
@@ -273,8 +273,8 @@ fn same_pr_publication_retains_each_refused_observation() {
             "{case}: unauthenticated push provenance is not invented"
         );
     }
-    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
-    let comments = task::get_task_comments(&f.runtime, &f.task).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
+    let comments = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
     let operation_id = format!("pr-handoff-failed:{id}:automation.vcs.pr.lookup");
     let handoff_comments: Vec<_> = comments
         .iter()
@@ -354,12 +354,12 @@ impl Publication {
         assert_eq!(pushed["remote_sha_before"], f.head);
         assert_eq!(pushed["local_sha"], candidate);
         assert_eq!(pushed["force_with_lease"], true);
-        let mut state = orbit_core::app::run::read_run_state(&f.runtime, &id)
+        let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &id)
             .unwrap()
             .unwrap();
         state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
         state.record_pipeline_output("push", pushed);
-        orbit_core::app::run::write_run_state(&f.runtime, &id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &id, &state).unwrap();
 
         let old: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
         let mut current = old.clone();
@@ -403,7 +403,7 @@ impl Publication {
     }
 
     fn evidence(&self) -> Vec<Value> {
-        task::get_task_history(&self.f.runtime, &self.f.task)
+        task::get_task_history(self.f.runtime.stored(), &self.f.task)
             .unwrap()
             .into_iter()
             .filter(|entry| {
@@ -415,7 +415,7 @@ impl Publication {
     }
 
     fn last_evidence(&self) -> Value {
-        let history = task::get_task_history(&self.f.runtime, &self.f.task).unwrap();
+        let history = task::get_task_history(self.f.runtime.stored(), &self.f.task).unwrap();
         let entry = history
             .iter()
             .rev()
@@ -429,7 +429,7 @@ impl Publication {
 
     fn unchanged(&self, state: &orbit_types::workflow::PipelineState) {
         assert_eq!(
-            orbit_core::app::run::read_run_state(&self.f.runtime, &self.id)
+            orbit_core::app::run::read_run_state(self.f.runtime.stored(), &self.id)
                 .unwrap()
                 .unwrap(),
             *state,
@@ -465,7 +465,7 @@ fn authenticated_previous_head_metadata_settles_without_republication() {
         let opened = orbit_engine::test_support::with_vcs_retry_wait(
             move |duration| {
                 assert_eq!(duration.as_secs(), 5);
-                let history = task::get_task_history(&runtime, &task).unwrap();
+                let history = task::get_task_history(runtime.stored(), &task).unwrap();
                 assert!(
                     matches!(
                         &history.last().unwrap().decision,
@@ -622,7 +622,7 @@ fn publication_lag_refuses_unconfirmed_proof_and_unknown_heads() {
             }
             _ => unreachable!(),
         }
-        orbit_core::app::run::write_run_state(&p.f.runtime, &p.id, &state).unwrap();
+        orbit_core::app::run::write_run_state(p.f.runtime.stored(), &p.id, &state).unwrap();
         std::fs::write(&p.f.answer, answer.to_string()).unwrap();
         orbit_engine::test_support::with_vcs_retry_wait(
             |_| panic!("unconfirmed or foreign heads never wait"),
@@ -637,7 +637,7 @@ fn publication_lag_refuses_unconfirmed_proof_and_unknown_heads() {
         let last = evidence.last().unwrap();
         assert_eq!(last["settling"]["decision"], "refused", "{case}");
         assert_eq!(last["settling"]["rereads"], 0, "{case}");
-        let history = task::get_task_history(&p.f.runtime, &p.f.task).unwrap();
+        let history = task::get_task_history(p.f.runtime.stored(), &p.f.task).unwrap();
         let entry = history
             .iter()
             .rev()
@@ -834,19 +834,21 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                             .unwrap();
                     }
                     "push_proof" => {
-                        let mut state = orbit_core::app::run::read_run_state(&runtime, &id)
+                        let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &id)
                             .unwrap()
                             .unwrap();
                         state.step_states.insert(4, JobRunState::Failed);
-                        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
+                        orbit_core::app::run::write_run_state(runtime.stored(), &id, &state)
+                            .unwrap();
                     }
                     "changed_proof" => {
-                        let mut state = orbit_core::app::run::read_run_state(&runtime, &id)
+                        let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &id)
                             .unwrap()
                             .unwrap();
                         state.pipeline["push"]["remote_sha_before"] = json!("a".repeat(40));
                         state.step_outputs.insert(4, state.pipeline["push"].clone());
-                        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
+                        orbit_core::app::run::write_run_state(runtime.stored(), &id, &state)
+                            .unwrap();
                     }
                     "local_branch" => {
                         git(&checkout, &["checkout", "-q", "--detach"]);
@@ -1019,7 +1021,7 @@ fn publication_history_replays_legacy_notes_and_typed_decisions() {
                 p.open().unwrap_err();
             },
         );
-        let history = task::get_task_history(&p.f.runtime, &p.f.task).unwrap();
+        let history = task::get_task_history(p.f.runtime.stored(), &p.f.task).unwrap();
         let refused = history.last().unwrap();
         let evidence: Value = serde_json::from_str(refused.note.as_deref().unwrap()).unwrap();
         assert_eq!(evidence["settling"]["refusal_reason"], "budget_exhausted");
@@ -1170,8 +1172,8 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
             )
         };
         std::fs::write(checkout.join("outside.txt"), "a genuine outside change\n").unwrap();
-        let before = task::get_task(&f.runtime, &f.task).unwrap();
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let before = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         for selectors in [
             vec!["file:outside.txt"],
             vec!["file:source.txt", "file:outside.txt"],
@@ -1190,12 +1192,12 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
                 "the refusal names the host-commit continuation: {message}"
             );
             assert_eq!(
-                task::get_task(&f.runtime, &f.task).unwrap(),
+                task::get_task(f.runtime.stored(), &f.task).unwrap(),
                 before,
                 "nothing persists"
             );
             assert_eq!(
-                task::get_task_history(&f.runtime, &f.task).unwrap(),
+                task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
                 history
             );
         }
@@ -1205,13 +1207,13 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
         as_run(json!({"id": f.task, "execution_summary": "repaired the visibility error"}))
             .expect("the summary alone is admitted");
         assert_eq!(
-            task::get_task(&f.runtime, &f.task)
+            task::get_task(f.runtime.stored(), &f.task)
                 .unwrap()
                 .execution_summary,
             "repaired the visibility error"
         );
     });
-    let widened = task::get_task_history(&p.f.runtime, &p.f.task)
+    let widened = task::get_task_history(p.f.runtime.stored(), &p.f.task)
         .unwrap()
         .iter()
         .filter(|entry| {

@@ -37,12 +37,12 @@ impl Host<'_> {
         let statuses = self.observed_statuses();
         let mut candidates = Vec::new();
         let mut withheld = BTreeMap::new();
-        for task in task::list_task_metadata(self.runtime)? {
+        for task in task::list_task_metadata(self.runtime.stored())? {
             if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) || !statuses.contains(&task.status)
             {
                 continue;
             }
-            let task = task::get_task(self.runtime, &task.id)?;
+            let task = task::get_task(self.runtime.stored(), &task.id)?;
             let id = task.id.to_string();
             let due = match self.mandate_due(task, now)? {
                 MandateDue::NotMember(_) => continue,
@@ -81,7 +81,7 @@ impl Host<'_> {
         &self,
         member: &StateMember,
     ) -> Result<MemberAdmission, AutomationError> {
-        let task = match task::get_task(self.runtime, &member.key) {
+        let task = match task::get_task(self.runtime.stored(), &member.key) {
             Ok(task) => task,
             Err(OrbitError::NotFound {
                 kind: NotFoundKind::Task,
@@ -123,7 +123,7 @@ impl Host<'_> {
         let mut superseded = BTreeMap::new();
         let cycle = crate::app::port::AutomationResident(self.runtime).cycle_id(action_id);
         for member in attempt.members() {
-            let history = match task::get_task_history(self.runtime, &member.key) {
+            let history = match task::get_task_history(self.runtime.stored(), &member.key) {
                 Ok(history) => history,
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,

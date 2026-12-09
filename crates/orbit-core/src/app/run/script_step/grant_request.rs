@@ -35,6 +35,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::scripts::ScriptGrantOptions;
 
 /// The `raised_by` mechanism of a script grant request.
@@ -243,11 +244,13 @@ fn script_grant_holder(
     create: bool,
 ) -> Result<Option<Task>, OrbitError> {
     let title = holder_title(script);
-    let found = task::list_task_metadata(rt)?.into_iter().find(|task| {
-        task.title == title
-            && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
-            && holder_open(task)
-    });
+    let found = task::list_task_metadata(rt.stored())?
+        .into_iter()
+        .find(|task| {
+            task.title == title
+                && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
+                && holder_open(task)
+        });
     if found.is_some() || !create {
         return Ok(found);
     }
@@ -288,7 +291,7 @@ pub fn open_script_grant_requests(rt: &OrbitRuntime) -> Result<Vec<DecisionReque
 /// answers. `reject` writes nothing; `grant` writes exactly the bound
 /// grant, or refuses when the script's bytes or requests moved on.
 pub(crate) fn apply_script_grant_answer(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     answer_id: &str,
     actor_label: &str,
@@ -348,13 +351,13 @@ pub(crate) fn apply_script_grant_answer(
             request.id
         )));
     }
-    if payload.workspace_id != rt.workspace_id()? {
+    if payload.workspace_id != rt.base().workspace_id()? {
         return Err(not_applicable(format!(
             "decision request `{}` was raised for workspace {}",
             request.id, payload.workspace_id
         )));
     }
-    let catalog = rt.v2_script_catalog()?;
+    let catalog = rt.base().v2_script_catalog()?;
     let Some(asset) = catalog.get(script) else {
         return Err(superseded(format!("script `{script}` was removed")));
     };

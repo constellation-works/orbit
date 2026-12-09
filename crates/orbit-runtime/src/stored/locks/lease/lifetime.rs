@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
 use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};
-use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::stored::Stored;
 
 /// Looks up the merged state, base branch and number of a bound pull request.
 pub type LandingProbe<'a> =
@@ -24,11 +24,11 @@ pub type LandingProbe<'a> =
 /// Errors checking one landing leave that lease to its TTL and do not stop
 /// checks for other leases. The shared tick deadline bounds new forge work.
 pub fn sweep_lease_lifetimes(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     deadline: Instant,
     landing_probe: &LandingProbe<'_>,
 ) -> Result<(), OrbitError> {
-    if runtime.role().is_replica() {
+    if runtime.base().role().is_replica() {
         return Ok(());
     }
     let orbit_dir = workspace_orbit_dir(runtime.base());

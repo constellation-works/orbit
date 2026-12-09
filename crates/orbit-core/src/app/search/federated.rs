@@ -24,8 +24,8 @@ use super::merge_round_robin;
 use super::model::{
     GlobalSearchHit, GlobalSearchParams, GlobalSearchResponse, HitWorkspace, WorkspaceSearchReport,
 };
-use crate::OrbitRuntime;
 use crate::fan_out::fan_out;
+use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
@@ -61,13 +61,13 @@ struct WorkspaceOutcome {
 }
 
 pub(super) fn federated_search(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     params: GlobalSearchParams,
     foreign_frictions_granted: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     ensure_federated_scope_supported(&params)?;
     ensure_federated_scope_permitted(crate::runtime::run_input::managed_run_context_from_env(
-        rt.env(),
+        rt.base().env(),
     ))?;
 
     let catalog = rt.workspace_catalog().ok_or_else(federation_unavailable)?;
@@ -89,8 +89,9 @@ pub(super) fn federated_search(
         });
     }
 
-    let own = rt.workspace_id()?;
+    let own = rt.base().workspace_id()?;
     let logical = rt
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.as_str());
     let outcomes = fan_out(targets.len(), MAX_FEDERATED_CONCURRENCY, |index| {

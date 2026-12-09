@@ -25,6 +25,7 @@ use crate::app::automation::source::{
 use crate::app::task;
 use crate::app::task::PilotFingerprints;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -59,9 +60,9 @@ pub(crate) struct FootprintPilots {
 impl FootprintPilots {
     /// Read preparation routines from both definition origins. A routine
     /// that does not parse prepares nothing.
-    pub(crate) fn load(runtime: &OrbitRuntime) -> Self {
+    pub(crate) fn load(runtime: &Stored) -> Self {
         let identity = runtime.automation_machine_identity();
-        let routines = declared_routine_names(&runtime.shared_root())
+        let routines = declared_routine_names(&runtime.base().shared_root())
             .into_values()
             .filter_map(|path| {
                 let definition = parse_routine_yaml(&std::fs::read_to_string(&path).ok()?).ok()?;
@@ -462,7 +463,7 @@ fn evidence(
     let freshness = &policy.freshness;
     let mut evidence = MaterialEvidence::default();
     if freshness.includes(MaterialField::Dependencies) {
-        evidence.dependencies = Value::Array(dependency_evidence(runtime, task)?);
+        evidence.dependencies = Value::Array(dependency_evidence(runtime.stored(), task)?);
     }
     if freshness.includes(MaterialField::Crew) {
         evidence.assignment = assignment_evidence(runtime, task)?;
@@ -656,7 +657,7 @@ fn local_git_error(error: git2::Error) -> AutomationError {
     )))
 }
 
-fn dependency_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Vec<Value>, AutomationError> {
+fn dependency_evidence(runtime: &Stored, task: &Task) -> Result<Vec<Value>, AutomationError> {
     let mut dependencies = Vec::new();
     let mut resolved = Vec::new();
 
@@ -812,7 +813,8 @@ fn for_each_active_preparation(
             if run.state.is_terminal() {
                 continue;
             }
-            let Some(state) = crate::app::run::read_run_state(runtime, &run.run_id)? else {
+            let Some(state) = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?
+            else {
                 continue;
             };
             let Some((output, task_ids)) =

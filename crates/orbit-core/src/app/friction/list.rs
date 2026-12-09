@@ -9,15 +9,15 @@ use orbit_types::record::FrictionStatus;
 use serde_json::{Value, json};
 
 use super::record::parse_status;
-use crate::OrbitRuntime;
 use crate::app::search::whitespace_query_note;
+use crate::runtime::Stored;
 use crate::unit::friction::identify;
 use crate::unit::friction::record_to_json;
 
 type DateBounds = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
 
 pub(super) fn list(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     store: &crate::runtime::stored::friction::WorkspaceFrictions,
     input: &OperationInput,
     hub_granted: bool,
@@ -29,7 +29,7 @@ pub(super) fn list(
 /// Translate the wire filter into the store filter, including the page, so
 /// SQLite decides which rows exist before any body is decoded.
 fn list_in(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     store: &crate::runtime::stored::friction::WorkspaceFrictions,
     input: &OperationInput,
     options: &crate::unit::friction::ReadOptions,

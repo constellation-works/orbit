@@ -22,7 +22,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
         );
     }
     let mut intent_unreadable = false;
-    let intent = match crate::app::run::workspace_drain_intent(runtime) {
+    let intent = match crate::app::run::workspace_drain_intent(runtime.stored()) {
         Ok(None) => "off".to_string(),
         Ok(Some(record)) => {
             let at = record
@@ -46,7 +46,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
         }
     };
     let keeper = keeper_sentence(runtime);
-    match crate::unit::workspace_auto::drain_idle_with_work(runtime, IDLE_WITH_WORK_DAYS) {
+    match crate::unit::workspace_auto::drain_idle_with_work(runtime.stored(), IDLE_WITH_WORK_DAYS) {
         // An intent this binary cannot read is never a healthy row, even when
         // the idle measure reads (ORB-26041).
         Ok(idle) => row(

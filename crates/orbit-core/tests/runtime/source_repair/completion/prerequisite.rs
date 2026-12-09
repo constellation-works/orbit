@@ -119,10 +119,10 @@ pub(crate) fn later_prerequisite_read_failure_resumes_only_completion() {
     let (mut f, checkout) = fixture();
     configure_review(&mut f, &checkout);
     let calls = prerequisite_forge(&f);
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
-    let receipts = task::get_task_artifact_manifest(&f.runtime, &f.task)
+    let receipts = task::get_task_artifact_manifest(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .filter(|a| {
@@ -174,7 +174,7 @@ pub(crate) fn later_prerequisite_read_failure_resumes_only_completion() {
     assert!(!requests.iter().any(|l| l.starts_with("pr create")));
 
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -186,13 +186,13 @@ pub(crate) fn later_prerequisite_read_failure_resumes_only_completion() {
         1,
         "one implementation publication; completion never pushes"
     );
-    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     for (index, output) in &state.step_outputs {
         assert_eq!(after.step_output(*index), Some(output), "immutable prefix");
     }
-    let manifest = task::get_task_artifact_manifest(&f.runtime, &f.task).unwrap();
+    let manifest = task::get_task_artifact_manifest(f.runtime.stored(), &f.task).unwrap();
     for (path, sha256) in &receipts {
         assert!(
             manifest
@@ -213,7 +213,7 @@ pub(crate) fn later_prerequisite_read_failure_resumes_only_completion() {
         1,
         "the resumed observation keeps the first attempt's cumulative budget"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     for event in [
         orbit_types::workflow::PR_AUTO_FIX_ADMITTED_EVENT,
         orbit_types::workflow::PR_BASE_UPDATE_RESERVED_EVENT,
@@ -268,7 +268,7 @@ pub(crate) fn prerequisite_read_after_mutation_provenance_never_resumes() {
     assert!(!requests.contains("/pulls/17/merge"), "{requests}");
     assert!(
         !matches!(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .final_recovery
@@ -278,7 +278,7 @@ pub(crate) fn prerequisite_read_after_mutation_provenance_never_resumes() {
         "no unchanged-tail continuation"
     );
     assert_ne!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -402,7 +402,7 @@ fn assert_resumed_merge(
     token: &str,
     reread: bool,
 ) {
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let (outcome, _) = run_tail(f);
@@ -450,7 +450,7 @@ fn assert_resumed_merge(
         "one merge after the fresh observation"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(git(checkout, &["rev-parse", "HEAD"]), f.head);
@@ -462,7 +462,7 @@ fn assert_resumed_merge(
         1,
         "completion never pushes"
     );
-    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     for (index, output) in &state.step_outputs {
@@ -480,7 +480,7 @@ fn assert_resumed_merge(
         "the resumed observation keeps the first attempt's cumulative budget"
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|row| row.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT)
@@ -510,12 +510,12 @@ pub(crate) fn managed_rebase_required_check_outage_retries_completion() {
     let (mut f, checkout) = fixture();
     configure_review(&mut f, &checkout);
     insert_managed_sync_recovery(&f);
-    let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let before = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let calls = observation_forge(&f, "required", "tls");
     assert_resumed_merge(&f, &checkout, calls, "isRequired(pullRequestNumber", false);
-    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -555,7 +555,7 @@ pub(crate) fn permanent_required_check_and_merge_capability_answers_do_not_resum
         );
         assert!(
             !matches!(
-                orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                     .unwrap()
                     .unwrap()
                     .final_recovery
@@ -565,7 +565,7 @@ pub(crate) fn permanent_required_check_and_merge_capability_answers_do_not_resum
             "{kind} was classified as a read-only observation retry"
         );
         assert_ne!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Done
         );
     }

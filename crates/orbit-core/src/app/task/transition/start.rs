@@ -140,23 +140,23 @@ fn start_task_with_actor_label_override(
     let needs_seat_admission = task::may_publish_live_mandate(
         &start_body_field_edits(field_edits.clone(), plan.clone()),
         || {
-            task::get_task(rt, id)
+            task::get_task(rt.stored(), id)
                 .map(|task| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
                 .unwrap_or(true)
         },
     );
     let start = || {
-        task::with_task_write_locked(rt, id, || {
-            let task = task::get_task(rt, id)?;
+        task::with_task_write_locked(rt.stored(), id, || {
+            let task = task::get_task(rt.stored(), id)?;
             if actor_label_override.is_none() && task.status != TaskStatus::InProgress {
                 ensure_status_change_not_run_owned(
-                    rt,
+                    rt.stored(),
                     id,
                     RunOwnershipRecovery::WaitOrAskOperator,
                 )?;
             }
             #[cfg(test)]
-            super::reject::apply_transition_read_hook(rt, id)?;
+            super::reject::apply_transition_read_hook(rt.stored(), id)?;
             // Validate status before crew resolution so a misleading
             // "no crew selected" error can't mask the real problem
             // (e.g. trying to restart a task that's already in-progress).
@@ -220,7 +220,7 @@ fn start_task_with_actor_label_override(
                     task.crew.as_deref(),
                 )?;
             }
-            let dependency_status_index = task::dependency_status_index(rt, [&task])?;
+            let dependency_status_index = task::dependency_status_index(rt.stored(), [&task])?;
             let unmet_dependencies = unmet_task_dependencies(&task, &dependency_status_index);
             let effective_plan = start_edits.plan.as_deref().unwrap_or(task.plan.as_str());
             if in_progress_transition_requires_plan(task.status) {
@@ -266,7 +266,7 @@ fn start_task_with_actor_label_override(
                 if !approved_from_proposed {
                     return error;
                 }
-                let state = match task::get_task(rt, id) {
+                let state = match task::get_task(rt.stored(), id) {
                     Ok(current) if current.status == TaskStatus::Proposed => return error,
                     Ok(current) => format!(
                         "approval was recorded; fresh task status is '{}'. A backlog task may be selected by a drain; if work must not start, promptly move it to blocked, then resolve the refusal before retrying",

@@ -19,6 +19,7 @@ use crate::app::task::{
     TaskPublicationPort, authoritative_recovery_outcome, ensure_completion_gates,
     ensure_completion_run_stopped,
 };
+use crate::runtime::Stored;
 
 pub(crate) use super::plan::FINAL_RECOVERY_COMPLETED_EVENT;
 
@@ -79,10 +80,11 @@ pub(crate) fn apply_classified_final_recovery(
     rt.ensure_coordination_task_write_permitted()?;
     // The status and note this run wrote, for the after-lock PR closure.
     let (outcome, replayed, transition) =
-        task::with_task_write_locked(rt, &request.task_id, || {
-            if let Some(recorded) = recorded_final_recovery(rt, &request.task_id, &request.run_id)?
+        task::with_task_write_locked(rt.stored(), &request.task_id, || {
+            if let Some(recorded) =
+                recorded_final_recovery(rt.stored(), &request.task_id, &request.run_id)?
             {
-                let transition = task::get_task_history(rt, &request.task_id)?
+                let transition = task::get_task_history(rt.stored(), &request.task_id)?
                     .into_iter()
                     .find(|entry| {
                         matches!(
@@ -93,8 +95,8 @@ pub(crate) fn apply_classified_final_recovery(
                     .and_then(|entry| Some((entry.from_status?, entry.to_status?, entry.note?)));
                 return Ok((recorded, true, transition));
             }
-            let task = task::get_task(rt, &request.task_id)?;
-            let current = final_recovery_revision_after(rt, &request.observed, &task)?;
+            let task = task::get_task(rt.stored(), &request.task_id)?;
+            let current = final_recovery_revision_after(rt.stored(), &request.observed, &task)?;
             let interrupted = rt
                 .stores()
                 .jobs()
@@ -136,7 +138,7 @@ pub(crate) fn apply_classified_final_recovery(
             // completion: the refusal comment and decision must still be
             // recorded, including when a mutation proposal is unapplied.
             if plan.status == TaskStatus::Done && task.status != TaskStatus::Done {
-                ensure_completion_gates(rt, &task)?;
+                ensure_completion_gates(rt.stored(), &task)?;
                 ensure_completion_run_stopped(rt, &task, None, Some(&request.run_id))?;
             }
             write_plan(rt, &task, request, &decision, &fault, &plan)?;
@@ -146,7 +148,7 @@ pub(crate) fn apply_classified_final_recovery(
     if let Some((previous_status, committed_status, note)) = transition
         && committed_status.is_terminal()
     {
-        let task = final_recovery_side_effect_task(rt, &request.task_id)?;
+        let task = final_recovery_side_effect_task(rt.stored(), &request.task_id)?;
         // A later lifecycle decision wins over this run's transition.
         if task.status != committed_status {
             return Ok(outcome);
@@ -168,7 +170,7 @@ pub(crate) fn apply_classified_final_recovery(
 /// The revision `task` is at now, for a later [`apply_final_recovery`]
 /// to compare against.
 pub fn final_recovery_revision(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<FinalRecoveryTaskRevision, OrbitError> {
     Ok(FinalRecoveryTaskRevision::of(
@@ -182,7 +184,7 @@ pub fn final_recovery_revision(
 /// ([`FinalRecoveryTaskRevision::after`]), for judging whether it changed
 /// since.
 pub(crate) fn final_recovery_revision_after(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     observed: &FinalRecoveryTaskRevision,
     task: &Task,
 ) -> Result<FinalRecoveryTaskRevision, OrbitError> {
@@ -199,7 +201,7 @@ pub(crate) fn final_recovery_revision_after(
 /// recorded with the task change. An operator or cleared-infra requeue of
 /// that run's block records a later one, which supersedes it.
 pub(crate) fn recorded_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: &str,
 ) -> Result<Option<FinalRecoveryOutcome>, OrbitError> {
@@ -207,7 +209,7 @@ pub(crate) fn recorded_final_recovery(
 }
 
 pub(crate) fn recorded_final_recovery_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: &str,
     history: Option<&[TaskHistoryEntry]>,
@@ -224,7 +226,7 @@ pub(crate) fn recorded_final_recovery_with(
         .map(|outcome| FinalRecoveryOutcome::from(outcome.clone())))
 }
 
-fn final_recovery_side_effect_task(rt: &OrbitRuntime, task_id: &str) -> Result<Task, OrbitError> {
+fn final_recovery_side_effect_task(rt: &Stored, task_id: &str) -> Result<Task, OrbitError> {
     #[cfg(test)]
     if FAIL_SIDE_EFFECT_READ.with(|fail| fail.replace(false)) {
         return Err(OrbitError::Execution(

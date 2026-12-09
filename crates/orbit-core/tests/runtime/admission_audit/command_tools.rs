@@ -130,8 +130,9 @@ fn auth_family_env_is_excluded_from_child_and_not_leaked_in_persisted_output() {
         "author name must remain intact in diagnostic output: {rendered}"
     );
 
-    let events = orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200)
-        .expect("read audit events");
+    let events =
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .expect("read audit events");
     let event = events
         .iter()
         .find(|event| event.command == "command.exec")
@@ -171,8 +172,9 @@ fn secret_argv_reaches_child_but_is_redacted_in_the_audit_record() {
         "the raw secret must reach the controlled test child unchanged: {result}"
     );
 
-    let events = orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200)
-        .expect("read audit events");
+    let events =
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .expect("read audit events");
     let event = events
         .iter()
         .find(|event| event.command == "command.exec")
@@ -367,7 +369,7 @@ fn command_past_its_timeout_is_killed_with_its_process_group() {
 
 /// The newest `command.exec` audit row.
 fn command_exec_audit_event(runtime: &OrbitRuntime) -> orbit_types::telemetry::AuditEvent {
-    orbit_core::app::audit::list_audit_events(runtime, None, None, None, None, 200)
+    orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
         .expect("read audit events")
         .into_iter()
         .find(|event| event.command == "command.exec")
@@ -472,8 +474,9 @@ fn audited_exec_refusal(runtime: &OrbitRuntime, input: Value) -> String {
 
 /// The audit row a refused `orbit.command.exec` call left behind.
 fn refused_exec_audit_arguments(runtime: &OrbitRuntime) -> String {
-    let events = orbit_core::app::audit::list_audit_events(runtime, None, None, None, None, 200)
-        .expect("read audit events");
+    let events =
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .expect("read audit events");
     events
         .iter()
         .find(|event| {
@@ -830,8 +833,9 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
 
     // Every refused colon call is audited under the name the caller gave,
     // with a failure status: no colon name executes.
-    let events = orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200)
-        .expect("read audit events");
+    let events =
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
+            .expect("read audit events");
     for name in [
         "orbit.auto_task:list",
         "orbit.task.artifact:get",

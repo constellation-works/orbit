@@ -449,7 +449,7 @@ impl Fixture {
                     .put(&runtime.workspace_id().unwrap(), &source, None)
             })
             .unwrap();
-        orbit_core::app::run::write_run_state(&runtime, &source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), &source.run_id, &state).unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task,
@@ -659,8 +659,12 @@ impl Fixture {
         }
         self.state.compact_for_terminal(JobRunState::Cancelled);
         std::fs::write(path, serde_yaml::to_string(&job).unwrap()).unwrap();
-        orbit_core::app::run::write_run_state(&self.runtime, &self.source.run_id, &self.state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            self.runtime.stored(),
+            &self.source.run_id,
+            &self.state,
+        )
+        .unwrap();
     }
 
     pub(super) fn request(&self, action: &str) -> Value {
@@ -718,7 +722,8 @@ impl Fixture {
     /// The substitute worker has exited and been joined. The harness now
     /// drives this admitted run's host actions in-process as its worker.
     pub(super) fn start_actions(&self, id: &str) {
-        let mut run = orbit_core::app::run::show_job_run_observed(&self.runtime, id).unwrap();
+        let mut run =
+            orbit_core::app::run::show_job_run_observed(self.runtime.stored(), id).unwrap();
         run.state = JobRunState::Running;
         run.started_at = Some(Utc::now());
         run.finished_at = None;
@@ -754,13 +759,13 @@ impl Fixture {
 
     pub(super) fn assert_original(&self) {
         assert_eq!(
-            orbit_core::app::run::show_job_run_observed(&self.runtime, &self.source.run_id)
+            orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &self.source.run_id)
                 .unwrap()
                 .state,
             self.source.state
         );
         assert_eq!(
-            orbit_core::app::run::read_run_state(&self.runtime, &self.source.run_id)
+            orbit_core::app::run::read_run_state(self.runtime.stored(), &self.source.run_id)
                 .unwrap()
                 .unwrap(),
             self.state

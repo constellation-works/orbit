@@ -7,6 +7,7 @@ use orbit_types::workflow::handoff::LandingAttempt;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The owner identity recorded for landing decisions in task history. Landing
 /// is an owner-operator action; the approval that authorized it carries the
@@ -15,7 +16,7 @@ const LANDING_ACTOR: &str = "owner-landing";
 
 /// The latest landing attempt for each handoff, for inspection.
 #[cfg(feature = "test-support")]
-pub fn landing_attempts(rt: &OrbitRuntime) -> Result<Vec<LandingAttempt>, OrbitError> {
+pub fn landing_attempts(rt: &Stored) -> Result<Vec<LandingAttempt>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     rt.stores().tasks().landing_attempts()
 }
@@ -23,7 +24,7 @@ pub fn landing_attempts(rt: &OrbitRuntime) -> Result<Vec<LandingAttempt>, OrbitE
 /// Inspect an exact attempt, retaining stopped evidence after a retry.
 #[cfg(feature = "test-support")]
 pub fn landing_attempt_record(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
     attempt: u32,
 ) -> Result<Option<LandingAttempt>, OrbitError> {
@@ -34,7 +35,7 @@ pub fn landing_attempt_record(
 }
 
 pub(super) fn landing_attempt(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
 ) -> Result<Option<LandingAttempt>, OrbitError> {
     rt.stores().tasks().landing_attempt(handoff_id)
@@ -44,7 +45,7 @@ pub(super) fn landing_attempt(
 /// it. A crash between this and the submission leaves the request pending,
 /// which the next dispatch pass resubmits under the same key.
 pub(super) fn open_landing_attempt(rt: &OrbitRuntime, handoff_id: &str) -> Result<(), OrbitError> {
-    let seen = landing_attempt(rt, handoff_id)?.map_or(0, |attempt| attempt.attempt);
+    let seen = landing_attempt(rt.stored(), handoff_id)?.map_or(0, |attempt| attempt.attempt);
     mutate_landing_claim(
         rt,
         handoff_id,
@@ -72,7 +73,7 @@ fn mutate_landing_claim(
     mutation_id: &str,
     job_run_id: Option<String>,
 ) -> Result<(), OrbitError> {
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     task::mutate_execution_claim(
         rt,
         Some(&landing_invocation(rt.base(), &claim)),

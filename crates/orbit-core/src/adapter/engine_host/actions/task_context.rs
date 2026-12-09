@@ -120,11 +120,11 @@ pub(crate) fn task_context_for_agent_input(
     let Some(task_id) = singular_task_id_from_input(input) else {
         return Ok(None);
     };
-    let task =
-        task::get_task(runtime, task_id).map_err(|err| envelope_load_error(task_id, "", err))?;
-    let task_history = task::get_task_history(runtime, task_id)
+    let task = task::get_task(runtime.stored(), task_id)
+        .map_err(|err| envelope_load_error(task_id, "", err))?;
+    let task_history = task::get_task_history(runtime.stored(), task_id)
         .map_err(|err| envelope_load_error(task_id, " history", err))?;
-    let comments = task::get_task_comments(runtime, task_id)
+    let comments = task::get_task_comments(runtime.stored(), task_id)
         .map_err(|err| envelope_load_error(task_id, " comments", err))?;
     let mut context = agent_task_context_json(
         &task,
@@ -243,7 +243,7 @@ fn read_open_notices_for_brief(
         });
     }
     Ok(crate::app::notice::list_notices(
-        runtime,
+        runtime.stored(),
         &crate::app::notice::NoticeListFilter {
             limit: Some(200),
             ..Default::default()

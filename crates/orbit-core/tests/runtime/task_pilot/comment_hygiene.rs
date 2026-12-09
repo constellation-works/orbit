@@ -506,7 +506,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
         "repair partition must retain the deterministic comment-hygiene batch: {bad}"
     );
     assert!(
-        task::get_task(&workspace.runtime, &current.id)
+        task::get_task(workspace.runtime.stored(), &current.id)
             .unwrap()
             .context_files
             .is_empty(),
@@ -522,7 +522,7 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &current.id)
+        task::get_task(workspace.runtime.stored(), &current.id)
             .unwrap()
             .context_files,
         expected_selectors
@@ -651,7 +651,7 @@ fn comment_hygiene_missing_ledger_or_footprint_produces_honest_hold_without_prov
     assert_eq!(provisional["applied_count"], 0, "{provisional}");
     assert_eq!(provisional["repair_count"], 1, "{provisional}");
     assert!(
-        task::get_task(&workspace.runtime, &current.id)
+        task::get_task(workspace.runtime.stored(), &current.id)
             .unwrap()
             .context_files
             .is_empty()
@@ -712,16 +712,16 @@ fn comment_hygiene_missing_ledger_or_footprint_produces_honest_hold_without_prov
     );
     assert_eq!(held["status"], "succeeded", "{held}");
     assert_eq!(held["applied_count"], 1, "{held}");
-    let stored = task::get_task(&workspace.runtime, &current.id).unwrap();
+    let stored = task::get_task(workspace.runtime.stored(), &current.id).unwrap();
     assert_eq!(stored.status, TaskStatus::Proposed);
     assert!(
         stored.context_files.is_empty(),
         "{:?}",
         stored.context_files
     );
-    let comments = task::get_task_comments(&workspace.runtime, &current.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &current.id).unwrap();
     let warnings = orbit_core::app::task::task_pilot_warning_findings(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &stored,
         &comments,
         &|_| false,

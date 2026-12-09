@@ -29,9 +29,9 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         "orbit.workflow:ship",
         "orbit.task.locks.release",
     ] {
-        let before = task::get_task(&runtime, &task.id).unwrap();
-        let history = task::get_task_history(&runtime, &task.id).unwrap();
-        let tasks_before = task::list_tasks(&runtime).unwrap();
+        let before = task::get_task(runtime.stored(), &task.id).unwrap();
+        let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+        let tasks_before = task::list_tasks(runtime.stored()).unwrap();
         let add = task::add_task(
             &runtime,
             TaskAddParams {
@@ -41,7 +41,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
             },
         );
         assert_eq!(
-            task::list_tasks(&runtime).unwrap(),
+            task::list_tasks(runtime.stored()).unwrap(),
             tasks_before,
             "refused add persisted a task: {tool}"
         );
@@ -67,8 +67,11 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
             }
         }
         if failures.is_empty() {
-            assert_eq!(task::get_task(&runtime, &task.id).unwrap(), before);
-            assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
+            assert_eq!(task::get_task(runtime.stored(), &task.id).unwrap(), before);
+            assert_eq!(
+                task::get_task_history(runtime.stored(), &task.id).unwrap(),
+                history
+            );
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("; "));
@@ -84,7 +87,9 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&runtime, &granted.id).unwrap().granted_tools,
+        task::get_task(runtime.stored(), &granted.id)
+            .unwrap()
+            .granted_tools,
         [usable]
     );
     task::update_task_with_identity(
@@ -99,7 +104,9 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().granted_tools,
+        task::get_task(runtime.stored(), &task.id)
+            .unwrap()
+            .granted_tools,
         [usable]
     );
 
@@ -155,8 +162,8 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         ("orbit.missing.tool", "unknown"),
         ("orbit.friction.show", "agent-facing"),
     ] {
-        let before = task::get_task(&runtime, &task.id).unwrap();
-        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let before = task::get_task(runtime.stored(), &task.id).unwrap();
+        let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let add_error = task::add_task(
             &runtime,
             TaskAddParams {
@@ -182,8 +189,11 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
             assert!(message.contains(reason), "{tool}: {message}");
             assert!(message.contains(tool), "{tool}: {message}");
         }
-        assert_eq!(task::get_task(&runtime, &task.id).unwrap(), before);
-        assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
+        assert_eq!(task::get_task(runtime.stored(), &task.id).unwrap(), before);
+        assert_eq!(
+            task::get_task_history(runtime.stored(), &task.id).unwrap(),
+            history
+        );
     }
     task::update_task_with_identity(
         &runtime,

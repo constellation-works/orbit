@@ -36,7 +36,7 @@ pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl TaskAutomationPort for TaskPort<'_> {
     fn task_pilot_state(&self) -> TaskPilotState {
-        preparation::FootprintPilots::load(self.0).state()
+        preparation::FootprintPilots::load(self.0.stored()).state()
     }
 
     fn bounded_source(&self) -> Box<dyn SourceGit + '_> {
@@ -55,7 +55,7 @@ impl TaskAutomationPort for TaskPort<'_> {
     }
 
     fn state_claim(&self, value: &Value) -> Result<Option<MemberAttempt>, OrbitError> {
-        members::claim(self.0, value)
+        members::claim(self.0.stored(), value)
     }
 
     fn stale_claimed_tasks(
@@ -66,7 +66,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         task_ids: &[String],
         material: &BTreeMap<String, Vec<String>>,
     ) -> Result<BTreeMap<String, String>, OrbitError> {
-        members::stale_tasks(self.0, claim, policy, prepared, task_ids, material)
+        members::stale_tasks(self.0.stored(), claim, policy, prepared, task_ids, material)
     }
 
     fn claim_preparation_policy(
@@ -128,7 +128,7 @@ impl TaskAutomationPort for TaskPort<'_> {
     }
 
     fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError> {
-        super::actions::has_open_delivery_batch_attempt(self.0, task_id)
+        super::actions::has_open_delivery_batch_attempt(self.0.stored(), task_id)
     }
 
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError> {

@@ -123,11 +123,11 @@ fn outcome<'a>(output: &'a Value, task_id: &str) -> &'a Value {
 }
 
 fn assert_not_piloted(workspace: &Workspace, task_id: &str) {
-    let task = task::get_task(&workspace.runtime, task_id).expect("task");
+    let task = task::get_task(workspace.runtime.stored(), task_id).expect("task");
     assert_eq!(task.status, TaskStatus::InProgress);
     assert!(task.context_files.is_empty(), "{:?}", task.context_files);
     assert!(
-        task::get_task_history(&workspace.runtime, task_id)
+        task::get_task_history(workspace.runtime.stored(), task_id)
             .expect("history")
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),
@@ -176,7 +176,7 @@ fn automatic_admission_between_selection_and_hydration_settles_superseded() {
     );
     assert_not_piloted(&workspace, &admitted.id);
     assert_eq!(
-        task::get_task(&workspace.runtime, &promoted.id)
+        task::get_task(workspace.runtime.stored(), &promoted.id)
             .expect("promoted")
             .context_files,
         ["file:README.md"]

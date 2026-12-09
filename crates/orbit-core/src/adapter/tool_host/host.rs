@@ -94,7 +94,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         self.task_scope
             .run_id
             .as_deref()
-            .is_some_and(|run_id| resident::is_live_resident_cycle_run(runtime, run_id))
+            .is_some_and(|run_id| resident::is_live_resident_cycle_run(runtime.stored(), run_id))
     }
 
     /// A routed decision-channel callback runs here, outside the plugin
@@ -153,7 +153,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
         let actor = actor.unwrap_or_else(|| runtime.actor_label());
         for field in fields {
             record_system_audit_event(
-                runtime,
+                runtime.stored(),
                 SystemAuditEvent {
                     execution_id_prefix: "audit-tool-input",
                     command: "tool_input",

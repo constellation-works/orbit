@@ -111,13 +111,13 @@ fn retention_retries_busy_batches_and_keeps_live_rows() {
         )
         .unwrap();
     }
-    let audit = with_concurrent_writer(&store, || gc::gc_audit(&runtime, true, Some(30)));
+    let audit = with_concurrent_writer(&store, || gc::gc_audit(runtime.stored(), true, Some(30)));
     assert_eq!(audit.tables[0].rows_removed, 2001);
     assert_eq!(
         audit.writes.batches, 3,
         "each audit batch removes at most 1,000 rows"
     );
-    let runs = with_concurrent_writer(&store, || gc::gc_runs(&runtime, true, Some(30)));
+    let runs = with_concurrent_writer(&store, || gc::gc_runs(runtime.stored(), true, Some(30)));
     assert_eq!(runs.runs_archived, 1);
     assert_eq!(
         runs.resource_minutes
@@ -234,7 +234,7 @@ fn backlog_forecast_retention_reports_then_prunes_old_snapshots() {
             .unwrap();
     }
 
-    let plan = gc::gc_runs(&runtime, false, Some(30)).unwrap();
+    let plan = gc::gc_runs(runtime.stored(), false, Some(30)).unwrap();
     assert_eq!(
         plan.backlog_forecasts.table, "backlog_forecasts",
         "gc runs reports the backlog forecast horizon"
@@ -255,7 +255,7 @@ fn backlog_forecast_retention_reports_then_prunes_old_snapshots() {
         "a plan deletes nothing"
     );
 
-    let applied = gc::gc_runs(&runtime, true, Some(30)).unwrap();
+    let applied = gc::gc_runs(runtime.stored(), true, Some(30)).unwrap();
     assert_eq!(applied.backlog_forecasts.rows_removed, 5);
     let kept = store
         .read()

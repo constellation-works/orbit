@@ -317,7 +317,7 @@ pub(super) fn project_readiness_tasks(
                             .task_lookup
                             .get(&excluded.id)
                             .and_then(|task| {
-                                crate::unit::host_label::task_placement_wait(runtime, task)
+                                crate::unit::host_label::task_placement_wait(runtime.stored(), task)
                             })
                         {
                             object.insert("placement_wait".to_string(), json!(wait));

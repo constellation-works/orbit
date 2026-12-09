@@ -41,5 +41,5 @@ fn catch_up_collapses_downtime_to_one_task() {
     // Six hours of downtime: a single make-up task, not six.
     let reports = fire(&runtime, t0 + Duration::minutes(370));
     assert_eq!(reports.iter().filter(|(a, _)| a == "fired").count(), 1);
-    assert_eq!(task::list_tasks(&runtime).expect("tasks").len(), 1);
+    assert_eq!(task::list_tasks(runtime.stored()).expect("tasks").len(), 1);
 }

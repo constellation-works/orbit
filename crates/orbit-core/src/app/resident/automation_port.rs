@@ -26,7 +26,7 @@ impl AutomationResidentPort for AutomationPort<'_> {
         now: DateTime<Utc>,
         mode: MandateEvaluationMode,
     ) -> Result<MandateDue, OrbitError> {
-        let history = task::get_task_history(self.0, &task.id)?;
+        let history = task::get_task_history(self.0.stored(), &task.id)?;
         let view = resident_view(self.0, task.clone(), &history)?;
         let (state, reason) = view.state();
         if state != ResidentMandateState::Active {

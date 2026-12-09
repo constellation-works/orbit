@@ -128,11 +128,11 @@ impl LandingStops<'_> {
         &self,
         number: u64,
     ) -> Result<Option<OpenLandingStopRequest>, OrbitError> {
-        for listed in task::list_task_metadata_with_any_tag(self.0, &holder_tag())? {
+        for listed in task::list_task_metadata_with_any_tag(self.0.stored(), &holder_tag())? {
             if listed.status.is_terminal() {
                 continue;
             }
-            let holder = task::get_task(self.0, &listed.id)?;
+            let holder = task::get_task(self.0.stored(), &listed.id)?;
             let covers = parse_identity(&holder.description)
                 .is_some_and(|identity| identity.pulls.contains(&number));
             if !covers {
@@ -407,14 +407,14 @@ pub(super) fn ask_when_stood(
         &lock_target,
         "landing stop decision",
         || -> Result<(), OrbitError> {
-            let history = task::get_task_history(rt, &task.id)?;
+            let history = task::get_task_history(rt.stored(), &task.id)?;
             let asked = recorded_ask(&history, &identity);
             let mut holder = None;
-            for listed in task::list_task_metadata_with_any_tag(rt, &holder_tag())? {
+            for listed in task::list_task_metadata_with_any_tag(rt.stored(), &holder_tag())? {
                 if listed.status.is_terminal() {
                     continue;
                 }
-                let listed = task::get_task(rt, &listed.id)?;
+                let listed = task::get_task(rt.stored(), &listed.id)?;
                 if listed
                     .description
                     .lines()
@@ -648,15 +648,15 @@ fn recorded_ask(history: &[TaskHistoryEntry], identity: &str) -> Option<LandingS
 /// judged is logged and kept.
 pub(super) fn close_ended_holders(rt: &OrbitRuntime) -> Result<(), OrbitError> {
     let repo_root = rt.paths().repo_root.clone();
-    for listed in task::list_task_metadata_with_any_tag(rt, &holder_tag())? {
+    for listed in task::list_task_metadata_with_any_tag(rt.stored(), &holder_tag())? {
         if listed.status.is_terminal() {
             continue;
         }
-        let holder = task::get_task(rt, &listed.id)?;
+        let holder = task::get_task(rt.stored(), &listed.id)?;
         let Some(identity) = parse_identity(&holder.description) else {
             continue;
         };
-        let delivery = task::get_task(rt, &identity.task_id);
+        let delivery = task::get_task(rt.stored(), &identity.task_id);
         match ended(&identity, delivery, rt.task_pr_forge(), &repo_root) {
             Ok(Some(reason)) => {
                 if let Err(error) = task::update_task_as_system(

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use super::super::pass_error::PassError;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Load one lightweight row for every backlog task in `task_lookup`, record
 /// pilot handoffs when `admission` is set and `prepared` is absent, reconcile
@@ -37,7 +38,7 @@ pub(super) fn prepare_pass_rows(
     if admission {
         for id in &order {
             if !rows.contains_key(id) {
-                let row = task::get_listed_task_row(runtime, id).map_err(|error| {
+                let row = task::get_listed_task_row(runtime.stored(), id).map_err(|error| {
                     PassError::store(action, "record pilot operator handoffs", error)
                 })?;
                 rows.insert(id.clone(), row);
@@ -47,7 +48,7 @@ pub(super) fn prepare_pass_rows(
         // Observation reads each listed row from the settled snapshot, with
         // no commit-boundary section or recovery, so a held task writer
         // never stalls a readiness read.
-        observe_backlog_rows(runtime, &order, &mut rows);
+        observe_backlog_rows(runtime.stored(), &order, &mut rows);
     }
     if admission && !recorded_early {
         let written =
@@ -55,7 +56,7 @@ pub(super) fn prepare_pass_rows(
                 .map_err(|error| {
                     PassError::store(action, "record pilot operator handoffs", error)
                 })?;
-        refresh_rows(runtime, action, &written, &mut rows)?;
+        refresh_rows(runtime.stored(), action, &written, &mut rows)?;
     }
     if admission {
         let before = recovery_context_fingerprint(task_lookup);
@@ -69,10 +70,10 @@ pub(super) fn prepare_pass_rows(
             })
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        refresh_rows(runtime, action, &changed, &mut rows)?;
+        refresh_rows(runtime.stored(), action, &changed, &mut rows)?;
     }
     task::remember_admission_provider_holds(
-        runtime,
+        runtime.stored(),
         rows.iter().filter_map(|(id, row)| {
             row.as_ref()
                 .map(|row| (id.as_str(), &row.task, row.history.as_slice()))
@@ -82,7 +83,7 @@ pub(super) fn prepare_pass_rows(
 }
 
 fn observe_backlog_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     ids: &[String],
     rows: &mut BTreeMap<String, Option<TaskRow>>,
 ) {
@@ -128,7 +129,7 @@ fn recovery_context_fingerprint(
 }
 
 fn refresh_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     ids: &[String],
     rows: &mut BTreeMap<String, Option<TaskRow>>,

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::model::{PluginTestDeferral, PluginTestOptions, PluginTestOutcome, PluginTestReport};
 use super::{gate, golden};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_schema;
 use crate::runtime::plugin::requirements::{host_version, unmet_requirement};
@@ -72,7 +72,7 @@ struct CaseExecution {
 /// Run a plugin source's conformance goldens. `dir` is a checkout holding
 /// `.orbit-plugin/` or that directory itself.
 pub fn test_plugin_dir(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     dir: &Path,
     options: &PluginTestOptions,
 ) -> Result<PluginTestReport, OrbitError> {
@@ -132,7 +132,7 @@ pub fn test_plugin_dir(
     // Consent decides whether the manifest's requested, unscoped profile runs.
     let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
         &plugin,
-        runtime.execution_env_policy().process_env().path(),
+        runtime.base().execution_env_policy().process_env().path(),
     );
     let fixture_secrets = Arc::new(FixtureSecrets::default());
     let backend = build_plugin_backend(
@@ -159,7 +159,7 @@ pub fn test_plugin_dir(
     // also repeats the protected-path refusal against the real workspace.
     let profile = backend
         .spec()
-        .sandbox_profile(runtime.env(), Some(&workspace_root))?;
+        .sandbox_profile(runtime.base().env(), Some(&workspace_root))?;
     let external_writes = writes_outside(&profile.write, &profile.write_files, &sandbox_path);
     authorize_conformance_run(
         &plugin,
@@ -176,7 +176,7 @@ pub fn test_plugin_dir(
     for (file_index, case_index) in case_locations {
         fixture_secrets.supply(&plugin.tests[file_index].file.tests[case_index].secrets);
         let execution = run_case(
-            runtime.env(),
+            runtime.base().env(),
             &plugin,
             &backend,
             &workspace_root,
@@ -692,7 +692,7 @@ fn format_requested_grants(manifest: &PluginManifest) -> String {
 /// Write "certified for <version>" onto this host's record, when the suite
 /// passed and the record describes the very tree that was tested.
 fn record_certification(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     plugin: &LoadedPlugin,
     report: &PluginTestReport,
 ) -> (bool, String) {

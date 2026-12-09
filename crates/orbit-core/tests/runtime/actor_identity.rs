@@ -148,7 +148,9 @@ fn process_actor_is_used_for_task_attribution() {
     .unwrap();
     assert_eq!(task.created_by.as_deref(), Some(expected.as_str()));
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().created_by,
+        task::get_task(runtime.stored(), &task.id)
+            .unwrap()
+            .created_by,
         task.created_by
     );
 }

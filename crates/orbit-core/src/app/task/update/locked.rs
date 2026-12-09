@@ -88,18 +88,20 @@ pub(super) fn update_task_applied(
     // bundles, which must never happen while waiting on a writer that holds
     // one of them and waits on this one.
     let needs_seat_admission = may_publish_live_mandate(&params, || {
-        task::get_task(rt, id)
+        task::get_task(rt.stored(), id)
             .map(|task| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
             .unwrap_or(true)
     });
     let write = move || {
         task::with_task_write_provenance(provenance, || {
             if operator_comment {
-                task::with_task_comment_write_locked(rt, id, || {
+                task::with_task_comment_write_locked(rt.stored(), id, || {
                     update_task_locked(rt, id, params, context)
                 })
             } else {
-                task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))
+                task::with_task_write_locked(rt.stored(), id, || {
+                    update_task_locked(rt, id, params, context)
+                })
             }
         })
     };
@@ -243,7 +245,7 @@ pub(super) fn update_task_locked(
         }
         None => rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
     };
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     crate::app::port::TaskResident(rt).admit_locked_resident_comment(
         &task,
         params.comment.as_deref(),
@@ -305,7 +307,7 @@ pub(super) fn update_task_locked(
             canonical_agent.as_deref(),
             canonical_model.as_deref(),
         );
-        ensure_status_change_not_run_owned(rt, id, recovery)?;
+        ensure_status_change_not_run_owned(rt.stored(), id, recovery)?;
     }
     // An operator moving a human crew's task is not held to the lifecycle
     // table or its plan, review, evidence and verdict gates: the operator
@@ -345,14 +347,14 @@ pub(super) fn update_task_locked(
             && canonical_model.is_none()
             && !agent_context_declared(&orbit_common::Env::capture());
         if !human_force {
-            ensure_post_deploy_criteria_met(rt, &task)?;
-            task::ensure_mutation_proposals_applied(rt, &task)?;
+            ensure_post_deploy_criteria_met(rt.stored(), &task)?;
+            task::ensure_mutation_proposals_applied(rt.stored(), &task)?;
         }
     }
     // [granted-tools §4] An attributed completion is held the same way:
     // a task is never done while a mutation it proposed did not happen.
     if requested_status == Some(TaskStatus::Done) && gate_authority == StatusAuthority::Lifecycle {
-        task::ensure_mutation_proposals_applied(rt, &task)?;
+        task::ensure_mutation_proposals_applied(rt.stored(), &task)?;
     }
     let status_note = status_note
         .as_deref()
@@ -546,7 +548,7 @@ pub(super) fn update_task_locked(
         );
     }
     if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
-        rt,
+        rt.stored(),
         &task,
         &params,
         &effective_label,
@@ -554,7 +556,7 @@ pub(super) fn update_task_locked(
         append_history.push(edit);
     }
     if let Some(edit) = crate::app::task::pilot::pilot_context_files_edit_history(
-        rt,
+        rt.stored(),
         &task,
         &params,
         &effective_label,
@@ -610,8 +612,12 @@ pub(super) fn update_task_locked(
         append_history.push(resolution);
     }
     if operator_write
-        && let Some(result) =
-            task::post_deploy_resolution(rt, &task, params.comment.as_deref(), &effective_label)?
+        && let Some(result) = task::post_deploy_resolution(
+            rt.stored(),
+            &task,
+            params.comment.as_deref(),
+            &effective_label,
+        )?
     {
         append_history.push(result);
     }
@@ -752,7 +758,7 @@ pub(super) fn update_task_locked(
         // Evidence resume can change the task after the write. The
         // in-memory row would hide that, so the response reads again.
         crate::app::port::TaskReview(rt).resume_review_evidence(id)?;
-        updated = task::get_task(rt, id)?;
+        updated = task::get_task(rt.stored(), id)?;
         row = None;
     }
     Ok(LockedTaskUpdate {
@@ -794,16 +800,18 @@ fn live_source_repair_owned_by(
     if admission["binding"]["task_id"].as_str() != Some(task.id.as_str()) {
         return Ok(false);
     }
-    Ok(task::get_task_history(rt, &task.id)?.iter().any(|entry| {
-        entry.event == SOURCE_REPAIR_LINKED
-            && entry.by == SYSTEM_ACTOR_LABEL
-            && entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_some_and(|link| {
-                    link["run_id"].as_str() == Some(owner)
-                        && link["request_key"].as_str() == Some(request_key)
-                })
-    }))
+    Ok(task::get_task_history(rt.stored(), &task.id)?
+        .iter()
+        .any(|entry| {
+            entry.event == SOURCE_REPAIR_LINKED
+                && entry.by == SYSTEM_ACTOR_LABEL
+                && entry
+                    .note
+                    .as_deref()
+                    .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                    .is_some_and(|link| {
+                        link["run_id"].as_str() == Some(owner)
+                            && link["request_key"].as_str() == Some(request_key)
+                    })
+        }))
 }

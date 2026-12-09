@@ -56,13 +56,13 @@ pub struct WaitingTasks {
 
 impl WaitingTasks {
     pub(super) fn read<'a>(rt: &OrbitRuntime, task_ids: impl Iterator<Item = &'a str>) -> Self {
-        let statuses = task::task_status_index(rt).unwrap_or_else(|error| {
+        let statuses = task::task_status_index(rt.stored()).unwrap_or_else(|error| {
             tracing::warn!(%error, "waiting task statuses unavailable");
             Default::default()
         });
         let host_fleet = task_ids
             .filter_map(|id| {
-                let task = task::get_task(rt, id).ok()?;
+                let task = task::get_task(rt.stored(), id).ok()?;
                 Some((id.to_string(), task::task_host_fleet_note(rt, &task)?))
             })
             .collect();
@@ -99,26 +99,26 @@ fn inspect_run(
     // An unreadable checkpoint is one section, as on HTTP and MCP. The run
     // record, steps, and provider processes stay readable; failing the whole
     // command hid them behind a store error.
-    let (state, checkpoint_unreadable) = match crate::app::run::read_run_state(runtime, &run.run_id)
-    {
-        Ok(state) => (state, false),
-        Err(error) => {
-            tracing::warn!(
-                target: "orbit.cli.run",
-                run_id = %run.run_id,
-                %error,
-                "pipeline checkpoint unreadable; run shown without it"
-            );
-            warn(format!(
-                "warning: pipeline checkpoint unreadable for {}; run shown without it: {error}",
-                run.run_id
-            ));
-            (None, true)
-        }
-    };
+    let (state, checkpoint_unreadable) =
+        match crate::app::run::read_run_state(runtime.stored(), &run.run_id) {
+            Ok(state) => (state, false),
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit.cli.run",
+                    run_id = %run.run_id,
+                    %error,
+                    "pipeline checkpoint unreadable; run shown without it"
+                );
+                warn(format!(
+                    "warning: pipeline checkpoint unreadable for {}; run shown without it: {error}",
+                    run.run_id
+                ));
+                (None, true)
+            }
+        };
 
     if let Some(step_id) = step_id {
-        let step = resolve_run_step(runtime, &run, step_id)?;
+        let step = resolve_run_step(runtime.stored(), &run, step_id)?;
         let step_output = state.as_ref().and_then(|state| step.output(state)).cloned();
         return Ok(ShownRun::Step(Box::new((run, step, step_output))));
     }
@@ -153,7 +153,7 @@ fn inspect_run(
         &run,
         state.as_ref(),
         |child_run_id| read.show(runtime, child_run_id).ok(),
-        |leaf| held_review_leaf(runtime, leaf),
+        |leaf| held_review_leaf(runtime.stored(), leaf),
     );
     if let Some(summary) = drain_summary.as_mut() {
         for leaf in &mut summary.failed_leaves {
@@ -173,7 +173,8 @@ fn inspect_run(
                 section = warning.section, error = %warning.error, "run detail omitted a section");
     }
     let effort_evidence =
-        crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
+        crate::app::run::activity_invocation_evidence(runtime.stored(), &run.run_id)
+            .unwrap_or_default();
     let auto_concurrency = (run.job_id == "workspace_auto_pipeline")
         .then(|| {
             crate::app::port::JobAutoConcurrency(runtime).captured_auto_concurrency(&run.run_id)
@@ -198,7 +199,7 @@ fn inspect_run(
     let task_titles = ids
         .into_iter()
         .filter_map(|id| {
-            task::get_task(runtime, &id)
+            task::get_task(runtime.stored(), &id)
                 .ok()
                 .map(|task| (id, task.title))
         })
@@ -215,8 +216,9 @@ fn inspect_run(
     } else {
         WaitingTasks::default()
     };
-    let worker_limit = crate::app::run::worker_resource_limit_evidence(runtime, &run.run_id)?;
-    let url = crate::runtime::run_permalink_url(runtime, &run);
+    let worker_limit =
+        crate::app::run::worker_resource_limit_evidence(runtime.stored(), &run.run_id)?;
+    let url = crate::runtime::run_permalink_url(runtime.stored(), &run);
     Ok(ShownRun::Full(Box::new(RunDetail {
         run,
         state,
@@ -340,7 +342,7 @@ fn leaf_resume_target(
     warn: &mut impl FnMut(String),
 ) -> Option<String> {
     let leaf = read.show(runtime, leaf_run_id).ok()?;
-    let state = crate::app::run::read_run_state(runtime, &leaf.run_id)
+    let state = crate::app::run::read_run_state(runtime.stored(), &leaf.run_id)
         .ok()
         .flatten();
     let causes = collect_failed_leaf_causes(runtime, &leaf, state.as_ref(), read, warn).ok()?;

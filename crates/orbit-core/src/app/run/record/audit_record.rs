@@ -25,7 +25,7 @@ use orbit_types::workflow::{JobRun, JobRunState, JobTargetType, PipelineState};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// The run reads and step writes the diagnostic writers and the pipeline's
 /// worker supervisor make. [`JobRuns`] is the one production implementation;
@@ -75,7 +75,7 @@ pub(crate) struct PipelineAuditRow<'a> {
 /// [ORB-10002] Record a terminal diagnostic step with an explicit state
 /// (`failed` for job errors, `interrupted` for orphan reconciliation).
 pub(crate) fn record_pipeline_diagnostic_step(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
@@ -96,7 +96,7 @@ pub(crate) fn record_pipeline_diagnostic_step(
 
 /// Record one pipeline audit event for a job run.
 pub(crate) fn record_pipeline_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tool_name: &str,
     target_id: Option<&str>,
     actor: Option<&str>,
@@ -106,7 +106,7 @@ pub(crate) fn record_pipeline_audit(
 ) -> Result<(), OrbitError> {
     pipeline_audit(
         rt.stores().host_store(),
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         PipelineAuditRow {
             tool_name,
             target_id,
@@ -122,14 +122,14 @@ pub(crate) fn record_pipeline_audit(
 /// Record one pipeline audit event about this workspace as a whole,
 /// stamped with its logical workspace id so a read can scope to it.
 pub(crate) fn record_workspace_pipeline_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     row: PipelineAuditRow<'_>,
 ) -> Result<(), OrbitError> {
     let row = PipelineAuditRow {
-        workspace_id: Some(rt.workspace_id()?),
+        workspace_id: Some(rt.base().workspace_id()?),
         ..row
     };
-    pipeline_audit(rt.stores().host_store(), &rt.paths().repo_root, row)
+    pipeline_audit(rt.stores().host_store(), &rt.base().paths().repo_root, row)
 }
 
 /// Records how one drain control request ended under `event`.
@@ -138,7 +138,7 @@ pub(crate) fn record_workspace_pipeline_audit(
 /// with `detail` merged in after them. A `rejected` outcome is a failure;
 /// every other outcome is a success.
 pub(super) fn record_drain_control_completion(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     event: &str,
     run_id: Option<&str>,
     request_id: &str,

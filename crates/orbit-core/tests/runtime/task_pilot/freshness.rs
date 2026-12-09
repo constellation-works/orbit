@@ -34,7 +34,7 @@ pub(super) fn apply_explicit_pilot_assessment(workspace: &Workspace, task: &Task
 
 /// The operation id of the task's latest pilot receipt.
 pub(super) fn latest_receipt_operation_id(workspace: &Workspace, task: &Task) -> String {
-    task::get_task_comments(&workspace.runtime, &task.id)
+    task::get_task_comments(workspace.runtime.stored(), &task.id)
         .unwrap()
         .iter()
         .rev()
@@ -110,7 +110,7 @@ fn explicit_assessment_survives_selector_apply_promotion_and_administrative_edit
     let task = workspace.task("fresh explicit assessment");
     assert!(task.context_files.is_empty());
     apply_explicit_pilot_assessment(&workspace, &task, false);
-    let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let stored = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(stored.context_files, ["file:README.md"]);
     assert_eq!(stored.status, TaskStatus::Proposed);
     task::update_task_as_human(
@@ -449,7 +449,9 @@ fn meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends() {
     )
     .expect("meaning edit should be saved while the current pilot holds the task");
     assert_eq!(
-        task::get_task(&human, &task.id).unwrap().description,
+        task::get_task(human.stored(), &task.id)
+            .unwrap()
+            .description,
         "Requirements changed while the pilot was running."
     );
     assert_eq!(
@@ -473,7 +475,7 @@ fn selector_only_edit_during_a_pilot_is_refused_without_saving() {
     let task = workspace.task("selector edit during a pilot");
     apply_explicit_pilot_assessment(&workspace, &task, false);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -504,7 +506,9 @@ fn selector_only_edit_during_a_pilot_is_refused_without_saving() {
     .expect_err("a selector-only edit must keep the live-pilot refusal");
     assert_eq!(error.wire_code(), "task_pilot_already_running");
     assert_eq!(
-        task::get_task(&human, &task.id).unwrap().context_files,
+        task::get_task(human.stored(), &task.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"],
         "the refused selector edit must not be saved"
     );
@@ -623,7 +627,7 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
             );
         }
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .iter()
                 .filter(|entry| entry.event == "task_pilot_applied")
@@ -680,7 +684,7 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
             assert!(message.contains("someday"), "{message}");
             assert!(message.contains("orbit task repilot"), "{message}");
             assert_eq!(
-                task::get_task(&human, &task.id).unwrap().status,
+                task::get_task(human.stored(), &task.id).unwrap().status,
                 TaskStatus::Proposed
             );
         }
@@ -725,8 +729,8 @@ fn decision_rewrite_repilots_before_dispatch() {
         "worktree_setup",
     )
     .unwrap();
-    let running = task::get_task(runtime, &task.id).unwrap();
-    let observed = task::final_recovery_revision(runtime, &running).unwrap();
+    let running = task::get_task(runtime.stored(), &task.id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &running).unwrap();
     let criteria = ["Verify the retry also covers the failure path."];
     task::apply_final_recovery(
         runtime,
@@ -759,7 +763,7 @@ fn decision_rewrite_repilots_before_dispatch() {
         })),
     )
     .unwrap();
-    let blocked = task::get_task(runtime, &task.id).unwrap();
+    let blocked = task::get_task(runtime.stored(), &task.id).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked);
     let request = task::list_decision_requests(runtime, None, Some(&task.id), false)
         .unwrap()
@@ -775,7 +779,7 @@ fn decision_rewrite_repilots_before_dispatch() {
     )
     .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
-    let ready_for_pilot = task::get_task(runtime, &task.id).unwrap();
+    let ready_for_pilot = task::get_task(runtime.stored(), &task.id).unwrap();
     assert_eq!(ready_for_pilot.status, TaskStatus::Backlog);
     assert_eq!(ready_for_pilot.acceptance_criteria, criteria);
     assert_eq!(ready_for_pilot.description, blocked.description);
@@ -884,7 +888,7 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     workspace.install_pilot_job();
     let task = workspace.task("held warning stays quiet");
     apply_explicit_pilot_assessment(&workspace, &task, true);
-    task::record_pilot_warning_triage(&workspace.runtime, &PilotWarningTriageRequest {
+    task::record_pilot_warning_triage(workspace.runtime.stored(), &PilotWarningTriageRequest {
         task_id: task.id.clone(), requested_by: "codex".into(),
         decision: PilotWarningDecision::Propose {
             summary: "Choose whether to reassess the warning.".into(),
@@ -941,7 +945,9 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Proposed
     );
     assert_eq!(
@@ -1021,7 +1027,7 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
         .unwrap();
 
     let triage = task::record_pilot_warning_triage(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),

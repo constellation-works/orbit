@@ -109,8 +109,11 @@ pub(super) fn block_with_final_recovery(
         None,
     )
     .unwrap();
-    let observed =
-        task::final_recovery_revision(runtime, &task::get_task(runtime, task_id).unwrap()).unwrap();
+    let observed = task::final_recovery_revision(
+        runtime.stored(),
+        &task::get_task(runtime.stored(), task_id).unwrap(),
+    )
+    .unwrap();
     task::apply_final_recovery(
         runtime,
         &FinalRecoveryRequest {
@@ -126,7 +129,7 @@ pub(super) fn block_with_final_recovery(
     )
     .unwrap();
     assert_eq!(
-        task::get_task(runtime, task_id).unwrap().status,
+        task::get_task(runtime.stored(), task_id).unwrap().status,
         TaskStatus::Blocked
     );
 }
@@ -270,7 +273,7 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
         }),
         "{brief}"
     );
-    let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     let grant = history
         .iter()
         .rev()

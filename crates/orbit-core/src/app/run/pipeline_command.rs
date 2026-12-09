@@ -120,7 +120,7 @@ pub(crate) fn validate_resident_job_call(
 ) -> Result<(), OrbitError> {
     if tool == OrbitBuiltinAction::PipelineCancel.tool_name() {
         let run_id = confirmed_cancel_run_id(input)?;
-        let run = super::show_job_run_observed(runtime, &run_id)?;
+        let run = super::show_job_run_observed(runtime.stored(), &run_id)?;
         return require_resident_job(&run.job_id);
     }
 

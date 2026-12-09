@@ -62,7 +62,7 @@ pub(crate) fn fulfil_evidence(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let min_free_mib = min_free_mib_of(input).unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let hold = fulfilable_hold(rt, &task)?.filter(|hold| hold_key(hold) == key);
     let outcome = match &hold {
         None => Err((FulfilmentRefusal::HoldNotCurrent, String::new())),
@@ -85,7 +85,7 @@ pub(crate) fn fulfil_evidence(
         && refusal != Some(FulfilmentRefusal::HoldNotCurrent)
     {
         attach_fulfilment(rt, &task, hold, run_id, &runs, refusal, &detail)?;
-        requeued = task::get_task(rt, task_id)?.status == TaskStatus::Backlog;
+        requeued = task::get_task(rt.stored(), task_id)?.status == TaskStatus::Backlog;
     }
     let output = json!({
         "task_id": task_id,
@@ -97,7 +97,7 @@ pub(crate) fn fulfil_evidence(
         "requeued": requeued,
     });
     crate::app::run::record_pipeline_audit(
-        rt,
+        rt.stored(),
         EVIDENCE_FULFILMENT_AUDIT,
         Some(run_id),
         Some(SYSTEM_ACTOR_LABEL),
@@ -436,7 +436,7 @@ fn attach_fulfilment(
     // The findings artifact is written before the requeue, so the next
     // run's candidate resume always finds it.
     let results = findings.results.len() + findings.omitted;
-    let next = if route_evidence_findings(rt, &task.id, hold, results)? {
+    let next = if route_evidence_findings(rt.stored(), &task.id, hold, results)? {
         "The task is queued to repair the kept candidate: its next run starts the \
          implementer from these findings."
     } else {

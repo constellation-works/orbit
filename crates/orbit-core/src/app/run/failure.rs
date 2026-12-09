@@ -10,6 +10,7 @@ use super::{Command, Operation};
 use crate::app::run::{
     RunFailureCause, RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence,
 };
+use crate::runtime::Stored;
 use crate::{JobRun, JobRunState, OrbitRuntime, V2AuditEventFilter};
 
 /// Exact phrase when a cancelled run has no recorded reason.
@@ -26,7 +27,7 @@ impl<'a> Command<'a, Option<RunFailureCause>> {
 
 /// The deepest recorded cause of `run`, falling back to its own evidence.
 fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
-    let state = read_state(rt, &run.run_id);
+    let state = read_state(rt.stored(), &run.run_id);
     let chain = failure_root(rt, run, state.as_ref()).filter(|cause| {
         [cause.step.as_deref(), cause.message.as_deref()]
             .into_iter()
@@ -35,7 +36,7 @@ fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
     });
     chain.or_else(|| {
         crate::app::run::run_failure_cause(
-            rt,
+            rt.stored(),
             run,
             RunFailureContextProfile::DeepestObserved,
             &mut log_failure_warning,
@@ -96,7 +97,7 @@ pub(super) fn attach_run_failure_context(
     full["failure_root"] =
         failure_root(runtime, run, state).map_or(Value::Null, |cause| cause.to_failure_root_json());
     full["cancellation"] = if run.state == JobRunState::Cancelled {
-        cancellation_value(runtime, run, state)
+        cancellation_value(runtime.stored(), run, state)
     } else {
         Value::Null
     };
@@ -147,7 +148,7 @@ fn log_failure_warning(warning: &RunFailureContextWarning) {
     }
 }
 
-fn read_state(runtime: &OrbitRuntime, run_id: &str) -> Option<PipelineState> {
+fn read_state(runtime: &Stored, run_id: &str) -> Option<PipelineState> {
     crate::app::run::read_run_state(runtime, run_id).unwrap_or_else(|error| {
         tracing::warn!(
             run_id,
@@ -158,11 +159,7 @@ fn read_state(runtime: &OrbitRuntime, run_id: &str) -> Option<PipelineState> {
     })
 }
 
-fn cancellation_value(
-    runtime: &OrbitRuntime,
-    run: &JobRun,
-    state: Option<&PipelineState>,
-) -> Value {
+fn cancellation_value(runtime: &Stored, run: &JobRun, state: Option<&PipelineState>) -> Value {
     if let Some(cancel) = state.and_then(|state| state.pull_drain.drain_cancel.as_ref()) {
         return json!({
             "actor": owned(Some(cancel.actor.as_str())),
@@ -193,7 +190,7 @@ fn cancellation_value(
     })
 }
 
-fn cancellation_from_audit(runtime: &OrbitRuntime, run: &JobRun) -> Option<Value> {
+fn cancellation_from_audit(runtime: &Stored, run: &JobRun) -> Option<Value> {
     let rows = crate::runtime::list_v2_audit_events(
         runtime,
         V2AuditEventFilter {

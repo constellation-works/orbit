@@ -89,7 +89,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
             orbit_core::test_support::review_ledger::import_claimed_ledger(tx, &workspace, &ledger)
         })
         .unwrap();
-    let mut state = orbit_core::app::run::read_run_state(&owner.pair.follower, &first)
+    let mut state = orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &first)
         .unwrap()
         .unwrap();
     state.pipeline["worktree"] = worktree.clone();
@@ -117,7 +117,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
             detail: "recorded for the claim settlement".into(),
         }),
     });
-    orbit_core::app::run::write_run_state(&owner.pair.follower, &first, &state).unwrap();
+    orbit_core::app::run::write_run_state(owner.pair.follower.stored(), &first, &state).unwrap();
     owner.pair.leaf_fails_with(
         &first,
         "review_budget_exhausted: review_minutes_exhausted for this claim's lineage",
@@ -134,7 +134,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         "the escalation names the owner's requeue, never a resume: {comments}"
     );
     // [ORB-16770] The owner's task records the candidate the claim kept.
-    let recorded = task::get_task_history(&owner.pair.wire.owner, &task)
+    let recorded = task::get_task_history(owner.pair.wire.owner.stored(), &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)
@@ -233,7 +233,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         );
         assert_eq!(owner.pair.run_state(&next), JobRunState::Pending, "{case}");
         assert!(
-            orbit_core::app::run::read_run_state(&owner.pair.follower, &next)
+            orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &next)
                 .unwrap()
                 .is_none_or(|state| state
                     .step_states
@@ -249,7 +249,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     orbit_core::app::run::execute_pipeline_run_worker(&owner.bound(&next), &next)
         .expect("the claim's bound worker runs its leaf");
     assert_eq!(owner.pair.run_state(&next), JobRunState::Success);
-    let state = orbit_core::app::run::read_run_state(&owner.pair.follower, &next)
+    let state = orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &next)
         .unwrap()
         .unwrap();
     let resumed = &state.pipeline["resume_candidate"];
@@ -295,9 +295,10 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .validation
         .iter()
         .map(|log| {
-            let artifact = task::get_task_artifact(&owner.pair.wire.owner, &task, &log.path)
-                .unwrap()
-                .expect("the owner holds the validation log");
+            let artifact =
+                task::get_task_artifact(owner.pair.wire.owner.stored(), &task, &log.path)
+                    .unwrap()
+                    .expect("the owner holds the validation log");
             serde_json::from_slice::<orbit_types::workflow::handoff::HandoffValidationLog>(
                 &artifact.content,
             )

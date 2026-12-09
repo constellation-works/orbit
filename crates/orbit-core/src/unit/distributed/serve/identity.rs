@@ -5,16 +5,13 @@ use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_p
 use orbit_types::tool::ToolSessionContext;
 
 use super::refusal;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::unit::distributed::contract::{session_machine_id, trusted_identity};
 
 /// The receipt this owner recorded when it admitted `claim_id`'s claim.
-pub(crate) fn claim_receipt(
-    rt: &OrbitRuntime,
-    claim_id: &str,
-) -> Result<AdmissionReceipt, OrbitError> {
+pub(crate) fn claim_receipt(rt: &Stored, claim_id: &str) -> Result<AdmissionReceipt, OrbitError> {
     let claim = current_claim(rt, claim_id)?;
     admitted_claim_receipt(&admission_claims(rt)?, &claim)
 }
@@ -37,11 +34,11 @@ pub(crate) fn admitted_claim_receipt(
     Ok(*receipt)
 }
 
-pub(crate) fn admission_claims(rt: &OrbitRuntime) -> Result<TaskCoordination, OrbitError> {
+pub(crate) fn admission_claims(rt: &Stored) -> Result<TaskCoordination, OrbitError> {
     TaskCoordination::open(
         rt.sqlite_store()?,
-        TaskRegistryStore::open(&task_registry_path(&rt.global_root()))?,
-        rt.workspace_id()?,
+        TaskRegistryStore::open(&task_registry_path(&rt.base().global_root()))?,
+        rt.base().workspace_id()?,
     )
 }
 
@@ -72,10 +69,7 @@ pub(super) fn session_admission_identity(
 /// The claim a follower names, read from the journal. Absence is the
 /// stale-attempt answer: a revoked or superseded claim is still listed, so
 /// an id that resolves to nothing was never this owner's.
-pub(super) fn current_claim(
-    rt: &OrbitRuntime,
-    claim_id: &str,
-) -> Result<ExecutionClaim, OrbitError> {
+pub(super) fn current_claim(rt: &Stored, claim_id: &str) -> Result<ExecutionClaim, OrbitError> {
     let claim_id = claim_id.trim();
     if claim_id.is_empty() {
         return Err(OrbitError::InvalidInput("`claim_id` is required".into()));

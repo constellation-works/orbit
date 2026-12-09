@@ -92,7 +92,7 @@ pub(crate) fn published_completion_policy(
     if rt.role().is_worker() {
         return Ok(None);
     }
-    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
     if run.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB {
@@ -100,7 +100,7 @@ pub(crate) fn published_completion_policy(
     }
     let tasks = task_ids
         .iter()
-        .map(|id| task::get_task(rt, id))
+        .map(|id| task::get_task(rt.stored(), id))
         .collect::<Result<Vec<_>, _>>()?;
     let meanings = tasks
         .iter()
@@ -195,10 +195,10 @@ fn classify_completion(
 ) -> Result<CompletionObservationAdmission, OrbitError> {
     let observation = matches!(admission, CompletionAdmission::Observation);
     let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
-    let source = crate::app::run::get_job_run_backend(rt, run_id)?
+    let source = crate::app::run::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| refuse("completion run missing"))?;
-    let task = task::get_task(rt, task_id)?;
-    owner_source_identity(rt, &source, &task)?;
+    let task = task::get_task(rt.stored(), task_id)?;
+    owner_source_identity(rt.stored(), &source, &task)?;
     // Authenticate is an in-worker merge continuation: only this process,
     // on a live run with no retry parent, may take it. Observation may
     // continue for a stopped run, including a finished retry descendant.
@@ -232,12 +232,13 @@ fn classify_completion(
     let state = if let CompletionAdmission::QuotaHold(state) = admission {
         state
     } else {
-        loaded = crate::app::run::read_run_state(rt, run_id)?
+        loaded = crate::app::run::read_run_state(rt.stored(), run_id)?
             .ok_or_else(|| refuse("completion state missing"))?;
         &loaded
     };
     if orbit_types::workflow::pr_completion_has_mutation_provenance(&task::get_task_history(
-        rt, task_id,
+        rt.stored(),
+        task_id,
     )?) {
         return Err(refuse(
             "PR completion repair or mutation provenance requires governed candidate recovery",
@@ -404,7 +405,7 @@ fn classify_completion(
     let references: Vec<orbit_types::workflow::handoff::HandoffArtifactRef> =
         serde_json::from_value(validation["validation"].clone())
             .map_err(|e| refuse(e.to_string()))?;
-    let manifest = task::get_task_artifact_manifest(rt, task_id)?;
+    let manifest = task::get_task_artifact_manifest(rt.stored(), task_id)?;
     if references.len() != commands.len() {
         return Err(refuse("native validation receipts incomplete"));
     }
@@ -418,7 +419,7 @@ fn classify_completion(
         {
             return Err(refuse("native validation receipt lacks host provenance"));
         }
-        let artifact = task::get_task_artifact(rt, task_id, &reference.path)?
+        let artifact = task::get_task_artifact(rt.stored(), task_id, &reference.path)?
             .ok_or_else(|| refuse("native validation log missing"))?;
         let log: Value =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;
@@ -442,7 +443,7 @@ fn classify_completion(
             ));
         }
     }
-    let admission = crate::app::port::JobReview(rt).captured_review_admission(run_id)?;
+    let admission = crate::app::port::JobReview(rt.stored()).captured_review_admission(run_id)?;
     let timing = admission.as_ref().map(|a| a.timing);
     if stopped_quota
         && !matches!(
@@ -457,9 +458,9 @@ fn classify_completion(
             || rt.operation_policy().review_before_landing.value)
             .then(|| "review policy has no captured admission for the newly required gate".into())
     } else if observation {
-        crate::app::port::JobReview(rt).completion_review_mismatch(&source)
+        crate::app::port::JobReview(rt.stored()).completion_review_mismatch(&source)
     } else {
-        crate::app::port::JobReview(rt).upgrade_resume_review_mismatch(&source)
+        crate::app::port::JobReview(rt.stored()).upgrade_resume_review_mismatch(&source)
     };
     if !observation && policy_change.is_some() {
         return Err(refuse(if timing.is_none() {
@@ -489,7 +490,7 @@ fn classify_completion(
                 "completion review disposition is not an unchanged approval",
             ));
         }
-        let artifact = task::get_task_artifact(rt, task_id, REVIEW_GATE_ARTIFACT)?
+        let artifact = task::get_task_artifact(rt.stored(), task_id, REVIEW_GATE_ARTIFACT)?
             .ok_or_else(|| refuse("review certificate missing"))?;
         let cert: ReviewCertificate =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;

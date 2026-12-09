@@ -135,7 +135,7 @@ fn judge_open_attempt(
     let Some(manifest) = context
         .task_ids
         .first()
-        .map(|task_id| task::get_task_artifact(runtime, task_id, REVIEW_MANIFEST_ARTIFACT))
+        .map(|task_id| task::get_task_artifact(runtime.stored(), task_id, REVIEW_MANIFEST_ARTIFACT))
         .transpose()?
         .flatten()
         .and_then(|artifact| serde_json::from_slice::<ReviewManifest>(&artifact.content).ok())
@@ -153,7 +153,7 @@ fn judge_open_attempt(
         &manifest.base.commit,
         &attempt.candidate.commit,
     )?;
-    let judgement = Judgement::from_report(runtime, &context, attempt)?;
+    let judgement = Judgement::from_report(runtime.stored(), &context, attempt)?;
     let uncommitted = uncommitted_paths(runtime.env(), &context.workspace_path)?;
     let owners = if uncommitted.is_empty() {
         crate::app::review::CargoOwners::at(&context.workspace_path, &attempt.candidate.tree)

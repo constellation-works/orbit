@@ -40,7 +40,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
         .execute_batch("ALTER TABLE job_runs RENAME TO job_runs_unreadable;")
         .expect("make job-run listing fail");
 
-    let row = task::task_row_with_sidecars(&runtime, task.clone()).expect("task row");
+    let row = task::task_row_with_sidecars(runtime.stored(), task.clone()).expect("task row");
     let detail = task_detail_with_dashboard_extras(
         &runtime,
         &row,

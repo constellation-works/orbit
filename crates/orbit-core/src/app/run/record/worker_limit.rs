@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 use super::state_write::terminal_run_error;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 const WORKER_LIMIT_REQUEST_AUDIT: &str = "pipeline.run.workers.requested";
 
@@ -144,7 +145,7 @@ pub fn set_drain_worker_limit(
     let outcome = apply_drain_worker_limit(rt, request, &request_id);
     match &outcome {
         Ok(change) => super::audit_record::record_drain_control_completion(
-            rt,
+            rt.stored(),
             WORKER_LIMIT_COMPLETION_AUDIT,
             Some(request.run_id),
             &request_id,
@@ -157,7 +158,7 @@ pub fn set_drain_worker_limit(
             None,
         )?,
         Err(error) => super::audit_record::record_drain_control_completion(
-            rt,
+            rt.stored(),
             WORKER_LIMIT_COMPLETION_AUDIT,
             Some(request.run_id),
             &request_id,
@@ -178,7 +179,7 @@ pub fn set_drain_worker_limit(
 /// client joining by request id finds the initiating extension and its
 /// actor/source/reason alongside the resize request and completion.
 pub(super) fn record_combined_drain_worker_limit_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     change: &DrainWorkerLimitChange,
     request_id: &str,
     actor: &str,
@@ -234,7 +235,7 @@ fn apply_drain_worker_limit(
 ) -> Result<DrainWorkerLimitChange, OrbitError> {
     let run_id = request.run_id;
     let requested = request.max_active_leaf_runs;
-    let run = super::query::get_job_run_backend(rt, run_id)?
+    let run = super::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if !is_drain_job(&run.job_id) {
         return Err(OrbitError::InvalidInput(format!(
@@ -247,7 +248,7 @@ fn apply_drain_worker_limit(
         return Err(terminal_run_error(run_id, run.state));
     }
     let submitted = submitted_max_active_leaf_runs(rt, &run)?;
-    record_worker_limit_request(rt, &run, request_id, request)?;
+    record_worker_limit_request(rt.stored(), &run, request_id, request)?;
 
     let mut applied: Option<DrainWorkerLimit> = None;
     let mut effective_before_request = submitted;
@@ -329,7 +330,7 @@ fn apply_drain_worker_limit(
 /// The drain a resize without an explicit run ID targets: the one auto or
 /// pull drain pending or running in this workspace. None running, or more
 /// than one, is refused rather than guessed, so the caller names the run.
-pub fn active_drain_run_id(rt: &OrbitRuntime) -> Result<String, OrbitError> {
+pub fn active_drain_run_id(rt: &Stored) -> Result<String, OrbitError> {
     let mut active = Vec::new();
     for job_id in DRAIN_JOBS.iter().copied() {
         active.extend(
@@ -372,7 +373,7 @@ pub(super) fn submitted_max_active_leaf_runs(
 }
 
 fn record_worker_limit_request(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     request_id: &str,
     request: DrainWorkerLimitRequest<'_>,

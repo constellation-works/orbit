@@ -119,10 +119,12 @@ fn remote_clean_base_merge(f: &Fixture, file: &str, content: &str) -> (String, S
 
 fn snapshot_durable(f: &Fixture, source_id: &str) -> Value {
     json!({
-        "task": task::get_task(&f.runtime, &f.task).unwrap(),
-        "history": task::get_task_history(&f.runtime, &f.task).unwrap(),
-        "source_run": orbit_core::app::run::show_job_run_observed(&f.runtime, source_id).unwrap(),
-        "source_state": orbit_core::app::run::read_run_state(&f.runtime, source_id).unwrap(),
+        "task": task::get_task(f.runtime.stored(), &f.task).unwrap(),
+        "history": task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
+        "source_run":
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), source_id).unwrap(),
+        "source_state":
+            orbit_core::app::run::read_run_state(f.runtime.stored(), source_id).unwrap(),
         "refs": git(&f.repo, &["ls-remote", "origin"]),
         "local_refs": git(&f.repo, &["for-each-ref", "--format=%(refname) %(objectname)"]),
     })
@@ -268,13 +270,14 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["completion"], "review");
     f.wait(repair_id);
-    let repair_run = orbit_core::app::run::show_job_run_observed(&f.runtime, repair_id).unwrap();
+    let repair_run =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), repair_id).unwrap();
     let run_input = repair_run.input.as_ref().unwrap();
     assert_eq!(run_input["completion"], "review");
     assert_eq!(run_input["auto_fix"], false);
     assert_eq!(run_input["review"]["timing"], "before-landing");
     assert!(
-        orbit_core::app::run::read_run_state(&f.runtime, repair_id)
+        orbit_core::app::run::read_run_state(f.runtime.stored(), repair_id)
             .unwrap()
             .unwrap()
             .step_states
@@ -885,11 +888,13 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
 
     // Record the stopped `Held` outcome at `resume_candidate`, with no commit
     // or delivery, leaving the task `in-progress` bound to `held_successor`.
-    let mut held_state = orbit_core::app::run::read_run_state(&f.runtime, &held_successor.run_id)
-        .unwrap()
-        .unwrap();
+    let mut held_state =
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &held_successor.run_id)
+            .unwrap()
+            .unwrap();
     held_state.record_step(ADOPTION, JobRunState::Held, None, None);
-    orbit_core::app::run::write_run_state(&f.runtime, &held_successor.run_id, &held_state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &held_successor.run_id, &held_state)
+        .unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             &held_successor.run_id,
@@ -917,19 +922,20 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     save_run(&f, &held_successor);
 
     let source_run_before = serde_json::to_value(
-        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
     let source_state_before = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
     let held_run_before = serde_json::to_value(
-        orbit_core::app::run::show_job_run_observed(&f.runtime, &held_successor.run_id).unwrap(),
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &held_successor.run_id)
+            .unwrap(),
     )
     .unwrap();
     let held_state_before = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &held_successor.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &held_successor.run_id).unwrap(),
     )
     .unwrap();
 
@@ -943,7 +949,8 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
             Some(json!({"outcome": "fresh"})),
             None,
         );
-        orbit_core::app::run::write_run_state(&f.runtime, &held_successor.run_id, &passed).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &held_successor.run_id, &passed)
+            .unwrap();
         assert_inspect_refused_without_writes(
             &f,
             "held successor passed adoption",
@@ -954,8 +961,12 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
         let mut adopted_out = held_state.clone();
         adopted_out
             .record_pipeline_output("resume_candidate", json!({"outcome": "resumed_carried"}));
-        orbit_core::app::run::write_run_state(&f.runtime, &held_successor.run_id, &adopted_out)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            f.runtime.stored(),
+            &held_successor.run_id,
+            &adopted_out,
+        )
+        .unwrap();
         assert_inspect_refused_without_writes(
             &f,
             "held successor wrote adoption output",
@@ -965,16 +976,24 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
         // Footprint-held successor that wrote a commit checkpoint.
         let mut committed = held_state.clone();
         committed.record_pipeline_output("commit", json!({"committed": true}));
-        orbit_core::app::run::write_run_state(&f.runtime, &held_successor.run_id, &committed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            f.runtime.stored(),
+            &held_successor.run_id,
+            &committed,
+        )
+        .unwrap();
         assert_inspect_refused_without_writes(
             &f,
             "footprint-held successor with commit",
             "candidate/publication evidence",
         );
 
-        orbit_core::app::run::write_run_state(&f.runtime, &held_successor.run_id, &held_state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            f.runtime.stored(),
+            &held_successor.run_id,
+            &held_state,
+        )
+        .unwrap();
 
         // Uncommitted work in the held successor's checkout.
         let dirty = held_checkout.join("unfinished.txt");
@@ -1070,21 +1089,22 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     // Confirm both historical runs and receipts stayed completely untouched.
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap()
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id)
+                .unwrap()
         )
         .unwrap(),
         source_run_before
     );
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap()
         )
         .unwrap(),
         source_state_before
     );
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::show_job_run_observed(&f.runtime, &held_successor.run_id)
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &held_successor.run_id)
                 .unwrap()
         )
         .unwrap(),
@@ -1092,7 +1112,8 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     );
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &held_successor.run_id).unwrap()
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &held_successor.run_id)
+                .unwrap()
         )
         .unwrap(),
         held_state_before

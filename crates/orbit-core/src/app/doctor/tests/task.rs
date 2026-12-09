@@ -175,8 +175,8 @@ backend = "cli"
             )
         };
         (
-            shape(doctor_check_infra_blocked_tasks(runtime)),
-            shape(doctor_check_blocked_task_recovery(runtime)),
+            shape(doctor_check_infra_blocked_tasks(runtime.stored())),
+            shape(doctor_check_blocked_task_recovery(runtime.stored())),
         )
     };
     let expected = answer(&runtime);

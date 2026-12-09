@@ -42,7 +42,7 @@ fn call_with(runtime: &OrbitRuntime, input: Value, session: ToolSessionContext) 
 
 fn add_open_friction(runtime: &OrbitRuntime) -> String {
     use orbit_store::contract::FrictionAddParams;
-    let store = orbit_core::runtime::stored::friction::store_for(runtime).unwrap();
+    let store = orbit_core::runtime::stored::friction::store_for(runtime.stored()).unwrap();
     store
         .add(FrictionAddParams {
             actor: None,
@@ -272,8 +272,8 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
         journal_state(&fixture.runtime, "attention-ci-pending-1").as_deref(),
         Some("prepared")
     );
-    let before = task::observe_task_metadata(&fixture.runtime).unwrap();
-    assert!(task::inspect_execution_claims(&fixture.runtime).is_err());
+    let before = task::observe_task_metadata(fixture.runtime.stored()).unwrap();
+    assert!(task::inspect_execution_claims(fixture.runtime.stored()).is_err());
 
     // Fresh and cached provider reads alike: the CI evidence is reported,
     // the repair-task association degrades explicitly, and neither the
@@ -308,11 +308,11 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
             "{attempt}: attention must not abort or replay the pending commit"
         );
         assert_eq!(
-            task::observe_task_metadata(&fixture.runtime).unwrap(),
+            task::observe_task_metadata(fixture.runtime.stored()).unwrap(),
             before
         );
         assert!(
-            task::inspect_execution_claims(&fixture.runtime).is_err(),
+            task::inspect_execution_claims(fixture.runtime.stored()).is_err(),
             "{attempt}: attention left the pending commit for an ordinary read"
         );
         if attempt == "cached" {
@@ -326,7 +326,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
 
     // Ordinary operational history reads retain recovery semantics, and
     // once settled the repair-task link works again.
-    task::get_task_history(&fixture.runtime, &task.id).unwrap();
+    task::get_task_history(fixture.runtime.stored(), &task.id).unwrap();
     assert_eq!(
         journal_state(&fixture.runtime, "attention-ci-pending-1").as_deref(),
         Some("aborted"),
@@ -542,7 +542,7 @@ fn friction_untriaged_lists_only_open() {
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), "").unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
-    let store = orbit_core::runtime::stored::friction::store_for(&runtime).unwrap();
+    let store = orbit_core::runtime::stored::friction::store_for(runtime.stored()).unwrap();
     use orbit_store::contract::FrictionAddParams;
     let open = store
         .add(FrictionAddParams {

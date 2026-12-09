@@ -56,7 +56,7 @@ use serde_json::Value;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use evaluation::{auto_task_action_liveness, auto_task_admission_deferral};
 
 pub use super::tool_call::Input;
@@ -208,9 +208,11 @@ impl App for AutomationApp {
                 input,
                 |runtime, input, _caller| operation::dispatch(runtime, verb, input),
             )?),
-            Command::State(consumer) => Outcome::State(read::state(core.runtime(), &consumer)?),
+            Command::State(consumer) => {
+                Outcome::State(read::state(core.runtime().stored(), &consumer)?)
+            }
             Command::Evidence { consumer, batch } => {
-                Outcome::Evidence(read::evidence(core.runtime(), &consumer, &batch)?)
+                Outcome::Evidence(read::evidence(core.runtime().stored(), &consumer, &batch)?)
             }
         })
     }
@@ -222,7 +224,7 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
 }
 
 /// Identity is machine/workspace-qualified in the authoritative host database.
-pub fn consumer_key(runtime: &OrbitRuntime, kind: &str, name: &str) -> Result<String, OrbitError> {
+pub fn consumer_key(runtime: &Stored, kind: &str, name: &str) -> Result<String, OrbitError> {
     let machine = runtime.automation_machine_identity().ok_or_else(|| {
         OrbitError::InvalidInput(
             "delivery automation requires a registered machine identity".into(),
@@ -230,7 +232,7 @@ pub fn consumer_key(runtime: &OrbitRuntime, kind: &str, name: &str) -> Result<St
     })?;
     Ok(format!(
         "{machine}/{}/{kind}/{name}",
-        runtime.workspace_id()?
+        runtime.base().workspace_id()?
     ))
 }
 

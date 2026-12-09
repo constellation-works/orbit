@@ -44,7 +44,7 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "sample-ratio-overflow",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -113,7 +113,7 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
         assert_eq!(assignments.len(), 1);
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment_id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment_id, None).unwrap();
     assert_eq!(readout.enrollment.analysed, 200);
     let sample_ratio = &readout.sample_ratio;
     let segment = sample_ratio.segments.first().unwrap();
@@ -210,7 +210,7 @@ fn expired_readout_requires_a_primary_comparison_interval() {
             reason: None,
         };
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             case.name,
             ExperimentDefinitionInput {
                 arms: Some(json!([
@@ -288,7 +288,8 @@ fn expired_readout_requires_a_primary_comparison_interval() {
                 }
             }
         }
-        let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+        let readout =
+            experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
         assert!(readout.verdict.horizon_reached, "{}", case.name);
         assert!(!readout.sample_ratio.mismatch, "{}", case.name);
         let primary = readout
@@ -363,7 +364,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "interactive-excluded",
         ExperimentDefinitionInput {
             arms: Some(json!([{"name":"control","control":true},{"name":"treatment"}])),
@@ -393,7 +394,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         .unwrap();
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(
         readout.enrollment.analysed, 2,
         "unrun assignments stay analysed"
@@ -678,7 +679,7 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             reason: None,
         };
         let experiment = experiment::create_experiment(
-            &runtime,
+            runtime.stored(),
             case.name,
             ExperimentDefinitionInput {
                 arms: Some(json!([
@@ -712,7 +713,8 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             case.terminal,
         );
 
-        let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+        let readout =
+            experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
         // (n, mean, unmeasured, open) of the treatment arm for one metric.
         let treatment = |metric_name: &str| {
             let metric = readout
@@ -790,7 +792,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "explorer-uptake",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -910,7 +912,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
     );
     seed("control", "agent_implement", &[], "control-no");
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let arm = |name: &str| {
         readout
             .arms
@@ -974,7 +976,7 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "truncated-tool-trace",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1007,7 +1009,7 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
     seed("treatment", &["orbit.agent.invoke", "hashline_edit"], true);
     seed("control", &["read_file", "hashline_edit"], false);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
     assert_eq!(arm("treatment").tasks_with_explorer_call, 1);
     assert_eq!(
@@ -1071,7 +1073,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "complete-first-then-truncated-retry",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1119,7 +1121,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
     );
     task::archive_task_as_operator(&runtime, &control, false).unwrap();
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
@@ -1161,7 +1163,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         true,
     );
     task::archive_task_as_operator(&runtime, &truncated, false).unwrap();
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
         (1, Some(1.0), 1),
@@ -1203,7 +1205,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "explorer-uptake-beyond-scan-limit",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1314,7 +1316,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
         tx.commit().unwrap();
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert_eq!(readout.enrollment.analysed, 4);
     let treatment = readout
         .arms
@@ -1353,7 +1355,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "first-edit-incomplete",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1405,7 +1407,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         .execute("UPDATE invocations SET ts = ?1", [older.to_rfc3339()])
         .unwrap();
 
-    let complete = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let complete = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     for (name, means) in [
         ("turns_before_first_edit", [2.0, 1.0]),
         ("result_bytes_before_first_edit", [200.0, 100.0]),
@@ -1474,7 +1476,8 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
     );
     assert_eq!(collected.by_task[&task_id].score, Some((0, 0)));
 
-    let incomplete = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let incomplete =
+        experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     for name in ["turns_before_first_edit", "result_bytes_before_first_edit"] {
         let metric = incomplete
             .metrics
@@ -1535,7 +1538,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "cost-coverage",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1635,7 +1638,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         }
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     for arm in &readout.arms {
         let efforts: std::collections::BTreeSet<_> = arm
             .effort_breakdown
@@ -1714,7 +1717,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "primary-all-unmeasured",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -1755,7 +1758,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     // A still-open task must not suppress the warning.
     enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     let warning = readout
         .warnings
         .iter()
@@ -1808,7 +1811,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     )
     .unwrap();
     task::archive_task_as_operator(&runtime, &settled, false).unwrap();
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
     assert!(
         !readout
             .warnings

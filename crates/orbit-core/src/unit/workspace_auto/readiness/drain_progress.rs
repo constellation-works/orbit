@@ -5,8 +5,8 @@ use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use std::collections::BTreeSet;
 
 use super::super::drains::{ActiveDrain, DRAIN_JOB_NAME, LEAF_JOB_NAME};
-use crate::OrbitRuntime;
 use crate::app::run::drain_deadline;
+use crate::runtime::Stored;
 
 /// The status drain's progress: the most recent finished drain when no local
 /// drain is live, the status drain's pipeline state, its window deadline and
@@ -22,7 +22,7 @@ pub(super) struct DrainProgress {
 }
 
 pub(super) fn drain_progress(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     active_drain: Option<&ActiveDrain>,
 ) -> Result<DrainProgress, OrbitError> {
     let recent_drain = if active_drain.is_none() {

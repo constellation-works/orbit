@@ -12,6 +12,7 @@ use super::{
     newest_single_task_delivery_run, read_run_state, run_display_steps,
 };
 use crate::app::task::TaskRow;
+use crate::runtime::Stored;
 use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
 
 /// Attach `why_stuck` when this task is blocked or its latest delivery run is held.
@@ -23,11 +24,11 @@ pub(super) fn attach_why_stuck(
     row: &TaskRow,
     detail: &mut Map<String, Value>,
 ) -> Result<(), OrbitError> {
-    let run = newest_single_task_delivery_run(runtime, &row.task.id)?;
+    let run = newest_single_task_delivery_run(runtime.stored(), &row.task.id)?;
     if row.task.status != TaskStatus::Blocked && !held(&run) {
         return Ok(());
     }
-    let landing = landing_review(runtime, run.as_ref());
+    let landing = landing_review(runtime.stored(), run.as_ref());
     detail.insert(
         "why_stuck".to_string(),
         json!({
@@ -64,7 +65,7 @@ fn escalation_note(detail: &Map<String, Value>) -> Value {
     json!({ "availability": "none" })
 }
 
-fn landing_review(runtime: &OrbitRuntime, run: Option<&JobRun>) -> Value {
+fn landing_review(runtime: &Stored, run: Option<&JobRun>) -> Value {
     let Some(run) = run else {
         return json!({ "availability": "unavailable" });
     };

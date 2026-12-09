@@ -66,7 +66,9 @@ fn fix_pr_refuses_with_typed_codes_without_starting_a_run() {
                 "a refused Fix PR must not persist a run"
             );
             assert_eq!(
-                task::get_task(&fixture.runtime, &task.id).unwrap().status,
+                task::get_task(fixture.runtime.stored(), &task.id)
+                    .unwrap()
+                    .status,
                 TaskStatus::Review
             );
         },

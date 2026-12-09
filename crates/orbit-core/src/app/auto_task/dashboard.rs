@@ -41,7 +41,7 @@ pub(super) fn listing(
     let tasks = if tags.is_empty() {
         Ok(Vec::new())
     } else {
-        task::list_task_metadata_with_any_tag(runtime, &tags.keys().cloned().collect())
+        task::list_task_metadata_with_any_tag(runtime.stored(), &tags.keys().cloned().collect())
     };
     let mut instances = tags;
     for task in tasks.as_ref().map_or(&[][..], Vec::as_slice) {

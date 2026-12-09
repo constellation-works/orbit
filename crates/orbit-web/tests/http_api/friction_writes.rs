@@ -11,7 +11,7 @@ const WORKSPACE: &str = "?workspace=ws_http_fixture";
 /// The unknown-field audit rows written for `tool`, as `(field, tool)` pairs.
 fn unknown_field_rows(fixture: &Fixture, tool: &str) -> Vec<(String, String)> {
     orbit_core::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(tool.to_string()),
         None,
@@ -88,7 +88,7 @@ fn dashboard_friction_requests_write_no_invocation_audit_row() {
             ));
 
             let rows = orbit_core::app::audit::list_audit_events(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 None,
                 None,
                 None,
@@ -854,7 +854,7 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             assert_eq!(state, "prepared");
 
             // Ordinary coordinated reads continue to recover the pending commit.
-            task::get_task_history(&fixture.runtime, &done_task.id).unwrap();
+            task::get_task_history(fixture.runtime.stored(), &done_task.id).unwrap();
             let state: String = rusqlite::Connection::open(&db_path)
                 .unwrap()
                 .query_row(

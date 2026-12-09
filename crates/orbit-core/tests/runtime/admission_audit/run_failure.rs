@@ -121,7 +121,7 @@ fn failure_history_entries(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Vec<orbit_types::task::TaskHistoryEntry> {
-    task::get_task_history(runtime, task_id)
+    task::get_task_history(runtime.stored(), task_id)
         .expect("task history")
         .into_iter()
         .filter(|entry| entry.event == WORKFLOW_RUN_FAILED_EVENT)
@@ -137,7 +137,9 @@ fn re_running_terminalization_is_idempotent_and_respects_human_recovery() {
 
     assert!(finalize_failed(&runtime, &run.run_id));
     assert_eq!(
-        task::get_task(&runtime, &task_id).expect("task").status,
+        task::get_task(runtime.stored(), &task_id)
+            .expect("task")
+            .status,
         TaskStatus::Blocked
     );
 
@@ -151,7 +153,9 @@ fn re_running_terminalization_is_idempotent_and_respects_human_recovery() {
     // the atomic store outcome is the guard for the side effect.
     finalize_failed(&runtime, &run.run_id);
     assert_eq!(
-        task::get_task(&runtime, &task_id).expect("task").status,
+        task::get_task(runtime.stored(), &task_id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
     assert_eq!(
@@ -189,7 +193,9 @@ fn failure_cleanup_leaves_a_newer_human_withdrawal_alone() {
         finalize_failed(&runtime, &run.run_id);
 
         assert_eq!(
-            task::get_task(&runtime, &task_id).expect("task").status,
+            task::get_task(runtime.stored(), &task_id)
+                .expect("task")
+                .status,
             withdrawn_to,
             "{withdrawn_to} is newer than the run's failure and must win"
         );
@@ -261,13 +267,13 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
 
     assert!(finalize_failed(&runtime, &run.run_id));
 
-    let task = task::get_task(&runtime, &task_id).expect("task");
+    let task = task::get_task(runtime.stored(), &task_id).expect("task");
     assert_eq!(task.status, TaskStatus::Backlog);
     assert!(
         failure_history_entries(&runtime, &task_id).is_empty(),
         "not blocked"
     );
-    let latest = task::get_task_history(&runtime, &task_id)
+    let latest = task::get_task_history(runtime.stored(), &task_id)
         .expect("history")
         .into_iter()
         .rev()

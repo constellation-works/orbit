@@ -46,7 +46,7 @@ pub fn build_budget_capacity_warnings(rt: &OrbitRuntime) -> Result<Vec<Value>, O
                 continue;
             }
             let submitted = super::worker_limit::submitted_max_active_leaf_runs(rt, &run)?;
-            let concurrency = super::action::read_run_state(rt, &run.run_id)?
+            let concurrency = super::action::read_run_state(rt.stored(), &run.run_id)?
                 .map_or(submitted, |state| {
                     state.effective_max_active_leaf_runs(submitted)
                 });

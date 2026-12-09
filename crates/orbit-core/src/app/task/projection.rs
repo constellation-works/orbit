@@ -169,7 +169,7 @@ impl TaskListProjection {
             "pilot_warnings".into(),
             json!(
                 crate::app::task::pilot::observe_task_pilot_warning_findings(
-                    runtime,
+                    runtime.stored(),
                     task,
                     &row.comments
                 )

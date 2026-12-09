@@ -12,7 +12,7 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// `activity.started` names that are task pilots.
 ///
@@ -83,7 +83,7 @@ enum LiveAgentKind {
 /// `visual_review` is not a routed purpose. An ordinary `agent_implement`
 /// (`implement_one`), including a baseline-red repair or a sweep, is not one
 /// of these three: the live process carries the step id, not the task's tags.
-pub(super) fn observe_live_agents(runtime: &OrbitRuntime) -> Option<Value> {
+pub(super) fn observe_live_agents(runtime: &Stored) -> Option<Value> {
     match live_agent_counts(runtime) {
         Ok(counts) => Some(json!({
             "pilots": counts.pilots,
@@ -97,7 +97,7 @@ pub(super) fn observe_live_agents(runtime: &OrbitRuntime) -> Option<Value> {
     }
 }
 
-fn live_agent_counts(runtime: &OrbitRuntime) -> Result<LiveAgentCounts, OrbitError> {
+fn live_agent_counts(runtime: &Stored) -> Result<LiveAgentCounts, OrbitError> {
     let runs = runtime
         .stores()
         .jobs()
@@ -112,7 +112,7 @@ fn live_agent_counts(runtime: &OrbitRuntime) -> Result<LiveAgentCounts, OrbitErr
         return Ok(counts);
     }
     let run_ids: Vec<String> = runs.into_iter().map(|run| run.run_id).collect();
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     let present = runtime
         .stores()
         .host_store()

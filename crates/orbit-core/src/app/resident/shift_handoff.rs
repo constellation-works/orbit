@@ -63,7 +63,7 @@ impl ShiftHandoffs<'_> {
         let Some(seat) = seat else {
             return Ok(None);
         };
-        let mut earlier = super::read::list_resident_task_metadata(rt)?;
+        let mut earlier = super::read::list_resident_task_metadata(rt.stored())?;
         earlier
             .retain(|task| (task.created_at, &task.id) < (assignment.created_at, &assignment.id));
         earlier.sort_unstable_by(|left, right| {
@@ -76,7 +76,7 @@ impl ShiftHandoffs<'_> {
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
-            let row = task::get_task_row(rt, &task.id)?;
+            let row = task::get_task_row(rt.stored(), &task.id)?;
             let Some(settled) = settlement(&row.history) else {
                 return Ok(None);
             };

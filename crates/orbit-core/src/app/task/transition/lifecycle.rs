@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
+use crate::runtime::Stored;
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
 
@@ -120,7 +121,7 @@ pub(crate) fn run_ownership_recovery_for_identity(
 /// The run's submitted selection is authoritative even when admission has
 /// not yet bound `task.job_run_id`, and local runs need no execution claim.
 pub(crate) fn ensure_status_change_not_run_owned(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
     recovery: RunOwnershipRecovery,
 ) -> Result<(), OrbitError> {
@@ -145,7 +146,7 @@ pub(crate) fn ensure_status_change_not_run_owned(
 /// The id and state of a non-terminal local run whose submitted selection
 /// names the task, if any.
 pub(crate) fn live_local_run_owning(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     id: &str,
 ) -> Result<Option<(String, JobRunState)>, OrbitError> {
     // Observe stored state without orphan reconciliation or step hydration.
@@ -273,7 +274,7 @@ pub(crate) fn ensure_status_change_allowed(
     }
 
     if target == TaskStatus::Done {
-        ensure_post_deploy_criteria_met(runtime, task)?;
+        ensure_post_deploy_criteria_met(runtime.stored(), task)?;
         ensure_completion_run_stopped(
             runtime,
             task,
@@ -334,7 +335,7 @@ pub(crate) fn ensure_claim_recovery_target(
     }
     ensure_status_change_allowed(runtime, task, &TaskUpdateParams::default(), target)?;
     if target == TaskStatus::Done {
-        task::ensure_mutation_proposals_applied(runtime, task)?;
+        task::ensure_mutation_proposals_applied(runtime.stored(), task)?;
     }
     Ok(())
 }
@@ -342,10 +343,7 @@ pub(crate) fn ensure_claim_recovery_target(
 /// Check the shared completion preconditions under the task write lock.
 /// Run ownership remains a separate gate because each writer has its own
 /// replacement and calling-run exemptions.
-pub(crate) fn ensure_completion_gates(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<(), OrbitError> {
+pub(crate) fn ensure_completion_gates(runtime: &Stored, task: &Task) -> Result<(), OrbitError> {
     ensure_post_deploy_criteria_met(runtime, task)?;
     task::ensure_mutation_proposals_applied(runtime, task)?;
     task::ensure_resolves_are_workspace_local(runtime, task)
@@ -356,7 +354,7 @@ pub(crate) fn ensure_completion_gates(
 /// for an operator's post-deploy result, including on a reused candidate.
 /// Only the explicitly audited human force path may bypass this precondition.
 pub(crate) fn ensure_post_deploy_criteria_met(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
 ) -> Result<(), OrbitError> {
     let owed = task::outstanding_owed_criteria(runtime, &task.id, None)?;

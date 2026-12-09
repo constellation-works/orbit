@@ -317,7 +317,7 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
 
     // The commit step is the second step of the pinned definition and the
     // first of the catalog asset.
-    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+    let mut state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
         .unwrap()
         .unwrap();
     let output = json!({
@@ -332,7 +332,7 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     state.step_states.insert(1, JobRunState::Success);
     state.step_outputs.insert(1, output.clone());
     state.pipeline = json!({"commit": output});
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state).unwrap();
 
     for run in [Some(run_id.as_str()), None] {
         let observed =

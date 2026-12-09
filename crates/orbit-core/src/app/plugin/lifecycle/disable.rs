@@ -19,7 +19,7 @@ use crate::runtime::plugin::paths::plugin_namespace_dir;
 /// (§3).
 pub fn disable_plugin(runtime: &OrbitRuntime, name: &str) -> Result<PluginSummary, OrbitError> {
     let _namespace_lock = install::lock_plugin_namespace(&runtime.global_root(), name)?;
-    verified_install_path(runtime.base(), &installed_plugin(runtime, name)?)?;
+    verified_install_path(runtime.base(), &installed_plugin(runtime.stored(), name)?)?;
     let summary = set_enabled(runtime, name, false, None, None, None)?;
     unlink_namespace_skills(runtime.base(), name)?;
     Ok(summary)

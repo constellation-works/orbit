@@ -28,7 +28,8 @@ pub(crate) fn recover_auto_task(
     request: &RecoveryRequest,
     now: DateTime<Utc>,
 ) -> Result<RecoveryPreview, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
 
     // The repository the debt was observed in is a compatibility fact, so it is
     // read from the configured branch rather than the executor's HEAD.
@@ -40,7 +41,7 @@ pub(crate) fn recover_auto_task(
         .head(&trigger.branch)
         .map_err(automation_error_to_orbit)?;
 
-    let consumer = super::consumer_key(runtime, "auto-task", &definition.name)?;
+    let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
     let by = runtime.actor().resolve_write_label(None, None)?;
     let store = runtime.sqlite_store()?;
     let state = store
@@ -58,7 +59,7 @@ pub(crate) fn recover_auto_task(
                     | orbit_types::workflow::automation::BatchState::Admitted
             )
         })
-        .map(|active| crate::app::automation::task::action_id(runtime, active))
+        .map(|active| crate::app::automation::task::action_id(runtime.stored(), active))
         .transpose()?
         .flatten();
     let operation = recovery::Recovery {
@@ -89,7 +90,7 @@ pub(crate) fn recover_auto_task(
             .replay_history(&trigger.branch, &state, receipts)
             .map_err(automation_error_to_orbit)?;
         // Replayed deliveries are attributed exactly as observed ones are.
-        super::provider::attribute(runtime, &mut page.deliveries)
+        super::provider::attribute(runtime.stored(), &mut page.deliveries)
             .map_err(automation_error_to_orbit)?;
         Some(recovery::HistoryReplayInput { page, record })
     } else {

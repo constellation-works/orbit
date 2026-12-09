@@ -281,7 +281,7 @@ fn fresh_processes_reuse_decision_proofs() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &closed).unwrap().status,
+        task::get_task(fx.runtime.stored(), &closed).unwrap().status,
         orbit_types::task::TaskStatus::Done
     );
     let root = fx._root.path();
@@ -312,7 +312,7 @@ fn fresh_processes_reuse_decision_proofs() {
     let bundle = registry
         .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), &empty)
         .unwrap();
-    let file = task::get_task_artifact_manifest(&fx.runtime, &empty)
+    let file = task::get_task_artifact_manifest(fx.runtime.stored(), &empty)
         .unwrap()
         .remove(0);
     std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();

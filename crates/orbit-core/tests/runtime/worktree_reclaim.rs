@@ -162,7 +162,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
         );
     }
     let mut events = orbit_core::app::audit::list_audit_events(
-        &runtime,
+        runtime.stored(),
         None,
         Some("worktree.reclaim".into()),
         None,
@@ -303,7 +303,7 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     }
     assert!(
         orbit_core::app::audit::list_audit_events(
-            &runtime,
+            runtime.stored(),
             None,
             Some("worktree.reclaim".into()),
             None,

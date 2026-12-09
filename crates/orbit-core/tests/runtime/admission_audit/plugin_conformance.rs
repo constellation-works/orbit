@@ -90,7 +90,7 @@ fn write_tested_plugin(
 }
 
 fn run(runtime: &OrbitRuntime, root: &Path) -> Result<PluginTestReport, OrbitError> {
-    test_plugin_dir(runtime, root, &PluginTestOptions::default())
+    test_plugin_dir(runtime.stored(), root, &PluginTestOptions::default())
 }
 
 fn run_with(
@@ -98,7 +98,7 @@ fn run_with(
     root: &Path,
     options: PluginTestOptions,
 ) -> Result<PluginTestReport, OrbitError> {
-    test_plugin_dir(runtime, root, &options)
+    test_plugin_dir(runtime.stored(), root, &options)
 }
 
 /// Insert backend lines and a `permissions` block into a fixture manifest.

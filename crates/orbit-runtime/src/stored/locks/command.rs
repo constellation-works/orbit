@@ -22,8 +22,8 @@ use super::index::{
     requested_task_files_indexed, task_lock_conflicts_indexed,
 };
 use super::prepared::PreparedGrant;
-use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::stored::Stored;
 
 /// A reservation's or lease's lifetime when the request names none.
 const DEFAULT_TASK_RESERVATION_TTL_SECONDS: u32 = 1800;
@@ -131,7 +131,7 @@ pub(super) fn parse_ttl_seconds(input: &Value) -> Result<u32, OrbitError> {
     Ok(ttl_seconds)
 }
 
-pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
+pub fn list(runtime: &Stored) -> Result<Value, OrbitError> {
     let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let reservation_result = runtime
         .stores()
@@ -146,7 +146,7 @@ pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
     // below. The expansion canonicalizes every declared selector, so computing
     // it per projection doubled the work for a listing that has a single
     // answer.
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let locked_surfaces = TaskLockIndex::load(runtime, &[])?.into_active_lock_surfaces(repo_root);
 
     let leases = runtime.stores().task_reservations().list_active_leases(
@@ -168,7 +168,7 @@ pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
 }
 
 pub fn release(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -250,7 +250,7 @@ fn validate_reservation_id_form(reservation_id: &str) -> Result<(), OrbitError> 
 /// Prepare a task-lock reservation for the scope in `input`, loading the task
 /// index it is judged against. Nothing is reserved until the caller grants it.
 pub fn prepare_reserve<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -281,7 +281,7 @@ pub fn prepare_reserve<'a>(
 /// behavior here gives both callers one canonical implementation while letting
 /// that action avoid reloading every task bundle.
 pub fn prepare_reserve_with_index<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -303,7 +303,7 @@ pub fn prepare_reserve_with_index<'a>(
 /// The one reservation path: everything up to the conflict judgement runs
 /// here, and the returned grant judges and writes.
 fn prepare_reserve_with<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -317,7 +317,7 @@ fn prepare_reserve_with<'a>(
 
     let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     let workspace_id = workspace_task_reservation_id(runtime.base())?;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let (task_ids, requested_files) = match &reservation_scope {
         TaskLockReservationScope::TaskIds(task_ids) => {
             // Validate every id exists before judging whether the bundle
@@ -507,7 +507,7 @@ fn prepare_reserve_with<'a>(
 /// cannot block an overlapping task. The leaf takes the files itself before
 /// its first agent edit (`acquire_deferred_footprint`).
 pub fn reserve_deferred_footprint(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: &Value,
     agent: Option<String>,
     model: Option<String>,
@@ -566,9 +566,7 @@ pub fn reserve_deferred_footprint(
 }
 
 /// The runs that own an active reservation holding files.
-pub fn runs_holding_file_reservations(
-    runtime: &RuntimeKernel,
-) -> Result<BTreeSet<String>, OrbitError> {
+pub fn runs_holding_file_reservations(runtime: &Stored) -> Result<BTreeSet<String>, OrbitError> {
     let listed = runtime
         .stores()
         .task_reservations()

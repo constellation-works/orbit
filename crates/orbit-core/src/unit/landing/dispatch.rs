@@ -10,6 +10,7 @@ use super::attempt;
 use super::attempt::missing_attempt;
 use super::waiting;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// One handoff's landing job, as this dispatch left it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -62,7 +63,7 @@ pub fn dispatch_landing_requests_at(
                 }
                 continue;
             }
-            Some(attempt) if landing_job_is_live(rt, attempt)? => continue,
+            Some(attempt) if landing_job_is_live(rt.stored(), attempt)? => continue,
             _ => {}
         }
         // One request whose landing cannot be dispatched stays pending for a
@@ -87,10 +88,13 @@ pub fn dispatch_landing_requests_at(
 /// rather than dispatched twice.
 pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispatch, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let existing = attempt::landing_attempt(rt, handoff_id)?;
+    let existing = attempt::landing_attempt(rt.stored(), handoff_id)?;
     let open_new_attempt = match &existing {
         Some(attempt) if attempt.state == LandingAttemptState::Dispatched => {
-            match (&attempt.job_run_id, landing_job_is_live(rt, attempt)?) {
+            match (
+                &attempt.job_run_id,
+                landing_job_is_live(rt.stored(), attempt)?,
+            ) {
                 (Some(run_id), true) => {
                     return Ok(LandingDispatch {
                         handoff_id: handoff_id.to_string(),
@@ -119,8 +123,8 @@ pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispat
     if open_new_attempt || existing.is_none() {
         attempt::open_landing_attempt(rt, handoff_id)?;
     }
-    let attempt =
-        attempt::landing_attempt(rt, handoff_id)?.ok_or_else(|| missing_attempt(handoff_id))?;
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
+        .ok_or_else(|| missing_attempt(handoff_id))?;
     let result = crate::app::run::submit_automation_pipeline_run(
         rt,
         LANDING_JOB,
@@ -145,7 +149,7 @@ pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispat
 /// not live, but opening a successor still requires exact terminal proof at
 /// the store boundary.
 pub(super) fn landing_job_is_live(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     attempt: &LandingAttempt,
 ) -> Result<bool, OrbitError> {
     let Some(run_id) = attempt.job_run_id.as_deref() else {

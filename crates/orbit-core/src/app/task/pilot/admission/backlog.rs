@@ -29,6 +29,7 @@ use crate::app::task::legacy_decision;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The trusted history events an operator decision on a hold records.
 const OPERATOR_VALIDATION_RESOLVED: &str = "operator_validation_resolved";
@@ -65,10 +66,10 @@ pub(crate) fn pilot_admission_hold(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
-    let comments = task::get_task_comments(rt, task_id)?;
-    let task = task::get_task(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     pilot_admission_hold_in(rt, &task, &comments, &|| {
-        task::get_task_history(rt, task_id)
+        task::get_task_history(rt.stored(), task_id)
     })
 }
 
@@ -84,7 +85,7 @@ pub(crate) fn pilot_admission_hold_in(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)
+        crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
     })
 }
 
@@ -315,7 +316,7 @@ pub(crate) fn pilot_admission_hold_with(
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        crate::app::task::pilot::task_pilot_audit_with(rt, &task.id, receipt, manifest)
+        crate::app::task::pilot::task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest)
     })
 }
 
@@ -447,7 +448,7 @@ fn record_pilot_operator_handoff(
         let Some(current) = pilot_admission_hold(rt, task_id)? else {
             return Ok(());
         };
-        let comments = task::get_task_comments(rt, task_id)?;
+        let comments = task::get_task_comments(rt.stored(), task_id)?;
         let operation_id = crate::app::task::pilot::latest_pilot_operation_id(&comments)
             .ok_or_else(|| OrbitError::Execution("operator handoff has no pilot receipt".into()))?;
         let Some((mut event, header)) = hold.operator_handoff(operation_id) else {
@@ -459,7 +460,7 @@ fn record_pilot_operator_handoff(
         if event.event != current_event.event || event.decision != current_event.decision {
             return Ok(());
         }
-        if task::get_task_history(rt, task_id)?
+        if task::get_task_history(rt.stored(), task_id)?
             .iter()
             .any(|entry| records_operator_handoff(entry, &event))
         {
@@ -540,14 +541,14 @@ pub(crate) fn record_pilot_handoffs_from_rows(
 pub(crate) fn load_backlog_handoff_rows(
     rt: &OrbitRuntime,
 ) -> Result<BTreeMap<String, Option<TaskRow>>, OrbitError> {
-    let order = backlog_ids_for_handoff(rt)?;
+    let order = backlog_ids_for_handoff(rt.stored())?;
     let mut rows = BTreeMap::new();
     for id in &order {
-        rows.insert(id.clone(), task::get_listed_task_row(rt, id)?);
+        rows.insert(id.clone(), task::get_listed_task_row(rt.stored(), id)?);
     }
     let written = record_pilot_handoffs_from_rows(rt, &rows, &order)?;
     for id in &written {
-        rows.insert(id.clone(), task::get_listed_task_row(rt, id)?);
+        rows.insert(id.clone(), task::get_listed_task_row(rt.stored(), id)?);
     }
     Ok(rows)
 }
@@ -582,17 +583,17 @@ pub(crate) fn raise_pilot_decision_request(
         else {
             return Ok(());
         };
-        let comments = task::get_task_comments(rt, task_id)?;
+        let comments = task::get_task_comments(rt.stored(), task_id)?;
         let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(&comments)
         else {
             return Ok(());
         };
-        let history = task::get_task_history(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         let binding = DecisionBinding::PilotOperation {
             operation_id: operation_id.to_string(),
         };
         if decision_requests_from_history(
-            &task::get_task(rt, task_id)?,
+            &task::get_task(rt.stored(), task_id)?,
             &history,
             Some(operation_id),
             chrono::Utc::now(),
@@ -717,7 +718,7 @@ pub(crate) fn pilot_hold_resolution(
             })
         };
         if !references_artifact(&params.upsert_artifacts)
-            && !references_artifact(&task::get_task_artifacts(rt, &task.id)?)
+            && !references_artifact(&task::get_task_artifacts(rt.stored(), &task.id)?)
         {
             return Err(OrbitError::InvalidInput(
                 "evaluated task-pilot admission decisions must reference a non-empty attached evaluation artifact"
@@ -725,7 +726,7 @@ pub(crate) fn pilot_hold_resolution(
             ));
         }
     }
-    let comments = task::get_task_comments(rt, &task.id)?;
+    let comments = task::get_task_comments(rt.stored(), &task.id)?;
     let operation_id =
         crate::app::task::pilot::latest_pilot_operation_id(&comments).ok_or_else(|| {
             OrbitError::Execution("task-pilot admission decision has no pilot receipt".into())
@@ -762,7 +763,7 @@ pub(crate) fn pilot_hold_resolution(
 /// carries a task-pilot receipt comment [ORB-15191]. A backlog task the
 /// pilot assessed and still left without selectors is one it declined to
 /// prepare, so admission stops waiting for it.
-pub(crate) fn task_pilot_assessed(rt: &OrbitRuntime, task_id: &str) -> Result<bool, OrbitError> {
+pub(crate) fn task_pilot_assessed(rt: &Stored, task_id: &str) -> Result<bool, OrbitError> {
     let comments = task::get_task_comments(rt, task_id)?;
     Ok(crate::app::task::pilot::pilot_receipts(&comments)
         .next()
@@ -983,7 +984,7 @@ fn pilot_decision_request_open(row: &TaskRow) -> bool {
 
 /// Backlog ids in listing order, from the index when it can answer and
 /// otherwise from envelopes. Neither reads a task bundle.
-fn backlog_ids_for_handoff(runtime: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
+fn backlog_ids_for_handoff(runtime: &Stored) -> Result<Vec<String>, OrbitError> {
     let filter = TaskListFilter {
         statuses: Some(vec![TaskStatus::Backlog]),
         ..Default::default()

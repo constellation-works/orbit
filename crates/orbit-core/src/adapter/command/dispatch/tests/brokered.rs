@@ -284,7 +284,7 @@ impl Serving {
 
     fn rows(&self, tool: &str) -> Vec<AuditEvent> {
         crate::app::audit::list_audit_events(
-            &self.runtime,
+            self.runtime.stored(),
             None,
             Some(tool.to_string()),
             None,
@@ -577,7 +577,7 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
         Some("    - name: refresh_token\n      rotatable: true\n"),
     );
     set_plugin_secret(
-        &fixture.runtime(),
+        fixture.runtime().stored(),
         "demo",
         "refresh_token",
         &PluginSecretValue::new("first-token-2a9".to_string()).expect("secret value"),
@@ -1024,7 +1024,9 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .value;
     assert!(completed["resident_action_key"].is_string(), "{completed}");
     assert_eq!(
-        task::get_task(&runtime, &delivered).expect("task").status,
+        task::get_task(runtime.stored(), &delivered)
+            .expect("task")
+            .status,
         orbit_types::task::TaskStatus::Done
     );
 }
@@ -1241,7 +1243,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     let serving = serve(&fixture, cycle);
     let ledger_keys = |tool: &str| -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
-        for row in task::get_task_history(&serving.runtime, &mandate)
+        for row in task::get_task_history(serving.runtime.stored(), &mandate)
             .expect("history")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

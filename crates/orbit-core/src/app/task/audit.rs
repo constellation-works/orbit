@@ -39,7 +39,7 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             ),
         };
         task::record_task_mutation_audit(
-            runtime,
+            runtime.stored(),
             TaskMutationAudit {
                 verb,
                 target_id: target_id.as_deref(),

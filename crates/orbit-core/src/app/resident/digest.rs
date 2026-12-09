@@ -42,9 +42,9 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
             continue;
         }
         let mut resident = super::read::show_resident_mandate(rt, id)?;
-        let comments = task::get_task_comments(rt, id)?;
-        let history = task::get_task_history(rt, id)?;
-        let task = task::get_task(rt, id)?;
+        let comments = task::get_task_comments(rt.stored(), id)?;
+        let history = task::get_task_history(rt.stored(), id)?;
+        let task = task::get_task(rt.stored(), id)?;
         let view = super::read::resident_view(rt, task, &history)?;
         let checkpoints = checkpoints(id, &comments);
         let seat_handoff = row["seat"]
@@ -150,9 +150,13 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
         );
         resident["open_request_count"] = json!(open.len());
         resident["open_requests"] = json!(open);
-        let stalled =
-            super::read::resident_stall_of(rt, &view, now, cycle_routine_disabled.as_deref())?
-                .is_some();
+        let stalled = super::read::resident_stall_of(
+            rt.stored(),
+            &view,
+            now,
+            cycle_routine_disabled.as_deref(),
+        )?
+        .is_some();
         resident["stalled"] = json!(stalled);
         // An ended mandate is no longer a resident and cannot take a veto.
         // Its open escalations above stay: a person may still answer them.

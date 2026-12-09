@@ -82,7 +82,7 @@ pub fn ship_submission_receipt(
         run_id: invoke.run_id.clone(),
         state: if invoke.queued { "queued" } else { "submitted" },
         submitted_at: invoke.submitted_at.clone(),
-        review: crate::app::port::JobReview(rt)
+        review: crate::app::port::JobReview(rt.stored())
             .captured_review_admission(&invoke.run_id)?
             .as_ref()
             .map_or(Value::Null, crate::app::run::review_layer_json),

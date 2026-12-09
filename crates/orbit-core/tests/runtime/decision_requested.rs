@@ -124,8 +124,8 @@ impl Fixture {
         self.update(json!({"id": task, "status": "in_progress"}));
         self.runs.set(self.runs.get() + 1);
         let observed = task::final_recovery_revision(
-            &self.runtime,
-            &task::get_task(&self.runtime, task).unwrap(),
+            self.runtime.stored(),
+            &task::get_task(self.runtime.stored(), task).unwrap(),
         )
         .unwrap();
         task::apply_final_recovery(
@@ -159,7 +159,7 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(
-            task::get_task(&self.runtime, task).unwrap().status,
+            task::get_task(self.runtime.stored(), task).unwrap().status,
             TaskStatus::Blocked
         );
     }
@@ -195,7 +195,7 @@ impl Fixture {
 
     fn routine_state(&self) -> orbit_types::workflow::automation::AutomationState {
         let consumer = consumer_key(
-            &self.automation_runtime(),
+            self.automation_runtime().stored(),
             "routine",
             "decision-request-fixture",
         )

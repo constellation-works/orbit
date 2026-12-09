@@ -538,24 +538,32 @@ impl<'a> App for WorkspaceApp<'a> {
             } => {
                 let input = verb.spec().parse_input(input)?.into_value();
                 Outcome::Answer(match verb {
-                    WorkspaceClaimVerb::Acquire => {
-                        crate::runtime::workspace::claim::acquire(runtime, input, agent, model)?
+                    WorkspaceClaimVerb::Acquire => crate::runtime::workspace::claim::acquire(
+                        runtime.stored(),
+                        input,
+                        agent,
+                        model,
+                    )?,
+                    WorkspaceClaimVerb::Release => crate::runtime::workspace::claim::release(
+                        runtime.stored(),
+                        input,
+                        agent,
+                        model,
+                    )?,
+                    WorkspaceClaimVerb::Show => {
+                        crate::runtime::workspace::claim::show(runtime.stored())?
                     }
-                    WorkspaceClaimVerb::Release => {
-                        crate::runtime::workspace::claim::release(runtime, input, agent, model)?
-                    }
-                    WorkspaceClaimVerb::Show => crate::runtime::workspace::claim::show(runtime)?,
                 })
             }
             Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
             Command::BackfillDiffStats(limit) => {
                 Outcome::DiffStatsBackfill(codebase::backfill_landed_diff_stats(runtime, limit)?)
             }
-            Command::BackfillTaskCrews => {
-                Outcome::TaskCrewBackfill(crew_pool::backfill_admitted_task_crews(runtime)?)
-            }
+            Command::BackfillTaskCrews => Outcome::TaskCrewBackfill(
+                crew_pool::backfill_admitted_task_crews(runtime.stored())?,
+            ),
             Command::BackfillDispatchEffort => {
-                Outcome::DispatchEffortBackfill(backfill_dispatch_effort(runtime)?)
+                Outcome::DispatchEffortBackfill(backfill_dispatch_effort(runtime.stored())?)
             }
             Command::BackfillClaimedEffort => {
                 Outcome::ClaimedEffortBackfill(backfill_claimed_leaf_effort(runtime)?)

@@ -25,11 +25,11 @@ pub(crate) fn resident_cycle_granted_tools(
     if activity != RESIDENT_CYCLE_ACTIVITY {
         return Vec::new();
     }
-    super::guard::live_cycle_home_grant_local(rt, run_id)
+    super::guard::live_cycle_home_grant_local(rt.stored(), run_id)
         .filter(|(_, grant)| !grant.observe_only)
         .map_or_else(Vec::new, |(_, grant)| {
             let mut tools = tools_of_rights(&grant.rights);
-            let seated = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)
+            let seated = crate::app::notice::resident_cycle_mandate_of_run(rt.stored(), run_id)
                 .ok()
                 .and_then(|id| {
                     super::resident_mandate_from_artifact(rt, &id)

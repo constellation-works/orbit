@@ -1,6 +1,8 @@
-//! Stored-layer execution identity on [`RuntimeKernel`].
+//! Stored-layer execution identity: [`Stored`] methods and the [`RuntimeKernel`] forwarders to
+//! them.
 
 use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 impl RuntimeKernel {
     /// Registry-owning composition supplies stable machine identity; Core never discovers it.
@@ -23,11 +25,21 @@ impl RuntimeKernel {
     }
 
     pub fn automation_machine_identity(&self) -> Option<&str> {
+        self.stored().automation_machine_identity()
+    }
+
+    pub fn automation_execution_location(&self) -> Option<&orbit_types::task::ExecutionLocation> {
+        self.stored().automation_execution_location()
+    }
+}
+
+impl Stored {
+    pub fn automation_machine_identity(&self) -> Option<&str> {
         self.automation_execution_location()
             .map(|location| location.machine_id.as_str())
     }
 
     pub fn automation_execution_location(&self) -> Option<&orbit_types::task::ExecutionLocation> {
-        self.stored().automation_execution_location.as_deref()
+        self.automation_execution_location.as_deref()
     }
 }

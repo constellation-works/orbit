@@ -221,7 +221,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     state
         .script_output_sets
         .insert(0, [("render".to_string(), set.clone())].into());
-    crate::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
+    crate::app::run::write_run_state(runtime.stored(), &run_id, &state).unwrap();
     let context = orbit_tools::ToolContext {
         reservation_owner: Some(orbit_tools::ReservationOwnerContext {
             owner_run_id: run_id.clone(),
@@ -242,7 +242,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let output = attach(json!({"task_id": reviewed, "step": "render", "path_prefix": "render/"}))
         .expect("attach the verified outputs");
     assert_eq!(output["set_id"], set.set_id);
-    let mut artifacts = task::get_task_artifacts(&runtime, &reviewed).unwrap();
+    let mut artifacts = task::get_task_artifacts(runtime.stored(), &reviewed).unwrap();
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
     let paths: Vec<_> = artifacts.iter().map(|a| a.path.as_str()).collect();
     assert_eq!(paths, ["render/report.json", "render/shot.png"]);
@@ -270,7 +270,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         .to_string();
     assert!(refused.contains("changed"), "{refused}");
     assert!(
-        task::get_task_artifacts(&runtime, &later)
+        task::get_task_artifacts(runtime.stored(), &later)
             .unwrap()
             .is_empty()
     );

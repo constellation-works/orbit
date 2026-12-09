@@ -55,6 +55,7 @@ use crate::OrbitRuntime;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort, review_filed};
+use crate::runtime::Stored;
 
 /// The hold reason, and the admission classification, for a proposed task
 /// whose latest pilot assessment is `verified_no_diff`.
@@ -329,7 +330,7 @@ pub(crate) enum NoDiffClosure {
 /// whose audited assessment has that disposition. An edit after the
 /// assessment supersedes it.
 pub(crate) fn verified_no_diff(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     status: TaskStatus,
     tags: &[String],
@@ -404,9 +405,9 @@ pub(crate) fn close_verified_no_diff(
     rt.stores()
         .tasks()
         .with_task_write_lock(task_id, &mut || {
-            let task = task::get_task(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
             let Some((operation_id, finding)) =
-                verified_no_diff(rt, task_id, task.status, &task.tags)?
+                verified_no_diff(rt.stored(), task_id, task.status, &task.tags)?
             else {
                 return Ok(());
             };
@@ -416,7 +417,7 @@ pub(crate) fn close_verified_no_diff(
             };
             closure = Some(if !auto_minted(&task.tags) {
                 held(finding, "not filed by Orbit automation; a person decides")
-            } else if !task::context_creation_state(rt, &task)?.selectors().is_empty() {
+            } else if !task::context_creation_state(rt.stored(), &task)?.selectors().is_empty() {
                 held(
                     finding,
                     "operator-authorized creation targets require operator reconciliation",

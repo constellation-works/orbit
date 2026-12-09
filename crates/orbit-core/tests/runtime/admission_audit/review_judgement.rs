@@ -21,7 +21,7 @@ fn the_minutes_limit_refuses_new_starts_but_not_an_admitted_reviewer() {
     }
 
     let gated = gated_fixture(&format!("{BEFORE_PR}minutes = 1\n"));
-    let task = task::get_task(&gated.fixture.runtime, &gated.task_id).expect("task");
+    let task = task::get_task(gated.fixture.runtime.stored(), &gated.task_id).expect("task");
     let digest = task_meaning_digest(&task).expect("digest");
     let combined =
         combined_task_meaning_digest(&[(task.id.to_string(), digest)]).expect("combined");

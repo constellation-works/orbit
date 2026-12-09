@@ -96,7 +96,7 @@ fn rejected_or_archived_ci_sweep_task_settles_superseded_without_pilot_writes() 
             )
             .unwrap();
         }
-        let retired = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let retired = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
         let result = assessment(&json!(task.id), &prepared["tasks"][0]);
         let output = workspace.action(
             "apply_task_pilot_results",
@@ -118,11 +118,11 @@ fn rejected_or_archived_ci_sweep_task_settles_superseded_without_pilot_writes() 
         assert_eq!(output["task_outcomes"][0]["reason"], "operator_rejected");
         assert_eq!(output["task_outcomes"][0]["status"], json!(status));
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id).unwrap(),
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
             retired
         );
         assert!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != "task_pilot_applied")
@@ -178,7 +178,7 @@ fn ci_sweep_excluded_by_an_active_pilot_settles_with_holder_and_holder_applies()
     assert_eq!(holder_result["status"], "succeeded", "{holder_result}");
     assert_eq!(holder_result["applied_count"], 1, "{holder_result}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -253,7 +253,7 @@ fn ci_sweep_task_promoted_elsewhere_settles_superseded_and_the_sweep_succeeds() 
         "human:fixture".into(),
     )
     .unwrap();
-    let promoted = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let promoted = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     let output = workspace.action(
         "apply_task_pilot_results",
         json!({
@@ -273,11 +273,11 @@ fn ci_sweep_task_promoted_elsewhere_settles_superseded_and_the_sweep_succeeds() 
     assert_eq!(output["applied_count"], 0, "{output}");
     assert_eq!(output["task_outcomes"][0]["reason"], "promoted_elsewhere");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
         promoted
     );
     assert!(
-        task::get_task_history(&workspace.runtime, &task.id)
+        task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_applied")
@@ -315,14 +315,16 @@ fn other_status_changes_and_missing_ci_sweep_tasks_still_fail() {
     );
     assert_eq!(status_changed["status"], "failed", "{status_changed}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Someday
     );
 
     let missing_workspace = Workspace::new();
     let missing_task = filed_task(&missing_workspace, "deleted CI finding");
     let missing_prepared = missing_workspace.prepare(&[&missing_task.id]);
-    task::delete_task(&missing_workspace.runtime, &missing_task.id).unwrap();
+    task::delete_task(missing_workspace.runtime.stored(), &missing_task.id).unwrap();
     let missing = missing_workspace.action(
         "apply_task_pilot_results",
         json!({

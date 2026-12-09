@@ -22,6 +22,7 @@ use orbit_types::identity::is_valid_friction_id;
 
 use super::{WorkspaceFrictions, files_root, store_for};
 use crate::RuntimeKernel;
+use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
 
 /// Which workspace partitions a caller's friction references may reach.
@@ -79,6 +80,23 @@ enum Reference<'a> {
 }
 
 impl RuntimeKernel {
+    pub fn resolve_friction_reference(
+        &self,
+        reference: &str,
+        reach: FrictionReach,
+    ) -> Result<ResolvedFriction, OrbitError> {
+        self.stored().resolve_friction_reference(reference, reach)
+    }
+
+    pub fn friction_partition(
+        &self,
+        resolved: &ResolvedFriction,
+    ) -> Result<FrictionPartition, OrbitError> {
+        self.stored().friction_partition(resolved)
+    }
+}
+
+impl Stored {
     /// Resolve `reference` to one stored report within `reach`.
     pub fn resolve_friction_reference(
         &self,
@@ -86,7 +104,7 @@ impl RuntimeKernel {
         reach: FrictionReach,
     ) -> Result<ResolvedFriction, OrbitError> {
         let raw = reference.trim();
-        let own = self.workspace_id()?;
+        let own = self.base().workspace_id()?;
         let missing = || OrbitError::not_found(NotFoundKind::Friction, raw);
         let store = self.sqlite_store()?;
         let snapshot = store.read()?;
@@ -157,7 +175,7 @@ impl RuntimeKernel {
             Some(owner) => files_root(owner.base()),
             // A retired workspace has no taxonomy to load; its reports stay
             // readable, and writes are refused before they need one.
-            None => self.data_root().join("frictions"),
+            None => self.base().data_root().join("frictions"),
         };
         Ok(FrictionPartition {
             frictions: WorkspaceFrictions::open(
@@ -179,6 +197,7 @@ impl RuntimeKernel {
         records: &FrictionRepository<'_, Snapshot<'_>>,
     ) -> Result<Option<String>, OrbitError> {
         let own_logical = self
+            .base()
             .workspace_runtime_binding()
             .map(|binding| binding.logical_workspace_id.as_str());
         if selector == own || Some(selector) == own_logical {

@@ -638,7 +638,7 @@ impl Fixture {
 
     /// The task's current status.
     pub(in super::super) fn status(&self, task: &str) -> TaskStatus {
-        task::get_task(&self.runtime, task).unwrap().status
+        task::get_task(self.runtime.stored(), task).unwrap().status
     }
 
     /// The stored state of `run`.

@@ -18,13 +18,13 @@ use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Keep `run`'s candidate under its rescue ref, if it has a worktree.
 /// Best effort: a run is stopped whether or not its candidate could be
 /// kept. Returns a clause naming what was kept, for the run's
 /// diagnostic, or `None` when there was no worktree to keep.
-pub(crate) fn keep_rescue_candidate(rt: &OrbitRuntime, run: &JobRun) -> Option<String> {
+pub(crate) fn keep_rescue_candidate(rt: &Stored, run: &JobRun) -> Option<String> {
     match try_keep_rescue_candidate(rt, run) {
         Ok(clause) => clause,
         Err(error) => {
@@ -39,10 +39,7 @@ pub(crate) fn keep_rescue_candidate(rt: &OrbitRuntime, run: &JobRun) -> Option<S
     }
 }
 
-fn try_keep_rescue_candidate(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<Option<String>, OrbitError> {
+fn try_keep_rescue_candidate(rt: &Stored, run: &JobRun) -> Result<Option<String>, OrbitError> {
     if let Some(record) = rescue_candidate_record(rt, &run.run_id)
         && let Some(reference) = record["rescue_ref"].as_str()
     {
@@ -60,7 +57,7 @@ fn try_keep_rescue_candidate(
         "rescue_commit": null,
         "partial_commit": null,
     });
-    let clause = match preserve_rescue_candidate(rt.env(), &workspace, &run.run_id) {
+    let clause = match preserve_rescue_candidate(rt.base().env(), &workspace, &run.run_id) {
         Ok(kept) => {
             record["rescue_ref"] = json!(kept.rescue_ref);
             record["rescue_commit"] = json!(kept.commit);
@@ -92,7 +89,7 @@ fn try_keep_rescue_candidate(
 
 /// The worktree a stopped run's candidate lives in: the one its
 /// pipeline recorded, else the path its setup derived for the run.
-fn rescue_candidate_workspace(rt: &OrbitRuntime, run: &JobRun) -> Option<PathBuf> {
+fn rescue_candidate_workspace(rt: &Stored, run: &JobRun) -> Option<PathBuf> {
     if let Ok(Some(state)) = super::action::read_run_state(rt, &run.run_id)
         && let Some(path) = state
             .pipeline
@@ -103,7 +100,7 @@ fn rescue_candidate_workspace(rt: &OrbitRuntime, run: &JobRun) -> Option<PathBuf
     {
         return Some(path);
     }
-    run_worktree_paths(rt.env(), &rt.paths().repo_root, run)
+    run_worktree_paths(rt.base().env(), &rt.base().paths().repo_root, run)
         .ok()?
         .into_iter()
         .find(|path| path.is_dir())
@@ -111,7 +108,7 @@ fn rescue_candidate_workspace(rt: &OrbitRuntime, run: &JobRun) -> Option<PathBuf
 
 /// What an earlier stop kept for `run_id`, recorded in its pipeline
 /// state; `None` when nothing was recorded.
-pub(crate) fn rescue_candidate_record(rt: &OrbitRuntime, run_id: &str) -> Option<Value> {
+pub(crate) fn rescue_candidate_record(rt: &Stored, run_id: &str) -> Option<Value> {
     super::action::read_run_state(rt, run_id)
         .ok()
         .flatten()

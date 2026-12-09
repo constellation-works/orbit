@@ -2,6 +2,7 @@
 //! drifted from the owner's, and follower settlements not yet delivered.
 
 use crate::app::doctor::*;
+use crate::runtime::Stored;
 use crate::unit::distributed::PendingPullSettlements;
 
 /// A workspace whose job definitions are not installed yet has run no pull
@@ -48,7 +49,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)?;
         let pass = state
             .as_ref()
             .and_then(|state| state.pull_drain.drain_last_pass.as_ref());
@@ -101,7 +102,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        crate::unit::distributed::pull_gate_drift(runtime, &run.run_id).map(Some)
+        crate::unit::distributed::pull_gate_drift(runtime.stored(), &run.run_id).map(Some)
     };
     match inspect() {
         Ok(None) => check(
@@ -138,7 +139,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
 /// `running` until an operator runs a settle-only pass; this row is what makes
 /// that wait visible. A workspace that never pulled reports none.
 pub(in crate::app::doctor) fn doctor_check_pull_settlements(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
 ) -> WorkspaceDoctorResult {
     pull_settlements_finding(
         crate::unit::pull_drain::pending_pull_settlements(runtime),

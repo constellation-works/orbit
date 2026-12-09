@@ -15,6 +15,7 @@ use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
     Host, condition_consumer, condition_definition_for, condition_status,
 };
+use crate::runtime::Stored;
 
 /// Explain `definition`: `job:<name>` reports that job's auto-task
 /// steps, anything else one condition definition. Read-only.
@@ -60,7 +61,7 @@ fn explain_automation_condition(
             ))
         })?;
     let now = Utc::now();
-    let consumer = condition_consumer(rt, found.carrier, &found.name)?;
+    let consumer = condition_consumer(rt.stored(), found.carrier, &found.name)?;
     let state = rt
         .sqlite_store()?
         .read()
@@ -91,7 +92,7 @@ fn explain_automation_condition(
                 .collect::<Vec<_>>();
             selected = prefiltered.len();
             for task in prefiltered.into_iter().take(CONDITION_SUBJECTS_PER_PASS) {
-                subjects.push(facts::task_facts(rt, task, &checked.reads)?.0);
+                subjects.push(facts::task_facts(rt.stored(), task, &checked.reads)?.0);
             }
             for task in &subjects {
                 report.record(
@@ -114,7 +115,13 @@ fn explain_automation_condition(
         ),
     }
     let subject = explained_subject(
-        rt, &evaluator, &checked, &gathered, &subjects, &report, subject,
+        rt.stored(),
+        &evaluator,
+        &checked,
+        &gathered,
+        &subjects,
+        &report,
+        subject,
     )?;
     Ok(ConditionExplain {
         definition: ExplainedDefinition {
@@ -136,7 +143,7 @@ fn explain_automation_condition(
             tags: checked.reads.tags.iter().cloned().collect(),
             auto_tasks: checked.reads.auto_task_histories.iter().cloned().collect(),
         },
-        ownership: condition_ownership(rt),
+        ownership: condition_ownership(rt.stored()),
         evaluated_at: now.to_rfc3339(),
         subjects: ExplainSubjects {
             selected,
@@ -155,9 +162,9 @@ fn explain_automation_condition(
 }
 
 /// Workspace and task conditions are the owner checkout's (§4).
-fn condition_ownership(rt: &OrbitRuntime) -> ExplainOwnership {
+fn condition_ownership(rt: &Stored) -> ExplainOwnership {
     let ownership = crate::app::automation::resolve_delivery_ownership(rt, None);
-    let replica = rt.role().is_replica();
+    let replica = rt.base().role().is_replica();
     ExplainOwnership {
         verdict: if replica {
             "replica_checkout"
@@ -171,7 +178,7 @@ fn condition_ownership(rt: &OrbitRuntime) -> ExplainOwnership {
 }
 
 fn explained_subject(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     evaluator: &ConditionEvaluator,
     checked: &CheckedCondition,
     gathered: &facts::GatheredFacts,

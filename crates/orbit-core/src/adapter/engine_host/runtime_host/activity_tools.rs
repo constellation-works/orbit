@@ -16,6 +16,7 @@ use crate::app::run::{
     drops_disallowed_requirements, granted_tool_refusal,
 };
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Activities whose tool baseline carries the fleet-notice write tools, so
 /// a managed run can warn other agents about a problem outside its task
@@ -64,7 +65,7 @@ pub(super) fn resolve_activity_tools(
     task_ids: &[String],
     baseline_tools: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
-    let tasks = load_tasks(runtime, task_ids)?;
+    let tasks = load_tasks(runtime.stored(), task_ids)?;
     let (requested_tools, omitted_requirement_notes) = admit_required_tools(runtime, &tasks, None)?;
     if requested_tools.is_empty() {
         return Ok(ResolvedActivityTools {
@@ -119,7 +120,7 @@ pub(super) fn resolve_activity_tool_denials(
     activity: &str,
     disallow_list: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
-    let tasks = load_tasks(runtime, task_ids)?;
+    let tasks = load_tasks(runtime.stored(), task_ids)?;
     let mut grants = if activity == IMPLEMENTING_ACTIVITY {
         resolve_granted_deny_lifts(runtime, &tasks, activity, disallow_list)?
     } else {
@@ -186,7 +187,7 @@ fn resident_deny_lifts(resident_tools: &[String], disallow_list: &[String]) -> V
         .collect()
 }
 
-fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, DispatchError> {
+fn load_tasks(runtime: &Stored, task_ids: &[String]) -> Result<Vec<Task>, DispatchError> {
     task_ids
         .iter()
         .map(|task_id| {

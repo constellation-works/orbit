@@ -32,6 +32,7 @@ use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::{
     same_provider, standing_provider_hold_from_history,
 };
@@ -65,7 +66,7 @@ pub(crate) struct AdmissionProviderPass;
 impl AdmissionProviderPass {
     /// Read this host's crew outages once. A nested snapshot reuses the
     /// outer read and does not clear it on the way out.
-    pub(crate) fn enter(runtime: &OrbitRuntime) -> Self {
+    pub(crate) fn enter(runtime: &Stored) -> Self {
         let depth = PROVIDER_PASS_DEPTH.with(|depth| {
             let next = depth.get().saturating_add(1);
             depth.set(next);
@@ -106,10 +107,7 @@ impl Drop for AdmissionProviderPass {
 /// hold that excludes no crew already defers the task, so it is not
 /// widened. Outages alone make an unavailable hold naming the latest
 /// outage's run. An unreadable outage store is logged and adds nothing.
-pub(crate) fn admission_provider_hold(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Option<ProviderFailureHold> {
+pub(crate) fn admission_provider_hold(rt: &Stored, task: &Task) -> Option<ProviderFailureHold> {
     if let Some(hold) = cached_admission_hold(&task.id) {
         return hold;
     }
@@ -136,7 +134,7 @@ pub(crate) fn admission_provider_hold(
 /// read. A hold that excludes no crew is not widened. Outside a pass
 /// this records nothing.
 pub(crate) fn remember_admission_provider_holds<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     rows: impl Iterator<Item = (&'a str, &'a Task, &'a [TaskHistoryEntry])>,
 ) {
     let Some(outages) = pass_outages() else {
@@ -247,7 +245,7 @@ pub(crate) fn provider_backoff_deferral(
     task: &Task,
     pools: &CrewPools,
 ) -> Result<Option<String>, OrbitError> {
-    let Some(hold) = admission_provider_hold(rt, task) else {
+    let Some(hold) = admission_provider_hold(rt.stored(), task) else {
         return Ok(None);
     };
     // A hold that excludes no crew has no draw to narrow, so it defers
@@ -308,7 +306,7 @@ fn held_crew_candidates_for(
     } else {
         crate::app::port::TaskJob(rt).crew_candidates_before_holds(task, pools)?
     };
-    let Some(hold) = admission_provider_hold(rt, task) else {
+    let Some(hold) = admission_provider_hold(rt.stored(), task) else {
         return Ok((candidates, source, None, None));
     };
     let held = provider_held_candidates(rt, task, pools, &hold, &candidates, &source)?;

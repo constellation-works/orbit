@@ -68,7 +68,7 @@ pub(super) fn settle_task(
     // One pre-lock read covers the superseded, scope and assess checks below.
     // The locked write re-reads under the task locks, so sharing here changes
     // no decision, only work performed.
-    let pre_current = match task::get_task(context.runtime, task_id) {
+    let pre_current = match task::get_task(context.runtime.stored(), task_id) {
         Ok(task) => Some(task),
         Err(OrbitError::NotFound { .. }) => None,
         Err(error) => {
@@ -80,7 +80,7 @@ pub(super) fn settle_task(
         }
     };
     let pre_history = if pre_current.is_some() {
-        task::get_task_history(context.runtime, task_id)
+        task::get_task_history(context.runtime.stored(), task_id)
             .map_err(refused(task_id, "apply_failed"))?
     } else {
         Vec::new()

@@ -67,9 +67,9 @@ fn desktop_reviews_current_native_publication_after_discard() {
     assert_eq!(single.reviewed_head.as_deref(), Some(f.head.as_str()));
     let accepted = write(&f, request(&f, &single, "single-reference-review")).unwrap();
     assert_eq!(accepted.snapshot.task.status, TaskStatus::Review);
-    let prior = task::get_task(&f.runtime, &f.task).unwrap();
+    let prior = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let prior_state = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
     let prior_run = f.source.run_id.clone();
@@ -85,7 +85,7 @@ fn desktop_reviews_current_native_publication_after_discard() {
     )
     .unwrap();
     publication_number(&mut f, false, false, true, "18", true);
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.external_refs.len(), prior.external_refs.len() + 1);
     assert_eq!(
         &task.external_refs[..prior.external_refs.len()],
@@ -93,8 +93,10 @@ fn desktop_reviews_current_native_publication_after_discard() {
     );
     assert_eq!(task.job_run_id.as_deref(), Some(f.source.run_id.as_str()));
     assert_eq!(
-        serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, &prior_run).unwrap())
-            .unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &prior_run).unwrap()
+        )
+        .unwrap(),
         prior_state
     );
     let observed = snapshot(&f);
@@ -136,7 +138,7 @@ fn desktop_reviews_current_native_publication_after_discard() {
 
     // Corrupt only refusal fixtures, restoring the exact host-produced proof
     // each time; no successful checkpoint is invented by these cases.
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     for case in ["missing", "copy", "run", "branch"] {
@@ -150,14 +152,15 @@ fn desktop_reviews_current_native_publication_after_discard() {
             "branch" => changed.pipeline["push"]["branch"] = json!("other-branch"),
             _ => unreachable!(),
         }
-        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed)
+            .unwrap();
         assert!(snapshot(&f).reviewed_head.is_none(), "{case}");
         assert!(
             write(&f, request(&f, &observed, &format!("proof-{case}"))).is_err(),
             "{case}"
         );
     }
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     for case in ["task", "claimed", "unfinished"] {
         let mut changed = f.source.clone();
         match case {
@@ -286,7 +289,7 @@ fn desktop_reviews_canonical_mixed_case_publication() {
     )
     .unwrap();
     publication_at(&mut f, false, false, true, "18", true, SLUG);
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.external_refs.len(), 2, "{:?}", task.external_refs);
     let observed = snapshot(&f);
     assert_eq!(
@@ -311,14 +314,14 @@ fn desktop_reviews_canonical_mixed_case_publication() {
         assert!(snapshot(&f).reviewed_head.is_none(), "{url}");
     }
     std::fs::write(&f.answer, &provider).unwrap();
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let mut changed = state.clone();
     changed.pipeline["pr_open"]["pr_url"] = json!("https://github.com/NixOS/Other/pull/18");
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed).unwrap();
     assert!(snapshot(&f).reviewed_head.is_none(), "checkpoint");
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     assert_eq!(snapshot(&f).reviewed_head.as_deref(), Some(f.head.as_str()));
 }
 
@@ -372,7 +375,9 @@ fn same_pr_task_link_uses_authenticated_target() {
         "{initial}"
     );
     assert!(initial.contains("Missing required section"), "{initial}");
-    let refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
+    let refs = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .external_refs;
     task::update_task_with_identity(&f.runtime, &f.task, task::TaskUpdateParams {
         description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
         upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text("pr-sections.json", r#"{"sections":{"Rollback":"Revert this bounded change."}}"#)],
@@ -403,7 +408,9 @@ fn same_pr_task_link_uses_authenticated_target() {
         "{refreshed}"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+        task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .external_refs,
         refs
     );
     let calls = std::fs::read_to_string(f._root.path().join("gh-calls")).unwrap();

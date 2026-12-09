@@ -323,7 +323,7 @@ pub(super) fn observe_handoff_publication_with(
             let implementation = if state.pipeline.get("validate").is_some_and(|v| !v.is_null()) {
                 let tested = field(checkpoint("validate", "candidate_validate")?, "tested_head")?;
                 super::publication::ValidationEvidence {
-                    runtime: rt,
+                    runtime: rt.stored(),
                     run_id: &owner.run_id,
                     task_id: &task.id,
                     base: base_sha,

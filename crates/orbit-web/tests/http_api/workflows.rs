@@ -250,9 +250,10 @@ wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
     );
     check!(first, "/outcome": "stopped", "/coordinators/0/run_id": coordinator.run_id);
     eq!(first["coordinators"][0] => json!({ "run_id": coordinator.run_id, "job_id": "workspace_auto_pipeline", "outcome": "stopped", "remaining_children": [{ "run_id": child.run_id, "job_name": "task_auto_pipeline", "phase": "submitted", "child_status": "running", }], "forced_runs": [], }), "the dashboard returns the stop projection CLI and MCP return: {first}");
-    let stopped = orbit_core::app::run::read_run_state(&fixture.runtime, &coordinator.run_id)
-        .unwrap()
-        .unwrap();
+    let stopped =
+        orbit_core::app::run::read_run_state(fixture.runtime.stored(), &coordinator.run_id)
+            .unwrap()
+            .unwrap();
     assert!(stopped.admissions_stopped());
     let repeated = ok_post(
         &server,
@@ -429,11 +430,11 @@ fn cfg_global(fixture: &Fixture, content: &str) {
 }
 
 fn save_state(fixture: &Fixture, run_id: &str, state: &PipelineState) {
-    orbit_core::app::run::write_run_state(&fixture.runtime, run_id, state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), run_id, state).unwrap();
 }
 
 fn saved_state(fixture: &Fixture, run_id: &str) -> Option<PipelineState> {
-    orbit_core::app::run::read_run_state(&fixture.runtime, run_id).unwrap()
+    orbit_core::app::run::read_run_state(fixture.runtime.stored(), run_id).unwrap()
 }
 
 fn show_run(fixture: &Fixture, run_id: &str) -> JobRun {
@@ -621,7 +622,7 @@ wf_test!(
         let cancel_path = |run_id: &str| format!("/api/runs/{run_id}/cancel?workspace={WS}");
         let cancel_audits = |run_id: &str| {
             orbit_core::app::audit::list_audit_events_filtered(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &AuditEventFilter {
                     job_run_id: Some(run_id.to_string()),
                     limit: 50,

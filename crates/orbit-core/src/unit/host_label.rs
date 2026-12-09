@@ -18,8 +18,8 @@ use orbit_types::task::{
 };
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Days a census declaration counts as a host serving this workspace, the
 /// same window claim evidence uses for creation-time crew draws.
@@ -77,13 +77,13 @@ pub(crate) fn effective_task_host_labels(
 /// workspace was declared within the last seven days, each with its
 /// effective labels. A census that cannot be read leaves this host
 /// alone, so placement never admits more than this host can show.
-pub(crate) fn fleet_label_hosts(rt: &OrbitRuntime) -> Vec<FleetLabelHost> {
+pub(crate) fn fleet_label_hosts(rt: &Stored) -> Vec<FleetLabelHost> {
     let own = rt.automation_machine_identity().map(str::to_string);
     let mut hosts = vec![FleetLabelHost {
         machine: own.clone().unwrap_or_else(|| LOCAL_HOST.to_string()),
         local: true,
         os: crate::runtime::host_os(rt.base()),
-        labels: rt.host_labels(),
+        labels: rt.base().host_labels(),
         live: true,
         seen_at: None,
     }];
@@ -131,7 +131,7 @@ pub(crate) fn fleet_label_hosts(rt: &OrbitRuntime) -> Vec<FleetLabelHost> {
 /// together with the task's `os:` tags, naming the labels no host
 /// carries and every known label set. The task is not written.
 pub(crate) fn refuse_unservable_labels(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tags: &[String],
     requires_labels: &[String],
 ) -> Result<(), OrbitError> {
@@ -181,7 +181,7 @@ pub fn task_host_labels_wait(rt: &Base, task: &Task) -> Option<String> {
 
 /// The named wait for `task` while no live host can run it for its
 /// labels, reading the fleet once.
-pub fn task_placement_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+pub fn task_placement_wait(rt: &Stored, task: &Task) -> Option<String> {
     let required = effective_task_host_labels(rt.base(), &task.tags, &task.requires_labels);
     if required.is_empty() {
         return None;
@@ -193,7 +193,7 @@ pub fn task_placement_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
 /// creation-time crew draw narrows a task's `os:` requirement to.
 /// `None` when the task requires no label.
 pub(crate) fn label_carrier_oses(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     requires_labels: &[String],
 ) -> Option<BTreeSet<HostOs>> {
     if requires_labels.is_empty() {

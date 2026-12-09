@@ -65,7 +65,7 @@ fn pilot_can_record_a_claimed_prerequisite_without_mutating_it() {
         assert_eq!(output["status"], "succeeded", "{output}");
         assert_eq!(output["applied_count"], 1, "{output}");
         assert_eq!(
-            task::get_task(&pair.wire.owner, dependent)
+            task::get_task(pair.wire.owner.stored(), dependent)
                 .unwrap()
                 .dependencies()
                 .as_slice(),
@@ -89,7 +89,7 @@ fn owner_pull_defers_an_active_pilot_and_admits_it_after_the_hold_ends() {
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     state.record_step(0, JobRunState::Success, Some(prepared), None);
-    orbit_core::app::run::write_run_state(&pair.wire.owner, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.wire.owner.stored(), &run.run_id, &state).unwrap();
 
     let drain = pair.start_drain();
     let first_leaf = pair.running_leaf(&drain, 1);
@@ -229,7 +229,7 @@ fn owner_pull_holds_host_operational_until_a_decision_or_newer_assessment() {
             .unwrap();
         assert_eq!(receipt.queue_depth, 0);
 
-        let history = task::get_task_history(&pair.wire.owner, held_task).unwrap();
+        let history = task::get_task_history(pair.wire.owner.stored(), held_task).unwrap();
         let hold = history
             .iter()
             .find(|entry| entry.event == "host_operational_held")
@@ -320,7 +320,7 @@ fn owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for() {
     assert!(!pair.owner_has_claim_for_task(task));
     let (_, detail) = recorded_wait(&pair, &drain, task);
     assert!(detail.contains("no-pilot"), "{detail}");
-    let mut tags = task::get_task(&pair.wire.owner, task).unwrap().tags;
+    let mut tags = task::get_task(pair.wire.owner.stored(), task).unwrap().tags;
     tags.push("no-pilot".into());
     task::update_task_as_human(
         &pair.wire.owner,
@@ -418,7 +418,7 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
             held_task,
             "Run a live evaluation with `orbit.pipeline.invoke`.",
         );
-        let history = task::get_task_history(&pair.wire.owner, held_task).unwrap();
+        let history = task::get_task_history(pair.wire.owner.stored(), held_task).unwrap();
         assert!(history.iter().any(|entry| entry.from_status
             == Some(orbit_types::task::TaskStatus::Proposed)
             && entry.to_status == Some(orbit_types::task::TaskStatus::Backlog)
@@ -506,7 +506,7 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
 /// What the follower's drain recorded of the owner's idle answer for `task`:
 /// its reason code and the owner's sentence [ORB-15278].
 fn recorded_wait(pair: &Pair, drain: &str, task: &str) -> (String, String) {
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -537,7 +537,7 @@ fn a_native_os_finding_tags_the_task_so_a_follower_of_another_os_does_not_claim_
         }]}),
     );
     // The untagged task now routes by the tag the pilot added.
-    let task = task::get_task(&pair.wire.owner, &pair.tasks[0]).unwrap();
+    let task = task::get_task(pair.wire.owner.stored(), &pair.tasks[0]).unwrap();
     assert!(
         task.tags.contains(&"os:macos".to_string()),
         "{:?}",
@@ -579,7 +579,7 @@ fn a_machine_finding_keeps_the_task_off_every_other_machine() {
         }]}),
     );
     // A machine requirement has no tag: routing is the owner's hold alone.
-    let task = task::get_task(&pair.wire.owner, &pair.tasks[0]).unwrap();
+    let task = task::get_task(pair.wire.owner.stored(), &pair.tasks[0]).unwrap();
     assert!(
         !task.tags.iter().any(|tag| tag.starts_with("os:")),
         "{:?}",

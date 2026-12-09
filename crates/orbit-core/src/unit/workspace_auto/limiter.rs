@@ -6,8 +6,8 @@ use orbit_store::contract::JobRunQuery;
 use std::collections::BTreeSet;
 
 use super::drains::DRAIN_JOB_NAME;
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::accuracy::{AccuracySelection, DrainLimiters, ForecastAccuracy};
 
 /// How the newest admission forecasts recorded on this host, whatever
@@ -15,7 +15,7 @@ use crate::runtime::host_resource::accuracy::{AccuracySelection, DrainLimiters, 
 /// and enforce decisions compare with what it admitted, and what limited
 /// each drain's admission passes.
 #[cfg(feature = "test-support")]
-pub fn forecast_accuracy(rt: &OrbitRuntime) -> Result<ForecastAccuracy, OrbitError> {
+pub fn forecast_accuracy(rt: &Stored) -> Result<ForecastAccuracy, OrbitError> {
     forecast_accuracy_selected(rt, AccuracySelection::latest(), Utc::now())
 }
 
@@ -25,7 +25,7 @@ pub fn forecast_accuracy(rt: &OrbitRuntime) -> Result<ForecastAccuracy, OrbitErr
 /// every drain of this workspace live at or after `since` that matches
 /// `drain`. A drain that has counted no pass is left out. Read-only.
 pub fn forecast_accuracy_selected(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     selection: AccuracySelection,
     report_at: DateTime<Utc>,
 ) -> Result<ForecastAccuracy, OrbitError> {
@@ -37,7 +37,7 @@ pub fn forecast_accuracy_selected(
         .map(|drain| (drain.workspace_id.clone(), drain.run_id.clone()))
         .collect();
     if selection.mode.is_none() {
-        let workspace_id = rt.workspace_id()?;
+        let workspace_id = rt.base().workspace_id()?;
         for job_id in [DRAIN_JOB_NAME, PULL_DRAIN_JOB] {
             let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
                 job_id: Some(job_id.to_string()),

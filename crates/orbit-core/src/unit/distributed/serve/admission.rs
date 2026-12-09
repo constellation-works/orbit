@@ -18,6 +18,7 @@ use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::standing_baseline_hold_from_history;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 use crate::unit::distributed::{
@@ -30,7 +31,7 @@ use crate::unit::host_label;
 /// Retains full receipts for unsettled claims and permanent tombstones for
 /// compacted requests; claim-mutation pruning remains independent.
 pub fn compact_admission_receipts(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<orbit_store::contract::AdmissionReceiptMaintenance, OrbitError> {
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
     super::identity::admission_claims(rt)?.compact_admission_receipts()
@@ -71,8 +72,15 @@ pub(crate) fn admit_pull_request(
     // every task write on the host [ORB-14724]. The section re-checks
     // pilot holds only for the candidate it is about to claim, from the
     // bundle it read, so one applied after this read is still honoured.
-    let backlog =
-        task::list_tasks_filtered(rt, Some(TaskStatus::Backlog), None, None, None, None, None)?;
+    let backlog = task::list_tasks_filtered(
+        rt.stored(),
+        Some(TaskStatus::Backlog),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )?;
     // A native-host finding holds only an executor whose OS or machine
     // cannot produce the evidence, so it is judged against the requesting
     // executor.
@@ -97,7 +105,7 @@ pub(crate) fn admit_pull_request(
             if let Some(cached) = history_cache.borrow().as_ref() {
                 return Ok(cached.clone());
             }
-            let history = task::get_task_history(rt, &task.id)?;
+            let history = task::get_task_history(rt.stored(), &task.id)?;
             *history_cache.borrow_mut() = Some(history.clone());
             Ok(history)
         };
@@ -125,7 +133,7 @@ pub(crate) fn admit_pull_request(
             }
             continue;
         }
-        let comments = task::get_task_comments(rt, &task.id)?;
+        let comments = task::get_task_comments(rt.stored(), &task.id)?;
         match crate::app::task::pilot::pilot_admission_hold_in(rt, task, &comments, &load_history)?
         {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
@@ -156,7 +164,7 @@ pub(crate) fn admit_pull_request(
                     owner_machine_id: rt.automation_machine_identity(),
                     workspace_owner_machine_id: rt.workspace_owner_machine_id(),
                     audit: &|receipt| {
-                        crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)
+                        crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
                     },
                 },
                 task,
@@ -210,7 +218,7 @@ pub(crate) fn admit_pull_request(
     // Match local dispatch's expiry boost and its best-effort fallback:
     // unreadable deadlines affect ordering, never admission eligibility.
     let expiring_tasks = match crate::app::automation::expiring_frozen_batch_tasks(
-        rt,
+        rt.stored(),
         chrono::Utc::now(),
     ) {
         Ok(expiring) => expiring.into_keys().collect(),
@@ -224,8 +232,11 @@ pub(crate) fn admit_pull_request(
     // The owner's own repair pull takes a stopped landing's repair and
     // nothing from the backlog, which its local drain admits through the
     // owner wave [ORB-17303].
-    let repairs_only =
-        crate::unit::distributed::owner_repair::is_owner_repair_pull(rt, identity, request)?;
+    let repairs_only = crate::unit::distributed::owner_repair::is_owner_repair_pull(
+        rt.stored(),
+        identity,
+        request,
+    )?;
     // [ORB-17304] The backlog is ordered against the live executor
     // census, the requester declaring itself by this request.
     let census = (!repairs_only)
@@ -256,14 +267,17 @@ pub(crate) fn admit_pull_request(
             tag_label_requirements: rt.tag_label_requirements().clone(),
             repairs_only,
             crew_pools: crew_pool::dispatch_crew_pools(rt),
-            honor_owner_local_perf_lane: requester_honors_owner_local_perf_lane(rt, identity),
+            honor_owner_local_perf_lane: requester_honors_owner_local_perf_lane(
+                rt.stored(),
+                identity,
+            ),
             owner_local_carriers,
         },
         owner_version: owner_binary_version(),
         repo_root: &rt.paths().repo_root,
         orbit_dir: &crate::runtime::data_root(rt.base()),
         admission_holds: &admission_holds,
-        held: &baseline_held_tasks(rt, &backlog, &history_by_task),
+        held: &baseline_held_tasks(rt.stored(), &backlog, &history_by_task),
         validation_hold: &|task, comments, history| {
             if let Some(hold) = no_drain_pull_hold(task) {
                 return Ok(Some(hold));
@@ -325,7 +339,7 @@ pub(crate) fn admit_pull_request(
                     owner_machine_id: rt.automation_machine_identity(),
                     workspace_owner_machine_id: rt.workspace_owner_machine_id(),
                     audit: &|receipt| {
-                        crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)
+                        crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt)
                     },
                 },
                 task,
@@ -348,13 +362,13 @@ pub(crate) fn admit_pull_request(
 /// The requester is this owner host, so owner-local perf work holds its lane.
 /// A remote follower is a different machine: its pulls see only claims on
 /// that machine.
-fn requester_honors_owner_local_perf_lane(rt: &OrbitRuntime, identity: &AdmissionIdentity) -> bool {
+fn requester_honors_owner_local_perf_lane(rt: &Stored, identity: &AdmissionIdentity) -> bool {
     if !identity.is_remote() {
         return true;
     }
     let machine = identity.location().machine_id.as_str();
     rt.automation_machine_identity() == Some(machine)
-        || rt.workspace_owner_machine_id() == Some(machine)
+        || rt.base().workspace_owner_machine_id() == Some(machine)
 }
 
 /// Why a standing provider hold keeps `task` from the executor `request`
@@ -406,7 +420,7 @@ fn pull_provider_hold_detail(
 /// Reuses histories the pre-pass already read; a task absent from
 /// `histories` is read here, once.
 fn baseline_held_tasks(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     backlog: &[Task],
     histories: &BTreeMap<String, Vec<TaskHistoryEntry>>,
 ) -> BTreeMap<String, String> {

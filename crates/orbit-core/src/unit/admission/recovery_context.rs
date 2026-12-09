@@ -50,7 +50,7 @@ pub(super) fn reconcile_recovery_context(
 }
 
 fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task>, OrbitError> {
-    let history = task::get_task_history(runtime, &metadata.id)?;
+    let history = task::get_task_history(runtime.stored(), &metadata.id)?;
     let mut repair = BTreeMap::new();
     for entry in &history {
         if entry.by == SYSTEM_ACTOR_LABEL && entry.event == CONTEXT_FILES_WIDENED_EVENT {
@@ -83,11 +83,11 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     if repair.is_empty() {
         return Ok(None);
     }
-    let task = task::get_task(runtime, &metadata.id)?;
+    let task = task::get_task(runtime.stored(), &metadata.id)?;
     if task.updated_at != metadata.updated_at
         || task.status.is_terminal()
         || !runtime.task_run_is_local(&task)
-        || task::live_task_delivery(runtime, &task).is_some()
+        || task::live_task_delivery(runtime.stored(), &task).is_some()
     {
         return Ok(None);
     }
@@ -130,7 +130,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(runtime, &current.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(runtime.stored(), &current.run_id)? else {
         return Ok(None);
     };
     if state.run_id != current.run_id || state.job_id != current.job_id {
@@ -172,7 +172,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     let mut publication_recorded = !numbers.is_empty();
     let mut pushed_branches = BTreeSet::new();
     for run in &runs {
-        if let Some(state) = crate::app::run::read_run_state(runtime, &run.run_id)? {
+        if let Some(state) = crate::app::run::read_run_state(runtime.stored(), &run.run_id)? {
             if state.run_id != run.run_id || state.job_id != run.job_id {
                 return Ok(None);
             }
@@ -354,10 +354,10 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
         .stores()
         .tasks()
         .with_task_write_lock(&task.id, &mut || {
-            let fresh = task::get_task(runtime, &task.id)?;
+            let fresh = task::get_task(runtime.stored(), &task.id)?;
             if fresh.updated_at != task.updated_at
                 || fresh.status.is_terminal()
-                || task::live_task_delivery(runtime, &fresh).is_some()
+                || task::live_task_delivery(runtime.stored(), &fresh).is_some()
             {
                 return Ok(());
             }

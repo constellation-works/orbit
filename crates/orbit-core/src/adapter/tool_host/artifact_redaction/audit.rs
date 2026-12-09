@@ -8,7 +8,7 @@ use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
 use super::ArtifactRedactionReport;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -28,7 +28,7 @@ pub(super) enum AuditTarget {
 }
 
 pub(super) fn emit_audit_events(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action_target: (OrbitBuiltinAction, AuditTarget),
     response: &Value,
     report: &ArtifactRedactionReport,
@@ -39,7 +39,7 @@ pub(super) fn emit_audit_events(
     let tool_name = action_target.0.tool_name();
     let artifact = artifact_target(action_target.1, response, persisted_task_id)?;
     let actor = normalize_optional_attribution_label(model.or(agent), model)
-        .unwrap_or_else(|| runtime.actor_label().to_string());
+        .unwrap_or_else(|| runtime.base().actor_label().to_string());
 
     for field in &report.fields {
         let redaction_kinds = field

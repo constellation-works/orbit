@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crate::RuntimeKernel;
 use crate::run::run_input::{non_empty, singular_task_id_from_input};
+use crate::stored::Stored;
 
 /// The shipped task-pilot job. Its recorded run crew is the agent that
 /// assesses tasks, not the crew a task is assigned to.
@@ -37,6 +38,15 @@ impl RuntimeKernel {
         resolved.is_none_or(|job| job_dispatches_agent(&job))
     }
 
+    pub fn implementer_identity_for_activity_input(
+        &self,
+        input: &Value,
+    ) -> Result<(Option<String>, Option<String>), OrbitError> {
+        self.stored().implementer_identity_for_activity_input(input)
+    }
+}
+
+impl Stored {
     pub fn implementer_identity_for_activity_input(
         &self,
         input: &Value,

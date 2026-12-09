@@ -128,7 +128,7 @@ fn fleet_readiness_batches_backlog_commit_lock_acquisitions() {
             &["file:README.md"],
         );
     }
-    let facts = orbit_core::unit::workspace_auto::fleet_readiness_facts(&runtime);
+    let facts = orbit_core::unit::workspace_auto::fleet_readiness_facts(runtime.stored());
     orbit_core::unit::workspace_auto::workspace_fleet_readiness(&runtime, &facts).unwrap();
     let acquisitions = Arc::new(AtomicU64::new(0));
     let subscriber =
@@ -229,7 +229,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
         &["file:src/sibling.rs"],
     );
     // One listing records the envelope stamps a later process accepts.
-    task::list_tasks(&runtime).unwrap();
+    task::list_tasks(runtime.stored()).unwrap();
     drop(runtime);
 
     let runtime = orbit_core::runtime::with_host_resource_probe(
@@ -317,7 +317,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
         &[],
         &["file:src/child.rs"],
     );
-    task::list_tasks(&runtime).unwrap();
+    task::list_tasks(runtime.stored()).unwrap();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&global),
     )
@@ -433,7 +433,7 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
         json!({}),
     );
     state.pull_drain.drain_last_forecast = Some(forecast);
-    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
         .unwrap();
 
@@ -518,7 +518,7 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
         }))
         .unwrap(),
     );
-    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
         .unwrap();
 

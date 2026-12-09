@@ -36,7 +36,7 @@ pub(crate) fn record_week(
     resets_in: Duration,
 ) {
     orbit_core::runtime::record_provider_limit(
-        runtime,
+        runtime.stored(),
         &ProviderLimitObservation {
             provider: provider.into(),
             account: None,
@@ -221,7 +221,7 @@ impl Fixture {
 
     /// The task's `crew_redrawn` history notes, oldest first.
     fn redraws(&self, task: &str) -> Vec<String> {
-        task::get_task_history(&self.runtime(), task)
+        task::get_task_history(self.runtime().stored(), task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "crew_redrawn")
@@ -311,13 +311,13 @@ fn static_selection_draws_and_records_as_before() {
                 "[{extra}] configured weights, no pressure fields: {admitted}"
             );
         }
-        let current = task::get_task(&fx.runtime(), &assigned.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &assigned.id).unwrap();
         assert_eq!(
             current.crew, assigned.crew,
             "[{extra}] the record is not rewritten"
         );
         assert_eq!(current.crew_source, assigned.crew_source, "[{extra}]");
-        let current = task::get_task(&fx.runtime(), &unpooled.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &unpooled.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some(drawn.as_str()), "[{extra}]");
         assert!(
             current.crew_source == unpooled.crew_source
@@ -385,7 +385,7 @@ fn usage_pressure_weighs_the_admission_draw_and_redraws_a_pool_assignment() {
     );
 
     let drawn = admitted["crew"].as_str().unwrap();
-    let current = task::get_task(&fx.runtime(), &task.id).unwrap();
+    let current = task::get_task(fx.runtime().stored(), &task.id).unwrap();
     assert_eq!(
         current.crew.as_deref(),
         Some(drawn),
@@ -469,7 +469,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
         ] {
             let admitted = fx.admit(json!({ "task_ids": [task.id] }));
             assert_eq!(admitted["crew"], "opus", "{admitted}");
-            let current = task::get_task(&fx.runtime(), &task.id).unwrap();
+            let current = task::get_task(fx.runtime().stored(), &task.id).unwrap();
             assert_eq!(current.crew.as_deref(), Some("opus"));
             assert_eq!(
                 current
@@ -509,7 +509,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
             );
             assert_eq!(admitted["crew_selection"]["source"], "explicit");
         }
-        let current = task::get_task(&fx.runtime(), &explicit.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &explicit.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some("sol"));
         assert_eq!(
             current
@@ -522,7 +522,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
         assert!(fx.redraws(&explicit.id).is_empty());
         // The task records the run crew it ran [ORB-19416] under an automatic
         // source, so a later admission draws the pool again.
-        let current = task::get_task(&fx.runtime(), &pooled.id).unwrap();
+        let current = task::get_task(fx.runtime().stored(), &pooled.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some("sol"));
         assert_eq!(
             current
@@ -567,7 +567,7 @@ fn a_complexity_rerate_of_a_pool_task_draws_with_usage_pressure() {
             json!({"id": task.id, "complexity": "hard", "model": "codex"}),
         )
         .expect("complexity re-rate");
-        let rerated = task::get_task(&fx.runtime(), &task.id).unwrap();
+        let rerated = task::get_task(fx.runtime().stored(), &task.id).unwrap();
         assert_eq!(
             rerated.crew.as_deref(),
             Some("opus"),

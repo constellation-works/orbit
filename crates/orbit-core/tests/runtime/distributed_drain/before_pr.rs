@@ -271,7 +271,7 @@ impl ReviewedHandoff {
         );
 
         // The leaf's gate issued this certificate and sent it as claim evidence.
-        let task = task::get_task(&owner, &task_id).unwrap();
+        let task = task::get_task(owner.stored(), &task_id).unwrap();
         let mut certificate = ReviewCertificate {
             schema_version: REVIEW_CONTRACT_VERSION,
             attempt_id: "follower-attempt".into(),
@@ -484,7 +484,10 @@ impl ReviewedHandoff {
         )
         .expect("reviewed handoff accepted");
         assert_eq!(
-            task::get_task(&owner, &task_id).unwrap().status.to_string(),
+            task::get_task(owner.stored(), &task_id)
+                .unwrap()
+                .status
+                .to_string(),
             "review"
         );
 

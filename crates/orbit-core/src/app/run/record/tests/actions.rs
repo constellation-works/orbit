@@ -101,7 +101,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
                 run.input.clone().unwrap(),
             );
             state.record_child_dispatch(detached_child("seed-child"));
-            crate::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+            crate::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
         }
         runtime
             .stores()
@@ -121,7 +121,8 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
                 Some("cancel work"),
                 false,
                 |_| {
-                    let state = crate::app::run::read_run_state(&runtime, &run.run_id)?.unwrap();
+                    let state =
+                        crate::app::run::read_run_state(runtime.stored(), &run.run_id)?.unwrap();
                     let policy = state.task_cancellation_policy.unwrap();
                     assert!(
                         !policy.block,
@@ -136,7 +137,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
             )
             .expect(case);
         assert_eq!(result.final_state, "cancelled", "{case}");
-        let state = crate::app::run::read_run_state(&runtime, &run.run_id)
+        let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
         assert_eq!(state.initial_input, json!({"input": 7}), "{case}");

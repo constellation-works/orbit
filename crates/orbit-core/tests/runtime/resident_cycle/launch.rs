@@ -56,7 +56,7 @@ print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 100, "ca
 
         launch_cycle_step(&fx, &run, &brief);
         let evidence =
-            orbit_core::app::run::activity_invocation_evidence(&fx.runtime, &run).unwrap();
+            orbit_core::app::run::activity_invocation_evidence(fx.runtime.stored(), &run).unwrap();
         let invocation = evidence
             .iter()
             .find(|row| {
@@ -256,7 +256,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
         }
         assert_eq!(replies["control"]["ok"], false, "{replies}");
         assert!(
-            orbit_core::app::run::workspace_drain_intent(&fx.runtime)
+            orbit_core::app::run::workspace_drain_intent(fx.runtime.stored())
                 .unwrap()
                 .is_none()
         );

@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use super::OwnerRead;
 use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 // Leave ample room for MCP's text/structured result framing under its 64 MiB cap.
 const MAX_METADATA_ROWS: usize = 128;
@@ -64,6 +65,12 @@ struct MetadataPage {
 }
 
 impl RuntimeKernel {
+    pub fn owner_task_metadata_page(&self, input: &Value) -> Result<Value, OrbitError> {
+        self.stored().owner_task_metadata_page(input)
+    }
+}
+
+impl Stored {
     /// Serve one page of the owner's body-less task metadata. Serve only
     /// through the authenticated host projection, after owner/workspace
     /// checks. A stale/unavailable index is a refusal, never a full-bundle
@@ -117,7 +124,7 @@ fn encode_metadata<T: Serialize>(value: &T) -> Result<Vec<u8>, OrbitError> {
     serde_json::to_vec(value).map_err(|_| invalid_metadata("could not encode page"))
 }
 
-fn owner_metadata_page(runtime: &RuntimeKernel, input: &Value) -> Result<Value, OrbitError> {
+fn owner_metadata_page(runtime: &Stored, input: &Value) -> Result<Value, OrbitError> {
     let request: MetadataRequest = serde_json::from_value(input["metadata_page"].clone())
         .map_err(|_| invalid_metadata("malformed page request"))?;
     if request.schema_version != 1
@@ -131,11 +138,11 @@ fn owner_metadata_page(runtime: &RuntimeKernel, input: &Value) -> Result<Value, 
     {
         return Err(invalid_metadata("unsupported page request or limits"));
     }
-    if !runtime.stored().task().reads_visible() {
+    if !runtime.task().reads_visible() {
         return Err(invalid_metadata("workspace task reads are unavailable"));
     }
     let store = runtime.stores().tasks();
-    let workspace = runtime.workspace_id()?;
+    let workspace = runtime.base().workspace_id()?;
     let mut result = None;
     store.in_read_section(&mut || {
         result = Some(build_metadata_page(store, &workspace, &request)?);

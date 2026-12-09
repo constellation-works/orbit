@@ -13,7 +13,7 @@ use crate::app::task::{DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunRea
 
 impl TaskRunReadPort for TaskPort<'_> {
     fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
-        crate::app::run::show_job_run_observed(self.0, run_id)
+        crate::app::run::show_job_run_observed(self.0.stored(), run_id)
     }
 
     fn run_owner_verified(&self, run: &JobRun) -> bool {
@@ -25,18 +25,18 @@ impl TaskRunReadPort for TaskPort<'_> {
     }
 
     fn stored_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
-        crate::app::run::get_job_run_backend(self.0, run_id)
+        crate::app::run::get_job_run_backend(self.0.stored(), run_id)
     }
 
     fn stored_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        crate::app::run::read_run_state(self.0, run_id)
+        crate::app::run::read_run_state(self.0.stored(), run_id)
     }
 
     fn stored_run_states_exact(
         &self,
         run_ids: &[String],
     ) -> Result<HashMap<String, Option<PipelineState>>, OrbitError> {
-        crate::app::run::read_run_states_exact(self.0, run_ids)
+        crate::app::run::read_run_states_exact(self.0.stored(), run_ids)
     }
 
     fn delivery_observation(
@@ -48,7 +48,8 @@ impl TaskRunReadPort for TaskPort<'_> {
     }
 
     fn delivery_completion(&self, task_id: &str) -> Result<DeliveryCompletion, OrbitError> {
-        let Some(run) = crate::app::run::newest_single_task_delivery_run(self.0, task_id)? else {
+        let Some(run) = crate::app::run::newest_single_task_delivery_run(self.0.stored(), task_id)?
+        else {
             return Ok(DeliveryCompletion::NotAuthorized);
         };
         let authorized = run
@@ -128,7 +129,7 @@ impl TaskRunReadPort for TaskPort<'_> {
                 return Ok(None);
             }
         }
-        let Some(state) = crate::app::run::read_run_state_json(self.0, run_id)? else {
+        let Some(state) = crate::app::run::read_run_state_json(self.0.stored(), run_id)? else {
             return Ok(None);
         };
         let mut digest = blake3::Hasher::new();
@@ -143,7 +144,7 @@ impl TaskRunReadPort for TaskPort<'_> {
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {
         Ok(TaskPageRunReads {
             delivery_attention: super::delivery_attention_map(self.0, rows.iter())?,
-            run_branches: super::local_run_branches(self.0, rows.iter()),
+            run_branches: super::local_run_branches(self.0.stored(), rows.iter()),
         })
     }
 
@@ -160,7 +161,7 @@ impl TaskRunReadPort for TaskPort<'_> {
         if let Some(stage) = super::job_run_stage(self.0, row)? {
             detail.insert("job_run_stage".to_string(), stage);
         }
-        if let Some(worktree) = super::job_run_worktree(self.0, row)? {
+        if let Some(worktree) = super::job_run_worktree(self.0.stored(), row)? {
             detail.insert("job_run_worktree".to_string(), worktree);
         }
         Ok(())

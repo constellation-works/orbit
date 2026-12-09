@@ -114,7 +114,7 @@ fn try_keep_timed_out_candidate(
     run: &JobRun,
     reason: &str,
 ) -> Result<Option<String>, OrbitError> {
-    let Some(state) = super::action::read_run_state(rt, &run.run_id)? else {
+    let Some(state) = super::action::read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(None);
     };
     if let Some(checkpoint) = &state.failure_activity_checkpoint {

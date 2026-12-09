@@ -64,7 +64,7 @@ fn control_fences_admission_but_allows_an_admitted_cycle_to_finish() {
         assert_eq!(shown["control"]["last"]["action"], action, "{shown}");
         assert!(shown["live_cycle"].is_null(), "{action}: {shown}");
         assert!(
-            task::get_task_history(&fx.runtime, &mandate)
+            task::get_task_history(fx.runtime.stored(), &mandate)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != RESIDENT_CYCLE_GRANTED_EVENT),
@@ -228,7 +228,9 @@ fn invalid_mandate_refuses_control_except_stop_without_history() {
     assert_eq!(shown["state"], "invalid", "{shown}");
 
     for action in ["pause", "resume", "wake", "takeover", "release"] {
-        let before = task::get_task_history(&fx.runtime, &invalid).unwrap().len();
+        let before = task::get_task_history(fx.runtime.stored(), &invalid)
+            .unwrap()
+            .len();
         let refused = call(
             &fx.runtime,
             "orbit.resident.control",
@@ -245,7 +247,9 @@ fn invalid_mandate_refuses_control_except_stop_without_history() {
             refused.contains("invalid"),
             "{action}: refusal must name the invalid mandate state: {refused}"
         );
-        let after = task::get_task_history(&fx.runtime, &invalid).unwrap().len();
+        let after = task::get_task_history(fx.runtime.stored(), &invalid)
+            .unwrap()
+            .len();
         assert_eq!(
             before, after,
             "{action}: a refused control must write no history"
@@ -313,7 +317,7 @@ fn control(fx: &super::Fixture, mandate: &str, action: &str, reason: &str) -> Va
 }
 
 fn granted_cycles(fx: &super::Fixture, mandate: &str) -> usize {
-    task::get_task_history(&fx.runtime, mandate)
+    task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)
@@ -505,7 +509,7 @@ fn stop_needs_an_identified_caller_and_leaves_live_work_running() {
     let fx = fixture();
     let (mandate, run, brief, worktree, scratch) = admit_cycle(&fx, "stop-authority");
     let control_events = |fx: &super::Fixture| {
-        task::get_task_history(&fx.runtime, &mandate)
+        task::get_task_history(fx.runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "resident_control")
@@ -580,7 +584,7 @@ fn stop_needs_an_identified_caller_and_leaves_live_work_running() {
     // stop; the session id lives in the mandate's control history above.
     let rows = |status| {
         orbit_core::app::audit::list_audit_events(
-            &fx.runtime,
+            fx.runtime.stored(),
             None,
             Some("orbit.resident.control".to_string()),
             Some(status),

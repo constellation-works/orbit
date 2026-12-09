@@ -7,7 +7,7 @@ use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
 use std::collections::BTreeMap;
 
 use super::super::drains::LEAF_JOB_NAME;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::admission::PassError;
 
 /// Audit envelope of an activity that has started. The run projection turns
@@ -64,7 +64,7 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
 /// A started activity is an audit `step_started` event. When that event is
 /// present the leaf is not held, so ordinary handling re-admits its task.
 pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     drain_run_id: Option<&str>,
 ) -> Result<BTreeMap<String, LeafLoadFailureHold>, PassError> {
@@ -141,7 +141,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
 /// projection reconstructs as an activity step. The oldest matching envelope
 /// is enough; the pass does not read the rest of a long trail.
 fn failed_at_load(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run: &orbit_types::workflow::JobRun,
 ) -> Result<bool, PassError> {
@@ -162,7 +162,7 @@ fn job_record_shows_only_load_diagnostic(run: &orbit_types::workflow::JobRun) ->
 
 /// Whether the run's audit trail records an activity that started.
 fn audit_records_started_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run_id: &str,
 ) -> Result<bool, PassError> {

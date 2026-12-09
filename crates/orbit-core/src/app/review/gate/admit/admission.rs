@@ -62,7 +62,7 @@ pub(super) fn admit(
     // A held review whose owed evidence arrived for this exact candidate
     // settles under its original reviewer; no new reviewer is started.
     let received = match rebase {
-        None => owed_hold_received(runtime, context, &candidate)?,
+        None => owed_hold_received(runtime.stored(), context, &candidate)?,
         Some(_) => None,
     };
     let reviewer = match &received {
@@ -90,14 +90,20 @@ pub(super) fn admit(
                 .chain(&admission.baseline_commands)
                 .cloned()
                 .collect::<Vec<_>>();
-            recorded_host_gates(runtime, context, step, &candidate.head.commit, &trusted)?
+            recorded_host_gates(
+                runtime.stored(),
+                context,
+                step,
+                &candidate.head.commit,
+                &trusted,
+            )?
         }
         _ => Vec::new(),
     };
     let (task_digests, task_meaning_digest) = &context.task_digests;
     let carry = match context.task_ids.as_slice() {
         [task_id] => evidence_carry(
-            runtime,
+            runtime.stored(),
             task_id,
             &context.workspace_path,
             &candidate.base,
@@ -109,7 +115,7 @@ pub(super) fn admit(
     let store = runtime.sqlite_store()?;
     let lineage_key = context.lineage_key();
     release_abandoned(
-        runtime,
+        runtime.stored(),
         &context.workspace_id,
         &lineage_key,
         &context.run_id,
@@ -148,18 +154,20 @@ pub(super) fn admit(
         }
     };
 
-    let previous_report =
-        task::get_task_artifact(runtime, &context.task_ids[0], REVIEW_REPORT_ARTIFACT)?.and_then(
-            |artifact| orbit_types::workflow::ReviewReport::parse(&artifact.content).ok(),
-        );
+    let previous_report = task::get_task_artifact(
+        runtime.stored(),
+        &context.task_ids[0],
+        REVIEW_REPORT_ARTIFACT,
+    )?
+    .and_then(|artifact| orbit_types::workflow::ReviewReport::parse(&artifact.content).ok());
     let mut satisfied_external_evidence = carried_external_evidence(
-        runtime,
+        runtime.stored(),
         &context.task_ids[0],
         &candidate.head,
         carry.carried(),
     )?;
     satisfied_external_evidence.extend(satisfied_external_evidence_on(
-        runtime,
+        runtime.stored(),
         &context.task_ids[0],
         &candidate.head,
     )?);
@@ -169,7 +177,10 @@ pub(super) fn admit(
     // claimed-worker evidence cannot carry a proposal.
     let mut mutation_proposals = Vec::new();
     for task_id in context.task_ids.iter().filter(|_| !context.claimed) {
-        mutation_proposals.extend(task::unapplied_mutation_proposals(runtime, task_id)?);
+        mutation_proposals.extend(task::unapplied_mutation_proposals(
+            runtime.stored(),
+            task_id,
+        )?);
     }
     let manifest = ReviewManifest {
         mutation_proposals,
@@ -191,7 +202,7 @@ pub(super) fn admit(
         base: candidate.base.clone(),
         candidate: candidate.head.clone(),
         implementation_commits: candidate.commits.clone(),
-        implementer_summaries: context.implementer_summaries(runtime)?,
+        implementer_summaries: context.implementer_summaries(runtime.stored())?,
         reviewer_crew: reviewer.crew.clone(),
         contract_version: REVIEW_CONTRACT_VERSION,
         policy_version: admission.policy_version,

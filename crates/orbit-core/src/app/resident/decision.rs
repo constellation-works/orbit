@@ -62,7 +62,7 @@ impl ConsensusReader<'_> {
                     ]
                 })),
         )?;
-        task::with_task_write_locked(rt, mandate, || {
+        task::with_task_write_locked(rt.stored(), mandate, || {
             let (seat, run_id) = self.live_seat(mandate, cycle)?;
             let existing = task::local_task_decision_requests(rt, mandate)?.requests;
             let mut matching = existing.iter().filter_map(|request| {
@@ -107,7 +107,7 @@ impl ConsensusReader<'_> {
                 });
             }
             if list == ConsensusList::NoApproval
-                && super::due::checkpoints(mandate, &task::get_task_comments(rt, mandate)?)
+                && super::due::checkpoints(mandate, &task::get_task_comments(rt.stored(), mandate)?)
                     .iter()
                     .any(|checkpoint| checkpoint.cycle == cycle)
             {
@@ -125,11 +125,12 @@ impl ConsensusReader<'_> {
                 &run_id,
                 now,
             )?;
-            let revision = ResidentAuthority::from_history(&task::get_task_history(rt, mandate)?)
-                .map_err(|error| {
-                    OrbitError::Execution(format!("invalid resident authority record: {error}"))
-                })?
-                .revision;
+            let revision =
+                ResidentAuthority::from_history(&task::get_task_history(rt.stored(), mandate)?)
+                    .map_err(|error| {
+                        OrbitError::Execution(format!("invalid resident authority record: {error}"))
+                    })?
+                    .revision;
             let mut request = DecisionRequest::new(
                 mandate.to_string(),
                 DecisionGate::ConsensusDecision,

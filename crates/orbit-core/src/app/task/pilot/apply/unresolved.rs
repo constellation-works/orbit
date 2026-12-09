@@ -8,12 +8,12 @@ use orbit_types::workflow::ProviderFailureClass;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::persist::{superseded_with_current, with_task_locks};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{PartitionResult, Record};
 use super::{ApplyContext, settled};
 use crate::app::task;
 use crate::app::task::INSPECTION_CREW_UNAVAILABLE;
+use crate::app::task::pilot::persist::{superseded_with_current, with_task_locks};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
 
 /// Record both proposed and backlog failures here: standalone scheduled runs
@@ -65,67 +65,82 @@ pub(super) fn record_failed_repilots(
                 if context.source_superseded.contains_key(task_id) {
                     continue;
                 }
-                with_task_locks(runtime, task_id, &[task_id.to_string()], 0, &mut || {
-                    let current = task::get_task(runtime, task_id)?;
-                    if !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog) {
-                        return Ok(());
-                    }
-                    let history = task::get_task_history(runtime, task_id)?;
-                    if superseded_with_current(
-                        runtime,
-                        &current,
-                        &history,
-                        snapshot,
-                        context.policy,
-                        matches!(context.authority, PromotionAuthority::CiSweep(..)),
-                    )?
-                    .is_some()
-                    {
-                        return Ok(());
-                    }
-                    // Never overwrite a newer apply, or duplicate a replay of
-                    // this run's unresolved settlement.
-                    if history
-                        .iter()
-                        .skip(snapshot.history_len.unwrap_or(0))
-                        .any(|entry| {
-                            entry.event == "task_pilot_applied"
-                                || super::super::unresolved_pilot_run_id(entry)
-                                    .is_some_and(|recorded| recorded == run_id)
-                        })
-                    {
-                        return Ok(());
-                    }
-                    let comments =
-                        crate::app::task::pilot::get_task_pilot_comments(runtime, task_id)?;
-                    let Some((_, receipt)) = super::super::pilot_receipts(&comments).next() else {
-                        return Ok(());
-                    };
-                    let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
-                        return Ok(());
-                    };
-                    if !crate::app::task::pilot::reuse::pilot_requirements_stale(
-                        &current,
-                        &audit,
-                        receipt.operation_id,
-                        &|| Ok(history.clone()),
-                    )? {
-                        return Ok(());
-                    }
-                    runtime.stores().task_records().update(
-                        task_id,
-                        TaskRecordUpdateParams {
-                            actor: SYSTEM_ACTOR_LABEL.to_string(),
-                            append_history: vec![super::super::unresolved_pilot_entry(
-                                run_id,
-                                Utc::now(),
-                            )],
-                            expected_status: Some(vec![TaskStatus::Proposed, TaskStatus::Backlog]),
-                            ..Default::default()
-                        },
-                    )?;
-                    Ok(())
-                })?;
+                with_task_locks(
+                    runtime.stored(),
+                    task_id,
+                    &[task_id.to_string()],
+                    0,
+                    &mut || {
+                        let current = task::get_task(runtime.stored(), task_id)?;
+                        if !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+                            return Ok(());
+                        }
+                        let history = task::get_task_history(runtime.stored(), task_id)?;
+                        if superseded_with_current(
+                            runtime,
+                            &current,
+                            &history,
+                            snapshot,
+                            context.policy,
+                            matches!(context.authority, PromotionAuthority::CiSweep(..)),
+                        )?
+                        .is_some()
+                        {
+                            return Ok(());
+                        }
+                        // Never overwrite a newer apply, or duplicate a replay of
+                        // this run's unresolved settlement.
+                        if history
+                            .iter()
+                            .skip(snapshot.history_len.unwrap_or(0))
+                            .any(|entry| {
+                                entry.event == "task_pilot_applied"
+                                    || crate::app::task::pilot::unresolved_pilot_run_id(entry)
+                                        .is_some_and(|recorded| recorded == run_id)
+                            })
+                        {
+                            return Ok(());
+                        }
+                        let comments = crate::app::task::pilot::get_task_pilot_comments(
+                            runtime.stored(),
+                            task_id,
+                        )?;
+                        let Some((_, receipt)) =
+                            crate::app::task::pilot::pilot_receipts(&comments).next()
+                        else {
+                            return Ok(());
+                        };
+                        let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
+                            return Ok(());
+                        };
+                        if !crate::app::task::pilot::reuse::pilot_requirements_stale(
+                            &current,
+                            &audit,
+                            receipt.operation_id,
+                            &|| Ok(history.clone()),
+                        )? {
+                            return Ok(());
+                        }
+                        runtime.stores().task_records().update(
+                            task_id,
+                            TaskRecordUpdateParams {
+                                actor: SYSTEM_ACTOR_LABEL.to_string(),
+                                append_history: vec![
+                                    crate::app::task::pilot::unresolved_pilot_entry(
+                                        run_id,
+                                        Utc::now(),
+                                    ),
+                                ],
+                                expected_status: Some(vec![
+                                    TaskStatus::Proposed,
+                                    TaskStatus::Backlog,
+                                ]),
+                                ..Default::default()
+                            },
+                        )?;
+                        Ok(())
+                    },
+                )?;
             }
         }
         Ok(())

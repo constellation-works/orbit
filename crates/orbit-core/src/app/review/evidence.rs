@@ -30,6 +30,7 @@ use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
+use crate::runtime::Stored;
 
 /// Repository-owned scheduling wrapper prefixes that execute their trailing
 /// command verbatim after `--` without altering Cargo targets or build flags.
@@ -697,7 +698,7 @@ pub(crate) fn canonical_requirements(
 }
 
 pub(crate) fn evidence_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
 ) -> Result<Option<ReviewEvidenceHold>, OrbitError> {
     let Some(artifact) = task::get_task_artifact(runtime, task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)?
@@ -724,7 +725,7 @@ pub(crate) fn evidence_hold(
 
 /// Re-read evidence rather than trusting a tag, task comment or summary.
 pub(crate) fn evidence_ready(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     hold: &ReviewEvidenceHold,
 ) -> Result<bool, OrbitError> {
@@ -765,7 +766,7 @@ fn accepted_writer(kind: ReviewEvidenceKind, writer: Option<ArtifactWriter>) -> 
 /// Artifact paths and display names may change between reviews; they are
 /// locators, not check identity.
 pub(crate) fn satisfied_external_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     candidate: &SourceRevision,
 ) -> Result<BTreeMap<String, ReviewExternalEvidence>, OrbitError> {
@@ -819,7 +820,7 @@ pub(crate) fn satisfied_external_evidence(
 /// completion-step rebase both land here: the evidence carries only when
 /// `git patch-id --stable` of the whole change is unchanged.
 pub(crate) fn evidence_carry(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     workspace_path: &Path,
     base: &SourceRevision,
@@ -863,7 +864,7 @@ pub(crate) fn evidence_carry(
         reason,
     };
     let Ok(from) = orbit_engine::review_gate::patch_id(
-        runtime.env(),
+        runtime.base().env(),
         workspace_path,
         &certificate.base.commit,
         &source.commit,
@@ -873,7 +874,7 @@ pub(crate) fn evidence_carry(
         ));
     };
     let to = orbit_engine::review_gate::patch_id(
-        runtime.env(),
+        runtime.base().env(),
         workspace_path,
         &base.commit,
         &head.commit,
@@ -891,7 +892,7 @@ pub(crate) fn evidence_carry(
 /// [ORB-14450] The passing result/log pairs on the tree `carry` came from,
 /// restated for `candidate`. Empty unless `carry` leads to its tree.
 pub(crate) fn carried_external_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     candidate: &SourceRevision,
     carry: Option<&ReviewEvidenceCarried>,
@@ -918,7 +919,7 @@ pub(crate) fn carried_external_evidence(
 /// A stale artifact left behind after an operator changed the task or a
 /// later review failed is never current.
 pub(crate) fn hold_is_current(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     hold: &ReviewEvidenceHold,
 ) -> Result<bool, OrbitError> {
@@ -979,7 +980,7 @@ pub(crate) fn resume_evidence_hold(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
-    let task = task::get_task(runtime, task_id)?;
+    let task = task::get_task(runtime.stored(), task_id)?;
     if task.status == TaskStatus::Blocked {
         // Evidence that arrives while the decision is open leaves the task
         // blocked. A dismiss, or a decision that has not been raised, does too.
@@ -988,7 +989,7 @@ pub(crate) fn resume_evidence_hold(
         if !ready {
             return Ok(());
         }
-        let history = task::get_task_history(runtime, task_id)?;
+        let history = task::get_task_history(runtime.stored(), task_id)?;
         let Some(episode) = history
             .iter()
             .rev()
@@ -1027,7 +1028,7 @@ pub(crate) fn resume_evidence_hold(
         if open || !answered {
             return Ok(());
         }
-        let Some(hold) = evidence_hold(runtime, task_id)? else {
+        let Some(hold) = evidence_hold(runtime.stored(), task_id)? else {
             return Ok(());
         };
         runtime.with_mutation(|| {
@@ -1053,10 +1054,11 @@ pub(crate) fn resume_evidence_hold(
     if task.status != TaskStatus::InProgress {
         return Ok(());
     }
-    let Some(hold) = evidence_hold(runtime, task_id)? else {
+    let Some(hold) = evidence_hold(runtime.stored(), task_id)? else {
         return Ok(());
     };
-    let Some(artifact) = task::get_task_artifact(runtime, task_id, REVIEW_GATE_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(runtime.stored(), task_id, REVIEW_GATE_ARTIFACT)?
+    else {
         return Ok(());
     };
     let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
@@ -1073,8 +1075,8 @@ pub(crate) fn resume_evidence_hold(
                 &certificate.final_candidate.tree,
             ),
         )
-        || !hold_is_current(runtime, &task, &hold)?
-        || !evidence_ready(runtime, task_id, &hold)?
+        || !hold_is_current(runtime.stored(), &task, &hold)?
+        || !evidence_ready(runtime.stored(), task_id, &hold)?
     {
         return Ok(());
     }
@@ -1120,7 +1122,7 @@ pub(crate) fn resume_evidence_hold(
 /// task edits and newer review decisions. The next run resumes the held
 /// candidate for its implementer.
 pub(crate) fn route_evidence_findings(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     hold: &ReviewEvidenceHold,
     results: usize,
@@ -1138,7 +1140,7 @@ pub(crate) fn route_evidence_findings(
             {
                 return Ok(());
             }
-            runtime.with_mutation(|| {
+            runtime.base().with_mutation(|| {
                 #[cfg(feature = "test-support")]
                 super::fulfilment_test_support::before_findings_write();
                 let updated = runtime.stores().task_records().update(

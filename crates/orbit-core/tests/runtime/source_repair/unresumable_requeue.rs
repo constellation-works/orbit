@@ -29,7 +29,8 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
                 })
                 .unwrap();
             f.source =
-                orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+                orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id)
+                    .unwrap();
         }
         "task_set" => {
             f.source.input.as_mut().unwrap()["task_ids"] = json!([f.task, "ORB-999999"]);
@@ -40,9 +41,11 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
 }
 
 fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
-    let observed =
-        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
-            .unwrap();
+    let observed = task::final_recovery_revision(
+        f.runtime.stored(),
+        &task::get_task(f.runtime.stored(), &f.task).unwrap(),
+    )
+    .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -80,9 +83,9 @@ pub(super) fn requeue_refuses_a_publication_candidate_resume_would_refuse() {
             reason.contains(&format!(": {predicate} (")),
             "{predicate}: the refusal names its predicate: {reason}"
         );
-        let task = task::get_task(&f.runtime, &f.task).unwrap();
+        let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked, "{predicate}");
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert!(
             !history
                 .iter()
@@ -169,7 +172,7 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
             .remove("pr_open")
             .is_some()
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     let outcome = final_recovery_requeue(&f);
     let FinalRecoveryOutcome::Escalated {
         reason: Some(reason),
@@ -193,7 +196,7 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
             && action.contains("explicit source repair cannot adopt it"),
         "the first-publication action is to discard and retry fresh: {action}"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         !history
             .iter()
@@ -231,9 +234,11 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
         .join(format!("{}.job.yaml", f.source.run_id));
     std::fs::create_dir_all(&f.runtime.paths().job_runs_dir).unwrap();
     std::fs::write(&snapshot, "invalid: [").unwrap();
-    let observed =
-        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
-            .unwrap();
+    let observed = task::final_recovery_revision(
+        f.runtime.stored(),
+        &task::get_task(f.runtime.stored(), &f.task).unwrap(),
+    )
+    .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -253,7 +258,7 @@ pub(super) fn requeue_reports_unreadable_source_definition() {
         error.to_string().contains(&snapshot.display().to_string()),
         "{error}"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         !history
             .iter()

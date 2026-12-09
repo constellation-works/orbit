@@ -326,7 +326,7 @@ impl Fixture {
             self.jobs.write_run_state(&publisher, &state).unwrap();
         }
         let mut run =
-            orbit_core::app::run::show_job_run_observed(&self.runtime, &publisher).unwrap();
+            orbit_core::app::run::show_job_run_observed(self.runtime.stored(), &publisher).unwrap();
         run.state = JobRunState::Failed;
         run.pid = None;
         run.finished_at = Some(Utc::now());
@@ -350,14 +350,14 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(self.status(&task), "blocked");
-        let view = task::blocked_recovery_view(&self.runtime, Utc::now())
+        let view = task::blocked_recovery_view(self.runtime.stored(), Utc::now())
             .unwrap()
             .into_iter()
             .find(|view| view.episode.task_id == task)
             .expect("blocked episode");
         let observed = task::final_recovery_revision(
-            &self.runtime,
-            &task::get_task(&self.runtime, &task).unwrap(),
+            self.runtime.stored(),
+            &task::get_task(self.runtime.stored(), &task).unwrap(),
         )
         .unwrap();
         let episode = orbit_core::app::task::BlockedRecoveryInput {

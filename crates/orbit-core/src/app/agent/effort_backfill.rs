@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 pub use orbit_store::migrate::dispatch_effort::DispatchEffortBackfill;
 
@@ -124,9 +125,7 @@ impl ClaimedEffortBackfill {
 /// that one step contains and that names a provider, and a launch a
 /// dispatch-time record already covers is left as that record. Running it
 /// again changes nothing.
-pub(crate) fn backfill_dispatch_effort(
-    rt: &OrbitRuntime,
-) -> Result<DispatchEffortBackfill, OrbitError> {
+pub(crate) fn backfill_dispatch_effort(rt: &Stored) -> Result<DispatchEffortBackfill, OrbitError> {
     let workspace_id = rt.stores().jobs().workspace_id().to_string();
     dispatch_effort::backfill_dispatch_effort(
         &rt.sqlite_store()?,
@@ -200,7 +199,8 @@ pub fn backfill_claimed_leaf_effort(
             report.push(row);
             continue;
         };
-        let Some((effort, model)) = super::effort::leaf_reported_identity(rt, &leaf) else {
+        let Some((effort, model)) = super::effort::leaf_reported_identity(rt.stored(), &leaf)
+        else {
             row.outcome = ClaimedEffortOutcome::EffortUnknown;
             row.detail = Some(
                 "this host holds no implementing invocation or launch record of the leaf \

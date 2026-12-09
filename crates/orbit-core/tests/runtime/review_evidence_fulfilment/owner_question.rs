@@ -110,7 +110,7 @@ exit 0
     );
     let hold: ReviewEvidenceHold = serde_json::from_slice(
         &task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT,
         )
@@ -139,14 +139,14 @@ exit 0
         certificate.escalation
     );
     assert!(
-        task::get_task_history(&fixture.runtime, &fixture.task_id)
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_awaiting_evidence"),
         "the question does not become an evidence hold"
     );
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::InProgress
@@ -166,7 +166,7 @@ exit 0
         )
         .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Blocked
@@ -175,7 +175,7 @@ exit 0
 }
 
 fn raise_requeue(fixture: &Fixture) -> DecisionRequest {
-    let blocked_at = task::get_task_history(&fixture.runtime, &fixture.task_id)
+    let blocked_at = task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -224,7 +224,7 @@ fn answer_requeue(fixture: &Fixture, request: &DecisionRequest) {
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {
-    task::get_task(&fixture.runtime, &fixture.task_id)
+    task::get_task(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .status
 }
@@ -267,7 +267,7 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
         )
         .unwrap();
         execute(&fixture, &run.run_id);
-        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
+        let output = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]
@@ -335,7 +335,7 @@ fn an_answered_question_stays_blocked_until_the_host_evidence_is_recorded() {
         )
         .unwrap();
         execute(&fixture, &run.run_id);
-        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
+        let output = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]

@@ -38,6 +38,7 @@ use crate::app::review::ReviewCandidateSizePort;
 use crate::app::task;
 use crate::app::task::TaskCodebasePort;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Done tasks one backfill diffs and records at most.
 pub const DIFF_STATS_BACKFILL_DEFAULT_LIMIT: usize = 500;
@@ -163,7 +164,7 @@ impl TaskCodebasePort for TaskPort<'_> {
             return;
         }
         let result = (|| -> Result<(), OrbitError> {
-            let history = task::get_task_history(self.rt, &task.id)?;
+            let history = task::get_task_history(self.rt.stored(), &task.id)?;
             let Some((commit, landed_at)) = super::landed::receipt(&history) else {
                 return Ok(());
             };
@@ -214,18 +215,18 @@ struct DiffClasses<'a> {
 /// The workspace's landed-delivery rows that landed at or after `since`
 /// (every row when `None`), oldest first.
 pub fn landed_diff_stats(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: Option<DateTime<Utc>>,
 ) -> Result<Vec<LandedDiffStats>, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .landed_diff()
-        .list_since(&rt.workspace_id()?, since)
+        .list_since(&rt.base().workspace_id()?, since)
 }
 
 /// Lines added plus deleted over every landed delivery, per task.
 pub(crate) fn landed_task_lines_changed(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
     since: DateTime<Utc>,
 ) -> Result<BTreeMap<String, u64>, OrbitError> {
@@ -305,7 +306,7 @@ fn try_record_direct_landing(
         )?,
     };
     for (task_id, attributed) in per_task {
-        let task = task::get_task(rt, &task_id)?;
+        let task = task::get_task(rt.stored(), &task_id)?;
         write_row(
             rt,
             &task,
@@ -344,7 +345,7 @@ pub fn backfill_landed_diff_stats(
         .read()?
         .landed_diff()
         .task_ids(&rt.workspace_id()?)?;
-    let mut done: Vec<Task> = task::list_task_metadata(rt)?
+    let mut done: Vec<Task> = task::list_task_metadata(rt.stored())?
         .into_iter()
         .filter(|task| task.status == TaskStatus::Done && !recorded.contains(task.id.as_str()))
         .collect();
@@ -362,7 +363,7 @@ pub fn backfill_landed_diff_stats(
             break;
         }
         report.examined += 1;
-        let history = match task::get_task_history(rt, &task.id) {
+        let history = match task::get_task_history(rt.stored(), &task.id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "backfill: task history unreadable");

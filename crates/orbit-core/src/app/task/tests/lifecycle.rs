@@ -116,7 +116,7 @@ fn guarded_update_writes_every_legal_edge_and_refuses_every_other_one() {
                         "{from} -> {to} must name the pair: {message}"
                     );
                     assert_eq!(
-                        task::get_task(&runtime, &task.id)
+                        task::get_task(runtime.stored(), &task.id)
                             .expect("reread task")
                             .status,
                         from,

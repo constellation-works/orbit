@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::crews::crew_window;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// What the owner's probe said about admitting this executor now.
 pub(super) struct ProbeVerdict {
@@ -29,7 +30,7 @@ pub(super) fn probe(
     let report = crate::unit::distributed::probe_pull_contract(
         transport.as_ref(),
         &destination.selector,
-        captured_before_pr(runtime, run_id)?,
+        captured_before_pr(runtime.stored(), run_id)?,
         None,
     )?;
     if report.get("owner_machine_id").and_then(Value::as_str)
@@ -125,7 +126,7 @@ fn reviewer_refusal(
 /// [ORB-13992]: turning it on later does not change what a running drain
 /// declares. A drain submitted before the capture existed falls back to this
 /// host's current setting.
-pub(super) fn captured_before_pr(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+pub(super) fn captured_before_pr(runtime: &Stored, run_id: &str) -> Result<bool, OrbitError> {
     Ok(
         crate::app::review::run_review_admission(runtime, run_id)?.map_or_else(
             || crate::unit::distributed::local_review_before_pr(runtime.base()),

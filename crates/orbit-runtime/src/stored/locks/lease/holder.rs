@@ -11,7 +11,7 @@ use std::path::Path;
 use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use super::super::index::{TaskLockIndex, holds_context_lock, task_lock_status_rank};
 use super::response::ResponseBudget;
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 /// One holder overlapping a checked or leased path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,7 +45,7 @@ pub(super) struct PathHolders<'a> {
 
 impl<'a> PathHolders<'a> {
     pub(super) fn load(
-        runtime: &RuntimeKernel,
+        runtime: &Stored,
         index: &'a TaskLockIndex,
         exclude_lease: Option<&str>,
     ) -> Result<Self, OrbitError> {

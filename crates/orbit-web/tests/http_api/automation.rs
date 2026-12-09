@@ -39,7 +39,8 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
         tree: "b".repeat(40),
     };
     AutomationState {
-        consumer: orbit_core::app::automation::consumer_key(&fixture.runtime, kind, name).unwrap(),
+        consumer: orbit_core::app::automation::consumer_key(fixture.runtime.stored(), kind, name)
+            .unwrap(),
         epoch: "retained-definition".into(),
         repository: "fixture".into(),
         branch: "agent-main".into(),

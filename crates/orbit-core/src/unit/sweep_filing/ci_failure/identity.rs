@@ -11,8 +11,8 @@ use std::rc::Rc;
 use super::cluster::{COMPILER_CAUSE_LINE, FailureCluster, OPEN_COMPILER_SET_LINE, SIGNATURE_LINE};
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::log_signature::{compiler_cause, compiler_diagnostic_set, error_signature};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::digest;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
@@ -48,12 +48,12 @@ impl TaskCiIdentity {
 }
 
 pub(super) struct CiTaskIdentities<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Stored,
     tasks: RefCell<BTreeMap<String, Option<Rc<TaskCiIdentity>>>>,
 }
 
 impl<'a> CiTaskIdentities<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Self {
+    pub(super) fn new(runtime: &'a Stored) -> Self {
         Self {
             runtime,
             tasks: RefCell::new(BTreeMap::new()),

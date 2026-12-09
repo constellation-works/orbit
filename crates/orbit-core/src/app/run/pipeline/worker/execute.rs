@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::run::{JobAutomationPort, JobExperimentPort, JobPullSettlementPort};
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 pub fn execute_pipeline_run_worker(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
@@ -26,7 +27,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     // [ORB-20158] A parked auto-task run the owner clock woke: adopt it
     // under the store's compare-and-set, then continue the same logical
     // run from its checkpoint.
-    if let Some(parked_at) = due_parked_run(rt, run_id)? {
+    if let Some(parked_at) = due_parked_run(rt.stored(), run_id)? {
         return resume_parked_pipeline_run(rt, run_id, parked_at);
     }
     // [ORB-12616] A claimed leaf is executable, but only by the worker the
@@ -35,7 +36,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     // environment value or a caller-supplied label — so a generic worker
     // that happens to pick up the run is refused exactly as before, and a
     // worker bound to a different claim is refused too.
-    if let Some(admission) = crate::app::run::claimed_leaf_admission(rt, run_id)? {
+    if let Some(admission) = crate::app::run::claimed_leaf_admission(rt.stored(), run_id)? {
         crate::app::run::authorize_claimed_leaf(rt, run_id, admission)?;
     } else if orbit_types::workflow::is_claimed_delivery_leaf_job(
         &crate::app::run::show_job_run(rt, run_id)?.job_id,
@@ -101,7 +102,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
         }
 
         if let Err(error) = super::start::verify_routine_dispatch_workspace(rt.base(), &run) {
-            super::start::record_routine_dispatch_workspace_mismatch(rt, &run, &error);
+            super::start::record_routine_dispatch_workspace_mismatch(rt.stored(), &run, &error);
             log_best_effort(
                 "cancel run after workspace mismatch",
                 &run.run_id,
@@ -181,7 +182,7 @@ pub(super) fn execute_started_pipeline_run(
     // cannot read. Either way the sampler never touches the run's
     // outcome. Stopped before the run is finalized, so its last minute
     // is recorded first.
-    let sampler = super::usage::sampler::start_resource_sampler(rt, run, !announce_start);
+    let sampler = super::usage::sampler::start_resource_sampler(rt.stored(), run, !announce_start);
     // Once Start succeeds, every later error belongs to this run. Keep the
     // whole setup path inside the outcome finalized below so crew
     // validation, event persistence, and resume-state reads cannot escape
@@ -194,7 +195,7 @@ pub(super) fn execute_started_pipeline_run(
             super::usage::tree::session_tree_reader(std::process::id()),
         )?;
         if orbit_types::workflow::is_claimed_delivery_leaf_job(&run.job_id) {
-            if let Some(selection) = crate::app::run::read_run_state(rt, &run.run_id)?
+            if let Some(selection) = crate::app::run::read_run_state(rt.stored(), &run.run_id)?
                 .and_then(|state| state.crew_selection)
             {
                 input["crew"] = selection["crew"].clone();
@@ -234,7 +235,7 @@ pub(super) fn execute_started_pipeline_run(
         // successful steps are skipped, never re-dispatched.
         // [ORB-20158] An auto-task run's checkpoint carries its frozen
         // bindings and branch results even before any step succeeded.
-        let resume = crate::app::run::read_run_state(rt, &run.run_id)?.filter(|state| {
+        let resume = crate::app::run::read_run_state(rt.stored(), &run.run_id)?.filter(|state| {
             state.auto_task.is_some()
                 || state
                     .step_states
@@ -258,7 +259,13 @@ pub(super) fn execute_started_pipeline_run(
         return Ok(());
     }
     let finished_at = Utc::now();
-    super::audit::record_worker_resource_limit(rt, run, started_at, finished_at, outcome.as_ref());
+    super::audit::record_worker_resource_limit(
+        rt.stored(),
+        run,
+        started_at,
+        finished_at,
+        outcome.as_ref(),
+    );
     crate::app::run::finalize_v2_pipeline_run(
         rt,
         run,
@@ -276,10 +283,7 @@ pub(super) fn execute_started_pipeline_run(
 
 /// When `run_id` is a running run parked on an auto-task step and due,
 /// the park this worker must adopt.
-fn due_parked_run(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<Option<chrono::DateTime<Utc>>, OrbitError> {
+fn due_parked_run(rt: &Stored, run_id: &str) -> Result<Option<chrono::DateTime<Utc>>, OrbitError> {
     let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };

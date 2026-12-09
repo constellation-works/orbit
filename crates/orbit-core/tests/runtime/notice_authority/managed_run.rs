@@ -769,8 +769,15 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     .expect("MCP close through the broker");
     assert_eq!(closed["notice"]["closed"]["by"]["task_id"], selected);
     for tool in ["orbit.notice.post", "orbit.notice.close"] {
-        let rows = list_audit_events(&runtime, None, Some(tool.to_string()), None, None, 10)
-            .expect("audit events");
+        let rows = list_audit_events(
+            runtime.stored(),
+            None,
+            Some(tool.to_string()),
+            None,
+            None,
+            10,
+        )
+        .expect("audit events");
         let mut invocations = rows
             .iter()
             .filter(|row| row.target_type.as_deref() == Some("tool"));

@@ -140,7 +140,7 @@ fn pilot(workspace: &Workspace, task: &Task) -> String {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
     )
@@ -159,7 +159,7 @@ fn efforts(calls: &Path) -> Vec<String> {
 }
 
 fn partition_crew(workspace: &Workspace, run_id: &str, round: &str) -> Option<String> {
-    orbit_core::app::run::read_run_state(&workspace.runtime, run_id)
+    orbit_core::app::run::read_run_state(workspace.runtime.stored(), run_id)
         .unwrap()
         .unwrap()
         .activity_crew_draws
@@ -190,7 +190,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
             partition_crew(&workspace, &run_id, "repair_pilots").as_deref(),
             Some("fixture@high")
         );
-        let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+        let pipeline = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &run_id)
             .unwrap()
             .unwrap()
             .pipeline;
@@ -204,7 +204,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
             pipeline["apply_repairs"]["tasks"][0]["pilot_crew"], "fixture@high",
             "the applied assessment records the effort it ran at: {pipeline}"
         );
-        let assessed = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let assessed = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
         assert_eq!(assessed.complexity, Some(TaskComplexity::Hard));
         assert_eq!(assessed.context_files, ["file:README.md"]);
     });
@@ -239,7 +239,7 @@ fn a_confident_pilot_at_its_filed_tier_applies_without_escalation() {
         let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(efforts(&calls), ["low"]);
-        let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+        let pipeline = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &run_id)
             .unwrap()
             .unwrap()
             .pipeline;

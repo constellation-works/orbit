@@ -75,7 +75,7 @@ pub(super) fn pilot_audit(
     let body: Value = serde_json::from_str(receipt.body).expect("pilot comment JSON");
     match body["assessment_artifact"].as_str() {
         Some(path) => {
-            let artifact = task::get_task_artifact(runtime, task_id, path)
+            let artifact = task::get_task_artifact(runtime.stored(), task_id, path)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -227,7 +227,7 @@ impl Workspace {
     }
 
     fn routine_state(&self) -> AutomationState {
-        let consumer = consumer_key(&self.runtime, "routine", "fixture-pilot").unwrap();
+        let consumer = consumer_key(self.runtime.stored(), "routine", "fixture-pilot").unwrap();
         self.runtime
             .sqlite_store()
             .unwrap()
@@ -306,7 +306,7 @@ impl Workspace {
                 ))
                 .unwrap()
         );
-        pin_attempt_source(&self.runtime, &attempt).unwrap();
+        pin_attempt_source(self.runtime.stored(), &attempt).unwrap();
         attempt
     }
 
@@ -370,7 +370,7 @@ impl Workspace {
     /// Record each output as a successful checkpoint of `run_id`, the way
     /// the engine does: at the step's index and under its id.
     fn record_steps(&self, run_id: &str, steps: &[(&str, &Value)]) {
-        let mut state = orbit_core::app::run::read_run_state(&self.runtime, run_id)
+        let mut state = orbit_core::app::run::read_run_state(self.runtime.stored(), run_id)
             .unwrap()
             .unwrap_or_else(|| {
                 PipelineState::new(run_id.into(), "task_pilot_pipeline".into(), json!({}))
@@ -380,7 +380,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some((*output).clone()), None);
             state.record_pipeline_output(id, (*output).clone());
         }
-        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), run_id, &state).unwrap();
     }
 
     fn task(&self, title: &str) -> Task {
@@ -477,7 +477,7 @@ impl Workspace {
         let run_id = self.live_run();
         let mut state = PipelineState::new(run_id.clone(), "task_pilot_pipeline".into(), json!({}));
         state.record_step(0, JobRunState::Success, Some(prepared), None);
-        orbit_core::app::run::write_run_state(&self.runtime, &run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run_id, &state).unwrap();
         run_id
     }
 }
@@ -523,7 +523,10 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
         json!(expected)
     );
     for task in tasks {
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+        assert_eq!(
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
     }
 }
 
@@ -565,9 +568,12 @@ fn mixed_pilot_selection_applies_free_tasks_and_skips_held_tasks() {
     assert_eq!(applied["applied_count"], 1);
     assert_eq!(applied["unresolved_count"], 0);
     assert_eq!(applied["discovery"]["excluded"], skips);
-    assert_eq!(task::get_task(&workspace.runtime, &held.id).unwrap(), held);
     assert_eq!(
-        task::get_task(&workspace.runtime, &free.id)
+        task::get_task(workspace.runtime.stored(), &held.id).unwrap(),
+        held
+    );
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &free.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -641,11 +647,11 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
     assert_eq!(applied["unresolved_count"], 0, "{applied}");
     assert_eq!(applied["discovery"]["excluded"], skips, "{applied}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &in_progress.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &in_progress.id).unwrap(),
         in_progress
     );
     assert_eq!(
-        task::get_task(&workspace.runtime, &proposed.id)
+        task::get_task(workspace.runtime.stored(), &proposed.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -709,7 +715,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     assert_eq!(run.pipeline["apply"]["superseded_count"], 1);
     assert_eq!(run.pipeline["apply"]["discovery"]["excluded"], expected);
     assert_eq!(
-        task::get_task(&workspace.runtime, &active.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &active.id).unwrap(),
         active
     );
 }
@@ -971,7 +977,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
 
     let attempt = workspace.admitted(&settles, 2);
     // Pinning again is idempotent and names the same owned ref.
-    let pin = pin_attempt_source(&workspace.runtime, &attempt).unwrap();
+    let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     assert!(pin.starts_with("refs/orbit/pins/v1/"), "{pin}");
     let pending = evaluate_routine(
         &workspace.runtime,
@@ -1209,7 +1215,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     // it, so the repair reclaims it.
     let settled = workspace.admitted(&assessed, 1);
     workspace.settle(&settled, now + Duration::minutes(3));
-    let assessed_pin = pin_attempt_source(&workspace.runtime, &settled).unwrap();
+    let assessed_pin = pin_attempt_source(workspace.runtime.stored(), &settled).unwrap();
     let owned = namespace(&assessed_pin).to_string();
 
     let active = workspace.task("active");
@@ -1221,7 +1227,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     )
     .unwrap();
     let in_flight = workspace.admitted(&active, 1);
-    let active_pin = pin_attempt_source(&workspace.runtime, &in_flight).unwrap();
+    let active_pin = pin_attempt_source(workspace.runtime.stored(), &in_flight).unwrap();
 
     let live = MemberAttempt {
         id: digest(b"live run attempt"),
@@ -1237,7 +1243,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
             None,
         )
         .unwrap();
-    let live_pin = pin_attempt_source(&workspace.runtime, &live).unwrap();
+    let live_pin = pin_attempt_source(workspace.runtime.stored(), &live).unwrap();
 
     let batch_pin = format!("refs/orbit/automation/{}/batch/from", digest(b"consumer"));
     workspace.pin(&batch_pin);
@@ -1277,14 +1283,14 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     )
     .unwrap()
     .unwrap();
-    let error = release_unreferenced_attempt_pins(&workspace.runtime).unwrap_err();
+    let error = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap_err();
     assert!(error.to_string().contains("routine sweep lock is busy"));
     assert!(error.to_string().contains("retry --fix-automation-pins"));
     assert!(!error.to_string().contains("evaluating consumers"));
     assert_eq!(workspace.pins(), before, "a refused repair deletes nothing");
     drop(lock);
 
-    let cleanup = release_unreferenced_attempt_pins(&workspace.runtime).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap();
     assert_eq!(cleanup.namespace, owned);
     assert_eq!(cleanup.refused, None);
     let mut released = cleanup.released.clone();
@@ -1311,7 +1317,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     remaining.sort();
     assert_eq!(workspace.pins(), remaining);
 
-    let again = release_unreferenced_attempt_pins(&workspace.runtime).unwrap();
+    let again = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap();
     assert!(again.released.is_empty(), "the repair is idempotent");
 }
 
@@ -1328,14 +1334,14 @@ fn owned_pins_are_disjoint_across_roots_and_workspaces_sharing_git() {
     let now = Utc::now();
     evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 1);
-    let pin = pin_attempt_source(&workspace.runtime, &attempt).unwrap();
+    let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
 
     #[cfg(unix)]
     {
         let alias = workspace.root.path().join("alias");
         std::os::unix::fs::symlink(workspace.root.path().join("home"), &alias).unwrap();
         let aliased = runtime_at(&alias.join(".orbit"), &workspace.repo.join(".orbit"));
-        assert_eq!(pin_attempt_source(&aliased, &attempt).unwrap(), pin);
+        assert_eq!(pin_attempt_source(aliased.stored(), &attempt).unwrap(), pin);
     }
 
     let other_root = workspace.other_root("other-home");
@@ -1344,8 +1350,8 @@ fn owned_pins_are_disjoint_across_roots_and_workspaces_sharing_git() {
         linked.workspace_id().unwrap(),
         workspace.runtime.workspace_id().unwrap()
     );
-    let other_pin = pin_attempt_source(&other_root, &attempt).unwrap();
-    let linked_pin = pin_attempt_source(&linked, &attempt).unwrap();
+    let other_pin = pin_attempt_source(other_root.stored(), &attempt).unwrap();
+    let linked_pin = pin_attempt_source(linked.stored(), &attempt).unwrap();
     let distinct = [&pin, &other_pin, &linked_pin]
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
@@ -1363,17 +1369,17 @@ fn owned_pins_are_disjoint_across_roots_and_workspaces_sharing_git() {
         "settlement released only its own"
     );
 
-    let cleanup = release_unreferenced_attempt_pins(&workspace.runtime).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap();
     assert!(cleanup.released.is_empty());
     assert_eq!(cleanup.foreign_owners, 2);
     assert_eq!(workspace.pins(), expected, "foreign pins are never touched");
 
     // Nothing in the linked workspace's or the other root's stores names the
     // attempt, so each owner reclaims its own pin and only that one.
-    let cleanup = release_unreferenced_attempt_pins(&linked).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(linked.stored()).unwrap();
     assert_eq!(cleanup.released, [linked_pin]);
     assert_eq!(workspace.pins(), std::slice::from_ref(&other_pin));
-    let cleanup = release_unreferenced_attempt_pins(&other_root).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(other_root.stored()).unwrap();
     assert_eq!(cleanup.released, [other_pin]);
     assert!(workspace.pins().is_empty());
 }
@@ -1390,7 +1396,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
     let now = Utc::now();
     evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 1);
-    let pin = pin_attempt_source(&workspace.runtime, &attempt).unwrap();
+    let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     let record = owner_record(&pin);
     let bound = workspace.object(&record);
 
@@ -1406,7 +1412,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
         id: digest(b"admitted under a conflicting owner"),
         ..attempt.clone()
     };
-    let refused = pin_attempt_source(&workspace.runtime, &other).unwrap_err();
+    let refused = pin_attempt_source(workspace.runtime.stored(), &other).unwrap_err();
     assert!(
         refused
             .to_string()
@@ -1420,20 +1426,20 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
         std::slice::from_ref(&pin),
         "settlement kept it"
     );
-    let cleanup = release_unreferenced_attempt_pins(&workspace.runtime).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap();
     assert!(cleanup.refused.is_some());
     assert_eq!(cleanup.retained_unproven, 1);
     assert!(cleanup.released.is_empty());
 
     workspace.git(&["update-ref", "-d", &record]);
-    let cleanup = release_unreferenced_attempt_pins(&workspace.runtime).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap();
     assert!(cleanup.refused.is_some(), "a missing record proves nothing");
     assert_eq!(workspace.pins(), std::slice::from_ref(&pin));
 
     // Restored, the record proves the namespace again. The settled attempt
     // is done, so the pin its assessment alone named is reclaimed.
     workspace.git(&["update-ref", &record, &bound]);
-    let cleanup = release_unreferenced_attempt_pins(&workspace.runtime).unwrap();
+    let cleanup = release_unreferenced_attempt_pins(workspace.runtime.stored()).unwrap();
     assert_eq!(cleanup.refused, None);
     assert_eq!(cleanup.released, std::slice::from_ref(&pin));
     assert!(workspace.pins().is_empty());
@@ -1448,12 +1454,12 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
     )
     .unwrap();
     let moved = workspace.admitted(&moved_task, 1);
-    let moved_pin = pin_attempt_source(&workspace.runtime, &moved).unwrap();
+    let moved_pin = pin_attempt_source(workspace.runtime.stored(), &moved).unwrap();
     std::fs::write(workspace.repo.join("README.md"), "moved\n").unwrap();
     workspace.git(&["commit", "-am", "move"]);
     let elsewhere = workspace.object("HEAD");
     workspace.git(&["update-ref", &moved_pin, &elsewhere]);
-    assert!(pin_attempt_source(&workspace.runtime, &moved).is_err());
+    assert!(pin_attempt_source(workspace.runtime.stored(), &moved).is_err());
     workspace.settle(&moved, now + Duration::minutes(5));
     assert_eq!(workspace.pins(), vec![moved_pin.clone()]);
     assert_eq!(workspace.object(&moved_pin), elsewhere);

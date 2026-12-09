@@ -13,6 +13,6 @@ impl ReviewDistributedPort for ReviewPort<'_> {
     }
 
     fn drain_owner_machine(&self) -> Option<String> {
-        super::contract::distributed_owner_machine_id(self.0)
+        super::contract::distributed_owner_machine_id(self.0.stored())
     }
 }

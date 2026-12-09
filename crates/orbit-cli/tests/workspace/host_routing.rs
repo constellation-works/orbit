@@ -281,7 +281,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
 }
 
 fn comments_in(runtime: &OrbitRuntime, id: &str) -> Vec<String> {
-    task::get_task_comments(runtime, id)
+    task::get_task_comments(runtime.stored(), id)
         .expect("owning task comments")
         .into_iter()
         .map(|comment| comment.message)
@@ -413,8 +413,8 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = task::get_task(runtime, id).unwrap();
-    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let task = task::get_task(runtime.stored(), id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
         runtime,
         &FinalRecoveryRequest {
@@ -942,8 +942,8 @@ fn a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule()
 fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() {
     let routed = Routed::new();
     let selector = routed.bravo_selector();
-    let local_before = task::list_tasks(&routed.local_runtime).expect("local tasks");
-    let remote_before = task::list_tasks(&routed.remote_runtime).expect("remote tasks");
+    let local_before = task::list_tasks(routed.local_runtime.stored()).expect("local tasks");
+    let remote_before = task::list_tasks(routed.remote_runtime.stored()).expect("remote tasks");
     assert!(local_before.iter().any(|task| task.id == routed.local_task));
     assert!(
         remote_before
@@ -1003,12 +1003,12 @@ fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() 
         "refused local commands never contact the remote host"
     );
     assert_eq!(
-        task::list_tasks(&routed.local_runtime).expect("local tasks"),
+        task::list_tasks(routed.local_runtime.stored()).expect("local tasks"),
         local_before,
         "refused commands leave the local tasks unchanged"
     );
     assert_eq!(
-        task::list_tasks(&routed.remote_runtime).expect("remote tasks"),
+        task::list_tasks(routed.remote_runtime.stored()).expect("remote tasks"),
         remote_before,
         "refused commands leave the remote tasks unchanged"
     );
@@ -1028,7 +1028,7 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
     let routed = Routed::new();
     let id = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
-    let before = task::get_task(&routed.remote_runtime, id).unwrap();
+    let before = task::get_task(routed.remote_runtime.stored(), id).unwrap();
     for route in [
         vec!["--workspace", selector.as_str()],
         vec!["--host", "bravo", "--workspace", "bravo-ws"],
@@ -1039,7 +1039,10 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         let (code, message) = routed.refused(&args);
         assert_eq!(code, "invalid_input", "{message}");
         assert!(message.contains("unknown PR status 'aproved'"), "{message}");
-        assert_eq!(task::get_task(&routed.remote_runtime, id).unwrap(), before);
+        assert_eq!(
+            task::get_task(routed.remote_runtime.stored(), id).unwrap(),
+            before
+        );
         // The qualified selector needs no discovery call. Starting an MCP
         // session here proves the CLI did not refuse the typo before routing.
         assert!(
@@ -1091,7 +1094,7 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         ]);
         let expected = (!value.trim().is_empty()).then(|| value.trim().to_string());
         assert_eq!(
-            task::get_task(&routed.remote_runtime, id)
+            task::get_task(routed.remote_runtime.stored(), id)
                 .unwrap()
                 .pr_status,
             expected,
@@ -1619,7 +1622,7 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     };
     let owner_task = |added: &Value| {
         let id = added["id"].as_str().expect("routed task id");
-        task::get_task(&routed.remote_runtime, id).expect("task on the owning host")
+        task::get_task(routed.remote_runtime.stored(), id).expect("task on the owning host")
     };
 
     // Flag: the same attribution the owner records for a local `--model`.
@@ -1744,7 +1747,7 @@ fn routed_status_notes_use_owner_validation() {
         &note,
         "--json",
     ]);
-    let history = task::get_task_history(&routed.remote_runtime, id).unwrap();
+    let history = task::get_task_history(routed.remote_runtime.stored(), id).unwrap();
     assert!(
         history
             .iter()
@@ -2084,7 +2087,7 @@ fn routed_operator_requeue_shares_discard_admission() {
         );
         pipeline.pipeline["push"] =
             json!({"branch": format!("orbit/{id}-aaaa1111"), "head_sha": "abc"});
-        core_run::write_run_state(remote_rt, &run.run_id, &pipeline)
+        core_run::write_run_state(remote_rt.stored(), &run.run_id, &pipeline)
             .expect("write remote pipeline state");
         if let Some(pr) = pr_number {
             orbit_core::test_support::EngineHost::new(remote_rt)
@@ -2175,7 +2178,7 @@ esac
     };
 
     // An agent session stays refused on bravo even with ORBIT_OPERATOR set.
-    let review_history_before = task::get_task_history(remote_rt, &review_id).unwrap();
+    let review_history_before = task::get_task_history(remote_rt.stored(), &review_id).unwrap();
     let (agent_code, agent_msg) = routed.refused_with(
         &[
             "task",
@@ -2193,7 +2196,9 @@ esac
         "agent must be refused: {agent_code}: {agent_msg}"
     );
     assert_eq!(
-        task::get_task_history(remote_rt, &review_id).unwrap().len(),
+        task::get_task_history(remote_rt.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -2216,7 +2221,9 @@ esac
         "{blank_msg}"
     );
     assert_eq!(
-        task::get_task_history(remote_rt, &review_id).unwrap().len(),
+        task::get_task_history(remote_rt.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -2238,11 +2245,15 @@ esac
         "{no_discard_msg}"
     );
     assert_eq!(
-        task::get_task(remote_rt, &review_id).unwrap().status,
+        task::get_task(remote_rt.stored(), &review_id)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     assert_eq!(
-        task::get_task_history(remote_rt, &review_id).unwrap().len(),
+        task::get_task_history(remote_rt.stored(), &review_id)
+            .unwrap()
+            .len(),
         review_history_before.len()
     );
 
@@ -2269,10 +2280,10 @@ esac
         "{discarded}"
     );
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
-    let task_after = task::get_task(remote_rt, &review_id).unwrap();
+    let task_after = task::get_task(remote_rt.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
     assert!(!task::task_has_discardable_candidate(remote_rt, &task_after).unwrap());
-    let history_after = task::get_task_history(remote_rt, &review_id).unwrap();
+    let history_after = task::get_task_history(remote_rt.stored(), &review_id).unwrap();
     assert!(
         history_after
             .iter()
@@ -2315,7 +2326,7 @@ esac
         ),
         (&review_id, TaskStatus::Backlog, "no candidate to discard"),
     ] {
-        let before_history = task::get_task_history(remote_rt, id).unwrap();
+        let before_history = task::get_task_history(remote_rt.stored(), id).unwrap();
         let (code, message) = routed.refused_with(
             &[
                 "task",
@@ -2331,11 +2342,13 @@ esac
         assert_eq!(code, "invalid_input", "{id}: {message}");
         assert!(message.contains(expected_phrase), "{id}: {message}");
         assert_eq!(
-            task::get_task(remote_rt, id).unwrap().status,
+            task::get_task(remote_rt.stored(), id).unwrap().status,
             expected_status
         );
         assert_eq!(
-            task::get_task_history(remote_rt, id).unwrap().len(),
+            task::get_task_history(remote_rt.stored(), id)
+                .unwrap()
+                .len(),
             before_history.len()
         );
     }

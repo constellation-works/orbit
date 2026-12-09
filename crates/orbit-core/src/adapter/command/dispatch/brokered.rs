@@ -378,7 +378,10 @@ impl BrokerDispatch for RunDispatch {
                         // The broker serves the launch's workspace. The nested
                         // client still reads other covered workspaces there.
                         if let Some(selector) = input.get("workspace").and_then(Value::as_str)
-                            && !resident::resident_workspace_is_local(&self.runtime, selector)
+                            && !resident::resident_workspace_is_local(
+                                self.runtime.stored(),
+                                selector,
+                            )
                         {
                             return Err(OrbitError::PolicyDenied(format!(
                                 "resident_scope_refused: workspace '{selector}' is outside this broker's workspace"

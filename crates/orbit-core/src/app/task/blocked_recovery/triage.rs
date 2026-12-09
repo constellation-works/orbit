@@ -23,9 +23,9 @@ use serde::Serialize;
 use super::MAX_EPISODE_AGE_HOURS;
 use super::episode::{FinalRecoveryRecord, LaterTouch, later_touch};
 use super::readout::{blocking_run_id, current_block, is_escalation};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Stored;
 
 /// History event the retired blocked-task triage appended to mark an episode
 /// triaged. Nothing writes it any more; old markers still count.
@@ -195,7 +195,7 @@ pub(crate) struct LegacyBlockedTriageRecord {
 /// `task`'s current block episode candidacy at `now`, from its current
 /// history, comments and artifacts: `triage_candidacy`.
 pub fn block_triage_candidacy_of(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     now: DateTime<Utc>,
 ) -> Result<TriageCandidacy, OrbitError> {
@@ -208,7 +208,7 @@ pub fn block_triage_candidacy_of(
 /// Every blocked task with its current episode's candidacy, oldest block
 /// first.
 pub fn blocked_triage_view(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedTriageView>, OrbitError> {
     let mut views = Vec::new();

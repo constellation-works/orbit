@@ -170,10 +170,10 @@ fn gaining_a_no_diff_tag_clears_the_pilot_hold_and_warning() {
     let task = workspace.task("warned");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let warnings = |workspace: &Workspace| {
-        let task = task::get_task(&workspace.runtime, &task.id).unwrap();
-        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+        let task = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
+        let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
         orbit_core::app::task::task_pilot_warning_findings(
-            &workspace.runtime,
+            workspace.runtime.stored(),
             &task,
             &comments,
             &|_| false,

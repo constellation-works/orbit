@@ -10,8 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use super::preparation::{FootprintPilots, PreparationRoutine};
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Why no task pilot prepares tasks on this machine.
 enum PilotGap {
@@ -28,7 +28,7 @@ enum PilotGap {
 /// The warning a local drain reports while no enabled, unpaused task-pilot
 /// routine of this workspace is owned by this machine; `None` when one is,
 /// or when this runtime carries no machine identity to judge ownership by.
-pub(crate) fn task_pilot_warning(rt: &OrbitRuntime, pilots: &FootprintPilots) -> Option<String> {
+pub(crate) fn task_pilot_warning(rt: &Stored, pilots: &FootprintPilots) -> Option<String> {
     let machine_id = rt.automation_machine_identity()?;
     let gap = pilot_gap(&pilots.routines, || paused_routines(rt))?;
     Some(describe_pilot_gap(rt, machine_id, gap))
@@ -36,7 +36,7 @@ pub(crate) fn task_pilot_warning(rt: &OrbitRuntime, pilots: &FootprintPilots) ->
 
 /// Routine names paused on this host. An unreadable store reports none:
 /// the warning is advisory and must not invent a pause.
-fn paused_routines(rt: &OrbitRuntime) -> Vec<String> {
+fn paused_routines(rt: &Stored) -> Vec<String> {
     let read = || {
         let store = rt.sqlite_store()?;
         Ok::<_, orbit_common::OrbitError>(store.read()?.routine().pauses()?.into_keys().collect())
@@ -47,7 +47,7 @@ fn paused_routines(rt: &OrbitRuntime) -> Vec<String> {
     })
 }
 
-fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> String {
+fn describe_pilot_gap(rt: &Stored, machine_id: &str, gap: PilotGap) -> String {
     let machine = rt
         .automation_execution_location()
         .and_then(|location| location.machine_name.as_deref())
@@ -82,7 +82,7 @@ fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> Str
     format!(
         "Task pilot is not enabled for workspace '{}' on machine '{machine}': {cause}, so \
          tasks that need a pilot assessment wait and are never prepared. {fix}",
-        rt.workspace_label()
+        rt.base().workspace_label()
     )
 }
 

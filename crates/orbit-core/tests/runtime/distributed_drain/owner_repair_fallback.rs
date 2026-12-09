@@ -47,7 +47,7 @@ fn hold_owner_leaf(owner: &OrbitRuntime, task: &str) -> Worker {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        owner,
+        owner.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -92,9 +92,10 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
     let owner =
         orbit_core::runtime::with_drain_owner_transport(pair.wire.owner.clone(), itself.clone());
     launchable_providers(&owner);
-    let handoff_id = orbit_core::app::review::accepted_task_handoff(&owner, &delivered.claim_id)
-        .unwrap()
-        .handoff_id;
+    let handoff_id =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &delivered.claim_id)
+            .unwrap()
+            .handoff_id;
     let landing = ClaimInvocation::trusted_operator(
         task.clone(),
         delivered.claim_id.clone(),
@@ -160,7 +161,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &owner,
+        owner.stored(),
         &auto.run_id,
         &PipelineState::new(auto.run_id.clone(), auto.job_id, json!({})),
     )
@@ -187,7 +188,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
                 ToolContext::default(),
             )
             .expect("classify");
-        let pass = orbit_core::app::run::read_run_state(&owner, &auto)
+        let pass = orbit_core::app::run::read_run_state(owner.stored(), &auto)
             .unwrap()
             .unwrap()
             .pull_drain
@@ -291,12 +292,12 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             1
         );
 
-        if orbit_core::app::run::read_run_state(&owner, &pull)
+        if orbit_core::app::run::read_run_state(owner.stored(), &pull)
             .unwrap()
             .is_none()
         {
             orbit_core::app::run::write_run_state(
-                &owner,
+                owner.stored(),
                 &pull,
                 &PipelineState::new(pull.clone(), "workspace_pull_pipeline".into(), json!({})),
             )
@@ -358,7 +359,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
                 .insert_job_run("workspace_pull_pipeline", 1, Utc::now(), None, None)
                 .unwrap();
             orbit_core::app::run::write_run_state(
-                &owner,
+                owner.stored(),
                 &competitor.run_id,
                 &PipelineState::new(competitor.run_id.clone(), competitor.job_id, json!({})),
             )
@@ -431,9 +432,9 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             }),
         )
         .unwrap();
-        assert_eq!(task::get_task(&bound, &task).unwrap().id, task);
+        assert_eq!(task::get_task(bound.stored(), &task).unwrap().id, task);
         assert_eq!(
-            task::get_task_artifact(&bound, &task, "repair-context.txt")
+            task::get_task_artifact(bound.stored(), &task, "repair-context.txt")
                 .unwrap()
                 .unwrap()
                 .content,
@@ -443,7 +444,9 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             "id": task, "execution_summary": "repair advanced through owner coordination", "model": "codex"
         })).unwrap();
         assert_eq!(
-            task::get_task(&owner, &task).unwrap().execution_summary,
+            task::get_task(owner.stored(), &task)
+                .unwrap()
+                .execution_summary,
             "repair advanced through owner coordination"
         );
         let mut wrong = binding;
@@ -455,7 +458,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         )
         .unwrap();
         assert!(
-            task::get_task(&wrong, &task)
+            task::get_task(wrong.stored(), &task)
                 .unwrap_err()
                 .to_string()
                 .contains("worker owner destination mismatch")
@@ -538,7 +541,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
     );
     launchable_providers(&broken_owner);
     let handoff_id =
-        orbit_core::app::review::accepted_task_handoff(&broken_owner, &delivered.claim_id)
+        orbit_core::app::review::accepted_task_handoff(broken_owner.stored(), &delivered.claim_id)
             .unwrap()
             .handoff_id;
     let landing = ClaimInvocation::trusted_operator(
@@ -614,7 +617,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &broken_owner,
+        broken_owner.stored(),
         &auto.run_id,
         &PipelineState::new(auto.run_id.clone(), auto.job_id, json!({})),
     )
@@ -655,7 +658,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
         JobRunState::Failed,
         "durable run state must distinguish routing failure from successful delivery: {run:#?}"
     );
-    let state = orbit_core::app::run::read_run_state(&broken_owner, &pull)
+    let state = orbit_core::app::run::read_run_state(broken_owner.stored(), &pull)
         .unwrap()
         .expect("repair pull durable state");
     let last_pass = state

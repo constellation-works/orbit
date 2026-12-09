@@ -18,7 +18,7 @@ use super::*;
 const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
 
 fn out_of_run_records(fx: &Fixture, task: &str) -> Vec<Value> {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
@@ -108,7 +108,9 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
         assert_eq!(records[0]["hold_code"], *code);
         assert_eq!(records[0]["resumed_run_id"], retries[0].run_id);
         assert_eq!(
-            task::get_task(&fx.runtime, &leaf.task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &leaf.task)
+                .unwrap()
+                .status,
             TaskStatus::Review
         );
     }
@@ -278,7 +280,9 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0]["hold_code"], code);
     assert_eq!(
-        task::get_task(&fx.runtime, &leaf.task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &leaf.task)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     assert_eq!(
@@ -504,7 +508,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
     // eligible: the same identity guard passes when the audit links the head.
     let audited_head = "audited-head";
     orbit_core::app::audit::record_audit_event(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::AuditEventInsertParams {
             execution_id: format!("audit-pr-refresh-{}", red.number),
             command: "pr_refresh".to_string(),

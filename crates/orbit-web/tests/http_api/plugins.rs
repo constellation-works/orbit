@@ -202,7 +202,7 @@ fn plugin_listings_never_expose_stored_secret_values() {
             )
             .unwrap();
             plugin::set_plugin_secret(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 "http-fixture",
                 "token",
                 &PluginSecretValue::new(SECRET.into()).unwrap(),

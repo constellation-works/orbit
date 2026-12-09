@@ -25,7 +25,9 @@ fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFi
         },
     )
     .unwrap();
-    task::lint_task(runtime, &task.id).unwrap().findings
+    task::lint_task(runtime.stored(), &task.id)
+        .unwrap()
+        .findings
 }
 
 fn path_findings(findings: &[TaskLintFinding]) -> Vec<&TaskLintFinding> {
@@ -156,7 +158,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let declared_findings = task::lint_task(&runtime, &declared_task.id)
+    let declared_findings = task::lint_task(runtime.stored(), &declared_task.id)
         .unwrap()
         .findings;
     assert!(
@@ -183,7 +185,9 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let suffix_findings = task::lint_task(&runtime, &suffix_task.id).unwrap().findings;
+    let suffix_findings = task::lint_task(runtime.stored(), &suffix_task.id)
+        .unwrap()
+        .findings;
     assert!(
         suffix_findings.iter().any(|finding| {
             finding.check == "context_completeness"
@@ -210,7 +214,9 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let docs_findings = task::lint_task(&runtime, &docs_task.id).unwrap().findings;
+    let docs_findings = task::lint_task(runtime.stored(), &docs_task.id)
+        .unwrap()
+        .findings;
     assert!(
         docs_findings.iter().any(|finding| {
             finding.check == "context_completeness"

@@ -3,6 +3,7 @@ use orbit_types::identity::{AgentModelPair, normalize_agent_family_for_model};
 
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::stored::Stored;
 
 impl Base {
     pub fn try_canonical_agent_model_identity(
@@ -21,6 +22,38 @@ impl Base {
 
 impl RuntimeKernel {
     pub fn configured_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
+        self.stored().configured_agent_model_pair(agent_cli)
+    }
+
+    pub fn invocation_agent_model_identity(
+        &self,
+        agent_cli: &str,
+        requested_model: Option<&str>,
+        provider_model: Option<&str>,
+        job_run_id: &str,
+        activity_id: &str,
+    ) -> (Option<String>, Option<String>) {
+        self.base().invocation_agent_model_identity(
+            agent_cli,
+            requested_model,
+            provider_model,
+            job_run_id,
+            activity_id,
+        )
+    }
+
+    pub fn try_canonical_agent_model_identity(
+        &self,
+        agent_cli: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), OrbitError> {
+        self.base()
+            .try_canonical_agent_model_identity(agent_cli, model)
+    }
+}
+
+impl Stored {
+    pub fn configured_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
         self.stores()
             .executors()
             .read()
@@ -33,7 +66,9 @@ impl RuntimeKernel {
                     .map(|pair| AgentModelPair::new(pair.strong.clone(), pair.weak.clone()))
             })
     }
+}
 
+impl Base {
     pub(crate) fn canonical_agent_model_identity(
         &self,
         agent_cli: Option<&str>,
@@ -81,15 +116,6 @@ impl RuntimeKernel {
         };
 
         (agent, stored_model)
-    }
-
-    pub fn try_canonical_agent_model_identity(
-        &self,
-        agent_cli: Option<&str>,
-        model: Option<&str>,
-    ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        self.base()
-            .try_canonical_agent_model_identity(agent_cli, model)
     }
 
     fn legacy_canonical_agent_model_identity(

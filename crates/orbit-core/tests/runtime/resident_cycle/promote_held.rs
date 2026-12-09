@@ -69,7 +69,7 @@ fn assess_with(fx: &Fixture, runtime: &OrbitRuntime, task: &str, overrides: Valu
     );
     assert_eq!(applied["applied_count"], 1, "{applied}");
     fx.stop_run(&run_id, JobRunState::Success);
-    task::get_task_comments(&fx.runtime, task)
+    task::get_task_comments(fx.runtime.stored(), task)
         .unwrap()
         .last()
         .unwrap()
@@ -139,12 +139,14 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
                 "{held_id}: {error}"
             );
             assert_eq!(
-                task::get_task(&fx.runtime, held_id).unwrap().status,
+                task::get_task(fx.runtime.stored(), held_id).unwrap().status,
                 TaskStatus::Proposed
             );
         }
         assert_eq!(
-            task::get_task(&fx.runtime, &no_drain_only).unwrap().tags,
+            task::get_task(fx.runtime.stored(), &no_drain_only)
+                .unwrap()
+                .tags,
             vec!["no-drain"]
         );
         assert_eq!(promote(&ordinary).unwrap()["status"], "backlog");
@@ -187,7 +189,7 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
                 "{id}: {error}"
             );
             assert_eq!(
-                task::get_task(&fx.runtime, id).unwrap().status,
+                task::get_task(fx.runtime.stored(), id).unwrap().status,
                 TaskStatus::Proposed
             );
         }
@@ -195,7 +197,7 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
         assert!(error.contains("needs the `promote` right"), "{error}");
         let result = promote(&clean).unwrap();
         assert_eq!(result["status"], "backlog", "{result}");
-        let comments = task::get_task_comments(&fx.runtime, &clean).unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &clean).unwrap();
         let audit = &comments.last().unwrap().message;
         assert!(audit.contains(&assessment), "{audit}");
         assert!(audit.contains("promote_held"), "{audit}");
@@ -270,14 +272,14 @@ fn resident_promote_held_evaluates_active_pilot_admission_holds() {
             }],
         }),
     );
-    let routed_task = task::get_task(&fx.runtime, &os_routed).unwrap();
+    let routed_task = task::get_task(fx.runtime.stored(), &os_routed).unwrap();
     assert!(
         routed_task.tags.iter().any(|tag| tag == "os:linux"),
         "pilot apply should add os:linux: {:?}",
         routed_task.tags
     );
     let receipt: Value = serde_json::from_str(
-        &task::get_task_comments(&fx.runtime, &os_routed)
+        &task::get_task_comments(fx.runtime.stored(), &os_routed)
             .unwrap()
             .last()
             .unwrap()
@@ -285,7 +287,7 @@ fn resident_promote_held_evaluates_active_pilot_admission_holds() {
     )
     .unwrap();
     let audit_path = receipt["assessment_artifact"].as_str().unwrap();
-    let audit_artifact = task::get_task_artifact(&fx.runtime, &os_routed, audit_path)
+    let audit_artifact = task::get_task_artifact(fx.runtime.stored(), &os_routed, audit_path)
         .unwrap()
         .expect("sealed assessment artifact");
     let audit: Value = serde_json::from_slice(&audit_artifact.content).unwrap();
@@ -307,7 +309,7 @@ fn resident_promote_held_evaluates_active_pilot_admission_holds() {
         }),
     );
     assert!(
-        !task::get_task(&fx.runtime, &untagged_os)
+        !task::get_task(fx.runtime.stored(), &untagged_os)
             .unwrap()
             .tags
             .iter()
@@ -358,14 +360,14 @@ fn resident_promote_held_evaluates_active_pilot_admission_holds() {
             let error = promote(id).unwrap_err();
             assert!(error.contains("pilot_admission_hold"), "{id}: {error}");
             assert_eq!(
-                task::get_task(&fx.runtime, id).unwrap().status,
+                task::get_task(fx.runtime.stored(), id).unwrap().status,
                 TaskStatus::Proposed
             );
         }
 
         let result = promote(&os_routed).unwrap();
         assert_eq!(result["status"], "backlog", "{result}");
-        let comments = task::get_task_comments(&fx.runtime, &os_routed).unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &os_routed).unwrap();
         let audit_comment = &comments.last().unwrap().message;
         assert!(
             audit_comment.contains(&os_routed_assessment),
@@ -430,7 +432,7 @@ fn resident_promote_held_keeps_native_holds_despite_no_pilot() {
         }),
     );
     assert!(
-        !task::get_task(&fx.runtime, &untagged_no_pilot)
+        !task::get_task(fx.runtime.stored(), &untagged_no_pilot)
             .unwrap()
             .tags
             .iter()
@@ -438,7 +440,7 @@ fn resident_promote_held_keeps_native_holds_despite_no_pilot() {
         "existing os:macos tag must keep required_os untagged"
     );
     assert!(
-        task::get_task(&fx.runtime, &untagged_no_pilot)
+        task::get_task(fx.runtime.stored(), &untagged_no_pilot)
             .unwrap()
             .tags
             .iter()
@@ -460,7 +462,7 @@ fn resident_promote_held_keeps_native_holds_despite_no_pilot() {
         }),
     );
     assert!(
-        task::get_task(&fx.runtime, &machine_no_pilot)
+        task::get_task(fx.runtime.stored(), &machine_no_pilot)
             .unwrap()
             .tags
             .iter()
@@ -480,7 +482,7 @@ fn resident_promote_held_keeps_native_holds_despite_no_pilot() {
             }],
         }),
     );
-    let satisfied_task = task::get_task(&fx.runtime, &satisfied_no_pilot).unwrap();
+    let satisfied_task = task::get_task(fx.runtime.stored(), &satisfied_no_pilot).unwrap();
     assert!(
         satisfied_task.tags.iter().any(|tag| tag == "os:linux"),
         "pilot apply should add os:linux: {:?}",
@@ -503,14 +505,14 @@ fn resident_promote_held_keeps_native_holds_despite_no_pilot() {
             let error = promote(id).unwrap_err();
             assert!(error.contains("pilot_admission_hold"), "{id}: {error}");
             assert_eq!(
-                task::get_task(&fx.runtime, id).unwrap().status,
+                task::get_task(fx.runtime.stored(), id).unwrap().status,
                 TaskStatus::Proposed
             );
         }
 
         let result = promote(&satisfied_no_pilot).unwrap();
         assert_eq!(result["status"], "backlog", "{result}");
-        let comments = task::get_task_comments(&fx.runtime, &satisfied_no_pilot).unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &satisfied_no_pilot).unwrap();
         let audit_comment = &comments.last().unwrap().message;
         assert!(
             audit_comment.contains(&satisfied_assessment),

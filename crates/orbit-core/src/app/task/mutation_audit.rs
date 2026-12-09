@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::ffi::OsStr;
 
-use crate::OrbitRuntime;
 use crate::redact_sensitive_env_text;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Audit `command` (and `tool_name`) recorded for federated, tool-session, and
 /// web task mutations on the owning host.
@@ -67,7 +67,7 @@ pub fn resolve_task_mutation_audit_role(
 /// Persist one owner-side `task.mutation` audit row. An audit-store failure
 /// is logged rather than raised so a committed task write is never reported
 /// as failed.
-pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_>) {
+pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
     let TaskMutationAudit {
         verb,
         target_id,
@@ -92,11 +92,11 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
     }
     let workspace_id = session_context
         .and_then(|context| context.workspace_id.clone())
-        .or_else(|| rt.workspace_id().ok());
+        .or_else(|| rt.base().workspace_id().ok());
     let origin_session_id = session_context
         .and_then(|context| context.origin_session_id.clone())
         .or_else(|| caller.map(ToOwned::to_owned));
-    let env = rt.execution_env_policy().process_env();
+    let env = rt.base().execution_env_policy().process_env();
     let params = AuditEventInsertParams {
         execution_id: audit_execution_id("task-mutation"),
         command: TASK_MUTATION_AUDIT_COMMAND.to_string(),
@@ -108,7 +108,7 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
         status,
         exit_code: i32::from(status != AuditEventStatus::Success),
         duration_ms: duration_ms.max(0),
-        working_directory: rt.paths().repo_root.display().to_string(),
+        working_directory: rt.base().paths().repo_root.display().to_string(),
         arguments_json: serde_json::to_string(&payload).ok(),
         stdout_truncated: None,
         stderr_truncated: None,

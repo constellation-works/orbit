@@ -103,7 +103,7 @@ impl RunLifecycle for EngineHost<'_> {
         started_at: DateTime<Utc>,
         pid: u32,
     ) -> Result<JobRunStartOutcome, OrbitError> {
-        claims::mark_job_run_running(self.runtime, run_id, started_at, pid)
+        claims::mark_job_run_running(self.runtime.stored(), run_id, started_at, pid)
     }
 
     fn complete_job_run_step(
@@ -111,7 +111,7 @@ impl RunLifecycle for EngineHost<'_> {
         run_id: &str,
         params: &JobRunStepParams,
     ) -> Result<bool, OrbitError> {
-        claims::complete_job_run_step(self.runtime, run_id, params)
+        claims::complete_job_run_step(self.runtime.stored(), run_id, params)
     }
 
     fn finalize_job_run(
@@ -136,7 +136,7 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         run_id: &str,
     ) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
-        claims::read_run_state(self.runtime, run_id)
+        claims::read_run_state(self.runtime.stored(), run_id)
     }
 
     fn write_run_state(
@@ -144,11 +144,11 @@ impl RunLifecycle for EngineHost<'_> {
         run_id: &str,
         state: &orbit_types::workflow::PipelineState,
     ) -> Result<(), OrbitError> {
-        claims::write_run_state(self.runtime, run_id, state)
+        claims::write_run_state(self.runtime.stored(), run_id, state)
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        task::get_task(self.runtime, task_id)
+        task::get_task(self.runtime.stored(), task_id)
     }
 
     fn get_task_artifact(
@@ -156,7 +156,7 @@ impl RunLifecycle for EngineHost<'_> {
         task_id: &str,
         path: &str,
     ) -> Result<Option<orbit_types::task::TaskArtifact>, OrbitError> {
-        task::get_task_artifact_inline(self.runtime, task_id, path)
+        task::get_task_artifact_inline(self.runtime.stored(), task_id, path)
     }
 
     fn observe_task_artifact(
@@ -168,7 +168,7 @@ impl RunLifecycle for EngineHost<'_> {
         // behind every admission waiting on the partition. One queued behind
         // dashboard reads stalled a PR completion's CI poll for 62 s.
         orbit_store::TaskCommitBoundary::observe_for_status(|| {
-            task::get_task_artifact_inline(self.runtime, task_id, path)
+            task::get_task_artifact_inline(self.runtime.stored(), task_id, path)
         })
     }
 
@@ -176,26 +176,26 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         task_id: &str,
     ) -> Result<Vec<orbit_types::task::TaskArtifact>, OrbitError> {
-        task::get_task_artifacts(self.runtime, task_id)
+        task::get_task_artifacts(self.runtime.stored(), task_id)
     }
 
     fn get_task_comments(&self, task_id: &str) -> Result<Vec<TaskComment>, OrbitError> {
-        task::get_task_comments(self.runtime, task_id)
+        task::get_task_comments(self.runtime.stored(), task_id)
     }
 
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        task::get_task_history(self.runtime, task_id)
+        task::get_task_history(self.runtime.stored(), task_id)
     }
 
     fn get_dependency_task(&self, task_id: &str) -> Result<Option<Task>, OrbitError> {
-        task::get_dependency_task(self.runtime, task_id)
+        task::get_dependency_task(self.runtime.stored(), task_id)
     }
 
     fn get_dependency_history(
         &self,
         task_id: &str,
     ) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
-        task::get_dependency_history(self.runtime, task_id)
+        task::get_dependency_history(self.runtime.stored(), task_id)
     }
 
     fn list_tasks_filtered(
@@ -208,7 +208,7 @@ impl RunLifecycle for EngineHost<'_> {
         has_external_ref_system: Option<&str>,
     ) -> Result<Vec<Task>, OrbitError> {
         task::list_tasks_filtered(
-            self.runtime,
+            self.runtime.stored(),
             status,
             priority,
             parent_id,
@@ -219,7 +219,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn list_run_tasks(&self, run_id: &str) -> Result<Vec<Task>, OrbitError> {
-        task::list_run_tasks(self.runtime, run_id)
+        task::list_run_tasks(self.runtime.stored(), run_id)
     }
 
     fn start_task(
@@ -283,7 +283,14 @@ impl RunLifecycle for EngineHost<'_> {
         // Fence on the executing run, not the `run_id` parameter: on a resumed
         // run, `run_id` is the worktree batch owner from the terminal source run.
         self.ensure_bound_run_not_terminal()?;
-        claims::widen_task_context_files(self.runtime, task_id, run_id, step, activity, paths)
+        claims::widen_task_context_files(
+            self.runtime.stored(),
+            task_id,
+            run_id,
+            step,
+            activity,
+            paths,
+        )
     }
 
     fn apply_task_automation_update(

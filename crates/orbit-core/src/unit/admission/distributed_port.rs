@@ -40,6 +40,6 @@ impl DistributedAdmissionPort for DistributedPort<'_> {
         requester: &str,
         capability: ExecutorCapability,
     ) -> Option<ExecutorCensus> {
-        super::executor_order::executor_census(self.0, requester, capability)
+        super::executor_order::executor_census(self.0.stored(), requester, capability)
     }
 }

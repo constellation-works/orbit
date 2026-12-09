@@ -310,7 +310,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
     let relation_statuses = if targets.is_empty() {
         BTreeMap::new()
     } else {
-        task::task_status_index_for(runtime, &targets)?
+        task::task_status_index_for(runtime.stored(), &targets)?
     };
     // The observed read neither reconciles nor changes a stale run.
     let run = answer
@@ -343,7 +343,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
 
 pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcome, OrbitError> {
     as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
-    let task = task::get_task(runtime, &archive.id)?;
+    let task = task::get_task(runtime.stored(), &archive.id)?;
     task_write_response_json(
         runtime,
         &task,
@@ -357,12 +357,12 @@ pub(super) fn recheck_blocked(
     runtime: &OrbitRuntime,
     confirm: bool,
 ) -> Result<Outcome, OrbitError> {
-    let found = task::infra_blocked_tasks(runtime)?;
+    let found = task::infra_blocked_tasks(runtime.stored())?;
     let transient = task::transient_infra_blocked_tasks(runtime)?;
     let (requeued, transient_requeued) = if confirm {
         as_command_line_write(|| {
             Ok((
-                task::requeue_cleared_infra_blocked_tasks(runtime)?,
+                task::requeue_cleared_infra_blocked_tasks(runtime.stored())?,
                 task::requeue_cleared_transient_infra_blocks(runtime)?,
             ))
         })?

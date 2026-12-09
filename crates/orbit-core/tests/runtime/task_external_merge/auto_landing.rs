@@ -109,7 +109,7 @@ pub(super) fn observe_passed(fx: &Fixture, task: &str) {
 }
 
 pub(super) fn follow_ups(fx: &Fixture, task: &str) -> Vec<LandingFollowUp> {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == LANDING_FOLLOW_UP_EVENT)
@@ -202,7 +202,7 @@ fn a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_an
     );
     fx.assert_done(&task, "the owner settles the merged task");
     let rows = orbit_core::app::audit::list_audit_events_with_kind(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         None,
         Some("pull_request".into()),
@@ -260,7 +260,7 @@ fn a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty() {
     );
     fx.assert_status(&task, TaskStatus::Review, "failed merge remains in review");
     let rows = orbit_core::app::audit::list_audit_events_with_kind(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         None,
         Some("pull_request".into()),

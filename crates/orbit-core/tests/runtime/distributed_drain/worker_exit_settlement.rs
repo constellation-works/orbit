@@ -47,7 +47,8 @@ fn mark_old(pair: &Pair, leaf: &str, pid: u32, long_identity: bool) {
 
 fn owner_reason(pair: &Pair, leaf: &str) -> String {
     let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+        orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false)
+            .unwrap();
     let settlement = settlements
         .iter()
         .find(|settlement| settlement.leaf_run_id.as_deref() == Some(leaf))
@@ -194,7 +195,7 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         if scope {
             let unit = format!("orbit-worker-{leaf}-fixture.scope");
             orbit_core::app::audit::record_audit_event(
-                &pair.follower,
+                pair.follower.stored(),
                 &orbit_store::contract::AuditEventInsertParams {
                     execution_id: format!("claim-{leaf}"),
                     command: "pipeline".into(),

@@ -274,7 +274,7 @@ fn malformed_apply_input_is_refused_before_any_task_is_written() {
             "{label}: expected `{expected}` in `{refused}`"
         );
         assert!(
-            task::get_task(&workspace.runtime, id)
+            task::get_task(workspace.runtime.stored(), id)
                 .unwrap()
                 .context_files
                 .is_empty(),
@@ -414,8 +414,8 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     )
     .unwrap();
     let target_before = json!({
-        "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
-        "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
+        "task": task::get_task(workspace.runtime.stored(), &target.id).unwrap(),
+        "history": task::get_task_history(workspace.runtime.stored(), &target.id).unwrap(),
     });
     let reservation_before = std::fs::read(&reservations).ok();
     let all_skipped = orbit_core::app::run::run_job_v2_from_yaml(
@@ -446,8 +446,8 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     assert_eq!(std::fs::read(&reservations).ok(), reservation_before);
     assert_eq!(
         json!({
-            "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
-            "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
+            "task": task::get_task(workspace.runtime.stored(), &target.id).unwrap(),
+            "history": task::get_task_history(workspace.runtime.stored(), &target.id).unwrap(),
         }),
         target_before
     );
@@ -478,8 +478,8 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     )
     .unwrap();
     let target_before = json!({
-        "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
-        "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
+        "task": task::get_task(workspace.runtime.stored(), &target.id).unwrap(),
+        "history": task::get_task_history(workspace.runtime.stored(), &target.id).unwrap(),
     });
     let revision = workspace.git(&["rev-parse", "HEAD"]).trim().to_string();
     let tree = workspace
@@ -523,15 +523,15 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     assert_eq!(mixed.pipeline["apply"]["applied_count"], 1);
     assert_eq!(mixed.pipeline["apply"]["superseded_count"], 1);
     assert_eq!(
-        task::get_task(&workspace.runtime, &allowed.id)
+        task::get_task(workspace.runtime.stored(), &allowed.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
     );
     assert_eq!(
         json!({
-            "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
-            "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
+            "task": task::get_task(workspace.runtime.stored(), &target.id).unwrap(),
+            "history": task::get_task_history(workspace.runtime.stored(), &target.id).unwrap(),
         }),
         target_before
     );
@@ -572,7 +572,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
         .unwrap();
         assert!(outcome.success, "{status}: {outcome:?}");
         assert_eq!(outcome.pipeline["apply"]["applied_count"], 1);
-        let after = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let after = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
         assert_eq!(after.status, status);
         assert_eq!(after.context_files, ["file:README.md"]);
     }

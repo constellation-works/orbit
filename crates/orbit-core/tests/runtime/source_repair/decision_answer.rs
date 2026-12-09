@@ -40,7 +40,7 @@ fn option(
 /// Raise a block-triage request on the blocked fixture task with one option
 /// that rewrites the description and one that only requeues.
 pub(super) fn raise_block_triage(f: &Fixture) -> DecisionRequest {
-    let blocked_at = task::get_task_history(&f.runtime, &f.task)
+    let blocked_at = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -115,7 +115,7 @@ fn a_rewrite_answer_discards_the_candidate_it_invalidates() {
 
     answer(&f, &request, "1").unwrap();
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.description, "Repair only the remaining compiler error");
     assert_eq!(
@@ -123,7 +123,7 @@ fn a_rewrite_answer_discards_the_candidate_it_invalidates() {
         1,
         "the discard is recorded in the task history"
     );
-    let comments = task::get_task_comments(&f.runtime, &f.task).unwrap();
+    let comments = task::get_task_comments(f.runtime.stored(), &f.task).unwrap();
     assert!(
         comments
             .iter()
@@ -190,7 +190,9 @@ fn a_remaining_refusal_names_a_route_the_answering_surface_has() {
         "human".into(),
     )
     .unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap().len();
+    let history = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .len();
 
     let error = answer(&f, &request, "2").unwrap_err().to_string();
 
@@ -204,13 +206,15 @@ fn a_remaining_refusal_names_a_route_the_answering_surface_has() {
     );
     assert_eq!(status(&f), TaskStatus::Blocked);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .len(),
         history
     );
 }
 
 pub(super) fn recorded_by_anyone(f: &Fixture, event: &str) -> usize {
-    task::get_task_history(&f.runtime, &f.task)
+    task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == event)
@@ -223,7 +227,7 @@ const FOLLOW_UP_TITLE: &str = "Migrate the stored totals";
 /// before-landing review step that ends a delivery `held` instead of `failed`.
 pub(super) fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bool) {
     let mut run =
-        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id).unwrap();
     run.state = state;
     if state.is_terminal() {
         run.pid = None;
@@ -262,13 +266,14 @@ pub(super) fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bo
             .unwrap();
         assert!(recorded, "the review-decision step was recorded");
     }
-    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
+    f.source =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id).unwrap();
 }
 
 /// A block-triage request whose first option splits out a follow-up and, when
 /// asked, rewrites this task's acceptance criteria.
 fn raise_split(f: &Fixture, rewrite_criteria: bool) -> DecisionRequest {
-    let blocked_at = task::get_task_history(&f.runtime, &f.task)
+    let blocked_at = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -329,10 +334,10 @@ fn a_held_review_decision_split_applies_the_rewrite() {
 
     answer(&f, &request, "1").unwrap();
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.acceptance_criteria, ["Recover only the stored totals"]);
-    let follow_up = task::list_tasks(&f.runtime)
+    let follow_up = task::list_tasks(f.runtime.stored())
         .unwrap()
         .into_iter()
         .find(|candidate| candidate.title == FOLLOW_UP_TITLE)
@@ -386,9 +391,11 @@ fn a_running_delivery_refuses_the_split_without_filing_it() {
     let (mut f, _, _) = escalated_completion_fixture();
     park_source(&mut f, JobRunState::Running, false);
     let request = raise_split(&f, true);
-    let tasks_before = task::list_tasks(&f.runtime).unwrap().len();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap().len();
-    let criteria = task::get_task(&f.runtime, &f.task)
+    let tasks_before = task::list_tasks(f.runtime.stored()).unwrap().len();
+    let history = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .len();
+    let criteria = task::get_task(f.runtime.stored(), &f.task)
         .unwrap()
         .acceptance_criteria;
 
@@ -408,19 +415,24 @@ fn a_running_delivery_refuses_the_split_without_filing_it() {
         !error.contains("requeue again when they pass"),
         "the refusal does not tell the operator to requeue a live run: {error}"
     );
-    assert_eq!(task::list_tasks(&f.runtime).unwrap().len(), tasks_before);
+    assert_eq!(
+        task::list_tasks(f.runtime.stored()).unwrap().len(),
+        tasks_before
+    );
     assert!(
-        task::list_tasks(&f.runtime)
+        task::list_tasks(f.runtime.stored())
             .unwrap()
             .iter()
             .all(|task| task.title != FOLLOW_UP_TITLE),
         "a refused split filed no follow-up"
     );
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Blocked);
     assert_eq!(task.acceptance_criteria, criteria);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .len(),
         history
     );
     assert_eq!(
@@ -440,7 +452,7 @@ fn a_held_run_without_a_review_decision_refuses_the_split() {
     // Leave the specification unchanged so the refusal is the run state,
     // not the specification-mismatch that a rewrite reports first.
     let request = raise_split(&f, false);
-    let tasks_before = task::list_tasks(&f.runtime).unwrap().len();
+    let tasks_before = task::list_tasks(f.runtime.stored()).unwrap().len();
 
     let error = answer(&f, &request, "1").unwrap_err().to_string();
 
@@ -456,9 +468,12 @@ fn a_held_run_without_a_review_decision_refuses_the_split() {
         !error.contains("orbit run cancel"),
         "cancel does not succeed on a terminal run: {error}"
     );
-    assert_eq!(task::list_tasks(&f.runtime).unwrap().len(), tasks_before);
+    assert_eq!(
+        task::list_tasks(f.runtime.stored()).unwrap().len(),
+        tasks_before
+    );
     assert!(
-        task::list_tasks(&f.runtime)
+        task::list_tasks(f.runtime.stored())
             .unwrap()
             .iter()
             .all(|task| task.title != FOLLOW_UP_TITLE),
@@ -466,7 +481,7 @@ fn a_held_run_without_a_review_decision_refuses_the_split() {
     );
     assert_eq!(status(&f), TaskStatus::Blocked);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .acceptance_criteria,
         ["Continue the same PR"]
@@ -490,7 +505,9 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     park_source(&mut f, JobRunState::Held, true);
     let request = raise_block_triage(&f);
     forge.set_conflicting(true);
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap().len();
+    let history = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .len();
 
     let error = answer(&f, &request, "2").unwrap_err().to_string();
 
@@ -511,7 +528,9 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     );
     assert_eq!(status(&f), TaskStatus::Blocked);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .len(),
         history
     );
 
@@ -613,7 +632,7 @@ fn assert_rewrite_says_the_candidate_is_discarded(request: &DecisionRequest) {
 fn an_open_finding_on_a_green_handoff_is_accepted_and_the_candidate_resumes() {
     let (f, _) = escalated_handoff_fixture(None, None);
     plant_open_low_finding(&f);
-    let before = task::get_task(&f.runtime, &f.task).unwrap();
+    let before = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let request = raise_block_triage(&f);
     let offered = offered(&f, &request);
     assert_rewrite_says_the_candidate_is_discarded(&offered);
@@ -635,13 +654,13 @@ fn an_open_finding_on_a_green_handoff_is_accepted_and_the_candidate_resumes() {
 
     answer(&f, &request, ACCEPT_FINDINGS_ANSWER_ID).unwrap();
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.description, before.description);
     assert_eq!(task.acceptance_criteria, before.acceptance_criteria);
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 0);
     assert_eq!(recorded_by_anyone(&f, FINDING_ACCEPTANCE_EVENT), 1);
-    let note = task::get_task_history(&f.runtime, &f.task)
+    let note = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == FINDING_ACCEPTANCE_EVENT)
@@ -661,7 +680,7 @@ fn an_open_finding_on_a_green_pipeline_publication_is_accepted_and_the_candidate
     let (mut f, _, _) = escalated_completion_fixture();
     super::escalated_publication::green_forge(&mut f);
     plant_open_low_finding(&f);
-    let before = task::get_task(&f.runtime, &f.task).unwrap();
+    let before = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let request = raise_block_triage(&f);
     let offered = offered(&f, &request);
     assert_rewrite_says_the_candidate_is_discarded(&offered);
@@ -674,7 +693,7 @@ fn an_open_finding_on_a_green_pipeline_publication_is_accepted_and_the_candidate
 
     answer(&f, &request, ACCEPT_FINDINGS_ANSWER_ID).unwrap();
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.description, before.description);
     assert_eq!(task.acceptance_criteria, before.acceptance_criteria);
@@ -705,7 +724,7 @@ fn a_rewrite_of_a_red_pipeline_publication_discards_instead_of_refusing() {
 
     answer(&f, &request, "1").unwrap();
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.description, "Repair only the remaining compiler error");
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
@@ -724,7 +743,7 @@ fn a_rewrite_of_a_held_handoff_discards_instead_of_refusing_on_the_specification
 
     answer(&f, &request, "1").unwrap();
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.description, "Repair only the remaining compiler error");
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
@@ -757,8 +776,12 @@ fn a_running_handoff_rewrite_refuses_because_the_run_is_live() {
         "a live run is not offered as a discard: {}",
         rewrite.label
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap().len();
-    let description = task::get_task(&f.runtime, &f.task).unwrap().description;
+    let history = task::get_task_history(f.runtime.stored(), &f.task)
+        .unwrap()
+        .len();
+    let description = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .description;
 
     let error = answer(&f, &request, "1").unwrap_err().to_string();
 
@@ -771,11 +794,13 @@ fn a_running_handoff_rewrite_refuses_because_the_run_is_live() {
         !error.contains("specification changed") && !error.contains("task specification"),
         "the refusal is not the option's own rewrite: {error}"
     );
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Blocked);
     assert_eq!(task.description, description);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .len(),
         history
     );
     assert_eq!(

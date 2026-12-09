@@ -16,6 +16,7 @@ use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Stored;
 
 /// The settlement of a gate that did not apply, for `reason`.
 pub(super) fn not_required(reason: Option<String>) -> Value {
@@ -78,21 +79,23 @@ pub(super) fn settled_outcome(
             .is_none_or(|admission| !admission.gates_landing());
     if !certificate.verdict.passed() {
         for task_id in context.task_ids.iter().filter(|_| holds_evidence) {
-            if let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, task_id)?
-                .filter(|hold| {
-                    hold.schema_version == 1
-                        && crate::app::review::evidence::evidence_only(
-                            &certificate,
-                            &hold.requirements,
-                            &crate::app::review::CargoOwners::at(
-                                &context.workspace_path,
-                                &certificate.final_candidate.tree,
-                            ),
-                        )
-                        && hold.attempt_id == certificate.attempt_id
-                        && hold.candidate == certificate.final_candidate
-                        && hold.task_meaning_digest == certificate.task_meaning_digest
-                })
+            if let Some(hold) =
+                crate::app::review::evidence::evidence_hold(runtime.stored(), task_id)?.filter(
+                    |hold| {
+                        hold.schema_version == 1
+                            && crate::app::review::evidence::evidence_only(
+                                &certificate,
+                                &hold.requirements,
+                                &crate::app::review::CargoOwners::at(
+                                    &context.workspace_path,
+                                    &certificate.final_candidate.tree,
+                                ),
+                            )
+                            && hold.attempt_id == certificate.attempt_id
+                            && hold.candidate == certificate.final_candidate
+                            && hold.task_meaning_digest == certificate.task_meaning_digest
+                    },
+                )
             {
                 runtime.engine_host().apply_task_automation_update(
                     task_id,
@@ -122,9 +125,10 @@ pub(super) fn settled_outcome(
     let mut output = passed_output(&certificate);
     if context.claimed {
         output["handoff_evidence"] =
-            serde_json::to_value(handoff_evidence(runtime, context, &certificate)?).map_err(
-                |error| OrbitError::Execution(format!("serialize review evidence: {error}")),
-            )?;
+            serde_json::to_value(handoff_evidence(runtime.stored(), context, &certificate)?)
+                .map_err(|error| {
+                    OrbitError::Execution(format!("serialize review evidence: {error}"))
+                })?;
     }
     Ok(Settled::Passed(output))
 }
@@ -145,7 +149,7 @@ fn apply_mutation_proposals(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(());
     };
-    let reviewed = task::get_task_artifact(runtime, task_id, REVIEW_MANIFEST_ARTIFACT)?
+    let reviewed = task::get_task_artifact(runtime.stored(), task_id, REVIEW_MANIFEST_ARTIFACT)?
         .and_then(|artifact| serde_json::from_slice::<ReviewManifest>(&artifact.content).ok())
         .filter(|manifest| manifest.attempt_id == certificate.attempt_id)
         .map(|manifest| manifest.mutation_proposals)
@@ -164,7 +168,7 @@ fn apply_mutation_proposals(
 /// verdict and the digests of the certificate, manifest and report the
 /// owner holds for its task, which it re-reads and checks at acceptance.
 fn handoff_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     certificate: &ReviewCertificate,
 ) -> Result<HandoffReviewEvidence, OrbitError> {

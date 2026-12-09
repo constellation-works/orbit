@@ -15,6 +15,7 @@ use crate::app::task::{
     AnalyzedFinding, FindingEvidence, InvalidFinding, SYSTEM_ACTOR_LABEL, TaskAttributionInput,
     TaskUpdateParams, VerdictConfidence, VerdictSource, VerdictWrite, assemble_task_attribution,
 };
+use crate::runtime::Stored;
 
 /// Apply an automation update while holding the task write lock across the
 /// whole read-modify-write.
@@ -58,7 +59,7 @@ pub(super) fn apply_locked_task_automation_update(
                 )
             })?;
             updated = Some(apply_task_automation_update_under_lock(
-                runtime,
+                runtime.stored(),
                 task_id,
                 update,
                 bound_run_id,
@@ -80,7 +81,7 @@ pub(super) fn apply_locked_task_automation_update(
 
 /// Returns the written task and the status it replaced.
 fn apply_task_automation_update_under_lock(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     update: TaskAutomationUpdate,
     bound_run_id: Option<&str>,
@@ -124,7 +125,7 @@ fn apply_task_automation_update_under_lock(
             explicit_implemented_by: update.implemented_by.clone().map(Some).as_ref(),
         },
     )?;
-    runtime.with_mutation(|| {
+    runtime.base().with_mutation(|| {
         let external_refs = if update.external_refs.is_empty() {
             None
         } else {
@@ -292,7 +293,7 @@ pub(super) fn reject_invalid_finding(
         crew: crew.as_deref(),
         run_id: Some(&report.run_id),
     };
-    match task::reject_invalid_finding(runtime, &report.task_id, &finding)? {
+    match task::reject_invalid_finding(runtime.stored(), &report.task_id, &finding)? {
         VerdictWrite::Recorded(_) => Ok(()),
         VerdictWrite::Superseded { reason, detail } => Err(OrbitError::Execution(format!(
             "finding_invalid_unrecorded: {reason}: {detail}"

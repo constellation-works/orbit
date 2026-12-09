@@ -14,9 +14,9 @@ use orbit_types::task::{
 };
 
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Stored;
 
 /// Append `file:<path>` to `task_id` for each of `paths` no selector of
 /// the task covers, with one history entry naming `run_id`, `step` and
@@ -26,7 +26,7 @@ use crate::app::task::TaskRecords;
 /// The read and write share the task write lock, so a concurrent edit is
 /// never overwritten by a widening decided against an older snapshot.
 pub(crate) fn widen_context_files_for_paths(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run_id: &str,
     step: ContextWideningStep,

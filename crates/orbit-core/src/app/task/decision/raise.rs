@@ -74,6 +74,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 
 /// Most open agent-raised decision requests one workspace holds.
@@ -241,7 +242,7 @@ pub fn raise_agent_decision_request(
                 }
                 Ok(())
             };
-            check_target(&task::get_task(rt, &task_id)?)?;
+            check_target(&task::get_task(rt.stored(), &task_id)?)?;
             // The workspace scan reads every task, so both caps are
             // judged on the same snapshot. It runs before the target
             // task lock is taken (see the lock order above).
@@ -257,7 +258,7 @@ pub fn raise_agent_decision_request(
             rt.stores()
                 .tasks()
                 .with_task_write_lock(&task_id, &mut || {
-                    let task = task::get_task(rt, &task_id)?;
+                    let task = task::get_task(rt.stored(), &task_id)?;
                     check_target(&task)?;
                     // Only this task's own requests are re-read under
                     // its lock: dedupe and the one-open-request rule
@@ -386,10 +387,10 @@ pub(crate) fn raise_plugin_decision(
                 "withdraw takes only subject and an optional task_id".into(),
             ));
         }
-        enabled_callback_plugin(rt, &identity)?;
+        enabled_callback_plugin(rt.stored(), &identity)?;
         None
     } else {
-        Some(validate_plugin_raise(rt, &input, &identity)?)
+        Some(validate_plugin_raise(rt.stored(), &input, &identity)?)
     };
     check_opaque("subject", &input.subject)?;
 
@@ -412,19 +413,19 @@ pub(crate) fn raise_plugin_decision(
     let lock = rt.paths().orbit_dir.join("plugin-decision-raise");
     with_exclusive_file_lock(&lock, "plugin decision raise", || {
         let task = match input.task_id.as_deref() {
-            Some(id) => Some(task::get_task(rt, id)?),
-            None => plugin_decision_holder(rt, plugin)?,
+            Some(id) => Some(task::get_task(rt.stored(), id)?),
+            None => plugin_decision_holder(rt.stored(), plugin)?,
         };
         let actor = format!("plugin:{plugin}");
         match raise {
             Some(raise) => record_plugin_raise(rt, task, raise, &workspace_id, &actor),
-            None => withdraw_plugin_decision(rt, task, plugin, &input.subject, &actor),
+            None => withdraw_plugin_decision(rt.stored(), task, plugin, &input.subject, &actor),
         }
     })
 }
 
 pub(super) fn refresh_plugin_decision_states(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     requests: &mut [DecisionRequest],
 ) -> Result<(), OrbitError> {
     let mut installed_digests = std::collections::BTreeMap::new();
@@ -461,7 +462,7 @@ pub(super) fn refresh_plugin_decision_states(
     // apply, so only such a reader can probe the recorded PID. A claimed
     // worker or a replica reads another host's history, where the PID
     // means nothing; the recorded deadline still ends the apply there.
-    if rt.stored().task().held_by_owner() || rt.role().is_replica() {
+    if rt.task().held_by_owner() || rt.base().role().is_replica() {
         return Ok(());
     }
     let current = std::process::id();
@@ -481,7 +482,7 @@ pub(super) fn refresh_plugin_decision_states(
     Ok(())
 }
 
-pub(crate) fn has_open_plugin_decision(rt: &OrbitRuntime, task: &Task) -> Result<bool, OrbitError> {
+pub(crate) fn has_open_plugin_decision(rt: &Stored, task: &Task) -> Result<bool, OrbitError> {
     let history = task::get_task_history(rt, &task.id)?;
     Ok(!open_plugin_decisions_in(rt, task, &history)?.is_empty())
 }
@@ -508,8 +509,8 @@ fn record_plugin_raise(
             create_plugin_decision_holder(rt, &raise.apply.plugin)?
         }
     };
-    task::with_task_write_locked(rt, &task.id, || {
-        let current = current_plugin_decisions(rt, &task.id)?;
+    task::with_task_write_locked(rt.stored(), &task.id, || {
+        let current = current_plugin_decisions(rt.stored(), &task.id)?;
         let existing = matching_request(&current, &raise.apply.plugin, &raise.apply.subject);
         if let Some(request) = existing
             && let DecisionBinding::PluginObject { revision, .. } = &request.binding
@@ -569,7 +570,7 @@ fn record_plugin_raise(
 }
 
 fn withdraw_plugin_decision(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: Option<Task>,
     plugin: &str,
     subject: &str,
@@ -595,7 +596,7 @@ fn withdraw_plugin_decision(
 }
 
 fn validate_plugin_raise(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     input: &RequestInput,
     identity: &PluginCallbackIdentity,
 ) -> Result<Raise, OrbitError> {
@@ -643,7 +644,7 @@ fn validate_plugin_raise(
 }
 
 fn validate_plugin_apply_tool(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tool_name: &str,
     identity: &PluginCallbackIdentity,
 ) -> Result<String, OrbitError> {
@@ -663,7 +664,7 @@ fn validate_plugin_apply_tool(
             "the apply tool belongs to another plugin",
         ));
     }
-    let allowlist = ApplyToolAllowlist::new(&rt.global_root(), rt.stores().host_store());
+    let allowlist = ApplyToolAllowlist::new(&rt.base().global_root(), rt.stores().host_store());
     allowlist.verify_installed(&installed, tool_name)?;
     // Operator consent (§12.5): only an allowlisted tool, allowed under
     // this manifest digest, may be raised for.
@@ -672,7 +673,7 @@ fn validate_plugin_apply_tool(
 }
 
 fn enabled_callback_plugin(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     identity: &PluginCallbackIdentity,
 ) -> Result<InstalledPlugin, OrbitError> {
     let caller = &identity.provenance;
@@ -687,16 +688,13 @@ fn enabled_callback_plugin(
 }
 
 fn installed_decision_plugin(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     plugin: &str,
 ) -> Result<Option<InstalledPlugin>, OrbitError> {
     rt.stores().host_store().read()?.plugin().get(plugin)
 }
 
-fn current_plugin_decisions(
-    rt: &OrbitRuntime,
-    id: &str,
-) -> Result<Vec<DecisionRequest>, OrbitError> {
+fn current_plugin_decisions(rt: &Stored, id: &str) -> Result<Vec<DecisionRequest>, OrbitError> {
     let task = task::get_task(rt, id)?;
     if task.status.is_terminal() {
         return Err(refuse(Refusal::RequestSuperseded, "the task is closed"));
@@ -705,7 +703,7 @@ fn current_plugin_decisions(
 }
 
 fn open_plugin_decisions_in(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
@@ -717,7 +715,7 @@ fn open_plugin_decisions_in(
     Ok(requests)
 }
 
-fn plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Option<Task>, OrbitError> {
+fn plugin_decision_holder(rt: &Stored, plugin: &str) -> Result<Option<Task>, OrbitError> {
     Ok(task::list_task_metadata(rt)?
         .into_iter()
         .find(|task| !task.status.is_terminal() && is_plugin_decision_holder(task, plugin)))
@@ -738,7 +736,7 @@ fn create_plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Task
 }
 
 fn write_plugin_decision_event(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     actor: &str,
     entry: TaskHistoryEntry,

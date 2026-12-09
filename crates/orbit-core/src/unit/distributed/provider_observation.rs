@@ -8,7 +8,7 @@ use orbit_types::workflow::{JobRun, ProviderFailureClass, V2AuditEvent, V2AuditE
 use std::collections::HashMap;
 
 use super::auth_failures::{SCAN_LIMIT, host_of};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::canonical_provider;
 
 pub(super) struct ProviderInvocationObservation {
@@ -27,13 +27,13 @@ pub(super) struct ProviderInvocationObservation {
 /// This includes secondary recovery on failed, held, recovered and live runs.
 /// Legacy invocations lack trusted outcomes and are deliberately unknown.
 pub(super) fn provider_invocation_observations(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: DateTime<Utc>,
 ) -> Result<Vec<ProviderInvocationObservation>, OrbitError> {
     let rows = crate::runtime::list_v2_audit_events(
         rt,
         V2AuditEventFilter {
-            workspace_id: rt.workspace_id()?,
+            workspace_id: rt.base().workspace_id()?,
             since: Some(since),
             source: Some("v2_envelope".into()),
             event_type: Some("provider.invocation.observed".into()),

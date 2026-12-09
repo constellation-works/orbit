@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// [ORB-11998] A routine-dispatched run declares the `.orbit` directory of
 /// the workspace that owns it (see [`ROUTINE_DISPATCH_ORBIT_DIR_FIELD`]).
@@ -59,7 +60,7 @@ pub(super) fn verify_routine_dispatch_workspace(rt: &Base, run: &JobRun) -> Resu
 /// Best-effort: a failure to persist the diagnostic must not stop the
 /// run from being cancelled or the original error from propagating.
 pub(super) fn record_routine_dispatch_workspace_mismatch(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     error: &OrbitError,
 ) {

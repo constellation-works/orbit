@@ -388,7 +388,7 @@ pub(super) fn rename(
             "retired_names": outcome.retired_names,
         });
         if let Err(error) = record_system_audit_event(
-            runtime,
+            runtime.stored(),
             SystemAuditEvent {
                 execution_id_prefix: "audit-workspace-rename",
                 command: "workspace",

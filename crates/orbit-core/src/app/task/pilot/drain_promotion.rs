@@ -43,6 +43,7 @@ use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
 use crate::app::task::{
     AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskDispatchPort, TaskRunReadPort,
 };
+use crate::runtime::Stored;
 
 const DRAIN_JOB: &str = "workspace_auto_pipeline";
 
@@ -56,7 +57,7 @@ impl DrainAuthority {
     /// is the engine-injected ID of the run applying these results, never a
     /// value the caller chose.
     pub(super) fn verify(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         action: &str,
         record: &Value,
         pilot_run_id: Option<&str>,
@@ -452,7 +453,7 @@ pub(super) fn drain_admission_hold_decision(
 
 /// Whether a dependency read through its registered owner counts as done,
 /// including the shared archived-after-done rule.
-fn dependency_is_done(runtime: &OrbitRuntime, target: &Task) -> bool {
+fn dependency_is_done(runtime: &Stored, target: &Task) -> bool {
     if target.status == TaskStatus::Done {
         return true;
     }
@@ -483,10 +484,13 @@ pub(super) fn approve(
 ) -> Result<Approval, OrbitError> {
     let task_id = validated.task_id.as_str();
     for attempt in 0..4 {
-        let discovered = task::get_task(runtime, task_id)?;
+        let discovered = task::get_task(runtime.stored(), task_id)?;
         let named = promotion_task_ids(&validated.assessment);
-        let graph =
-            crate::app::task::pilot::discover_pilot_dependency_graph(runtime, &discovered, &named)?;
+        let graph = crate::app::task::pilot::discover_pilot_dependency_graph(
+            runtime.stored(),
+            &discovered,
+            &named,
+        )?;
         let mut lock_ids = vec![task_id.to_string()];
         lock_ids.extend(graph.task_ids().cloned());
         // A dependency owned by another registered workspace is external:
@@ -495,11 +499,11 @@ pub(super) fn approve(
         // dependency no registered workspace holds is the only `task not
         // found` [ORB-21172].
         let mut external_done = BTreeSet::new();
-        for id in task::get_task(runtime, task_id)?.dependencies() {
+        for id in task::get_task(runtime.stored(), task_id)?.dependencies() {
             if runtime.stores().tasks().get_task(&id)?.is_some() {
                 lock_ids.push(id);
-            } else if let Some(target) = task::get_dependency_task(runtime, &id)? {
-                if dependency_is_done(runtime, &target) {
+            } else if let Some(target) = task::get_dependency_task(runtime.stored(), &id)? {
+                if dependency_is_done(runtime.stored(), &target) {
                     external_done.insert(id);
                 }
             } else {
@@ -511,8 +515,8 @@ pub(super) fn approve(
         for id in &named {
             if runtime.stores().tasks().get_task(id)?.is_some() {
                 lock_ids.push(id.clone());
-            } else if let Ok(Some(target)) = task::get_dependency_task(runtime, id)
-                && dependency_is_done(runtime, &target)
+            } else if let Ok(Some(target)) = task::get_dependency_task(runtime.stored(), id)
+                && dependency_is_done(runtime.stored(), &target)
             {
                 external_done.insert(id.clone());
             }
@@ -524,11 +528,14 @@ pub(super) fn approve(
         let mut approval = None;
         let mut entered = false;
         let mut graph_changed = false;
-        let result = with_task_locks(runtime, task_id, &lock_ids, 0, &mut || {
+        let result = with_task_locks(runtime.stored(), task_id, &lock_ids, 0, &mut || {
             entered = true;
-            let task = task::get_task(runtime, task_id)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
             let Some(locked_graph) = crate::app::task::pilot::reread_pilot_dependency_graph(
-                runtime, &task, &named, &graph,
+                runtime.stored(),
+                &task,
+                &named,
+                &graph,
             )?
             else {
                 graph_changed = true;
@@ -559,7 +566,7 @@ pub(super) fn approve(
             .warnings;
             approval = Some(if task.status != TaskStatus::Proposed {
                 Approval::NotProposed
-            } else if task::has_open_plugin_decision(runtime, &task)? {
+            } else if task::has_open_plugin_decision(runtime.stored(), &task)? {
                 Approval::Held {
                     classification: DECISION_PENDING,
                     evidence: Value::Null,
@@ -631,7 +638,7 @@ pub(crate) fn dispatched_child_pilot(
 /// holds a task, its meaning is still being executed against, so a stale
 /// assessment keeps holding instead of queueing a fresh pilot.
 pub(crate) fn live_execution_claim_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
 ) -> Result<std::collections::BTreeSet<String>, OrbitError> {
     Ok(task::inspect_live_execution_claims(runtime)?
         .into_iter()
@@ -658,7 +665,7 @@ pub(crate) fn reused_assessment_exclusion(
                 // drain selected the task because its meaning changed after the
                 // certified assessment. A live execution claim keeps the hold.
                 if reason == "changed_since_pilot"
-                    && !live_execution_claim_tasks(runtime)?.contains(&task.id)
+                    && !live_execution_claim_tasks(runtime.stored())?.contains(&task.id)
                 {
                     None
                 } else {
@@ -681,36 +688,42 @@ pub(crate) fn promote_reusable_assessment(
     task_id: &str,
 ) -> Result<bool, OrbitError> {
     let mut promoted = false;
-    with_task_locks(runtime, task_id, &[task_id.to_string()], 0, &mut || {
-        // The selection input is not promotion authority. Verify the live
-        // host-owned drain record again at the write boundary.
-        let Some(drain) = runtime.stores().jobs().get_job_run(drain_run_id)? else {
-            return Ok(());
-        };
-        if drain.job_id != DRAIN_JOB
-            || drain.state.is_terminal()
-            || drain
-                .input
-                .as_ref()
-                .and_then(|input| input.get("approve_proposed"))
-                .and_then(Value::as_bool)
-                != Some(true)
-        {
-            return Ok(());
-        }
-        let task = task::get_task(runtime, task_id)?;
-        if task.status != TaskStatus::Proposed {
-            return Ok(());
-        }
-        let ExplicitAssessmentReuse::Promote { operation_id } =
-            classify_explicit_assessment_reuse(runtime, &task)?
-        else {
-            return Ok(());
-        };
-        approve_as_drain(runtime, task_id, drain_run_id, Some(&operation_id))?;
-        promoted = true;
-        Ok(())
-    })?;
+    with_task_locks(
+        runtime.stored(),
+        task_id,
+        &[task_id.to_string()],
+        0,
+        &mut || {
+            // The selection input is not promotion authority. Verify the live
+            // host-owned drain record again at the write boundary.
+            let Some(drain) = runtime.stores().jobs().get_job_run(drain_run_id)? else {
+                return Ok(());
+            };
+            if drain.job_id != DRAIN_JOB
+                || drain.state.is_terminal()
+                || drain
+                    .input
+                    .as_ref()
+                    .and_then(|input| input.get("approve_proposed"))
+                    .and_then(Value::as_bool)
+                    != Some(true)
+            {
+                return Ok(());
+            }
+            let task = task::get_task(runtime.stored(), task_id)?;
+            if task.status != TaskStatus::Proposed {
+                return Ok(());
+            }
+            let ExplicitAssessmentReuse::Promote { operation_id } =
+                classify_explicit_assessment_reuse(runtime, &task)?
+            else {
+                return Ok(());
+            };
+            approve_as_drain(runtime, task_id, drain_run_id, Some(&operation_id))?;
+            promoted = true;
+            Ok(())
+        },
+    )?;
     Ok(promoted)
 }
 
@@ -737,7 +750,7 @@ pub(super) fn classify_reuse(
 ) -> Result<ExplicitAssessmentReuse, OrbitError> {
     if promotion_policy == PromotionPolicy::Drain
         && task.status == TaskStatus::Proposed
-        && task::has_open_plugin_decision(runtime, task)?
+        && task::has_open_plugin_decision(runtime.stored(), task)?
     {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: DECISION_PENDING,
@@ -746,9 +759,9 @@ pub(super) fn classify_reuse(
     }
     let comments = match promotion_policy {
         PromotionPolicy::Drain => {
-            crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?
+            crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)?
         }
-        PromotionPolicy::ResidentHeld => task::get_task_comments(runtime, &task.id)?,
+        PromotionPolicy::ResidentHeld => task::get_task_comments(runtime.stored(), &task.id)?,
     };
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
@@ -764,7 +777,7 @@ pub(super) fn classify_reuse(
             audit
         }
         PromotionPolicy::ResidentHeld => {
-            crate::app::task::pilot::task_pilot_audit(runtime, &task.id, receipt)?
+            crate::app::task::pilot::task_pilot_audit(runtime.stored(), &task.id, receipt)?
         }
     };
     let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
@@ -817,10 +830,10 @@ pub(super) fn classify_reuse(
     // Selection lists envelopes. Those omit description, acceptance criteria
     // and plan, so a freshness or fingerprint check against the envelope is a
     // false edit. The receipt seals the stored body.
-    let task = task::get_task(runtime, &task.id)?;
+    let task = task::get_task(runtime.stored(), &task.id)?;
     let task = &task;
     let operation_id = receipt.operation_id;
-    let history = || task::get_task_history(runtime, &task.id);
+    let history = || task::get_task_history(runtime.stored(), &task.id);
     if super::reuse::pilot_requirements_stale(task, &audit, operation_id, &history)? {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "changed_since_pilot",
@@ -890,7 +903,7 @@ pub(super) fn classify_reuse(
         });
     }
     promotable_reuse(
-        runtime,
+        runtime.stored(),
         task,
         &snapshot,
         assessment,
@@ -962,7 +975,7 @@ fn certified_validated_task(
 }
 
 fn promotable_reuse(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     snapshot: &PreparedTaskSnapshot,
     assessment: &Value,

@@ -12,9 +12,9 @@ use super::{
     LinkedDone, NoticeHistoryEntry, NoticeListFilter, NoticeListing, NoticeView, linked_done_at,
     parse_notice_row, refuse,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// One listing's linked-task resolutions, by task id: each distinct id is
 /// read through its registered owner at most once, however many notices
@@ -26,7 +26,7 @@ struct LinkedTaskCache {
 }
 
 impl LinkedTaskCache {
-    fn resolve(&mut self, runtime: &OrbitRuntime, id: &str) -> Option<(TaskStatus, DateTime<Utc>)> {
+    fn resolve(&mut self, runtime: &Stored, id: &str) -> Option<(TaskStatus, DateTime<Utc>)> {
         *self.resolved.entry(id.to_string()).or_insert_with(|| {
             notice_linked_task(runtime, id).map(|task| (task.status, task.updated_at))
         })
@@ -50,13 +50,13 @@ pub(super) fn notice_workspace_name(rt: &Base, workspace_id: &str) -> String {
 /// changed, resolved through this owner's registered workspaces: a link
 /// may name a task in another workspace the same host owns, never one
 /// on another host.
-pub(super) fn linked_done_tasks(rt: &OrbitRuntime, rows: &[NoticeRow]) -> LinkedDone {
+pub(super) fn linked_done_tasks(rt: &Stored, rows: &[NoticeRow]) -> LinkedDone {
     let mut cache = LinkedTaskCache::default();
     linked_done_tasks_cached(rt, rows.iter(), &mut cache)
 }
 
 fn linked_done_tasks_cached<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     rows: impl IntoIterator<Item = &'a NoticeRow>,
     cache: &mut LinkedTaskCache,
 ) -> LinkedDone {
@@ -76,7 +76,7 @@ fn linked_done_tasks_cached<'a>(
 /// workspaces owns the task. `None` when no workspace on this host
 /// holds it (deleted, or held by another host): the notice then stays
 /// open and reports the link's status as unknown.
-pub(crate) fn notice_linked_task(rt: &OrbitRuntime, id: &str) -> Option<orbit_types::task::Task> {
+pub(crate) fn notice_linked_task(rt: &Stored, id: &str) -> Option<orbit_types::task::Task> {
     use orbit_store::RegisteredTaskResolution;
     match task::resolve_dependency_task(rt, id) {
         Ok(RegisteredTaskResolution::Resolved(task)) => Some(*task),
@@ -91,10 +91,10 @@ pub(crate) fn notice_linked_task(rt: &OrbitRuntime, id: &str) -> Option<orbit_ty
 /// The notices of this workspace (and global ones) matching `filter`,
 /// in listing order.
 pub(crate) fn list_notices(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &NoticeListFilter,
 ) -> Result<NoticeListing, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let scope = if filter.all_workspaces {
         NoticeScopeFilter::AllWorkspaces
@@ -250,12 +250,12 @@ pub(crate) fn list_notices(
 /// One notice in any effective state; the history is included for the
 /// operator capability.
 pub(super) fn show_notice(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     with_history: bool,
 ) -> Result<NoticeView, OrbitError> {
     let store = rt.sqlite_store()?;
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let (row, events) = {
         let snapshot = store.read()?;
         let notices = snapshot.notice();
@@ -299,11 +299,11 @@ pub(super) fn show_notice(
 /// state it is in. An expired one is the mandate's last word before it
 /// went silent.
 pub(crate) fn resident_status_line(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate_task_id: &str,
 ) -> Result<Option<Notice>, OrbitError> {
     let key = orbit_types::record::resident_status_notice_key(mandate_task_id);
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let now = Utc::now();
     let mut newest: Option<Notice> = None;
@@ -328,10 +328,10 @@ pub(crate) fn resident_status_line(
 
 /// Status lines for many mandates in one notice scan.
 pub(crate) fn resident_status_lines(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate_task_ids: &[String],
 ) -> Result<std::collections::BTreeMap<String, Notice>, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let now = Utc::now();
     let keys: std::collections::BTreeMap<String, String> = mandate_task_ids
@@ -376,7 +376,7 @@ pub(crate) fn resident_status_lines(
     Ok(newest)
 }
 
-fn fill_linked_status(rt: &OrbitRuntime, notice: &mut Notice, cache: &mut LinkedTaskCache) {
+fn fill_linked_status(rt: &Stored, notice: &mut Notice, cache: &mut LinkedTaskCache) {
     if let Some(linked) = notice.linked_task.as_mut() {
         linked.status = Some(
             cache

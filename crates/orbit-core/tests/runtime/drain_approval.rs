@@ -221,7 +221,7 @@ impl Workspace {
     }
 
     fn run_state(&self, run_id: &str) -> PipelineState {
-        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+        orbit_core::app::run::read_run_state(self.runtime.stored(), run_id)
             .unwrap()
             .unwrap()
     }
@@ -231,7 +231,7 @@ impl Workspace {
     }
 
     fn history(&self, task: &Task) -> Vec<orbit_types::task::TaskHistoryEntry> {
-        task::get_task_history(&self.runtime, &task.id).unwrap()
+        task::get_task_history(self.runtime.stored(), &task.id).unwrap()
     }
 
     fn approval_entry(&self, task: &Task) -> orbit_types::task::TaskHistoryEntry {
@@ -242,7 +242,7 @@ impl Workspace {
     }
 
     fn last_comment(&self, task: &Task) -> orbit_types::task::TaskComment {
-        task::get_task_comments(&self.runtime, &task.id)
+        task::get_task_comments(self.runtime.stored(), &task.id)
             .unwrap()
             .pop()
             .unwrap()
@@ -361,7 +361,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
     }
 
     /// The same delivery job, pinned as a present file that does not parse.
@@ -465,7 +465,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
     }
 
     fn task_with_crew(
@@ -598,7 +598,9 @@ impl Workspace {
     }
 
     fn status(&self, task: &Task) -> TaskStatus {
-        task::get_task(&self.runtime, &task.id).unwrap().status
+        task::get_task(self.runtime.stored(), &task.id)
+            .unwrap()
+            .status
     }
 
     fn action(&self, action: &str, input: Value) -> Result<Value, String> {
@@ -632,7 +634,7 @@ impl Workspace {
             .insert_job_run(job, 1, Utc::now(), Some(input), None)
             .unwrap();
         let state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
         run.run_id
@@ -649,7 +651,7 @@ impl Workspace {
             false,
             Utc::now(),
         ));
-        orbit_core::app::run::write_run_state(&self.runtime, drain, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), drain, &state).unwrap();
         pilot
     }
 
@@ -712,13 +714,13 @@ impl Workspace {
     fn set_trigger(&self, run_id: &str, trigger: JobRunTrigger) {
         let mut state = self.run_state(run_id);
         state.trigger = Some(trigger);
-        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), run_id, &state).unwrap();
     }
 
     fn checkpoint_prepare(&self, run_id: &str, prepared: &Value) {
         let mut state = self.run_state(run_id);
         state.record_step(0, JobRunState::Success, Some(prepared.clone()), None);
-        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), run_id, &state).unwrap();
     }
 
     fn prepare_named(&self, run_id: &str, task_ids: &[String]) -> Value {

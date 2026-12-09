@@ -272,7 +272,9 @@ impl App for NoticeApp {
                 input,
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
-            Command::List(filter) => Outcome::Listed(read::list_notices(runtime, &filter)?),
+            Command::List(filter) => {
+                Outcome::Listed(read::list_notices(runtime.stored(), &filter)?)
+            }
             Command::Post { caller, fields } => {
                 let request = NoticePostRequest::parse_raw(fields)?;
                 Outcome::Posted(post::post_notice(runtime, &caller, request)?)

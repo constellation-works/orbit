@@ -124,10 +124,10 @@ fn unpublished_held_run_cannot_authorize_repair() {
     let outputs = state.pipeline.as_object_mut().unwrap();
     outputs.remove("push");
     outputs.remove("pr_open");
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     f.replace_refs(Vec::new());
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -138,9 +138,9 @@ fn unpublished_held_run_cannot_authorize_repair() {
         error.to_string().contains("source lacks push evidence"),
         "{error}"
     );
-    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history
     );
 }
@@ -155,11 +155,11 @@ fn blocked_unpushed_run_refusal_names_the_requeue_route() {
     let outputs = state.pipeline.as_object_mut().unwrap();
     outputs.remove("push");
     outputs.remove("pr_open");
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     f.replace_refs(Vec::new());
     block_fixture_task(&f);
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.task.resume_delivery",
@@ -175,9 +175,9 @@ fn blocked_unpushed_run_refusal_names_the_requeue_route() {
         message.contains("`orbit.task.recover` action `requeue`"),
         "{message}"
     );
-    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history
     );
 
@@ -225,10 +225,10 @@ fn blocked_handoff_publication_refusal_does_not_name_the_requeue_route() {
         "implement".into(),
         json!({"phase": "failure_handoff", "decision": "blocked_failure_pr", "pr_number": "17"}),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     block_fixture_task(&f);
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
 
     let message = operator_resume_delivery_refusal(&f);
     assert!(message.contains("source repair refused"), "{message}");
@@ -238,9 +238,9 @@ fn blocked_handoff_publication_refusal_does_not_name_the_requeue_route() {
     let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
     assert!(refused.contains("source repair refused"), "{refused}");
     assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
-    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history
     );
 }
@@ -251,7 +251,7 @@ fn blocked_handoff_publication_refusal_does_not_name_the_requeue_route() {
 fn unrelated_source_repair_refusal_does_not_name_the_requeue_route() {
     let f = held_completion_fixture();
     let state = strip_publication_evidence(&f);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     block_fixture_task(&f);
     assert!(operator_resume_delivery_refusal(&f).contains(REQUEUE_ROUTE));
 
@@ -292,7 +292,7 @@ fn unrelated_source_repair_refusal_does_not_name_the_requeue_route() {
 fn settled_claim_history_keeps_the_requeue_route() {
     let f = held_completion_fixture();
     let state = strip_publication_evidence(&f);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     block_fixture_task(&f);
     for phase in ["failed", "revoked", "landed"] {
         crate::external_merge_fixture::Fixture::insert_claim(
@@ -302,9 +302,10 @@ fn settled_claim_history_keeps_the_requeue_route() {
             phase,
         );
     }
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let run =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id).unwrap();
 
     let message = operator_resume_delivery_refusal(&f);
     assert!(message.contains(REQUEUE_ROUTE), "{message}");
@@ -325,13 +326,13 @@ fn settled_claim_history_keeps_the_requeue_route() {
     let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
     assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
 
-    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history
     );
     assert_eq!(
-        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id).unwrap(),
         run
     );
 }
@@ -399,7 +400,7 @@ fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::p
 }
 
 fn execute_pending_repair_worker(f: &Fixture, run_id: &str) {
-    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, run_id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), run_id).unwrap();
     run.state = JobRunState::Pending;
     run.started_at = None;
     run.finished_at = None;
@@ -472,11 +473,11 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
         .unwrap()
         .len();
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
-        source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap())
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
             .unwrap()
             .is_empty(),
         "a task comment alone must not record a repair or spend budget"
@@ -508,7 +509,7 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     )
     .unwrap();
 
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let reservations = source_repair_reservations(&history).unwrap();
     assert_eq!(reservations.len(), 1);
     assert_eq!(reservations[0].diagnosis, diagnosis);
@@ -582,7 +583,7 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
         &[inert_comment, "Post-submit inert comment"],
     );
     assert_eq!(
-        source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap())
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
             .unwrap()
             .len(),
         1
@@ -632,7 +633,7 @@ fn insert_held_retry(f: &Fixture, input: Value, code: DeliveryRefusal) -> JobRun
         .unwrap();
     let mut retry_state = f.state.clone();
     retry_state.run_id = retry.run_id.clone();
-    orbit_core::app::run::write_run_state(&f.runtime, &retry.run_id, &retry_state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &retry.run_id, &retry_state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             &retry.run_id,
@@ -711,7 +712,7 @@ fn held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_hea
     // task.job_run_id remains bound to the checkpoint owner f.source.run_id, while
     // the held run presented to the operator is `retry.run_id`.
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -753,7 +754,8 @@ fn held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_hea
     f.wait(repair_run_id);
 
     let reservations =
-        source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+            .unwrap();
     assert_eq!(reservations.len(), 1);
     assert_eq!(reservations[0].diagnosis, diagnosis);
     assert_eq!(reservations[0].attempt, 1);
@@ -780,7 +782,7 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
         )
         .unwrap();
         let binding = f.inspect();
-        let history_before = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history_before = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         let runs_before = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
             .unwrap()
             .len();
@@ -797,11 +799,11 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
             "refusal must name missing plan and one-call fix: {error}"
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Review
         );
         assert_eq!(
-            task::get_task_history(&f.runtime, &f.task).unwrap(),
+            task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
             history_before
         );
         assert_eq!(
@@ -826,9 +828,11 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
         .unwrap();
         f.wait(admitted["run_id"].as_str().unwrap());
         assert_eq!(
-            source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap())
-                .unwrap()
-                .len(),
+            source_repair_reservations(
+                &task::get_task_history(f.runtime.stored(), &f.task).unwrap()
+            )
+            .unwrap()
+            .len(),
             1
         );
     }
@@ -856,7 +860,7 @@ fn owner_held_with_handback_held() -> (Fixture, JobRun) {
         DeliveryRefusal::RepairDispatched,
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -942,14 +946,14 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
 
     let (f, handback) = owner_held_with_handback_held();
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
     let input = json!({
         "id": f.task, "run_id": handback.run_id,
         "diagnosis": "Two web tests assert the old drain note; update them",
     });
-    let before = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let before = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let error = crate::resident_cycle::call(
         &f.runtime,
         "orbit.task.resume_delivery",
@@ -961,7 +965,10 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
         error.contains("orbit.task.recover` with `action: \"resume_delivery\""),
         "{error}"
     );
-    assert_eq!(task::get_task_history(&f.runtime, &f.task).unwrap(), before);
+    assert_eq!(
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
+        before
+    );
 
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
@@ -972,11 +979,12 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
     assert_eq!(admitted["retry_source_run_id"], handback.run_id);
     assert_eq!(admitted["completion"], "review");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::InProgress
     );
     let reservations =
-        source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+            .unwrap();
     let [reservation] = reservations.as_slice() else {
         panic!("one reservation expected: {reservations:?}");
     };
@@ -1202,7 +1210,7 @@ fn resident_starts_preserved_delivery_on_current_base() {
         key.starts_with(&format!("resident:{mandate}:")),
         "{admitted}"
     );
-    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     let input = run.input.unwrap();
     let reservation: SourceRepairAdmission =
         serde_json::from_value(input[SOURCE_REPAIR_KEY].clone()).unwrap();
@@ -1389,19 +1397,22 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         promote_input["workspace_path"] = json!(checkout);
         f.action("pr_promote", promote_input);
 
-        let mut leaf_run = orbit_core::app::run::show_job_run_observed(&f.runtime, &id).unwrap();
+        let mut leaf_run =
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
         leaf_run.state = JobRunState::Success;
         leaf_run.finished_at = Some(Utc::now());
         leaf_run.pid = None;
         save_run(&f, &leaf_run);
-        let mut leaf_state = orbit_core::app::run::read_run_state(&f.runtime, &id)
+        let mut leaf_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &id)
             .unwrap()
             .unwrap();
         leaf_state.compact_for_terminal(JobRunState::Success);
-        orbit_core::app::run::write_run_state(&f.runtime, &id, &leaf_state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &id, &leaf_state).unwrap();
 
         // 1. Desktop native publication proof with multiple PR external_refs bound to the successful resident leaf.
-        let mut refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
+        let mut refs = task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .external_refs;
         refs.insert(
             0,
             ExternalRef {
@@ -1437,7 +1448,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         assert_eq!(inspected["binding"]["head_sha"], new_head);
 
         // Reject mismatched repair.failed_step_id on the resident recovery leaf.
-        let original_leaf_state = orbit_core::app::run::read_run_state(&f.runtime, &id)
+        let original_leaf_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &id)
             .unwrap()
             .unwrap();
         for bad_step in ["operator_source_repair", "unexpected_step"] {
@@ -1446,7 +1457,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
             mutated
                 .step_outputs
                 .insert(6, mutated.pipeline["resume_candidate"].clone());
-            orbit_core::app::run::write_run_state(&f.runtime, &id, &mutated).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &id, &mutated).unwrap();
             let err = orbit_core::adapter::tool_execution::run_tool_as_human(
                 &f.runtime,
                 "orbit.workflow.run.resume",
@@ -1459,7 +1470,8 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
                 "resident leaf must reject {bad_step}: {err}"
             );
         }
-        orbit_core::app::run::write_run_state(&f.runtime, &id, &original_leaf_state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &id, &original_leaf_state)
+            .unwrap();
     }
 
     // 3. Operator source-repair run still requires `operator_source_repair`
@@ -1484,7 +1496,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         .unwrap();
         assert_eq!(op_inspected["binding"]["head_sha"], op_head);
 
-        let original_op_state = orbit_core::app::run::read_run_state(&op_f.runtime, &op_id)
+        let original_op_state = orbit_core::app::run::read_run_state(op_f.runtime.stored(), &op_id)
             .unwrap()
             .unwrap();
         for bad_step in ["resident_source_repair", "unexpected_step"] {
@@ -1493,7 +1505,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
             mutated
                 .step_outputs
                 .insert(6, mutated.pipeline["resume_candidate"].clone());
-            orbit_core::app::run::write_run_state(&op_f.runtime, &op_id, &mutated).unwrap();
+            orbit_core::app::run::write_run_state(op_f.runtime.stored(), &op_id, &mutated).unwrap();
             let err = orbit_core::adapter::tool_execution::run_tool_as_human(
                 &op_f.runtime,
                 "orbit.workflow.run.resume",
@@ -1506,7 +1518,8 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
                 "operator repair must reject {bad_step}: {err}"
             );
         }
-        orbit_core::app::run::write_run_state(&op_f.runtime, &op_id, &original_op_state).unwrap();
+        orbit_core::app::run::write_run_state(op_f.runtime.stored(), &op_id, &original_op_state)
+            .unwrap();
     }
 
     // 4. Subsequent `owner_published_candidate` after final-recovery requeue of a resident leaf.
@@ -1529,8 +1542,8 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
 
         // Mark the resident recovery leaf requeued by final recovery, stop it as Failed,
         // and verify `owner_published_candidate` and `candidate_resume` on the successor run adopt it.
-        let task2 = task::get_task(&f2.runtime, &f2.task).unwrap();
-        let observed2 = task::final_recovery_revision(&f2.runtime, &task2).unwrap();
+        let task2 = task::get_task(f2.runtime.stored(), &f2.task).unwrap();
+        let observed2 = task::final_recovery_revision(f2.runtime.stored(), &task2).unwrap();
         let outcome = task::apply_final_recovery(
             &f2.runtime,
             &orbit_core::app::task::FinalRecoveryRequest {
@@ -1552,16 +1565,17 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
             outcome,
             orbit_core::app::task::FinalRecoveryOutcome::Requeued
         );
-        let mut run2 = orbit_core::app::run::show_job_run_observed(&f2.runtime, &id2).unwrap();
+        let mut run2 =
+            orbit_core::app::run::show_job_run_observed(f2.runtime.stored(), &id2).unwrap();
         run2.state = JobRunState::Failed;
         run2.finished_at = Some(Utc::now());
         run2.pid = None;
         save_run(&f2, &run2);
-        let mut state2 = orbit_core::app::run::read_run_state(&f2.runtime, &id2)
+        let mut state2 = orbit_core::app::run::read_run_state(f2.runtime.stored(), &id2)
             .unwrap()
             .unwrap();
         state2.compact_for_terminal(JobRunState::Failed);
-        orbit_core::app::run::write_run_state(&f2.runtime, &id2, &state2).unwrap();
+        orbit_core::app::run::write_run_state(f2.runtime.stored(), &id2, &state2).unwrap();
 
         let (next_run, setup_next) = super::published_owner::next(&f2);
         let checkout_next = PathBuf::from(setup_next["workspace_path"].as_str().unwrap());

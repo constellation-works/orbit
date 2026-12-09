@@ -35,11 +35,12 @@ use crate::app::run::review_layer_json_for_run;
 use crate::app::task;
 use crate::app::task::{HandoffLandingReview, TaskReviewPort};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
 /// `app::port`.
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Stored);
 
 impl ReviewAdmissionHook for JobPort<'_> {
     fn install_review_admission(
@@ -110,7 +111,7 @@ pub(super) enum HeadRefresh<'a> {
 /// A run's captured review layer as `{"timing", "source"}` (plus
 /// `"scope": "supervisor_local"` on pull supervisors), or null when it
 /// captured no review admission.
-pub fn run_review_layer(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
+pub fn run_review_layer(rt: &Stored, run_id: &str) -> Result<Value, OrbitError> {
     let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(Value::Null);
     };
@@ -137,7 +138,7 @@ pub(crate) fn security_state_review_ready(
 
 /// Read the task tags from their authoritative records.
 pub(crate) fn delivery_requires_security_state_review<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<bool, OrbitError> {
     for id in task_ids {
@@ -149,7 +150,7 @@ pub(crate) fn delivery_requires_security_state_review<'a>(
 }
 
 pub(super) fn handoff_landing_review_ready_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     head: Option<&str>,
     manifest: Option<&[ArtifactManifestFileV2]>,
@@ -170,7 +171,7 @@ pub(super) fn handoff_landing_review_ready_with(
         .transpose()?
         .flatten();
     let gated = |timing| matches!(timing, ReviewTiming::BeforePr | ReviewTiming::BeforeLanding);
-    let policy = rt.operation_policy();
+    let policy = rt.base().operation_policy();
     let mut security_review = requires_security_state_review(&task.tags);
     if !security_review && let Some(run_id) = &task.job_run_id {
         security_review = task::list_run_tasks(rt, run_id)?
@@ -185,7 +186,7 @@ pub(super) fn handoff_landing_review_ready_with(
     {
         return Ok(true);
     }
-    let use_snapshot = manifest.is_some() && !rt.stored().task().held_by_owner();
+    let use_snapshot = manifest.is_some() && !rt.task().held_by_owner();
     let loaded_manifest;
     let manifest = match manifest {
         Some(manifest) => manifest,
@@ -246,8 +247,8 @@ pub(super) fn handoff_landing_review_ready_with(
                     })
                     .find_map(|reference| reference.id.parse::<u64>().ok());
                 orbit_engine::verify_refreshed_head_from_base(
-                    rt.env(),
-                    &rt.paths().repo_root,
+                    rt.base().env(),
+                    &rt.base().paths().repo_root,
                     &certificate.final_candidate.commit,
                     head,
                     &base_branch,
@@ -296,7 +297,7 @@ pub(super) fn handoff_landing_review_ready_with(
         .and_then(|snapshot| {
             snapshot
                 .review()
-                .certificate(&rt.workspace_id()?, &certificate.attempt_id)
+                .certificate(&rt.base().workspace_id()?, &certificate.attempt_id)
         })?
         .as_ref()
         == Some(&certificate))
@@ -323,7 +324,7 @@ fn declares_review_admission(input: &Value) -> bool {
 /// submission that tries to supply one. `parent_run_id` is set for the
 /// parent-authorized child path; `resuming` keeps persisted input as is.
 fn install_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     job_name: &str,
     input: &mut Value,
     parent_run_id: Option<&str>,
@@ -413,7 +414,7 @@ pub(crate) fn apply_security_state_review(admission: &mut ReviewAdmission) {
 
 /// The snapshot a parent run persisted, if it carries one.
 fn parent_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     parent_run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
     let Some(parent) = crate::app::run::get_job_run_backend(runtime, parent_run_id)? else {
@@ -703,7 +704,7 @@ pub(crate) fn snapshot(runtime: &Base) -> Result<ReviewAdmission, OrbitError> {
 /// The review admission a running pipeline was admitted under, read from its
 /// persisted run input.
 pub(crate) fn run_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
     let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
@@ -720,7 +721,7 @@ pub(crate) fn run_review_admission(
 /// The review admission of the run an activity executes in, named by the
 /// engine-injected `run_id` of its input.
 pub(crate) fn input_run_review_admission(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
     match input
@@ -740,7 +741,7 @@ pub(crate) fn input_run_review_admission(
 /// successful review gate. The clock therefore resumes only when the captured
 /// admission still matches today's contract.
 fn upgrade_resume_admission_mismatch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<String> {
     if !super::REVIEW_ADMITTED_JOBS.contains(&run.job_id.as_str()) {
@@ -769,7 +770,7 @@ fn ignore_legacy_selective_policy(previous: &mut ReviewAdmission) {
 /// obligations that apply to this unchanged candidate. Provenance-only drift
 /// and the retired after-landing state cannot add a pre-landing gate.
 fn completion_admission_mismatch(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<String> {
     let (mut previous, current) = match resume_admissions(runtime, run) {
@@ -828,7 +829,7 @@ fn completion_admission_mismatch(
 }
 
 fn resume_admissions(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Result<(ReviewAdmission, ReviewAdmission), String> {
     let input = run

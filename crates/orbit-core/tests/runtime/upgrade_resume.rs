@@ -544,7 +544,7 @@ fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
 /// Every successful auto-resume decision recorded for `run_id`.
 fn decisions(ctx: &TestContext, run_id: &str) -> Vec<serde_json::Value> {
     orbit_core::app::audit::list_audit_events_filtered(
-        &ctx.runtime,
+        ctx.runtime.stored(),
         &AuditEventFilter {
             tool_name: Some(UPGRADE_RESUME_AUDIT.to_string()),
             status: Some(AuditEventStatus::Success),

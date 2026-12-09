@@ -2,12 +2,10 @@
 
 use orbit_common::OrbitError;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
-pub(super) fn refresh_persistence_after_cli_provider(
-    runtime: &OrbitRuntime,
-) -> Result<(), OrbitError> {
+pub(super) fn refresh_persistence_after_cli_provider(runtime: &Stored) -> Result<(), OrbitError> {
     runtime
         .sqlite_store()?
-        .refresh_file_connections(&runtime.persistence().audit_db)
+        .refresh_file_connections(&runtime.base().persistence().audit_db)
 }

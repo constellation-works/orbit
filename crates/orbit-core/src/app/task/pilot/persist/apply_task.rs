@@ -27,6 +27,7 @@ use super::reports::{source_superseded, superseded_task, superseded_with_current
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
+use crate::runtime::Stored;
 
 /// Lock rounds before an assessment whose dependency graph keeps growing
 /// between discovery and its locks is refused as stale.
@@ -58,7 +59,7 @@ pub(in super::super) enum ApplyTaskOutcome {
 /// Share the durable receipt check between replay admission and the locked
 /// persistence check.
 pub(in super::super) fn operation_was_applied(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     operation_id: &str,
 ) -> Result<bool, OrbitError> {
@@ -117,13 +118,13 @@ pub(in super::super) fn apply_task(
         #[cfg(test)]
         lock_hook::fire(lock_hook::Point::BeforeDiscovery);
         // A task deleted since assess is stale here too, as it is under the locks.
-        let discovered = match task::get_task(runtime, &task.task_id) {
+        let discovered = match task::get_task(runtime.stored(), &task.task_id) {
             Ok(discovered) => discovered,
             Err(OrbitError::NotFound { .. }) => return Ok(task_deleted()),
             Err(error) => return Err(error),
         };
         let graph = crate::app::task::pilot::discover_pilot_dependency_graph(
-            runtime,
+            runtime.stored(),
             &discovered,
             &local_findings,
         )?;
@@ -162,7 +163,7 @@ pub(in super::super) fn apply_task(
                 )));
                 return Ok(());
             }
-            let mut current = match task::get_task(runtime, &task.task_id) {
+            let mut current = match task::get_task(runtime.stored(), &task.task_id) {
                 Ok(current) => current,
                 Err(OrbitError::NotFound { .. }) => {
                     outcome = Some(task_deleted());
@@ -173,7 +174,7 @@ pub(in super::super) fn apply_task(
             // One history read covers the receipt, superseded and creation
             // checks below. The task locks are held, so no concurrent
             // mutation to these tasks can intervene before the atomic write.
-            let history = task::get_task_history(runtime, &task.task_id)?;
+            let history = task::get_task_history(runtime.stored(), &task.task_id)?;
             let already_applied = history.iter().any(|event| {
                 event.event == "task_pilot_applied"
                     && event.receipt() == Some(task.operation_id.as_str())
@@ -182,7 +183,7 @@ pub(in super::super) fn apply_task(
             // may approve only dependencies actually stored, never edges the
             // original write skipped or edges it would add on a new apply.
             let Some(graph) = crate::app::task::pilot::reread_pilot_dependency_graph(
-                runtime,
+                runtime.stored(),
                 &current,
                 &local_findings,
                 &graph,
@@ -200,7 +201,7 @@ pub(in super::super) fn apply_task(
                     }
                 }
                 task.applied_material =
-                    applied_material(runtime, &task.task_id, &task.operation_id)?;
+                    applied_material(runtime.stored(), &task.task_id, &task.operation_id)?;
                 outcome = Some(ApplyTaskOutcome::AlreadyApplied(resulting_fingerprint(
                     runtime,
                     &task.task_id,
@@ -534,7 +535,8 @@ pub(in super::super) fn apply_task(
                     .collect(),
                 audit_note,
             };
-            let mutation = apply_atomic_with_retries(runtime, &task.task_id, &mutation_params)?;
+            let mutation =
+                apply_atomic_with_retries(runtime.stored(), &task.task_id, &mutation_params)?;
             match mutation {
                 AtomicTaskMutationOutcome::Applied => {
                     // The atomic write applied exactly the assessed material
@@ -551,7 +553,7 @@ pub(in super::super) fn apply_task(
                 }
                 AtomicTaskMutationOutcome::AlreadyApplied => {
                     task.applied_material =
-                        applied_material(runtime, &task.task_id, &task.operation_id)?;
+                        applied_material(runtime.stored(), &task.task_id, &task.operation_id)?;
                     outcome = Some(ApplyTaskOutcome::AlreadyApplied(resulting_fingerprint(
                         runtime,
                         &task.task_id,
@@ -568,7 +570,13 @@ pub(in super::super) fn apply_task(
             }
             Ok(())
         };
-        if let Err(error) = with_task_locks(runtime, &write_task_id, &lock_ids, 0, &mut operation) {
+        if let Err(error) = with_task_locks(
+            runtime.stored(),
+            &write_task_id,
+            &lock_ids,
+            0,
+            &mut operation,
+        ) {
             if !entered && matches!(error, OrbitError::NotFound { .. }) {
                 // A discovered prerequisite disappeared before its read lock.
                 // No mutation ran: rediscover without that bundle so its

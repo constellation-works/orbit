@@ -90,7 +90,7 @@ pub(crate) fn type_assignment_candidates(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-    let Some(source) = task_crew_source(rt, task)? else {
+    let Some(source) = task_crew_source(rt.stored(), task)? else {
         return Ok(None);
     };
     let Some((task_type, tier)) = source.type_route() else {

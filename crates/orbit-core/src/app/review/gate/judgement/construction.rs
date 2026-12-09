@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 
 use super::super::context::GateContext;
 use super::Judgement;
-use crate::OrbitRuntime;
 use crate::app::review::automation_error;
 use crate::app::task;
+use crate::runtime::Stored;
 
 impl Judgement {
     /// Read the reports the reviewer persisted for this attempt on any of
@@ -24,7 +24,7 @@ impl Judgement {
     /// another contract, or names another attempt, is an incomplete review,
     /// never a pass. Benign shape drift is accepted ([`ReviewReport::parse`]).
     pub(in crate::app::review::gate) fn from_report(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         context: &GateContext,
         attempt: &ReviewAttempt,
     ) -> Result<Self, OrbitError> {

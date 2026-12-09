@@ -107,9 +107,10 @@ fn hand_off_owing(pair: &Pair) -> (Value, TaskHandoff, String) {
 
 fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvocation) {
     let owner = &pair.wire.owner;
-    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &delivered.claim_id)
-        .unwrap()
-        .handoff_id;
+    let handoff_id =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &delivered.claim_id)
+            .unwrap()
+            .handoff_id;
     let context = ClaimInvocation::trusted_operator(
         delivered.task_id.clone(),
         delivered.claim_id.clone(),
@@ -179,9 +180,11 @@ fn a_claimed_handoff_owing_an_untyped_criterion_is_refused() {
     assess(&pair, false);
     let (settled, delivered, drain) = hand_off_owing(&pair);
     assert_eq!(settled["settlement_refused"], 1, "{settled}");
-    let refused =
-        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
-            .unwrap();
+    let refused = orbit_core::unit::distributed::pull_drain_refused_settlements(
+        pair.follower.stored(),
+        &drain,
+    )
+    .unwrap();
     assert!(
         refused[0]
             .reason

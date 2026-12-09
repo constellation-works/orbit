@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use super::evaluate::{ConditionDefinition, condition_consumer};
 use super::host;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// What enabling a condition definition would do now (§9): the subjects
 /// true now, baselined by default or fired under `on_enable: fire_existing`.
@@ -54,23 +55,24 @@ pub(crate) fn enable_preview(
     let checked = definition.checked()?;
     // A host without a registered identity never fires the definition, but
     // its enable is still previewed against an empty history.
-    let (consumer, state) = match condition_consumer(runtime, definition.carrier, definition.name) {
-        Ok(consumer) => {
-            let state = runtime
-                .sqlite_store()?
-                .read()
-                .and_then(|snapshot| snapshot.condition().state(&consumer))?;
-            (consumer, state)
-        }
-        Err(_) => (
-            format!(
-                "unregistered/{}/{}",
-                definition.carrier.kind(),
-                definition.name
+    let (consumer, state) =
+        match condition_consumer(runtime.stored(), definition.carrier, definition.name) {
+            Ok(consumer) => {
+                let state = runtime
+                    .sqlite_store()?
+                    .read()
+                    .and_then(|snapshot| snapshot.condition().state(&consumer))?;
+                (consumer, state)
+            }
+            Err(_) => (
+                format!(
+                    "unregistered/{}/{}",
+                    definition.carrier.kind(),
+                    definition.name
+                ),
+                None,
             ),
-            None,
-        ),
-    };
+        };
     let state = state.unwrap_or_else(|| ConditionState::new(&consumer, ""));
     let host = host::Host {
         runtime,
@@ -151,11 +153,7 @@ pub(crate) fn enable_preview(
 /// Record that a definition was disabled, so its next enable baselines even
 /// if no clock pass saw it disabled. Best effort: a pass that sees the
 /// disable records the same.
-pub(crate) fn record_condition_disabled(
-    runtime: &OrbitRuntime,
-    carrier: ConditionCarrier,
-    name: &str,
-) {
+pub(crate) fn record_condition_disabled(runtime: &Stored, carrier: ConditionCarrier, name: &str) {
     let result = (|| -> Result<(), OrbitError> {
         let consumer = condition_consumer(runtime, carrier, name)?;
         let store = runtime.sqlite_store()?;
@@ -180,11 +178,7 @@ pub(crate) fn record_condition_disabled(
 }
 
 /// Forget a deleted definition's condition state (`self` with it).
-pub(crate) fn forget_condition_state(
-    runtime: &OrbitRuntime,
-    carrier: ConditionCarrier,
-    name: &str,
-) {
+pub(crate) fn forget_condition_state(runtime: &Stored, carrier: ConditionCarrier, name: &str) {
     let result = condition_consumer(runtime, carrier, name).and_then(|consumer| {
         runtime
             .sqlite_store()?

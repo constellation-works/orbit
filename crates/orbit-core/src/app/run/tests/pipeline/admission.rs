@@ -114,7 +114,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                         .mark_job_run_running(&parent.run_id, Utc::now(), std::process::id())
                         .unwrap();
                     crate::app::run::write_run_state(
-                        runtime,
+                        runtime.stored(),
                         &parent.run_id,
                         &PipelineState::new(parent.run_id.clone(), parent.job_id, json!({})),
                     )
@@ -178,7 +178,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                     "{entry}: return the persisted run"
                 );
                 if let Some(parent) = parent_run_id {
-                    let state = crate::app::run::read_run_state(runtime, &parent)
+                    let state = crate::app::run::read_run_state(runtime.stored(), &parent)
                         .unwrap()
                         .unwrap();
                     assert!(
@@ -231,7 +231,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
     else {
         panic!("fresh action must be admitted");
     };
-    let mut expected = crate::app::run::read_run_state(&runtime, &run.run_id)
+    let mut expected = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     expected.next_step_index = 1;
@@ -290,7 +290,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
     let run_id = run.run_id.clone();
     let writer = std::thread::spawn(move || {
         UNLOCK.with(|gate| *gate.borrow_mut() = Some((waiting_tx, committed_rx)));
-        crate::app::run::record_run_trigger(&worker_runtime, &run_id, &JobRunTrigger::cli())
+        crate::app::run::record_run_trigger(worker_runtime.stored(), &run_id, &JobRunTrigger::cli())
     });
     waiting_rx
         .recv_timeout(Duration::from_secs(5))
@@ -307,7 +307,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
 
     expected.trigger = Some(JobRunTrigger::cli());
     assert_eq!(
-        crate::app::run::read_run_state(&runtime, &run.run_id).unwrap(),
+        crate::app::run::read_run_state(runtime.stored(), &run.run_id).unwrap(),
         Some(expected),
         "trigger recording must preserve checkpoints and ORB-11283 operator controls committed before its write"
     );
@@ -341,7 +341,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
         routine_trigger.clone(),
     )
     .unwrap();
-    let trigger = crate::app::run::read_run_state(&runtime, &admitted.run_id)
+    let trigger = crate::app::run::read_run_state(runtime.stored(), &admitted.run_id)
         .unwrap()
         .unwrap()
         .trigger
@@ -364,13 +364,13 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     // duplicate deliveries; they cannot race this fixture's lifecycle changes.
     jobs.claim_pending_job_run_owner(&run.run_id, std::process::id())
         .unwrap();
-    let mut expected = crate::app::run::read_run_state(&runtime, &run.run_id)
+    let mut expected = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     expected.trigger = Some(JobRunTrigger::cli());
     expected.next_step_index = 1;
     expected.step_outputs.insert(0, json!({"checkpoint": true}));
-    crate::app::run::write_run_state(&runtime, &run.run_id, &expected).unwrap();
+    crate::app::run::write_run_state(runtime.stored(), &run.run_id, &expected).unwrap();
 
     for state in [
         JobRunState::Pending,
@@ -415,7 +415,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
         assert_eq!(repeated.run_id, run.run_id);
         assert_eq!(jobs.get_job_run(&run.run_id).unwrap().unwrap().state, state);
         assert_eq!(
-            crate::app::run::read_run_state(&runtime, &run.run_id).unwrap(),
+            crate::app::run::read_run_state(runtime.stored(), &run.run_id).unwrap(),
             Some(expected.clone()),
             "repeated {state:?} admission must preserve the original trigger and every checkpoint"
         );
@@ -600,11 +600,11 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
         )
     };
     let crew_of = |runtime: &OrbitRuntime| {
-        let task = task::get_task(runtime, &task).expect("read task");
+        let task = task::get_task(runtime.stored(), &task).expect("read task");
         (task.crew, task.crew_source)
     };
     let assigned = |runtime: &OrbitRuntime| {
-        task::get_task_history(runtime, &task)
+        task::get_task_history(runtime.stored(), &task)
             .expect("read task history")
             .iter()
             .filter(|entry| entry.event == "crew_assigned")

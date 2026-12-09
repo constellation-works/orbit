@@ -42,9 +42,9 @@ impl ResidentCycleMutation<'_> {
         }
         let mut prior_history = Vec::new();
         rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            let task = task::get_task(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
             crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
-            let history = task::get_task_history(rt, task_id)?;
+            let history = task::get_task_history(rt.stored(), task_id)?;
             match &change {
                 ResidentCycleChange::Started(_) => {
                     if crate::app::resident::read::resident_view(rt, task, &history)?

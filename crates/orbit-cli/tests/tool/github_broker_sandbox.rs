@@ -261,7 +261,7 @@ fn sandbox_fixture() {
     );
 
     let rows = orbit_core::app::audit::list_audit_events(
-        &runtime,
+        runtime.stored(),
         None,
         Some("github.run.list".to_string()),
         None,

@@ -226,9 +226,9 @@ fn attention_does_not_recover_a_pending_task_commit() {
         journal_state(&runtime, "attention-pending-1").as_deref(),
         Some("prepared")
     );
-    let before = task::observe_task_metadata(&runtime).unwrap();
+    let before = task::observe_task_metadata(runtime.stored()).unwrap();
     assert!(
-        task::inspect_execution_claims(&runtime).is_err(),
+        task::inspect_execution_claims(runtime.stored()).is_err(),
         "the pending journal makes claim inspection unavailable"
     );
 
@@ -262,20 +262,23 @@ fn attention_does_not_recover_a_pending_task_commit() {
         Some("prepared"),
         "default attention must not recover the pending commit"
     );
-    assert_eq!(task::observe_task_metadata(&runtime).unwrap(), before);
+    assert_eq!(
+        task::observe_task_metadata(runtime.stored()).unwrap(),
+        before
+    );
     assert!(
-        task::inspect_execution_claims(&runtime).is_err(),
+        task::inspect_execution_claims(runtime.stored()).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
     // Ordinary operational reads retain recovery behavior.
-    task::list_task_metadata(&runtime).unwrap();
+    task::list_task_metadata(runtime.stored()).unwrap();
     assert_eq!(
         journal_state(&runtime, "attention-pending-1").as_deref(),
         Some("aborted"),
         "an ordinary metadata read aborts the prepared journal row"
     );
-    assert!(task::inspect_execution_claims(&runtime).is_ok());
+    assert!(task::inspect_execution_claims(runtime.stored()).is_ok());
 }
 
 fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
@@ -399,7 +402,7 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
             .contains(&prerequisite)
     );
 
-    task::get_task(&runtime, &proposal.id).unwrap();
+    task::get_task(runtime.stored(), &proposal.id).unwrap();
     assert_eq!(journal_state(&runtime, journal).as_deref(), Some("aborted"));
     assert!(!lease.exists());
     let response = query();
@@ -431,7 +434,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     let workspace_id = runtime.workspace_id().unwrap();
 
     use orbit_store::contract::FrictionAddParams;
-    let store = orbit_core::runtime::stored::friction::store_for(&runtime).unwrap();
+    let store = orbit_core::runtime::stored::friction::store_for(runtime.stored()).unwrap();
     let open = store
         .add(FrictionAddParams {
             actor: None,
@@ -479,8 +482,8 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         journal_state(&runtime, "attention-pending-friction-1").as_deref(),
         Some("prepared")
     );
-    let before = task::observe_task_metadata(&runtime).unwrap();
-    assert!(task::inspect_execution_claims(&runtime).is_err());
+    let before = task::observe_task_metadata(runtime.stored()).unwrap();
+    assert!(task::inspect_execution_claims(runtime.stored()).is_err());
 
     // Friction reads use a separate workspace-partitioned store, so a
     // friction-only query must return the open record (never an empty
@@ -498,15 +501,18 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         Some("prepared"),
         "friction attention must not abort or replay the pending commit: {response}"
     );
-    assert_eq!(task::observe_task_metadata(&runtime).unwrap(), before);
+    assert_eq!(
+        task::observe_task_metadata(runtime.stored()).unwrap(),
+        before
+    );
     assert!(
-        task::inspect_execution_claims(&runtime).is_err(),
+        task::inspect_execution_claims(runtime.stored()).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
     // Once an ordinary read settles the journal, settled friction status
     // filtering continues to list only the open record.
-    task::list_task_metadata(&runtime).unwrap();
+    task::list_task_metadata(runtime.stored()).unwrap();
     assert_eq!(
         journal_state(&runtime, "attention-pending-friction-1").as_deref(),
         Some("aborted")

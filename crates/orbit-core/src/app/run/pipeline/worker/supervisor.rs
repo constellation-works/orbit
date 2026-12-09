@@ -155,17 +155,17 @@ impl PipelineRunHost for OrbitRuntime {
 
     fn providers_stopped(&self, run_id: &str) -> bool {
         crate::app::run::provider_evidence_allows_orphan_finalization(
-            self,
+            self.stored(),
             run_id,
             &orbit_common::process::identity::probe_process_liveness,
         )
     }
 
     fn preserve_rescue_candidate(&self, run_id: &str) -> Option<String> {
-        let run = crate::app::run::get_job_run_backend(self, run_id)
+        let run = crate::app::run::get_job_run_backend(self.stored(), run_id)
             .ok()
             .flatten()?;
-        crate::app::run::keep_rescue_candidate(self, &run)
+        crate::app::run::keep_rescue_candidate(self.stored(), &run)
     }
 
     fn terminalize_run(
@@ -177,7 +177,7 @@ impl PipelineRunHost for OrbitRuntime {
         // A run a dead worker leaves behind still ran for a measurable time.
         // Storing no duration leaves the record "incomplete", which every
         // later read then tries to repair.
-        let duration_ms = crate::app::run::get_job_run_backend(self, run_id)?.map(|run| {
+        let duration_ms = crate::app::run::get_job_run_backend(self.stored(), run_id)?.map(|run| {
             let started_at = run.started_at.unwrap_or(run.scheduled_at);
             finished_at
                 .signed_duration_since(started_at)

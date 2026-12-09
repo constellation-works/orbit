@@ -33,6 +33,7 @@ use std::ops::ControlFlow;
 
 use super::consumer_states;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Tag every automation stall record carries.
 const AUTOMATION_TAG: &str = "automation";
@@ -149,7 +150,7 @@ fn file(
     at: DateTime<Utc>,
     status: FrictionStatus,
 ) -> Result<Option<String>, OrbitError> {
-    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
 
     if let Some(found) = frictions.find_by_dedupe_key(key)? {
         return Ok(Some(found.record.id));
@@ -181,11 +182,11 @@ fn file(
 /// Every consumer in this workspace on this host whose evaluation is suspended
 /// by a stall. Read bounded pages to exhaustion; an incomplete scan is an error,
 /// never a healthy or partial result.
-pub fn stalled_consumers(runtime: &OrbitRuntime) -> Result<Vec<StalledConsumer>, OrbitError> {
+pub fn stalled_consumers(runtime: &Stored) -> Result<Vec<StalledConsumer>, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(vec![]);
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
 
     let store = runtime.sqlite_store()?;
     let mut stalled = Vec::new();

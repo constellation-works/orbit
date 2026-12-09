@@ -9,6 +9,7 @@ use crate::app::run::{
     JobRunListParams, JobRunListStates, JobRunOrder, fold_run_incidents, job_run_task_ids,
     run_error_step,
 };
+use crate::runtime::Stored;
 
 /// The failure outcomes the dashboard's `failed` filter and failure tile mean.
 pub const RUN_FAILURE_OUTCOMES: [JobRunState; 3] = [
@@ -211,7 +212,7 @@ impl Command<'static, RunHistory> {
             move |core| {
                 let rt = core.runtime();
                 let runs = read.list(rt, params)?;
-                let states = crate::app::run::read_job_run_list_states(rt, &runs)?;
+                let states = crate::app::run::read_job_run_list_states(rt.stored(), &runs)?;
                 let failures =
                     failures.then(|| failure_rows(rt, read, &runs, &states.for_runs(&runs)));
                 Ok(RunHistory {
@@ -328,18 +329,18 @@ fn root_facts(
         .entry(root_id.to_string())
         .or_insert_with(|| {
             if let Some(&index) = listed.get(root_id) {
-                return facts_of(runtime, &runs[index]);
+                return facts_of(runtime.stored(), &runs[index]);
             }
             read.show(runtime, root_id)
                 .ok()
                 .as_ref()
-                .map(|run| facts_of(runtime, run))
+                .map(|run| facts_of(runtime.stored(), run))
                 .unwrap_or_default()
         })
         .clone()
 }
 
-fn facts_of(runtime: &OrbitRuntime, run: &JobRun) -> FailureFacts {
+fn facts_of(runtime: &Stored, run: &JobRun) -> FailureFacts {
     let step = crate::app::run::run_root_cause(runtime, &run.run_id)
         .ok()
         .flatten()

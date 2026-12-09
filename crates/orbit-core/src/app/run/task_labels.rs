@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::run::job_run_task_ids as task_ids;
 use crate::app::task;
-use crate::{JobRun, OrbitError, OrbitRuntime};
+use crate::runtime::Stored;
+use crate::{JobRun, OrbitError};
 
 /// Titles of the tasks the selected runs reference: a keyed read per
 /// referenced id from the settled snapshot, never a workspace listing and
@@ -14,7 +15,7 @@ use crate::{JobRun, OrbitError, OrbitRuntime};
 /// history. Run input is free-form, so ids that are not task ids are never
 /// read and stay unlabelled.
 pub(super) fn task_titles<'a>(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     runs: impl IntoIterator<Item = &'a JobRun>,
 ) -> Result<BTreeMap<String, String>, OrbitError> {
     let ids: BTreeSet<_> = runs

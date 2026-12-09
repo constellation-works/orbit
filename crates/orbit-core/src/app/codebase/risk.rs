@@ -460,8 +460,8 @@ struct FitStep {
 /// over a fixed 30-day window with a minimum support of 5.
 pub fn task_riskiness_model(rt: &OrbitRuntime) -> Result<TaskRiskinessModel, OrbitError> {
     let since = Utc::now() - Duration::days(i64::from(RISKINESS_WINDOW_DAYS));
-    let facts = super::fact::scan_regressions(rt, since)?;
-    let mut diff_lines: HashMap<String, u64> = landed_diff_stats(rt, None)
+    let facts = super::fact::scan_regressions(rt.stored(), since)?;
+    let mut diff_lines: HashMap<String, u64> = landed_diff_stats(rt.stored(), None)
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "riskiness: landed diff stats unreadable");
             Vec::new()

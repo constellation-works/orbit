@@ -41,6 +41,7 @@ use super::{ResidentEffectiveAuthority, resident_mandate_ended, resident_mandate
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
@@ -252,13 +253,13 @@ pub fn grant_resident_authority(
     rt.stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
-                let task = task::get_task(rt, &task_id)?;
+                let task = task::get_task(rt.stored(), &task_id)?;
                 if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
                     return Err(invalid(format!(
                         "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}` and attach {RESIDENT_MANDATE_ARTIFACT}"
                     )));
                 }
-                let history = task::get_task_history(rt, &task_id)?;
+                let history = task::get_task_history(rt.stored(), &task_id)?;
                 let authority = read_authority(&history)?;
                 outcome = Some(if widening {
                     if grant_mandate_ended(task.status, &history)? {
@@ -268,7 +269,7 @@ pub fn grant_resident_authority(
                     }
                     let mandate = resident_mandate_from_artifact(rt, &task_id)?
                         .map_err(|reason| invalid(format!("the mandate is not usable: {reason}")))?;
-                    ensure_grantable_workspaces(rt, &mandate, &workspaces)?;
+                    ensure_grantable_workspaces(rt.stored(), &mandate, &workspaces)?;
                     let add: Vec<ResidentRight> = add
                         .iter()
                         .copied()
@@ -300,7 +301,7 @@ pub fn grant_resident_authority(
                                 .filter(|quote| !quote.trim().is_empty()),
                             ..Default::default()
                         };
-                        let authority = append_resident_authority_change(rt,
+                        let authority = append_resident_authority_change(rt.stored(),
                             &task_id, &authority, entry, None,
                         )?;
                         ResidentGrantOutcome {
@@ -428,8 +429,8 @@ pub fn grant_resident_authority_as_dashboard_operator(
             (false, Err(error)) => (Outcome::UnchangedNarrowingRefused, Some(error.to_string())),
         }
     };
-    let task = task::get_task(rt, params.task_id.trim())?;
-    let history = task::get_task_history(rt, &task.id)?;
+    let task = task::get_task(rt.stored(), params.task_id.trim())?;
+    let history = task::get_task_history(rt.stored(), &task.id)?;
     let view = super::read::resident_view(rt, task, &history)?;
     let effective_authority = Some(view.effective());
     Ok(ResidentDashboardGrant {
@@ -444,7 +445,7 @@ pub fn grant_resident_authority_as_dashboard_operator(
 /// Every workspace a widening adds must be one the mandate lists and one
 /// this host serves: the current workspace or one its catalog resolves.
 pub(super) fn ensure_grantable_workspaces(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
     workspaces: &[String],
 ) -> Result<(), OrbitError> {
@@ -454,7 +455,8 @@ pub(super) fn ensure_grantable_workspaces(
                 "workspace `{workspace}` is not in the mandate's workspaces; edit the mandate first, since the authority's scope stays inside them"
             )));
         }
-        let current = workspace == &rt.workspace_id()? || workspace == &rt.workspace_label();
+        let current =
+            workspace == &rt.base().workspace_id()? || workspace == &rt.base().workspace_label();
         let registered = current
             || rt.workspace_catalog().is_some_and(|catalog| {
                 catalog
@@ -637,7 +639,7 @@ fn narrow_resident_authority(
         ..Default::default()
     };
     let authority =
-        append_resident_authority_change(rt, task_id, &authority, entry, mandate_write)?;
+        append_resident_authority_change(rt.stored(), task_id, &authority, entry, mandate_write)?;
     Ok(ResidentGrantOutcome {
         outcome: "narrowed",
         authority,
@@ -650,7 +652,7 @@ fn narrow_resident_authority(
 /// rewritten mandate) and return the record as it then reads. The caller
 /// holds the task's write lock.
 pub(super) fn append_resident_authority_change(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     before: &ResidentAuthority,
     entry: ResidentAuthorityEntry,
@@ -724,7 +726,7 @@ pub(crate) fn apply_resident_grant_answer(
     })?;
     if let Some(default_rights) = &grant.default_rights {
         return super::default_right::apply_default_rights_grant_answer(
-            rt,
+            rt.stored(),
             request,
             grant,
             default_rights,
@@ -733,13 +735,13 @@ pub(crate) fn apply_resident_grant_answer(
         );
     }
     let task_id = request.task_id.as_str();
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
         return Err(not_applicable(format!(
             "task {task_id} is no longer tagged `{RESIDENT_TAG}`"
         )));
     }
-    let history = task::get_task_history(rt, task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     if grant_mandate_ended(task.status, &history)? {
         return Err(not_applicable(format!(
             "task {task_id} has an ended mandate"
@@ -763,7 +765,7 @@ pub(crate) fn apply_resident_grant_answer(
     }
     let mandate = resident_mandate_from_artifact(rt, task_id)?
         .map_err(|reason| not_applicable(format!("the mandate is not usable: {reason}")))?;
-    ensure_grantable_workspaces(rt, &mandate, &grant.workspaces)
+    ensure_grantable_workspaces(rt.stored(), &mandate, &grant.workspaces)
         .map_err(|error| not_applicable(error.to_string()))?;
     let entry = ResidentAuthorityEntry {
         revision: authority.revision + 1,
@@ -791,7 +793,7 @@ pub(crate) fn apply_resident_grant_answer(
     if !entry.is_widening() {
         return Ok(());
     }
-    append_resident_authority_change(rt, task_id, &authority, entry, None)?;
+    append_resident_authority_change(rt.stored(), task_id, &authority, entry, None)?;
     Ok(())
 }
 

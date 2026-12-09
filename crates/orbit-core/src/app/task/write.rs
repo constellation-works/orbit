@@ -230,8 +230,8 @@ pub(super) fn update(
             .map(|value| parse_task_status("status", &value))
             .transpose()?;
         let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
-        return task::with_task_write_locked(runtime, &id, || {
-            let current = task::get_task(runtime, &id)?;
+        return task::with_task_write_locked(runtime.stored(), &id, || {
+            let current = task::get_task(runtime.stored(), &id)?;
             let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
                 task::pilot::resident_promotion_assessment(runtime, task)
             })?;
@@ -314,7 +314,7 @@ fn update_tool_task(
             let pilot_check = job.explicit_pilot_preflight(&id);
             let defer_to_next_pass = match &pilot_check {
                 Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
-                    let task = task::get_task(runtime, &id)?;
+                    let task = task::get_task(runtime.stored(), &id)?;
                     task_pilot_meaning_changed(&task, input)?
                 }
                 _ => false,

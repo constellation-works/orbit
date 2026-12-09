@@ -357,7 +357,7 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&runtime, &stopped).unwrap().status,
+        task::get_task(runtime.stored(), &stopped).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(

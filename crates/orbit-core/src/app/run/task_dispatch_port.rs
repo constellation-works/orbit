@@ -87,7 +87,13 @@ impl TaskDispatchPort for TaskPort<'_> {
         actor_label: &str,
         via: &str,
     ) -> Result<(), OrbitError> {
-        crate::app::run::apply_script_grant_answer(self.0, request, answer_id, actor_label, via)
+        crate::app::run::apply_script_grant_answer(
+            self.0.stored(),
+            request,
+            answer_id,
+            actor_label,
+            via,
+        )
     }
 
     fn reserve_task_locks(

@@ -224,7 +224,7 @@ fn block_tasks_for_terminal_run(
     } else {
         None
     };
-    let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt, run_id)?
+    let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt.stored(), run_id)?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect();
@@ -234,7 +234,9 @@ fn block_tasks_for_terminal_run(
         // Enumerate blockable statuses, then require this run's exact
         // durable coupling under the lock; lineage alone is not ownership.
         for status in [TaskStatus::InProgress, TaskStatus::Backlog] {
-            for task in task::list_tasks_filtered(rt, Some(status), None, None, None, None, None)? {
+            for task in
+                task::list_tasks_filtered(rt.stored(), Some(status), None, None, None, None, None)?
+            {
                 tasks.entry(task.id.clone()).or_insert(task);
             }
         }
@@ -244,7 +246,7 @@ fn block_tasks_for_terminal_run(
         // write. Re-read the binding too: another run may have admitted
         // this task since list_run_tasks took its snapshot.
         let result = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
-            let current = task::get_task(rt, &task.id)?;
+            let current = task::get_task(rt.stored(), &task.id)?;
             if !task_is_blockable_on_run_failure(current.status) {
                 return Ok(());
             }
@@ -256,7 +258,7 @@ fn block_tasks_for_terminal_run(
             }) {
                 return Ok(());
             }
-            let history = task::get_task_history(rt, &task.id)?;
+            let history = task::get_task_history(rt.stored(), &task.id)?;
             let coupled_run = current
                 .job_run_id
                 .as_deref()

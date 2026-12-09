@@ -55,7 +55,7 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
         "{pulls:?}"
     );
 
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

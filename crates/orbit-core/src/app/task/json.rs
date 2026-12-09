@@ -12,8 +12,8 @@ use crate::OrbitRuntime;
 use crate::app::tool_fields::serialize_error;
 
 pub(crate) fn serialize_task(runtime: &OrbitRuntime, task: &Task) -> Result<Value, OrbitError> {
-    let status_by_id = task_reference_status_index(runtime, task)?;
-    let row = task_row_with_sidecars(runtime, task.clone())?;
+    let status_by_id = task_reference_status_index(runtime.stored(), task)?;
+    let row = task_row_with_sidecars(runtime.stored(), task.clone())?;
     task_record_json(runtime, &row, &status_by_id).map(Value::Object)
 }
 
@@ -24,7 +24,7 @@ pub(crate) fn serialize_task_show(
     runtime: &OrbitRuntime,
     row: &TaskRow,
 ) -> Result<Value, OrbitError> {
-    let status_by_id = task_reference_status_index(runtime, &row.task)?;
+    let status_by_id = task_reference_status_index(runtime.stored(), &row.task)?;
     task_show_json(runtime, row, &status_by_id).map(Value::Object)
 }
 

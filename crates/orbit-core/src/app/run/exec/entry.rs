@@ -82,7 +82,7 @@ pub fn replay_job_run_with_claim(
     claim_token: Option<&str>,
 ) -> Result<V2JobRunResult, OrbitError> {
     let (source, mut input) = admit_job_run_replay(rt, source_run_id, claim_token)?;
-    crate::app::port::JobReview(rt).install_review_admission(
+    crate::app::port::JobReview(rt.stored()).install_review_admission(
         &source.job_id,
         &mut input,
         None,
@@ -374,7 +374,7 @@ fn run_job_v2_from_yaml_with_run_context(
             id: asset.name.clone(),
         },
     )?;
-    let audit_job_name = crate::app::run::read_run_state(rt, &run_id)
+    let audit_job_name = crate::app::run::read_run_state(rt.stored(), &run_id)
         .ok()
         .flatten()
         .and_then(|state| state.trigger)

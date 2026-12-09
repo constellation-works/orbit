@@ -46,6 +46,12 @@ pub struct Stored {
     /// this runtime opened (empty `applied` when the layout was already
     /// current). Surfaced by `orbit migrate`.
     pub(crate) layout_report: Arc<orbit_store::migrate::layout::LayoutUpgradeReport>,
+    /// Test-only seam for approve/start/reject: after the locked `get_task`,
+    /// mutate the named task so compare-and-set can observe a lost race.
+    /// Instance-scoped so concurrent `cargo test` threads cannot collide on
+    /// the deterministic first task ID.
+    #[cfg(any(test, feature = "test-support"))]
+    transition_read_hook: Arc<std::sync::Mutex<Option<(String, orbit_types::task::TaskStatus)>>>,
     // Declared last so the stores close before the base's roots are dropped.
     base: Base,
 }
@@ -65,6 +71,8 @@ impl Stored {
             write_free: false,
             workspace_catalog: None,
             layout_report: Arc::new(layout_report),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_read_hook: Arc::new(std::sync::Mutex::new(None)),
             base,
         }
     }
@@ -72,6 +80,38 @@ impl Stored {
     /// The layer below.
     pub fn base(&self) -> &Base {
         &self.base
+    }
+
+    /// Whether this runtime opened Orbit's state without write access, for
+    /// observational routine status or a live generation it cannot record into.
+    /// Reads work; operations that would repair or finalize stored state must
+    /// be skipped rather than attempted. Tool audit appends use a separate
+    /// connection without granting writes to these runtime state handles.
+    pub fn is_write_free(&self) -> bool {
+        self.write_free
+    }
+
+    /// Arm the transition read seam for `id` with the status a competing
+    /// writer commits (`None` disarms it). Production never arms it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transition_read_hook_status(
+        &self,
+        id: Option<&str>,
+        status: Option<orbit_types::task::TaskStatus>,
+    ) {
+        *self
+            .transition_read_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            id.zip(status).map(|(id, status)| (id.to_string(), status));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn transition_read_hook_status(&self) -> Option<(String, orbit_types::task::TaskStatus)> {
+        self.transition_read_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn base_mut(&mut self) -> &mut Base {
@@ -139,12 +179,7 @@ impl crate::RuntimeKernel {
 }
 
 impl crate::RuntimeKernel {
-    /// Whether this runtime opened Orbit's state without write access, for
-    /// observational routine status or a live generation it cannot record into.
-    /// Reads work; operations that would repair or finalize stored state must
-    /// be skipped rather than attempted. Tool audit appends use a separate
-    /// connection without granting writes to these runtime state handles.
     pub fn is_write_free(&self) -> bool {
-        self.stored().write_free
+        self.stored().is_write_free()
     }
 }

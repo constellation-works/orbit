@@ -8,6 +8,7 @@ use super::super::persist;
 use super::exclusion;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Upper bound on `recheck_max_age_hours`: one year.
 const HARD_MAX_RECHECK_AGE_HOURS: u64 = 24 * 365;
@@ -143,13 +144,13 @@ pub(super) fn stale_repilot_candidate(
     if claimed_tasks.contains(task_id) {
         return Ok(Some(false));
     }
-    let task = task::get_task(runtime, task_id).map_err(|error| {
+    let task = task::get_task(runtime.stored(), task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id}: {error}"))
     })?;
     if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(Some(false));
     }
-    let history = task::get_task_history(runtime, task_id).map_err(|error| {
+    let history = task::get_task_history(runtime.stored(), task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} history: {error}"))
     })?;
     let latest_applied = history
@@ -182,7 +183,7 @@ pub(super) fn stale_repilot_candidate(
     }) {
         return Ok(Some(false));
     }
-    let Some(comments) = resolved_pilot_comments(runtime, action, task_id)? else {
+    let Some(comments) = resolved_pilot_comments(runtime.stored(), action, task_id)? else {
         return Ok(None);
     };
     let Some((_, receipt)) = super::super::pilot_receipts(&comments).next() else {
@@ -211,11 +212,11 @@ pub(super) fn stale_repilot_candidate(
     if !crate::app::task::pilot::reuse::pilot_context_files_edited(&history, receipt.operation_id) {
         return Ok(Some(false));
     }
-    let dependencies =
-        crate::app::task::pilot::pilot_dependency_closure(runtime, &task).map_err(failed)?;
+    let dependencies = crate::app::task::pilot::pilot_dependency_closure(runtime.stored(), &task)
+        .map_err(failed)?;
     let warned = audit.get("assessment").is_some_and(|assessment| {
         !crate::app::task::pilot::warning_hold_findings(assessment, &dependencies, &|id| {
-            task::warning_prerequisite_is_done(runtime, id)
+            task::warning_prerequisite_is_done(runtime.stored(), id)
         })
         .is_empty()
     });
@@ -230,7 +231,7 @@ pub(super) fn stale_repilot_candidate(
 /// Whether `task_id` already carries an applied assessment; `None` when its
 /// pilot assessment cannot be resolved.
 pub(super) fn already_piloted(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     task_id: &str,
 ) -> Result<Option<bool>, DispatchError> {
@@ -263,7 +264,7 @@ pub(super) fn already_piloted(
 /// assessment artifact cannot be resolved. A failed comment read still fails
 /// the pass.
 fn resolved_pilot_comments(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     task_id: &str,
 ) -> Result<Option<Vec<TaskComment>>, DispatchError> {

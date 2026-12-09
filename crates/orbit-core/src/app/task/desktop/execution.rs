@@ -18,6 +18,7 @@ use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffDelivery};
 use super::validation::invalid;
 use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Stored;
 
 /// A linked run another machine executed, with the owner's evidence for it.
 pub(crate) struct ForeignExecution {
@@ -112,7 +113,7 @@ impl HandoffPullRequest {
 /// executed it; `None` when no run is linked or this machine ran it. An
 /// unknown local identity never matches a recorded host.
 pub(crate) fn desktop_foreign_execution(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<ForeignExecution>, OrbitError> {
     let (Some(run_id), Some(location)) = (&task.job_run_id, &task.job_run_machine) else {

@@ -78,7 +78,7 @@ impl Pass<'_, '_> {
 
     fn skew_failure(&self, gate: &AdmissionGate, message: String) -> DispatchError {
         protocol_skew_failure(
-            self.runtime,
+            self.runtime.stored(),
             self.action,
             &self.refill.run_id,
             gate.resource.throttle.clone(),
@@ -142,10 +142,11 @@ impl Pass<'_, '_> {
         probed: &Cell<bool>,
     ) -> Result<bool, OrbitError> {
         let run_id = &self.refill.run_id;
-        let stopped = crate::app::run::read_run_state(self.runtime, run_id)?.is_some_and(|state| {
-            state.pull_drain.drain_admissions_stop.is_some()
-                || state.pull_drain.drain_cancel.is_some()
-        });
+        let stopped =
+            crate::app::run::read_run_state(self.runtime.stored(), run_id)?.is_some_and(|state| {
+                state.pull_drain.drain_admissions_stop.is_some()
+                    || state.pull_drain.drain_cancel.is_some()
+            });
         if stopped {
             trail.admissions_stopped.set(true);
             return Ok(false);
@@ -155,7 +156,7 @@ impl Pass<'_, '_> {
             .consecutive_failed_settlements(&self.refill.destination, run_id)?;
         let breaker = self.gate_for(gate.previous_breaker.as_ref(), &streak);
         let unsettled = if breaker == BreakerGate::HalfOpen {
-            crate::unit::distributed::pull_drain_admissions(self.runtime, run_id)?.len()
+            crate::unit::distributed::pull_drain_admissions(self.runtime.stored(), run_id)?.len()
         } else {
             0
         };
@@ -176,7 +177,7 @@ impl Pass<'_, '_> {
         forecasts: &Forecasts,
     ) -> Result<Option<AdmissionRequest>, OrbitError> {
         let run_id = &self.refill.run_id;
-        let caller_before_pr = captured_before_pr(self.runtime, run_id)?;
+        let caller_before_pr = captured_before_pr(self.runtime.stored(), run_id)?;
         let window = crew_window(self.runtime, run_id)?;
         let capability = (!window.runs_nothing()).then(|| window.capability());
         *trail.crews.borrow_mut() = Some(window);
@@ -233,9 +234,12 @@ impl Pass<'_, '_> {
 
     fn record_forecasts(&self, forecasts: Vec<(PullWorkFit, bool, Option<AdmissionReceipt>)>) {
         for (fit, sent, receipt) in forecasts {
-            if let Err(error) =
-                fit.record_forecast(self.runtime, &self.refill.run_id, sent, receipt.as_ref())
-            {
+            if let Err(error) = fit.record_forecast(
+                self.runtime.stored(),
+                &self.refill.run_id,
+                sent,
+                receipt.as_ref(),
+            ) {
                 tracing::warn!(
                     target: "orbit.core.job_run",
                     run_id = %self.refill.run_id, %error,

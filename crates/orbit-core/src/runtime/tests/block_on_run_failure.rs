@@ -135,7 +135,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
                 );
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
-            at_terminal = Some(task::get_task(&runtime, &task_id)?.status);
+            at_terminal = Some(task::get_task(runtime.stored(), &task_id)?.status);
             Ok(())
         })
         .unwrap();
@@ -147,7 +147,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
         "terminal publication alone does not establish coupled-task cleanup"
     );
     assert_eq!(
-        task::get_task(&runtime, &task_id).unwrap().status,
+        task::get_task(runtime.stored(), &task_id).unwrap().status,
         TaskStatus::Blocked,
         "waiting for finalizer exit observes completed task cleanup"
     );

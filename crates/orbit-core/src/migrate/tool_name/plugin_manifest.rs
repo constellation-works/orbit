@@ -13,7 +13,7 @@ use super::auto_task_catalog::{record_tool_name_rewrites, rewrite_yaml_list_tool
 use super::plugin_manifest_publish_hook;
 use super::plugin_recovery;
 use super::{PLUGIN_TOOL_NAME_MIGRATION_MARKER, TOOL_NAME_MIGRATION_MARKER, ToolNameRewrite};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// The file and the row a failed plugin-manifest digest record has to reconcile.
 struct FailedPluginDigestRecord<'a> {
@@ -43,9 +43,9 @@ struct FailedPluginDigestRecord<'a> {
 /// use bounded exact-digest recognition. The caller holds the pass's advisory
 /// lock across this work and the completion marker.
 pub(crate) fn migrate_plugin_manifest_tool_names(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<Vec<ToolNameRewrite>, OrbitError> {
-    let global_root = rt.global_root();
+    let global_root = rt.base().global_root();
     let mut rewrites = Vec::new();
     for mut installed in rt
         .stores()
@@ -165,7 +165,7 @@ pub(crate) fn migrate_plugin_manifest_tool_names(
 /// consented bytes are back when the row still names them, and the file
 /// is left alone when the row moved somewhere else or could not be read.
 fn settle_failed_plugin_digest_record(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     record: FailedPluginDigestRecord<'_>,
 ) -> Result<(), OrbitError> {
     let FailedPluginDigestRecord {

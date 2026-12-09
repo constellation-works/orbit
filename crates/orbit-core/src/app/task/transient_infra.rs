@@ -56,6 +56,7 @@ use crate::app::task;
 use crate::app::task::CandidateRequeue;
 use crate::app::task::INFRA_BLOCK_CLEARED_EVENT;
 use crate::app::task::{TaskPublicationPort, TaskRecords};
+use crate::runtime::Stored;
 
 /// Transient authentication errors one block may take before it waits for an
 /// operator.
@@ -104,8 +105,15 @@ pub struct TransientInfraBlockedTask {
 pub fn transient_infra_blocked_tasks(
     rt: &OrbitRuntime,
 ) -> Result<Vec<TransientInfraBlockedTask>, OrbitError> {
-    let blocked =
-        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?;
+    let blocked = task::list_tasks_filtered(
+        rt.stored(),
+        Some(TaskStatus::Blocked),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )?;
     let mut found = Vec::new();
     for task in blocked {
         if let Some(block) = transient_infra_block_of(rt, &task.id)? {
@@ -119,14 +127,14 @@ fn transient_infra_block_of(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<TransientInfraBlockedTask>, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let Some(run_id) = task.job_run_id.clone() else {
         return Ok(None);
     };
     if task.status != TaskStatus::Blocked {
         return Ok(None);
     }
-    let history = task::get_task_history(rt, task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     let Some((index, entry, block)) = history.iter().enumerate().rev().find_map(|(i, e)| {
         (e.event == TRANSIENT_INFRA_BLOCKED_EVENT && e.by == SYSTEM_ACTOR_LABEL)
             .then(|| serde_json::from_str::<TransientInfraBlock>(e.note.as_deref()?).ok())
@@ -145,7 +153,7 @@ fn transient_infra_block_of(
     }
     let held = match task::unsettled_run(rt, &task)? {
         Some(reason) => Some(reason),
-        None => block_hold(rt, &task, entry.at, &history[index + 1..])?,
+        None => block_hold(rt.stored(), &task, entry.at, &history[index + 1..])?,
     };
     let pull_request = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.pull_request);
     let requeues = history
@@ -164,7 +172,7 @@ fn transient_infra_block_of(
         pull_request,
         requeues,
         exhausted: requeues >= MAX_TRANSIENT_INFRA_REQUEUES,
-        cleared: transient_infrastructure_clear_for(rt, block.class),
+        cleared: transient_infrastructure_clear_for(rt.stored(), block.class),
         held,
     }))
 }
@@ -173,7 +181,7 @@ fn transient_infra_block_of(
 /// a write or comment after it by someone other than Orbit's automation,
 /// or a recorded refusal to authenticate its publication.
 fn block_hold(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     blocked_at: DateTime<Utc>,
     after: &[TaskHistoryEntry],
@@ -226,7 +234,7 @@ fn block_hold(
 /// transaction now, and for a host-configuration block the misplaced
 /// table is also gone. A requeue then also has to take the task's
 /// write lock.
-fn transient_infrastructure_clear_for(rt: &OrbitRuntime, class: TransientInfrastructure) -> bool {
+fn transient_infrastructure_clear_for(rt: &Stored, class: TransientInfrastructure) -> bool {
     if !rt
         .sqlite_store()
         .and_then(|store| store.write(|_| Ok(())))
@@ -238,7 +246,7 @@ fn transient_infrastructure_clear_for(rt: &OrbitRuntime, class: TransientInfrast
     // gone from this host's global config; a writable store alone would
     // requeue onto the same refusal.
     if class == TransientInfrastructure::HostConfiguration {
-        let path = rt.global_root().join("config.toml");
+        let path = rt.base().global_root().join("config.toml");
         return matches!(
             orbit_config::misplaced_global_plugin_enablement(&path),
             Ok(None)
@@ -280,7 +288,7 @@ fn requeue_transient_infra_block(
     rt: &OrbitRuntime,
     scanned: &TransientInfraBlockedTask,
 ) -> Result<Option<TransientInfraBlockedTask>, OrbitError> {
-    let task = task::get_task(rt, &scanned.task_id)?;
+    let task = task::get_task(rt.stored(), &scanned.task_id)?;
     // Authenticate first, outside the lock: it asks the remote and forge.
     let preserved = match &scanned.pull_request {
         Some(_) => match failure_handoff_for_requeue(rt, &task) {
@@ -333,7 +341,7 @@ fn requeue_transient_infra_block(
                 || !current.cleared
                 || current.exhausted
                 || current.held.is_some()
-                || task::get_task(rt, &current.task_id)?.updated_at != task.updated_at
+                || task::get_task(rt.stored(), &current.task_id)?.updated_at != task.updated_at
             {
                 return Ok(());
             }
@@ -346,7 +354,7 @@ fn requeue_transient_infra_block(
             let note = serde_json::to_string(&note)
                 .map_err(|error| OrbitError::Execution(format!("encode infra requeue: {error}")))?;
             task::write_candidate_requeue(
-                rt,
+                rt.stored(),
                 &task,
                 CandidateRequeue {
                     actor: SYSTEM_ACTOR_LABEL.to_string(),

@@ -231,7 +231,7 @@ fn regression_bundles_keep_multiplicity_and_donor_lock_contention() {
                 measured_history(&fixture, Duration::hours(1), false);
                 // Each observed regression required two fixes. They either
                 // edit the same surface, or can hold two slots together.
-                let fixes: Vec<_> = task::list_task_metadata(&fixture.runtime)
+                let fixes: Vec<_> = task::list_task_metadata(fixture.runtime.stored())
                     .unwrap()
                     .into_iter()
                     .filter(|task| {
@@ -320,7 +320,7 @@ fn known_proposed_fix_only_suppresses_rework_in_the_approved_scenario() {
 
 /// The seeded regression fixes, in id order.
 fn fixes(fixture: &Fixture) -> Vec<Task> {
-    let mut fixes: Vec<Task> = task::list_task_metadata(&fixture.runtime)
+    let mut fixes: Vec<Task> = task::list_task_metadata(fixture.runtime.stored())
         .unwrap()
         .into_iter()
         .filter(|task| {
@@ -427,7 +427,7 @@ fn legacy_empty_fix_footprint_recovers_from_delivery_history() {
             assert_eq!(forecast["coverage"]["regression_history_missing"], 0);
             // Recovery reads history; it never rewrites the historical task.
             assert!(
-                task::get_task(&fixture.runtime, &fix.id)
+                task::get_task(fixture.runtime.stored(), &fix.id)
                     .unwrap()
                     .context_files
                     .is_empty()
@@ -607,14 +607,15 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
                 tasks_json: "[]".into(),
             };
             assert!(
-                record_backlog_forecast(&fixture.runtime, older.clone(), Duration::zero()).unwrap()
+                record_backlog_forecast(fixture.runtime.stored(), older.clone(), Duration::zero())
+                    .unwrap()
             );
             let server = fixture.server(false);
             let live = json_ok(server.get(ENDPOINT));
             assert_eq!(live["served_from"], "live");
             assert_eq!(live["model_version"], 25);
             assert_eq!(live["stored"]["recorded"], true);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[1].result_json, older.result_json, "never rewritten");
             drop(server);
@@ -631,7 +632,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             );
             backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
             forecast_tick(&fixture, Utc::now() - Duration::minutes(5), false);
-            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
+            let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].model_version, 25);
             let server = fixture.server(false);
@@ -650,7 +651,10 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             assert_eq!(again["generated_at"], stored["generated_at"]);
             assert_eq!(again["inputs"], stored["inputs"]);
             assert_eq!(again["forecast"], stored["forecast"]);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10).unwrap(),
+                rows
+            );
 
             // A live refresh recovers the footprint from durable history and
             // keeps the hourly write rule.
@@ -665,7 +669,10 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
                 true
             );
             assert_eq!(refreshed["stored"]["recorded"], false);
-            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
+            assert_eq!(
+                backlog_forecasts(fixture.runtime.stored(), 10).unwrap(),
+                rows
+            );
         },
     );
 }
@@ -736,20 +743,24 @@ fn rework_calibration_waits_for_the_horizon_and_keeps_mature_snapshots() {
                 tasks_json: stored_tasks.to_string(),
             };
             assert!(
-                record_backlog_forecast(&fixture.runtime, row(snapshot, 9), Duration::zero())
-                    .unwrap()
+                record_backlog_forecast(
+                    fixture.runtime.stored(),
+                    row(snapshot, 9),
+                    Duration::zero()
+                )
+                .unwrap()
             );
             // Push the mature row out of the recent-60 read.
             for hour in 0..65 {
                 record_backlog_forecast(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     row(now - Duration::days(4) + Duration::hours(hour), 1),
                     Duration::zero(),
                 )
                 .unwrap();
             }
             record_backlog_forecast(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 row(now - Duration::hours(1), 9),
                 Duration::zero(),
             )
@@ -825,13 +836,17 @@ fn confirmed_gc_keeps_the_mature_cohorts_that_live_calibration_reads() {
                 (snapshot, 9),
             ] {
                 assert!(
-                    record_backlog_forecast(&fixture.runtime, row(at, version), Duration::zero())
-                        .unwrap()
+                    record_backlog_forecast(
+                        fixture.runtime.stored(),
+                        row(at, version),
+                        Duration::zero()
+                    )
+                    .unwrap()
                 );
             }
             for hour in 0..65 {
                 record_backlog_forecast(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     row(now - Duration::days(4) + Duration::hours(hour), 10),
                     Duration::zero(),
                 )
@@ -854,9 +869,9 @@ fn confirmed_gc_keeps_the_mature_cohorts_that_live_calibration_reads() {
             assert_eq!(before["served_from"], "live");
             assert_eq!(mature_versions(&before), [9, 10]);
 
-            let plan = gc::gc_runs(&fixture.runtime, false, Some(30)).unwrap();
+            let plan = gc::gc_runs(fixture.runtime.stored(), false, Some(30)).unwrap();
             assert_eq!(plan.backlog_forecasts.rows, 1, "only the expired v8 row");
-            let applied = gc::gc_runs(&fixture.runtime, true, Some(30)).unwrap();
+            let applied = gc::gc_runs(fixture.runtime.stored(), true, Some(30)).unwrap();
             assert_eq!(applied.backlog_forecasts.rows_removed, 1);
 
             let after = live();

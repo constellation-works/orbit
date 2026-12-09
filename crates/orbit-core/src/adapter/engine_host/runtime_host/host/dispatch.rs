@@ -34,7 +34,7 @@ impl Dispatch for EngineHost<'_> {
         consumer_run_id: &str,
         set: &orbit_types::workflow::activity_job::ScriptOutputSet,
     ) -> Result<(), String> {
-        crate::app::run::verify_script_output_set(self.runtime, consumer_run_id, set)
+        crate::app::run::verify_script_output_set(self.runtime.stored(), consumer_run_id, set)
     }
 
     fn run_deterministic(
@@ -71,14 +71,14 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn resolve_cli_executor(&self, provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
-        cli_executor::resolve_cli_executor(self.runtime, provider)
+        cli_executor::resolve_cli_executor(self.runtime.stored(), provider)
     }
 
     fn resolve_local_shell_executor(
         &self,
         executor: &str,
     ) -> Result<ResolvedShellExecutor, DispatchError> {
-        cli_executor::resolve_local_shell_executor(self.runtime, executor)
+        cli_executor::resolve_local_shell_executor(self.runtime.stored(), executor)
     }
 
     fn provider_cli_config(&self, provider: &str) -> HashMap<String, String> {
@@ -94,7 +94,7 @@ impl Dispatch for EngineHost<'_> {
         #[cfg(not(target_os = "macos"))] _subprocess_cwd: Option<&Path>,
     ) -> Result<Option<ResolvedSandbox>, DispatchError> {
         sandbox::resolve_executor_sandbox(
-            self.runtime,
+            self.runtime.stored(),
             self.runtime.env(),
             provider,
             #[cfg(target_os = "macos")]

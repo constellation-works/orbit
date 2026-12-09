@@ -348,8 +348,8 @@ fn proposed_creation_forward_preserves_frozen_owner_target_and_receipt() {
                     .status()
                     .is_success()
             );
-            assert!(task::list_tasks(&local.runtime).unwrap().is_empty());
-            assert_eq!(task::list_tasks(&owner.runtime).unwrap().len(), 1);
+            assert!(task::list_tasks(local.runtime.stored()).unwrap().is_empty());
+            assert_eq!(task::list_tasks(owner.runtime.stored()).unwrap().len(), 1);
         },
     );
 }
@@ -965,7 +965,7 @@ fn attached_tunnel_refreshes_write_capability_before_each_mutation() {
             let forwarded = format!("/api/on/hostb/tasks/{b_task}/comments{WS}");
             let callers = |fixture: &Fixture, task: &str| {
                 orbit_core::app::audit::list_audit_events(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     None,
                     Some("task.mutation".into()),
                     None,
@@ -1049,7 +1049,7 @@ fn forwarded_task_audit_follows_the_private_transport() {
             };
             let callers = |fixture: &Fixture, task: &str| {
                 orbit_core::app::audit::list_audit_events(
-                    &fixture.runtime,
+                    fixture.runtime.stored(),
                     None,
                     Some("task.mutation".into()),
                     None,
@@ -1792,7 +1792,7 @@ fn forwarded_audit_cursor_walks_the_remote_window_page_by_page() {
                     )
                 };
                 orbit_core::app::audit::record_audit_event(
-                    &b.runtime,
+                    b.runtime.stored(),
                     &audit_row(&id, Some(tool), status),
                 )
                 .unwrap();
@@ -1908,7 +1908,7 @@ fn forwarded_audit_cursor_survives_a_capped_short_page() {
             // More rows than one scan examines, none matching the needle.
             for index in 0..10_001 {
                 orbit_core::app::audit::record_audit_event(
-                    &b.runtime,
+                    b.runtime.stored(),
                     &audit_row(
                         &format!("bulk-{index}"),
                         Some("orbit.task.show"),

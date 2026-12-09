@@ -66,6 +66,7 @@ use orbit_types::workflow::{
 use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::base::managed_env::non_empty;
+use crate::stored::Stored;
 
 const BACKOFF_MEMORY: Duration = Duration::hours(24);
 
@@ -97,34 +98,12 @@ impl Base {
 }
 
 impl RuntimeKernel {
-    /// The hold `task`'s latest status decision put it under, if it still
-    /// stands at `now`.
-    pub(crate) fn standing_provider_hold(
-        &self,
-        task: &Task,
-        now: DateTime<Utc>,
-    ) -> Result<Option<ProviderFailureHold>, OrbitError> {
-        if task.status != TaskStatus::Backlog {
-            return Ok(None);
-        }
-        let history = self.stored().task().history(&task.id)?;
-        Ok(standing_provider_hold_from_history(task, &history, now))
-    }
-
-    /// `Self::standing_provider_hold` as `machine` sees it, for admission:
-    /// an unreadable history is logged and read as no hold, so the task is
-    /// drawn as usual.
     pub fn provider_hold_on(
         &self,
         task: &Task,
         machine: Option<&str>,
     ) -> Option<ProviderFailureHold> {
-        self.standing_provider_hold(task, Utc::now())
-            .unwrap_or_else(|error| {
-                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
-                None
-            })?
-            .on_machine(machine)
+        self.stored().provider_hold_on(task, machine)
     }
 
     pub fn provider_hold_on_from_history(
@@ -385,6 +364,38 @@ impl RuntimeKernel {
             hold.absorb(previous);
         }
         Ok((hold, failure))
+    }
+}
+
+impl Stored {
+    /// The hold `task`'s latest status decision put it under, if it still
+    /// stands at `now`.
+    pub(crate) fn standing_provider_hold(
+        &self,
+        task: &Task,
+        now: DateTime<Utc>,
+    ) -> Result<Option<ProviderFailureHold>, OrbitError> {
+        if task.status != TaskStatus::Backlog {
+            return Ok(None);
+        }
+        let history = self.task().history(&task.id)?;
+        Ok(standing_provider_hold_from_history(task, &history, now))
+    }
+
+    /// `Self::standing_provider_hold` as `machine` sees it, for admission:
+    /// an unreadable history is logged and read as no hold, so the task is
+    /// drawn as usual.
+    pub fn provider_hold_on(
+        &self,
+        task: &Task,
+        machine: Option<&str>,
+    ) -> Option<ProviderFailureHold> {
+        self.standing_provider_hold(task, Utc::now())
+            .unwrap_or_else(|error| {
+                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
+                None
+            })?
+            .on_machine(machine)
     }
 }
 

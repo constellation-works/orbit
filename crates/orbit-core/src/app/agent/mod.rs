@@ -363,7 +363,7 @@ impl App for AgentApp {
             Command::TaskTypes => Outcome::TaskTypes(runtime.task_types().to_vec()),
             Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime.base())?),
             Command::CiFailures(query) => {
-                Outcome::Value(ci_failure::ci_failure_records(runtime, &query)?)
+                Outcome::Value(ci_failure::ci_failure_records(runtime.stored(), &query)?)
             }
             Command::CrewDiscovery {
                 workspace_id,

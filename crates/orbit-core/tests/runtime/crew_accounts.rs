@@ -316,8 +316,11 @@ fn a_hold_stored_before_accounts_were_named_applies_as_written() {
 fn a_default_login_reading_does_not_limit_a_crew_account() {
     let fx = fixture(&workspace(""));
     let task = fx.tagged_task(&[], None).id;
-    orbit_core::runtime::record_provider_limit(&fx.runtime, &exhausted(None, "opus-credits"))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &exhausted(None, "opus-credits"),
+    )
+    .unwrap();
     let view = task::provider_limits_view(&fx.runtime, Utc::now());
     for crew in ["opus", "sonnet"] {
         assert!(
@@ -333,7 +336,7 @@ fn a_default_login_reading_does_not_limit_a_crew_account() {
     );
 
     orbit_core::runtime::record_provider_limit(
-        &fx.runtime,
+        fx.runtime.stored(),
         &exhausted(Some("opus-credits"), "opus-credits"),
     )
     .unwrap();
@@ -429,7 +432,7 @@ env = ["ANTHROPIC_API_KEY=CREDITS_CLAUDE_KEY"]
     );
     let now = Utc::now();
     orbit_core::runtime::record_provider_limit(
-        &fx.runtime,
+        fx.runtime.stored(),
         &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
@@ -528,12 +531,15 @@ fn scoped_weekly_windows_set_the_provider_pressure() {
         detail: String::new(),
     };
     orbit_core::runtime::record_provider_limit(
-        &fx.runtime,
+        fx.runtime.stored(),
         &weekly("gemini", "gemini-weekly", 10.0),
     )
     .unwrap();
-    orbit_core::runtime::record_provider_limit(&fx.runtime, &weekly("claude", "3p-weekly", 80.0))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        fx.runtime.stored(),
+        &weekly("claude", "3p-weekly", 80.0),
+    )
+    .unwrap();
     let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let bar = view
         .bar_pressures

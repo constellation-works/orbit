@@ -130,10 +130,10 @@ fn routine_shift_handoff_closes_and_wakes_its_successor() {
 
     let expired = resident::expire_resident_mandates_past_deadline(&fx.runtime, deadline).unwrap();
     assert_eq!(expired.as_slice(), std::slice::from_ref(&previous));
-    let assignment = task::get_task(&fx.runtime, &previous).unwrap();
+    let assignment = task::get_task(fx.runtime.stored(), &previous).unwrap();
     assert_eq!(assignment.status, TaskStatus::Archived);
     assert!(assignment.execution_summary.contains("Rollout is ready."));
-    let stop_note: Value = task::get_task_history(&fx.runtime, &previous)
+    let stop_note: Value = task::get_task_history(fx.runtime.stored(), &previous)
         .unwrap()
         .iter()
         .rev()
@@ -231,7 +231,9 @@ fn exceptional_shift_handoffs_wait_in_review() {
     fx.finish_cycle(&run);
     resident::expire_resident_mandates_past_deadline(&fx.runtime, deadline).unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &blocked).unwrap().status,
+        task::get_task(fx.runtime.stored(), &blocked)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
 
@@ -241,12 +243,16 @@ fn exceptional_shift_handoffs_wait_in_review() {
     // Expiry with a live cycle waits for finalize to write its checkpoint.
     resident::expire_resident_mandates_past_deadline(&fx.runtime, deadline).unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &incomplete).unwrap().status,
+        task::get_task(fx.runtime.stored(), &incomplete)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
     fx.finish_cycle(&run);
     assert_eq!(
-        task::get_task(&fx.runtime, &incomplete).unwrap().status,
+        task::get_task(fx.runtime.stored(), &incomplete)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
 
@@ -258,7 +264,9 @@ fn exceptional_shift_handoffs_wait_in_review() {
         }),
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &stopped).unwrap().status,
+        task::get_task(fx.runtime.stored(), &stopped)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
 
@@ -272,19 +280,20 @@ fn exceptional_shift_handoffs_wait_in_review() {
         }),
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &deadline_prefixed_human)
+        task::get_task(fx.runtime.stored(), &deadline_prefixed_human)
             .unwrap()
             .status,
         TaskStatus::Review
     );
-    let human_stop_note: Value = task::get_task_history(&fx.runtime, &deadline_prefixed_human)
-        .unwrap()
-        .iter()
-        .rev()
-        .filter(|entry| entry.event == "resident_control")
-        .filter_map(|entry| entry.note.as_deref())
-        .find_map(|note| serde_json::from_str(note).ok())
-        .expect("human stop history note");
+    let human_stop_note: Value =
+        task::get_task_history(fx.runtime.stored(), &deadline_prefixed_human)
+            .unwrap()
+            .iter()
+            .rev()
+            .filter(|entry| entry.event == "resident_control")
+            .filter_map(|entry| entry.note.as_deref())
+            .find_map(|note| serde_json::from_str(note).ok())
+            .expect("human stop history note");
     assert!(
         human_stop_note.get("stop_cause").is_none(),
         "manual stop omits stop_cause: {human_stop_note}"

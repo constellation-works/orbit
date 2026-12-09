@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Runs whose last validated tree one process keeps [ORB-16784].
 const MAX_VALIDATED_TREE_RUNS: usize = 256;
@@ -43,7 +44,7 @@ pub(super) fn attach_task_validation_log(
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
     orbit_types::task::validate_relative_artifact_path(path)?;
-    let task = task::get_task(runtime, task_id)?;
+    let task = task::get_task(runtime.stored(), task_id)?;
     if task.job_run_id.as_deref() != Some(run_id) {
         return Err(OrbitError::PolicyDenied(format!(
             "run '{run_id}' does not own task '{task_id}'; it cannot attach validation evidence"
@@ -133,7 +134,7 @@ pub(super) fn validated_tree(
 }
 
 pub(super) fn admit_owed_criteria(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     run_id: &str,
     owed: &[orbit_types::workflow::OwedCriterion],
@@ -142,7 +143,7 @@ pub(super) fn admit_owed_criteria(
 }
 
 pub(super) fn outstanding_owed_criteria(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {

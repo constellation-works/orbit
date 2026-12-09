@@ -14,6 +14,7 @@ use orbit_types::workflow::{FindingDisposition, REVIEW_REPORT_ARTIFACT, ReviewRe
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Words the offer uses when answering the option discards the candidate.
 const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
@@ -70,7 +71,7 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
 /// Open findings of the latest review that named any, from its settlement
 /// or, when that settlement named none, from the review report.
 pub(in crate::app::task) fn open_review_finding_lines(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Vec<String>, OrbitError> {
     let history = task::get_task_history(rt, &task.id)?;
@@ -79,7 +80,7 @@ pub(in crate::app::task) fn open_review_finding_lines(
 }
 
 fn open_review_finding_lines_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
@@ -113,7 +114,7 @@ fn accept_findings_resumable_with(
     {
         return Ok(false);
     }
-    if open_review_finding_lines_with(rt, task, history, comments, manifest)?.is_empty() {
+    if open_review_finding_lines_with(rt.stored(), task, history, comments, manifest)?.is_empty() {
         return Ok(false);
     }
     match task::authenticate_published_backlog_return_with(rt, task, Some(history), false) {
@@ -124,7 +125,7 @@ fn accept_findings_resumable_with(
 }
 
 fn review_report_open_lines_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Vec<String>, OrbitError> {

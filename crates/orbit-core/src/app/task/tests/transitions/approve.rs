@@ -23,7 +23,7 @@ fn approve_does_not_overwrite_a_status_changed_after_its_read() {
     });
 
     assert_eq!(
-        task::get_task(&runtime, &task.id)
+        task::get_task(runtime.stored(), &task.id)
             .expect("current task")
             .status,
         TaskStatus::Rejected

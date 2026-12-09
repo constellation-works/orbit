@@ -409,11 +409,11 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
     }
 
     fn store(&self, rt: &OrbitRuntime, id: &str, state: &PipelineState) {
-        orbit_core::app::run::write_run_state(rt, id, state).unwrap();
+        orbit_core::app::run::write_run_state(rt.stored(), id, state).unwrap();
     }
 
     fn load_state(&self, rt: &OrbitRuntime, id: &str) -> PipelineState {
-        orbit_core::app::run::read_run_state(rt, id)
+        orbit_core::app::run::read_run_state(rt.stored(), id)
             .unwrap()
             .unwrap()
     }
@@ -1236,7 +1236,7 @@ fn cancel_task_leaf_requeues_by_default_and_block_is_explicit(fx: &Fixture) {
             .task_cancellation_policy
             .expect("cancel policy");
         assert_eq!(pol.block, block);
-        let hist = task::get_task_history(&rt, &tid).expect("task history");
+        let hist = task::get_task_history(rt.stored(), &tid).expect("task history");
         let entry = hist.last().expect("cancellation status event");
         let to_st = entry.to_status.map(|st| st.to_string());
         let want_ev = if block {
@@ -2383,7 +2383,7 @@ fn warnings_hold_findings_reach_run_show_and_readiness(fx: &Fixture) {
     );
     assert_eq!(got, (Some("succeeded"), Some("warnings")));
     assert_eq!(
-        task::get_task(&rt, &tid).unwrap().status,
+        task::get_task(rt.stored(), &tid).unwrap().status,
         TaskStatus::Proposed
     );
     let sel_in = json!({"approve_proposed": true, "run_id": drain});

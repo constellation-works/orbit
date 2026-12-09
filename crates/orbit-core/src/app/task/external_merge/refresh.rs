@@ -23,6 +23,7 @@ use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_bra
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -84,7 +85,7 @@ pub(crate) struct OpenDeliveryHead<'a> {
 /// head, in newest-first order. Completion independently checks each edge
 /// against Git before using it as delivery evidence.
 pub(crate) fn audited_delivery_refreshes(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     pr_number: &str,
     head_branch: &str,
@@ -95,7 +96,7 @@ pub(crate) fn audited_delivery_refreshes(
     let mut filter = AuditEventFilter {
         target_type: Some("pull_request".into()),
         target_id: Some(pr_number.into()),
-        workspace_id: Some(rt.workspace_id()?),
+        workspace_id: Some(rt.base().workspace_id()?),
         role: Some("system".into()),
         status: Some(AuditEventStatus::Success),
         limit: 100,
@@ -172,7 +173,7 @@ pub fn refresh_task_pull_request(
     actor: Option<&str>,
 ) -> Result<TaskPullRequestRefresh, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if !matches!(task.status, TaskStatus::Review | TaskStatus::Blocked) {
         return Err(refresh_refused(
             id,
@@ -182,9 +183,9 @@ pub fn refresh_task_pull_request(
             ),
         ));
     }
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
-    let candidate =
-        refresh_candidate(rt, task, &carried).map_err(|reason| refresh_refused(id, reason))?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
+    let candidate = refresh_candidate(rt.stored(), task, &carried)
+        .map_err(|reason| refresh_refused(id, reason))?;
 
     let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)
         .map_err(|error| remap_landing_refusal(id, error))?
@@ -304,7 +305,7 @@ pub(crate) fn refresh_run_delivery_pull_request(
     let Some(primary) = request.task_ids.iter().min() else {
         return refused("the request names no task".to_string());
     };
-    let task = task::get_task(rt, primary)?;
+    let task = task::get_task(rt.stored(), primary)?;
     if task.status.is_terminal() {
         return refused(format!("task '{primary}' is '{}'", task.status));
     }
@@ -380,7 +381,7 @@ pub(crate) fn refresh_open_delivery_head(
         "head_sha": previous_head,
     });
     record_refresh_audit(
-        rt,
+        rt.stored(),
         id,
         &pull_request,
         "requested",
@@ -426,7 +427,7 @@ pub(crate) fn refresh_open_delivery_head(
         ),
     };
     record_refresh_outcome(
-        rt,
+        rt.stored(),
         id,
         &pull_request,
         phase,
@@ -440,7 +441,7 @@ pub(crate) fn refresh_open_delivery_head(
 /// validation ran. Their publication edge is the proof completion
 /// subsequently accepted the exact merge.
 fn pipeline_refresh_has_delivery_evidence(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     pr_number: &str,
     detail: &Value,
@@ -492,7 +493,7 @@ fn merged_fields(mut request: Value, detail: Value) -> Value {
 }
 
 fn record_refresh_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     pull_request: &str,
     phase: &str,
@@ -512,14 +513,14 @@ fn record_refresh_outcome(
 }
 
 fn record_refresh_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     pull_request: &str,
     phase: &str,
     status: AuditEventStatus,
     detail: Value,
 ) -> Result<(), OrbitError> {
-    let workspace_id = runtime.workspace_id().ok();
+    let workspace_id = runtime.base().workspace_id().ok();
     record_system_audit_event(
         runtime,
         SystemAuditEvent {

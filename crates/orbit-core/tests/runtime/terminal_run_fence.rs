@@ -485,7 +485,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         assert_eq!(entered.trim(), "entered", "{label}");
 
         // Confirm worktree_setup admitted the task to this live run.
-        let in_progress = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let in_progress = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(in_progress.status, TaskStatus::InProgress, "{label}");
         assert_eq!(
             in_progress.job_run_id.as_deref(),
@@ -530,7 +530,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
             Some("human:operator"),
         )
         .unwrap();
-        let requeued = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let requeued = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(requeued.status, TaskStatus::Backlog, "{label}");
         let requeued_job_run_id = requeued.job_run_id.clone();
 
@@ -549,7 +549,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
         );
 
         // 1. Operator requeue was NOT undone; no failure handoff or PR ref written.
-        let after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(
             after.status,
             TaskStatus::Backlog,
@@ -564,7 +564,7 @@ fn late_step_result_after_interrupted_requeue_leaves_task_and_remote_unchanged()
             "{label}: late worker must not attach a PR ref: {:?}",
             after.external_refs
         );
-        let history = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         assert!(
             !history
                 .iter()
@@ -609,7 +609,7 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
 
         let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         assert_eq!(run.state, JobRunState::Success);
-        let task_after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let task_after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(task_after.status, TaskStatus::Review);
         assert!(
             task_after
@@ -643,7 +643,7 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
 
         let run = fx.jobs.get_job_run(&run_id).unwrap().unwrap();
         assert_eq!(run.state, JobRunState::Failed);
-        let task_after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let task_after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(task_after.status, TaskStatus::Blocked);
         let refs = fx.remote_refs();
         assert!(
@@ -698,7 +698,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 },
             )
             .unwrap();
-        let history = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         let actor = history
             .iter()
             .find(|entry| entry.event == "started")
@@ -725,7 +725,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 },
             )
             .unwrap();
-        let comments = task::get_task_comments(&fx.runtime, &fx.task_id).unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &fx.task_id).unwrap();
         let activity_actor = comments
             .iter()
             .find(|comment| comment.message == "Live activity recorded its progress.")
@@ -789,7 +789,9 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         )
         .unwrap();
 
-        let requeued_job_run_id = task::get_task(&fx.runtime, &fx.task_id).unwrap().job_run_id;
+        let requeued_job_run_id = task::get_task(fx.runtime.stored(), &fx.task_id)
+            .unwrap()
+            .job_run_id;
 
         let bound_host = EngineHost::new(&fx.runtime).with_run_id(&run.run_id);
         let assert_fenced = |label: &str, result: Result<Value, orbit_common::OrbitError>| {
@@ -946,7 +948,7 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         );
 
         // Verify task, bare remote and fake gh remain completely untouched.
-        let task_after = task::get_task(&fx.runtime, &fx.task_id).unwrap();
+        let task_after = task::get_task(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(task_after.status, TaskStatus::Backlog, "{terminal_state}");
         assert_eq!(
             task_after.job_run_id, requeued_job_run_id,
@@ -1082,7 +1084,7 @@ fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
                 .finalize_job_run(&run.run_id, terminal_state, Utc::now(), Some(50))
                 .unwrap()
         );
-        let before = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let before = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         let assert_fenced = |label: &str, result: Result<(), orbit_common::OrbitError>| {
             let err = result.expect_err(&format!("{terminal_state} {label} must be refused"));
             assert!(
@@ -1127,7 +1129,7 @@ fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
             host.admit_owed_criteria(&fx.task_id, &run.run_id, &owed),
         );
 
-        let after = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let after = task::get_task_history(fx.runtime.stored(), &fx.task_id).unwrap();
         assert_eq!(
             before.len(),
             after.len(),

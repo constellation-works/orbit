@@ -243,11 +243,12 @@ pub fn review_switches_view(
     policy: &OperationPolicy,
     now: DateTime<Utc>,
 ) -> JsonValue {
-    let switches =
-        match task::in_task_read_section(runtime, || review_switches_under(runtime, policy, now)) {
-            Ok(switches) => switches,
-            Err(error) => return json!({"healthy": false, "error": format!("unknown: {error}")}),
-        };
+    let switches = match task::in_task_read_section(runtime.stored(), || {
+        review_switches_under(runtime, policy, now)
+    }) {
+        Ok(switches) => switches,
+        Err(error) => return json!({"healthy": false, "error": format!("unknown: {error}")}),
+    };
     let mut view = serde_json::to_value(&switches).unwrap_or(JsonValue::Null);
     view["before_pr"]["line"] = JsonValue::String(switches.before_pr_line());
     view["before_landing"]["line"] = JsonValue::String(switches.before_landing_line());

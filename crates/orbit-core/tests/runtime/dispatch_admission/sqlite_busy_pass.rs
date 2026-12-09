@@ -175,7 +175,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
             Ok(())
         })
         .unwrap();
-    let report = gc::gc_runs(&runtime, true, None).unwrap();
+    let report = gc::gc_runs(runtime.stored(), true, None).unwrap();
     assert!(
         report.resource_minutes[0].rows_removed > 0,
         "GC must exercise its deletion path"
@@ -191,7 +191,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
         *failures
     );
     assert_eq!(
-        task::get_task(&writer, &task.id).unwrap().title,
+        task::get_task(writer.stored(), &task.id).unwrap().title,
         format!("updated during GC {}", attempted.load(Ordering::SeqCst))
     );
 }

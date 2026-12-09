@@ -7,7 +7,7 @@ use orbit_types::workflow::automation::members::*;
 use orbit_types::workflow::{JobRun, TASK_PILOT_PIPELINE_JOB};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::BundleCrews;
 
 /// The ship dispatcher turns selected task ids into singleton gate runs.
@@ -22,10 +22,7 @@ const DRAIN_JOB: &str = "workspace_auto_pipeline";
 /// the branch moved under a member's material since the claim froze its source
 /// is [`stale_tasks`]' per-task answer, which supersedes those members instead
 /// of failing the run [ORB-14476].
-pub(crate) fn claim(
-    runtime: &OrbitRuntime,
-    value: &Value,
-) -> Result<Option<MemberAttempt>, OrbitError> {
+pub(crate) fn claim(runtime: &Stored, value: &Value) -> Result<Option<MemberAttempt>, OrbitError> {
     let Some(claim) = value
         .get("state_automation")
         .filter(|claim| !claim.is_null())
@@ -69,7 +66,7 @@ pub(crate) fn claim(
 /// `owner_run_id`, the run whose reservation the step acts for, is the run the
 /// claim's action is bound to.
 pub(crate) fn require_claim_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
     owner_run_id: Option<&str>,
@@ -102,7 +99,7 @@ pub(crate) fn require_claim_owner(
 /// own. A pilot a live `--approve-proposed` drain dispatched may also mix,
 /// under [`verified_drain_pilot`], when crews changed after selection
 /// [ORB-21839].
-pub(crate) fn bundle_crews(runtime: &OrbitRuntime, run: &JobRun, input: &Value) -> BundleCrews {
+pub(crate) fn bundle_crews(runtime: &Stored, run: &JobRun, input: &Value) -> BundleCrews {
     if run.job_id == AUTO_DISPATCH_JOB {
         return BundleCrews::AutoDispatchSingletons;
     }
@@ -141,7 +138,7 @@ pub(crate) fn bundle_crews(runtime: &OrbitRuntime, run: &JobRun, input: &Value) 
 /// re-partitions by live crew before any pilot worker runs, so no task is
 /// assessed under a crew an operator has since replaced and no stale
 /// assessment is promoted: the pilot assessment is made fresh in this run.
-fn verified_drain_pilot(runtime: &OrbitRuntime, run: &JobRun, input: &Value) -> bool {
+fn verified_drain_pilot(runtime: &Stored, run: &JobRun, input: &Value) -> bool {
     if input.get("promotion_authorized").and_then(Value::as_bool) != Some(true) {
         return false;
     }

@@ -31,32 +31,34 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_disk_space(probe.runtime.base())
     }),
     DoctorProbe::one("search-index", |probe| {
-        doctor_check_search_index(probe.runtime)
+        doctor_check_search_index(probe.runtime.stored())
     })
     .slow(),
     DoctorProbe::one("stale-locks", |probe| {
         doctor_check_stale_locks(probe.runtime.base())
     }),
-    DoctorProbe::one("job-runs", |probe| doctor_check_job_runs(probe.runtime)),
+    DoctorProbe::one("job-runs", |probe| {
+        doctor_check_job_runs(probe.runtime.stored())
+    }),
     DoctorProbe::one("pull-settlements", |probe| {
-        doctor_check_pull_settlements(probe.runtime)
+        doctor_check_pull_settlements(probe.runtime.stored())
     }),
     DoctorProbe::one("pull-protocol", |probe| {
         doctor_check_pull_protocol(probe.runtime)
     }),
     DoctorProbe::one("pull-gates", |probe| doctor_check_pull_gates(probe.runtime)),
     DoctorProbe::one("task-reservations", |probe| {
-        doctor_check_task_reservations(probe.runtime)
+        doctor_check_task_reservations(probe.runtime.stored())
     }),
     DoctorProbe::one("task-relations", |probe| {
         doctor_check_task_relations(probe.runtime.base())
     })
     .slow(),
     DoctorProbe::one("infra-blocked-tasks", |probe| {
-        doctor_check_infra_blocked_tasks(probe.runtime)
+        doctor_check_infra_blocked_tasks(probe.runtime.stored())
     }),
     DoctorProbe::one("blocked-task-recovery", |probe| {
-        doctor_check_blocked_task_recovery(probe.runtime)
+        doctor_check_blocked_task_recovery(probe.runtime.stored())
     }),
     DoctorProbe::one("automation-consumers", |probe| {
         doctor_check_stalled_automation(probe.runtime)
@@ -162,7 +164,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_plugin_builds(probe.runtime)
     }),
     DoctorProbe::one("store-retention", |probe| {
-        doctor_check_store_retention(probe.runtime)
+        doctor_check_store_retention(probe.runtime.stored())
     })
     .slow(),
     DoctorProbe::one("worktree-reclaim", |probe| {

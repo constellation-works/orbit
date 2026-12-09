@@ -222,7 +222,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let key = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+    let key = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let state = store
         .read()
@@ -283,7 +283,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     let minted_id = land_and_evaluate(&fixture, &runtime, "landed delivery\n")
         .expect("the next delivery mints a review task");
     assert_ne!(minted_id, stale_task.id.to_string());
-    let minted = task::get_task(&runtime, &minted_id).unwrap();
+    let minted = task::get_task(runtime.stored(), &minted_id).unwrap();
 
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
         &runtime,
@@ -319,7 +319,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     assert!(active.action_id.is_none());
     let retry_at = active.retry_after.unwrap();
     assert!(retry_at > now);
-    let closed = task::get_task(&runtime, &minted_id).unwrap();
+    let closed = task::get_task(runtime.stored(), &minted_id).unwrap();
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
         &runtime,
         "orbit.auto_task",
@@ -351,7 +351,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         .action_id
         .unwrap();
     assert_ne!(retry_id, minted_id);
-    let retry = task::get_task(&runtime, &retry_id).unwrap();
+    let retry = task::get_task(runtime.stored(), &retry_id).unwrap();
     let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
         &runtime,
         "orbit.auto_task",

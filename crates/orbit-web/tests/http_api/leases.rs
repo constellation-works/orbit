@@ -187,11 +187,11 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             let id = granted["lease"]["lease_id"].as_str().unwrap();
             assert_eq!(
                 json_ok(operator.get(&format!("/api/leases/{id}"))),
-                lease::show(&runtime, json!({"lease_id": id})).unwrap()
+                lease::show(runtime.stored(), json!({"lease_id": id})).unwrap()
             );
             assert_eq!(
                 json_ok(read_only.get("/api/leases")),
-                lease::list(&runtime).unwrap()
+                lease::list(runtime.stored()).unwrap()
             );
             let refused = json_ok(operator.send(
                 "POST",
@@ -225,7 +225,7 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             let check = json!({"paths": ["file:held.txt"], "lease_id": id});
             assert_eq!(
                 json_ok(read_only.send("POST", "/api/leases/check", check.clone())),
-                lease::check(&runtime, check).unwrap()
+                lease::check(runtime.stored(), check).unwrap()
             );
             for (method, path) in [
                 ("POST", "/api/leases".to_string()),
@@ -244,7 +244,13 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             // that does not exist, and the refusal writes no audit row.
             let denied_rows = || {
                 orbit_core::app::audit::list_audit_events_with_kind(
-                    &runtime, None, None, None, None, None, 200,
+                    runtime.stored(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    200,
                 )
                 .unwrap()
                 .len()
@@ -314,7 +320,7 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             assert_eq!(renewed["renewed"], true);
             assert_eq!(
                 renewed["lease"],
-                lease::show(&runtime, json!({"lease_id": id})).unwrap()["lease"]
+                lease::show(runtime.stored(), json!({"lease_id": id})).unwrap()["lease"]
             );
             assert_eq!(
                 operator
@@ -332,7 +338,7 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             assert_eq!(expanded["queued"], json!([]), "{expanded}");
             assert_eq!(
                 expanded["lease"],
-                lease::show(&runtime, json!({"lease_id": id})).unwrap()["lease"]
+                lease::show(runtime.stored(), json!({"lease_id": id})).unwrap()["lease"]
             );
             let default_renewal = json_ok(
                 operator
@@ -373,11 +379,11 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             assert_eq!(released["released"], true);
             assert_eq!(
                 released["lease"],
-                lease::show(&runtime, json!({"lease_id": id})).unwrap()["lease"]
+                lease::show(runtime.stored(), json!({"lease_id": id})).unwrap()["lease"]
             );
             assert_eq!(
                 json_ok(operator.send("DELETE", &format!("/api/leases/{id}"), Value::Null)),
-                lease::release(&runtime, json!({"lease_id": id}), None, None).unwrap()
+                lease::release(runtime.stored(), json!({"lease_id": id}), None, None).unwrap()
             );
             assert_eq!(json_ok(operator.get("/api/leases")), json!({"leases": []}));
             assert_eq!(operator.get("/api/leases?workspace=missing").status(), 404);

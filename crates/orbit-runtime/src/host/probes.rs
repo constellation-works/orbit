@@ -28,6 +28,7 @@ use super::signal::HostSignalProbe;
 use super::signal::ScheduledShutdown;
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::stored::Stored;
 
 /// Days an execution claim in this workspace counts as evidence that the
 /// claiming host serves it for creation-time crew draws. Fixed, not a
@@ -102,31 +103,8 @@ impl RuntimeKernel {
         self
     }
 
-    /// The operating systems that count as serving this workspace for
-    /// creation-time draws: this host's, when known, plus the recorded OS
-    /// of each registered host with durable evidence, scoped to this
-    /// workspace, that it pulled here recently — an execution claim in
-    /// this workspace's own claim records within the last seven days.
-    /// A registered host with no
-    /// such claim (it serves only other workspaces, or none) never
-    /// counts, and a follower that stops pulling ages out when its last
-    /// claim leaves the window. Unreadable claim records leave only this
-    /// host's OS, which is exactly the single-host draw behaviour.
     pub fn serving_host_oses(&self) -> std::collections::BTreeSet<orbit_types::task::HostOs> {
-        let mut oses = std::collections::BTreeSet::new();
-        oses.extend(self.base().host_os);
-        if self.base().registered_host_oses.is_empty() {
-            return oses;
-        }
-        let Ok(recent) = self.recently_claiming_machines() else {
-            return oses;
-        };
-        for (machine_id, os) in &self.base().registered_host_oses {
-            if recent.contains_key(machine_id) {
-                oses.insert(*os);
-            }
-        }
-        oses
+        self.stored().serving_host_oses()
     }
 
     /// Which registered hosts run one of `wanted`, and whether each is
@@ -176,31 +154,10 @@ impl RuntimeKernel {
         Some(format!("registered {names} host(s): {hosts}"))
     }
 
-    /// Machines with an execution claim in this workspace created or
-    /// updated within [`SERVING_CLAIM_EVIDENCE_DAYS`], by machine id, with
-    /// the name the claim recorded. Propagate unreadable records so callers
-    /// can distinguish missing evidence from an unsuccessful inspection.
     fn recently_claiming_machines(
         &self,
     ) -> Result<std::collections::BTreeMap<String, Option<String>>, OrbitError> {
-        let cutoff = Utc::now() - Duration::days(SERVING_CLAIM_EVIDENCE_DAYS);
-        let claims = self.stores().tasks().inspect_execution_claims()?;
-        let mut recent = std::collections::BTreeMap::new();
-        for claim in claims.iter().filter(|claim| {
-            [&claim.updated_at, &claim.created_at]
-                .into_iter()
-                .filter_map(|stamp| DateTime::parse_from_rfc3339(stamp).ok())
-                .any(|stamp| stamp.with_timezone(&Utc) >= cutoff)
-        }) {
-            let location = &claim.claim.executed_on;
-            let name = recent
-                .entry(location.machine_id.clone())
-                .or_insert_with(|| None);
-            if name.is_none() {
-                name.clone_from(&location.machine_name);
-            }
-        }
-        Ok(recent)
+        self.stored().recently_claiming_machines()
     }
 
     /// Read the browser kit admission checks `ui` tasks against from `home`
@@ -408,6 +365,160 @@ impl RuntimeKernel {
         Ok(self.resource_profiles()?.lookup(lookup))
     }
 
+    pub fn record_admission_forecast(
+        &self,
+        record: &AdmissionForecastRecord,
+    ) -> Result<(), OrbitError> {
+        self.stored().record_admission_forecast(record)
+    }
+
+    pub fn forecast_accuracy_measured(
+        &self,
+        selection: AccuracySelection,
+        report_at: DateTime<Utc>,
+    ) -> Result<ForecastAccuracy, OrbitError> {
+        self.stored()
+            .forecast_accuracy_measured(selection, report_at)
+    }
+
+    /// Read the host's load from `<proc_root>/{stat,meminfo}` instead of
+    /// `/proc`, so a fixture can present a measured host.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_host_load_proc_root(mut self, proc_root: PathBuf) -> Self {
+        self.host_mut().host_load = Arc::new(HostLoadProbe::new(proc_root));
+        self
+    }
+
+    /// Decide admissions against the host load forecast, serialized with
+    /// every other admitter on this host: under the host admission lock,
+    /// build the forecast, let `decide` choose, and reserve each task it
+    /// admitted, so the next admitter in any process counts it before its run
+    /// exists.
+    ///
+    /// The running set, reservations and baseline are read fresh inside the
+    /// lock on every call; profiles come from the profile cache. `decide`
+    /// runs while the store is locked for writing: it must only compute over
+    /// the forecast, and not call the store, the network or a subprocess.
+    pub fn admit_against_forecast<T>(
+        &self,
+        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.admit_against_forecast_at(Utc::now(), decide)
+    }
+
+    /// [`Self::admit_against_forecast`] as of `now`: the clock delivery ages,
+    /// reservation expiry and new reservations are measured on.
+    pub fn admit_against_forecast_at<T>(
+        &self,
+        now: DateTime<Utc>,
+        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.admit_against_forecast_replacing_at(now, &[], decide)
+    }
+
+    /// Exchange reservation keys while computing the decision under one host
+    /// lock. Returning an error preserves the old reservations.
+    pub fn admit_against_forecast_replacing_at<T>(
+        &self,
+        now: DateTime<Utc>,
+        remove: &[(&str, &str)],
+        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        let profiles = self.resource_profiles()?;
+        let horizon = orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
+        let store = self.sqlite_store()?;
+        // Any wait for a CPU window happens here, outside the lock.
+        self.host().host_load.prepare();
+        let jobs = delivery_jobs();
+        let expire_before = now - Duration::minutes(RESERVATION_TTL_MINUTES);
+        let resource_minutes_since = now - Duration::minutes(BASELINE_HISTORY_MINUTES);
+        store.write(|tx| {
+            let repo = tx.admission_load();
+            repo.delete_expired_reservations(expire_before)?;
+            for (workspace, task) in remove {
+                repo.delete_task_reservations(workspace, task)?;
+            }
+            let reservations = repo.reservations()?;
+            let since = reservations.first().map(|first| first.reserved_at);
+            let load = AdmissionLoad {
+                runs: repo.delivery_runs(&jobs, since)?,
+                reservations,
+                host_minutes: repo.host_minutes(resource_minutes_since)?,
+                run_minutes: repo.run_minutes(resource_minutes_since)?,
+            };
+            let forecast = build_forecast(
+                &load,
+                Arc::clone(&profiles),
+                self.host().host_load.measure(now),
+                horizon,
+                now,
+            );
+            let decision = decide(&forecast)?;
+            let decided: Vec<NewAdmissionReservation> =
+                decision.admitted.into_iter().map(new_reservation).collect();
+            // A task holds one reservation: this decision's rows replace the
+            // ones an earlier decision wrote for the same task, while the
+            // rows it writes together (a pending pull's alternatives) stay.
+            let mut replaced = BTreeSet::new();
+            for reservation in &decided {
+                if replaced.insert((&reservation.workspace_id, &reservation.task_id)) {
+                    repo.delete_task_reservations(&reservation.workspace_id, &reservation.task_id)?;
+                }
+            }
+            for reservation in &decided {
+                repo.put_reservation(reservation, now)?;
+            }
+            Ok(decision.outcome)
+        })
+    }
+
+    pub fn release_admission_reservations(
+        &self,
+        remove: &[(&str, &str)],
+    ) -> Result<(), OrbitError> {
+        self.stored().release_admission_reservations(remove)
+    }
+
+    fn host_resource_paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![
+            self.paths().repo_root.clone(),
+            self.shared_root().join("state/worktrees"),
+            self.global_root(),
+        ];
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+}
+
+impl Stored {
+    /// The operating systems that count as serving this workspace for
+    /// creation-time draws: this host's, when known, plus the recorded OS
+    /// of each registered host with durable evidence, scoped to this
+    /// workspace, that it pulled here recently — an execution claim in
+    /// this workspace's own claim records within the last seven days.
+    /// A registered host with no
+    /// such claim (it serves only other workspaces, or none) never
+    /// counts, and a follower that stops pulling ages out when its last
+    /// claim leaves the window. Unreadable claim records leave only this
+    /// host's OS, which is exactly the single-host draw behaviour.
+    pub fn serving_host_oses(&self) -> std::collections::BTreeSet<orbit_types::task::HostOs> {
+        let mut oses = std::collections::BTreeSet::new();
+        oses.extend(self.base().host_os);
+        if self.base().registered_host_oses.is_empty() {
+            return oses;
+        }
+        let Ok(recent) = self.recently_claiming_machines() else {
+            return oses;
+        };
+        for (machine_id, os) in &self.base().registered_host_oses {
+            if recent.contains_key(machine_id) {
+                oses.insert(*os);
+            }
+        }
+        oses
+    }
+
     /// Record one drain admission pass's forecast and decisions, for the
     /// forecast accuracy report.
     pub fn record_admission_forecast(
@@ -512,97 +623,6 @@ impl RuntimeKernel {
         Ok(report)
     }
 
-    /// Read the host's load from `<proc_root>/{stat,meminfo}` instead of
-    /// `/proc`, so a fixture can present a measured host.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_host_load_proc_root(mut self, proc_root: PathBuf) -> Self {
-        self.host_mut().host_load = Arc::new(HostLoadProbe::new(proc_root));
-        self
-    }
-
-    /// Decide admissions against the host load forecast, serialized with
-    /// every other admitter on this host: under the host admission lock,
-    /// build the forecast, let `decide` choose, and reserve each task it
-    /// admitted, so the next admitter in any process counts it before its run
-    /// exists.
-    ///
-    /// The running set, reservations and baseline are read fresh inside the
-    /// lock on every call; profiles come from the profile cache. `decide`
-    /// runs while the store is locked for writing: it must only compute over
-    /// the forecast, and not call the store, the network or a subprocess.
-    pub fn admit_against_forecast<T>(
-        &self,
-        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        self.admit_against_forecast_at(Utc::now(), decide)
-    }
-
-    /// [`Self::admit_against_forecast`] as of `now`: the clock delivery ages,
-    /// reservation expiry and new reservations are measured on.
-    pub fn admit_against_forecast_at<T>(
-        &self,
-        now: DateTime<Utc>,
-        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        self.admit_against_forecast_replacing_at(now, &[], decide)
-    }
-
-    /// Exchange reservation keys while computing the decision under one host
-    /// lock. Returning an error preserves the old reservations.
-    pub fn admit_against_forecast_replacing_at<T>(
-        &self,
-        now: DateTime<Utc>,
-        remove: &[(&str, &str)],
-        decide: impl FnOnce(&HostLoadForecast) -> Result<ForecastDecision<T>, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        let profiles = self.resource_profiles()?;
-        let horizon = orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
-        let store = self.sqlite_store()?;
-        // Any wait for a CPU window happens here, outside the lock.
-        self.host().host_load.prepare();
-        let jobs = delivery_jobs();
-        let expire_before = now - Duration::minutes(RESERVATION_TTL_MINUTES);
-        let resource_minutes_since = now - Duration::minutes(BASELINE_HISTORY_MINUTES);
-        store.write(|tx| {
-            let repo = tx.admission_load();
-            repo.delete_expired_reservations(expire_before)?;
-            for (workspace, task) in remove {
-                repo.delete_task_reservations(workspace, task)?;
-            }
-            let reservations = repo.reservations()?;
-            let since = reservations.first().map(|first| first.reserved_at);
-            let load = AdmissionLoad {
-                runs: repo.delivery_runs(&jobs, since)?,
-                reservations,
-                host_minutes: repo.host_minutes(resource_minutes_since)?,
-                run_minutes: repo.run_minutes(resource_minutes_since)?,
-            };
-            let forecast = build_forecast(
-                &load,
-                Arc::clone(&profiles),
-                self.host().host_load.measure(now),
-                horizon,
-                now,
-            );
-            let decision = decide(&forecast)?;
-            let decided: Vec<NewAdmissionReservation> =
-                decision.admitted.into_iter().map(new_reservation).collect();
-            // A task holds one reservation: this decision's rows replace the
-            // ones an earlier decision wrote for the same task, while the
-            // rows it writes together (a pending pull's alternatives) stay.
-            let mut replaced = BTreeSet::new();
-            for reservation in &decided {
-                if replaced.insert((&reservation.workspace_id, &reservation.task_id)) {
-                    repo.delete_task_reservations(&reservation.workspace_id, &reservation.task_id)?;
-                }
-            }
-            for reservation in &decided {
-                repo.put_reservation(reservation, now)?;
-            }
-            Ok(decision.outcome)
-        })
-    }
-
     /// Delete capacity under the host lock without sampling load or profiles.
     pub fn release_admission_reservations(
         &self,
@@ -619,19 +639,41 @@ impl RuntimeKernel {
         })
     }
 
-    fn host_resource_paths(&self) -> Vec<PathBuf> {
-        let mut paths = vec![
-            self.paths().repo_root.clone(),
-            self.shared_root().join("state/worktrees"),
-            self.global_root(),
-        ];
-        paths.sort();
-        paths.dedup();
-        paths
+    /// Machines with an execution claim in this workspace created or
+    /// updated within [`SERVING_CLAIM_EVIDENCE_DAYS`], by machine id, with
+    /// the name the claim recorded. Propagate unreadable records so callers
+    /// can distinguish missing evidence from an unsuccessful inspection.
+    fn recently_claiming_machines(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Option<String>>, OrbitError> {
+        let cutoff = Utc::now() - Duration::days(SERVING_CLAIM_EVIDENCE_DAYS);
+        let claims = self.stores().tasks().inspect_execution_claims()?;
+        let mut recent = std::collections::BTreeMap::new();
+        for claim in claims.iter().filter(|claim| {
+            [&claim.updated_at, &claim.created_at]
+                .into_iter()
+                .filter_map(|stamp| DateTime::parse_from_rfc3339(stamp).ok())
+                .any(|stamp| stamp.with_timezone(&Utc) >= cutoff)
+        }) {
+            let location = &claim.claim.executed_on;
+            let name = recent
+                .entry(location.machine_id.clone())
+                .or_insert_with(|| None);
+            if name.is_none() {
+                name.clone_from(&location.machine_name);
+            }
+        }
+        Ok(recent)
     }
 }
 
 impl RuntimeKernel {
+    pub fn locate_provider_launcher(&self, program: &str) -> Option<std::path::PathBuf> {
+        self.base().locate_provider_launcher(program)
+    }
+}
+
+impl Base {
     /// Where a dispatch from this workspace would launch an executor's
     /// `program` from, or `None` when it would fail to find it. Uses the same
     /// lookup as dispatch (`PATH`, conventional home bins, system prefixes).

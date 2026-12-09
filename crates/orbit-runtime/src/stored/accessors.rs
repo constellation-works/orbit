@@ -1,4 +1,5 @@
-//! Stored-layer accessors on [`RuntimeKernel`]: opened stores, definition stores, and workspace catalog.
+//! Stored-layer accessors: opened stores, definition stores, and workspace catalog, as
+//! [`Stored`] methods and the [`RuntimeKernel`] forwarders to them.
 
 use orbit_common::OrbitError;
 use std::sync::Arc;
@@ -6,6 +7,7 @@ use std::sync::Arc;
 use super::stores::OrbitStores;
 use super::workspace::catalog;
 use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 impl RuntimeKernel {
     pub fn stores(&self) -> &OrbitStores {
@@ -21,20 +23,20 @@ impl RuntimeKernel {
     }
 
     pub fn workspace_catalog(&self) -> Option<&Arc<dyn catalog::WorkspaceCatalog>> {
-        self.stored().workspace_catalog.as_ref()
+        self.stored().workspace_catalog()
     }
 
     pub fn list_executor_defs(
         &self,
     ) -> Result<Vec<orbit_types::workflow::ExecutorDef>, OrbitError> {
-        self.stores().executors().read().executor_def().list()
+        self.stored().list_executor_defs()
     }
 
     pub fn get_executor_def(
         &self,
         name: &str,
     ) -> Result<Option<orbit_types::workflow::ExecutorDef>, OrbitError> {
-        self.stores().executors().read().executor_def().get(name)
+        self.stored().get_executor_def(name)
     }
 
     pub fn upsert_executor_def(
@@ -51,5 +53,24 @@ impl RuntimeKernel {
         name: &str,
     ) -> Result<Option<orbit_types::policy::PolicyDef>, OrbitError> {
         self.stores().policies().read().policy_def().get(name)
+    }
+}
+
+impl Stored {
+    pub fn workspace_catalog(&self) -> Option<&Arc<dyn catalog::WorkspaceCatalog>> {
+        self.workspace_catalog.as_ref()
+    }
+
+    pub fn list_executor_defs(
+        &self,
+    ) -> Result<Vec<orbit_types::workflow::ExecutorDef>, OrbitError> {
+        self.stores().executors().read().executor_def().list()
+    }
+
+    pub fn get_executor_def(
+        &self,
+        name: &str,
+    ) -> Result<Option<orbit_types::workflow::ExecutorDef>, OrbitError> {
+        self.stores().executors().read().executor_def().get(name)
     }
 }

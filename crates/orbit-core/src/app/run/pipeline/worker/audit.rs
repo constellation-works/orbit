@@ -3,17 +3,18 @@
 use super::*;
 use crate::app::run::WorkerScopeCgroup;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The bounded process snapshot captured when this run's watchdog tripped.
 /// Resource evidence is workspace-scoped and contains no argv or env.
 pub fn worker_resource_limit_evidence(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<Option<orbit_store::contract::WorkerResourceLimitEvidence>, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .worker_resource_limit()
-        .get(&rt.workspace_id()?, run_id)
+        .get(&rt.base().workspace_id()?, run_id)
 }
 
 /// [ORB-12903] A run that failed after its worker scope hit a memory or
@@ -22,7 +23,7 @@ pub fn worker_resource_limit_evidence(
 /// error wins). Only this process's own `orbit-worker-*` scope counts, so
 /// an uncontained worker never blames its launcher's other work on itself.
 pub(super) fn record_worker_resource_limit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     started_at: chrono::DateTime<Utc>,
     finished_at: chrono::DateTime<Utc>,

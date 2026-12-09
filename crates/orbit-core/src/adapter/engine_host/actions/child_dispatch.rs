@@ -25,8 +25,8 @@ use orbit_types::workflow::{ChildDispatch, ChildDispatchPhase};
 use serde_json::Value;
 use std::ffi::OsStr;
 
-use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
+use crate::runtime::Stored;
 
 /// Audit command for a child submission attempt, successful or not.
 const CHILD_DISPATCH_AUDIT: &str = "pipeline.child_dispatch";
@@ -81,7 +81,7 @@ pub(super) fn parent_run_id(input: &Value) -> Option<String> {
 /// error names the child run id so an operator can still reach the work that
 /// was successfully submitted.
 pub(super) fn checkpoint_submitted_child(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     parent_run_id: Option<&str>,
     dispatch: &ChildDispatch,
@@ -152,7 +152,7 @@ pub(super) fn checkpoint_submitted_child(
 /// because cancellation marks the parent terminal before it settles open
 /// dispatches, and closing one here first would skip its cascade.
 pub(super) fn advance_child_phase(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     parent_run_id: Option<&str>,
     child_run_id: &str,
     phase: ChildDispatchPhase,
@@ -193,7 +193,7 @@ pub(super) fn advance_child_phase(
 /// success with the message kept in the payload; any other non-success
 /// status stays a failure the incident list reports.
 pub(super) fn record_child_wait_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     parent_run_id: Option<&str>,
     child_run_id: &str,
@@ -233,7 +233,7 @@ pub(super) fn record_child_wait_outcome(
 /// one, else the child's own recorded reason, always prefixed by the run and
 /// status so a row without any reason still says which child to inspect.
 fn child_wait_message(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     child_run_id: &str,
     status: &PipelineWaitStatus,
     error_message: Option<&str>,
@@ -261,7 +261,7 @@ fn child_wait_message(
 /// The concrete `orbit.pipeline.invoke` error is the diagnosis: capacity,
 /// dependency, and lock waits all look identical from outside without it.
 pub(super) fn record_dispatch_failure(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     parent_run_id: Option<&str>,
     parent_step_id: Option<&str>,
@@ -291,7 +291,7 @@ pub(super) fn record_dispatch_failure(
 }
 
 fn record_child_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     audit: ChildAudit<'_>,
 ) -> Result<(), DispatchError> {
@@ -318,12 +318,18 @@ fn record_child_audit(
             status,
             exit_code: i32::from(status != AuditEventStatus::Success),
             duration_ms: 0,
-            working_directory: runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: Some(arguments_json),
             stdout_truncated: None,
             stderr_truncated: None,
             error_message: error_message.map(ToOwned::to_owned),
             host: runtime
+                .base()
                 .execution_env_policy()
                 .process_env()
                 .hostname()

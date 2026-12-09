@@ -158,13 +158,13 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
             leaf.pair.owner_task(filed["id"].as_str().unwrap())["relations"],
             stored
         );
-        let before = task::list_tasks(owner).unwrap().len();
+        let before = task::list_tasks(owner.stored()).unwrap().len();
         let refused = file(&foreign).unwrap_err().to_string();
         assert!(
             refused.contains("not a task in the claimed task's workspace"),
             "{tags:?}: {refused}"
         );
-        assert_eq!(task::list_tasks(owner).unwrap().len(), before);
+        assert_eq!(task::list_tasks(owner.stored()).unwrap().len(), before);
         let (_, worker) = leaf.claim();
         task::mutate_execution_claim(
             owner,

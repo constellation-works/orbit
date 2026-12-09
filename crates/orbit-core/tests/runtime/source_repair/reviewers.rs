@@ -41,7 +41,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .github_pr_number(),
         Some("17")
@@ -61,7 +61,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         "review_gate_settle"
     };
     changed.pipeline[settle]["reviewed_head_sha"] = json!(f.base);
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed).unwrap();
     let error = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
@@ -79,7 +79,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         std::fs::read_to_string(checkout.join("source.txt")).unwrap(),
         "base\n"
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
     let resumed = f.action("candidate_resume", json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}));
     assert_eq!(resumed["reused_head_sha"], f.head);
     assert_eq!(resumed["reused_branch"], f.branch);
@@ -216,7 +216,8 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
             } else {
                 f.state.pipeline[step][key] = value;
             }
-            orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state)
+                .unwrap();
             std::fs::write(&job_path, serde_yaml::to_string(&job).unwrap()).unwrap();
             for (action, input) in [
                 ("inspect", f.request("inspect")),
@@ -234,14 +235,14 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
                 );
             }
             assert!(
-                !task::get_task_history(&f.runtime, &f.task)
+                !task::get_task_history(f.runtime.stored(), &f.task)
                     .unwrap()
                     .iter()
                     .any(|entry| entry.event == "source_repair_reserved"),
                 "{case} must not reserve authority"
             );
             assert_eq!(
-                task::get_task(&f.runtime, &f.task).unwrap().status,
+                task::get_task(f.runtime.stored(), &f.task).unwrap().status,
                 TaskStatus::Review
             );
             assert_eq!(git(&f.repo, &["rev-parse", &f.branch]), f.head);
@@ -314,7 +315,7 @@ fn unreviewed_pushed_head_holds_the_owner_resume() {
         .iter()
         .position(|step| step["id"] == "push")
         .unwrap() as u32;
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let implementation = state.pipeline["review_gate_settle"]["implementation_head_sha"]

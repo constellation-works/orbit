@@ -12,9 +12,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::RuntimeKernel;
 use crate::base::config::unlocked::UnlockedContextPaths;
 use crate::base::path::declared_context::{DeclaredContextFiles, declared_context_files};
+use crate::stored::Stored;
 
 /// One requested selector of a candidate that overlaps a selector an
 /// `in-progress` / `review` task holds.
@@ -43,20 +43,16 @@ pub struct TaskLockIndex {
 }
 
 impl TaskLockIndex {
-    pub fn load(
-        runtime: &RuntimeKernel,
-        requested_task_ids: &[String],
-    ) -> Result<Self, OrbitError> {
+    pub fn load(runtime: &Stored, requested_task_ids: &[String]) -> Result<Self, OrbitError> {
         let envelopes = runtime
-            .stored()
             .task()
             .candidates(&Default::default(), usize::MAX)?
             .items;
         Ok(Self::from_envelopes(
             envelopes,
             requested_task_ids,
-            runtime.unlocked_context_paths().clone(),
-            runtime.footprint_lock_modes().clone(),
+            runtime.base().unlocked_context_paths().clone(),
+            runtime.base().footprint_lock_modes().clone(),
         ))
     }
 

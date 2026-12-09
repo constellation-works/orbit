@@ -97,7 +97,7 @@ fn registry_state(global_root: &Path) -> DashboardState {
 /// Metadata selection used by the aggregate exposes a runtime's binding.
 fn runtime_task_titles(runtime: &FixtureRuntime) -> Vec<String> {
     task::task_candidates(
-        runtime,
+        runtime.stored(),
         &Default::default(),
         orbit_types::task::DEFAULT_TASK_LIST_LIMIT,
     )

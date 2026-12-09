@@ -90,7 +90,7 @@ impl PullPeer for RoutedPullPeer<'_> {
     }
 
     fn discard(&self, request: &AdmissionRequest) -> Result<(), OrbitError> {
-        crate::unit::distributed::release_pull_capacity(self.runtime, request)
+        crate::unit::distributed::release_pull_capacity(self.runtime.stored(), request)
     }
 
     fn request(
@@ -163,8 +163,11 @@ impl PullPeer for RoutedPullPeer<'_> {
             .flatten();
         if let (Some(leaf), Some(object)) = (leaf, input.as_object_mut()) {
             let attribution = leaf_attribution(&leaf);
-            let worktree = crate::app::run::recorded_run_worktree(self.runtime, &leaf.run_id);
-            if let Some(effort) = crate::app::agent::leaf_reported_effort(self.runtime, &leaf) {
+            let worktree =
+                crate::app::run::recorded_run_worktree(self.runtime.stored(), &leaf.run_id);
+            if let Some(effort) =
+                crate::app::agent::leaf_reported_effort(self.runtime.stored(), &leaf)
+            {
                 object.insert(
                     "reasoning_effort".into(),
                     Value::String(effort.unwrap_or_else(|| {

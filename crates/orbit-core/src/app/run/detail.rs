@@ -8,6 +8,7 @@ use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RecordedJobRun,
     display_steps_with_agent_execution_to_json, project_job_run, run_display_steps,
 };
+use crate::runtime::Stored;
 use crate::runtime::audit::run::{RunAuditView, RunProviderProcess};
 use crate::{JobRun, NotFoundKind, OrbitError, OrbitRuntime};
 
@@ -21,7 +22,7 @@ use crate::{JobRun, NotFoundKind, OrbitError, OrbitRuntime};
 /// The terminal diagnostic also comes from this view. Nothing is cached across requests, so
 /// provider-process liveness is still probed on every fetch.
 struct LazyRunAuditView<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Stored,
     run_id: &'a str,
     cached: RefCell<Option<Result<RunAuditView, String>>>,
 }
@@ -47,16 +48,16 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
     // child-dispatch lineage the CLI already showed.
     let run_id = run.run_id.as_str();
     let state = or_warn(
-        crate::app::run::read_run_state(runtime, run_id),
+        crate::app::run::read_run_state(runtime.stored(), run_id),
         run_id,
         "pipeline state",
     );
     let evidence = or_warn(
-        crate::app::run::activity_invocation_evidence(runtime, run_id),
+        crate::app::run::activity_invocation_evidence(runtime.stored(), run_id),
         run_id,
         "invocation evidence",
     );
-    let url = crate::runtime::run_permalink_url(runtime, run);
+    let url = crate::runtime::run_permalink_url(runtime.stored(), run);
     let mut full = project_job_run(
         run,
         JobRunProjectionProfile::FullDetailSiblingSteps,
@@ -78,7 +79,10 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
         .collect::<Vec<_>>();
     let children = load_child_runs(runtime, &child_ids);
     let titles = or_warn(
-        super::task_labels::task_titles(runtime, std::iter::once(run).chain(children.values())),
+        super::task_labels::task_titles(
+            runtime.stored(),
+            std::iter::once(run).chain(children.values()),
+        ),
         run_id,
         "task titles",
     );
@@ -110,7 +114,7 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
     // carries both, so the page does not fetch each child to find the cause.
     super::failure::attach_run_failure_context(runtime, run, state.as_ref(), &mut full);
     let audit_view = LazyRunAuditView {
-        runtime,
+        runtime: runtime.stored(),
         run_id,
         cached: RefCell::new(None),
     };
@@ -174,10 +178,7 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
 /// and pipeline state alone: the live sections (provider processes, pull
 /// claim and drain occupancy) need the workspace's runtime and are empty.
 /// `recorded_workspace` names the workspace the records are under.
-pub(super) fn recorded_run_detail_to_json(
-    reader: &OrbitRuntime,
-    recorded: &RecordedJobRun,
-) -> Value {
+pub(super) fn recorded_run_detail_to_json(reader: &Stored, recorded: &RecordedJobRun) -> Value {
     let run = &recorded.run;
     let run_id = run.run_id.as_str();
     let state = recorded.state.as_ref();
@@ -229,7 +230,7 @@ fn load_child_runs(runtime: &OrbitRuntime, child_ids: &[String]) -> HashMap<Stri
     if child_ids.is_empty() {
         return HashMap::new();
     }
-    let loaded = match crate::app::run::get_job_runs_by_id(runtime, child_ids) {
+    let loaded = match crate::app::run::get_job_runs_by_id(runtime.stored(), child_ids) {
         Ok(runs) => runs,
         Err(error) => {
             for id in child_ids {

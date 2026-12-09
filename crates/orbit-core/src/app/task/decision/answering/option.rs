@@ -18,6 +18,7 @@ use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Stored;
 
 /// Apply a one-click option as the human: its rewrite, then its action,
 /// then the move out of `blocked` (or the approval or re-pilot of a held
@@ -38,7 +39,7 @@ pub(super) fn apply_option_answer(
     resolution_history: Vec<TaskHistoryEntry>,
 ) -> Result<DecisionAnswerEffects, OrbitError> {
     let task_id = request.task_id.as_str();
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let refuse = |reason: &str| {
         OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotApplicable,
@@ -133,7 +134,7 @@ pub(super) fn apply_option_answer(
                 "accepting an open finding only resumes the reviewed candidate",
             ));
         }
-        let findings = open_review_finding_lines(rt, &task)?;
+        let findings = open_review_finding_lines(rt.stored(), &task)?;
         if findings.is_empty() {
             return Err(refuse("no open review finding remains to accept"));
         }
@@ -266,7 +267,7 @@ pub(super) fn apply_option_answer(
             });
             if blocked {
                 let effects = task::reject_blocked_task_for_triage_decision(
-                    rt,
+                    rt.stored(),
                     task_id,
                     reason,
                     Some(comment),
@@ -330,7 +331,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
     actor_label: &str,
 ) {
     let request_pilot = || -> Result<(), OrbitError> {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if pilot_assessable_status(task.status)
             && !rt.is_human_crew(task.crew.as_deref())
             && matches!(
@@ -390,7 +391,7 @@ pub(super) fn ensure_proposal_admissible(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     if task.status != TaskStatus::Proposed {
         // The approval path itself reports the wrong status.
         return Ok(());
@@ -404,7 +405,9 @@ pub(super) fn ensure_proposal_admissible(
             ),
         ));
     }
-    if crate::app::task::pilot::verified_no_diff(rt, task_id, task.status, &task.tags)?.is_some() {
+    if crate::app::task::pilot::verified_no_diff(rt.stored(), task_id, task.status, &task.tags)?
+        .is_some()
+    {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotApplicable,
             "task-pilot verified this proposal needs no change (pilot_verified_no_diff), so it is held for that disposition instead of promotion; nothing was applied, the task stays proposed and the request stays open",
@@ -444,7 +447,7 @@ pub(super) fn ensure_proposal_admissible(
 /// task as it is: returning such work to backlog would re-admit it with
 /// its blocker unresolved.
 pub(super) fn triage_option_edit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     answer_id: &str,
 ) -> Result<TriageEdit, OrbitError> {

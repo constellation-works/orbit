@@ -6,8 +6,8 @@ use orbit_store::contract::{ClaimInspection, JobRunQuery};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 pub(super) struct ClaimTreatment {
     pub(super) at: DateTime<Utc>,
@@ -22,7 +22,7 @@ pub(super) struct ClaimTreatment {
 /// read: a receipt lookup per claim, each re-inspecting every claim, made
 /// this quadratic in the workspace's claims [ORB-22445].
 pub(super) fn latest_claim_experiment_treatments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     experiment: &str,
     tasks: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, ClaimTreatment>, OrbitError> {
@@ -92,7 +92,7 @@ pub(super) fn latest_claim_experiment_treatments(
 /// Read execution evidence rather than inferring treatment from a task's
 /// current crew, which an operator may have changed after admission.
 pub(super) fn admitted_experiment_treatment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &str,
     experiment: &str,
     claim: Option<&ClaimTreatment>,

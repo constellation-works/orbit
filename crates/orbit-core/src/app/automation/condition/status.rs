@@ -17,6 +17,7 @@ use std::ops::ControlFlow;
 use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::runtime::Stored;
 
 /// Most fires and subjects one status lists.
 const LISTED: usize = 20;
@@ -421,13 +422,13 @@ pub(crate) fn condition_status(
     definition: &ConditionDefinition<'_>,
     now: DateTime<Utc>,
 ) -> Result<ConditionStatus, OrbitError> {
-    let consumer = condition_consumer(runtime, definition.carrier, definition.name)?;
+    let consumer = condition_consumer(runtime.stored(), definition.carrier, definition.name)?;
     let state = runtime
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.condition().state(&consumer))?;
     let epoch = definition.epoch()?;
-    let ownership = condition_refusal(runtime).unwrap_or("owned_here");
+    let ownership = condition_refusal(runtime.stored()).unwrap_or("owned_here");
     let Some(state) = state else {
         return Ok(ConditionStatus {
             consumer,
@@ -452,7 +453,7 @@ pub(crate) fn condition_status(
         });
     };
     let hold = Duration::minutes(i64::try_from(definition.condition.for_minutes).unwrap_or(0));
-    let index = fire_index(runtime)?;
+    let index = fire_index(runtime.stored())?;
     let mut subjects = state
         .subjects
         .iter()
@@ -582,11 +583,11 @@ fn named_history_view(
         .collect()
 }
 
-fn fire_index(runtime: &OrbitRuntime) -> Result<FireIndex, OrbitError> {
+fn fire_index(runtime: &Stored) -> Result<FireIndex, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(HashMap::new());
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
     let mut index = HashMap::new();
     let _: ControlFlow<std::convert::Infallible> =

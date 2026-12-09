@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::system::{
     AuditExecution, AuditRunAttribution, SystemAuditEvent, record_system_audit_event_with_execution,
 };
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 /// One coordination-hold audit event, before it is widened into a
 /// [`SystemAuditEvent`].
@@ -40,7 +40,7 @@ pub(crate) struct CoordinationAuditOutcome {
 
 /// Record one coordination-hold event (file reservation or workspace claim).
 pub(crate) fn record_coordination_audit_event(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     event: CoordinationAuditEvent<'_>,
 ) -> Result<(), OrbitError> {
     record_coordination_audit_event_with_outcome(runtime, event, None)
@@ -49,7 +49,7 @@ pub(crate) fn record_coordination_audit_event(
 /// Record one coordination event whose row stands for a process run, carrying
 /// its exit code, duration and failure message.
 pub(crate) fn record_coordination_audit_event_with_outcome(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     event: CoordinationAuditEvent<'_>,
     outcome: Option<CoordinationAuditOutcome>,
 ) -> Result<(), OrbitError> {

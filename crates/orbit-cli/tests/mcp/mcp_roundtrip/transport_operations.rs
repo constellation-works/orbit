@@ -293,7 +293,7 @@ fn seeded_run(
         rusqlite::params![id,runtime.workspace_id().unwrap(),job,state,input.to_string(),chrono::Utc::now().to_rfc3339(),if state=="running"{None}else{Some(chrono::Utc::now().to_rfc3339())},if state=="running"{Some(std::process::id())}else{None}],
     ).unwrap();
     orbit_core::app::run::write_run_state(
-        &runtime,
+        runtime.stored(),
         id,
         &orbit_types::workflow::PipelineState::new(id.into(), job.into(), input),
     )
@@ -517,7 +517,7 @@ fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unautho
     );
     assert_eq!(unchanged["outcome"], "unchanged");
     assert_eq!(unchanged["revision"], 1);
-    let before = orbit_core::app::run::read_run_state(&runtime, id)
+    let before = orbit_core::app::run::read_run_state(runtime.stored(), id)
         .unwrap()
         .unwrap();
     client.call_tool_err(
@@ -529,7 +529,7 @@ fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unautho
         json!({"action": "auto", "workspace":"ws_missing","mode":"resize","id":id,"concurrency":4}),
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&runtime, id)
+        orbit_core::app::run::read_run_state(runtime.stored(), id)
             .unwrap()
             .unwrap(),
         before
@@ -548,7 +548,7 @@ fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unautho
         "capability_denied"
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&runtime, id)
+        orbit_core::app::run::read_run_state(runtime.stored(), id)
             .unwrap()
             .unwrap(),
         before
@@ -683,7 +683,7 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
     assert_eq!(changed["run_id"], id);
     assert_eq!(changed["previous_concurrency"], 5);
     assert_eq!(changed["concurrency"], 24);
-    let state = orbit_core::app::run::read_run_state(&runtime, id)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), id)
         .unwrap()
         .unwrap();
     assert_eq!(state.effective_max_active_leaf_runs(5), 24);
@@ -772,7 +772,7 @@ fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_l
         "failed",
         json!({"seconds":0}),
     );
-    let mut checkpoint = orbit_core::app::run::read_run_state(&runtime, source)
+    let mut checkpoint = orbit_core::app::run::read_run_state(runtime.stored(), source)
         .unwrap()
         .unwrap();
     checkpoint.record_step(
@@ -785,7 +785,7 @@ fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_l
         "first",
         json!({"sentinel":"preserve successful checkpoint"}),
     );
-    orbit_core::app::run::write_run_state(&runtime, source, &checkpoint).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), source, &checkpoint).unwrap();
     let mut client = workspace.serve_with_args(&["--operator"]);
     let submitted = client.call_tool_ok(
         "orbit_run",
@@ -821,7 +821,7 @@ fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_l
     );
     assert_eq!(reopened["state"], "success");
     assert_eq!(reopened["retry_source_run_id"], source);
-    let state = orbit_core::app::run::read_run_state(&runtime, &resumed)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &resumed)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -835,7 +835,7 @@ fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_l
         orbit_types::workflow::JobRunState::Failed
     );
     assert_eq!(
-        orbit_core::app::run::read_run_state(&runtime, source)
+        orbit_core::app::run::read_run_state(runtime.stored(), source)
             .unwrap()
             .unwrap(),
         checkpoint,

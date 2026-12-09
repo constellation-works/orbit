@@ -125,7 +125,7 @@ impl LocalDrainFixture {
     }
 
     fn leaf_for(&self, drain: &str, task: &Task) -> Option<JobRun> {
-        let state = orbit_core::app::run::read_run_state(&self.runtime, drain).unwrap()?;
+        let state = orbit_core::app::run::read_run_state(self.runtime.stored(), drain).unwrap()?;
         state
             .child_dispatches
             .into_iter()
@@ -313,7 +313,7 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
+        orbit_core::app::run::read_run_state(fixture.runtime.stored(), &drain)
             .unwrap()
             .unwrap()
             .child_dispatches

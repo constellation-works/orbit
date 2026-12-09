@@ -14,6 +14,7 @@ use super::host::{self, Target};
 use crate::OrbitRuntime;
 use crate::app::automation::consumer_key;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// A definition carrying a condition, with what it fires.
 pub(crate) struct ConditionDefinition<'a> {
@@ -82,8 +83,8 @@ fn cadence_seconds(runtime: &Base) -> u64 {
 
 /// Why this checkout may not fire a workspace or task condition: a replica,
 /// a workspace owned by another host, or an unresolved owner (§4).
-pub(crate) fn condition_refusal(runtime: &OrbitRuntime) -> Option<&'static str> {
-    if runtime.role().is_replica() {
+pub(crate) fn condition_refusal(runtime: &Stored) -> Option<&'static str> {
+    if runtime.base().role().is_replica() {
         return Some("replica_checkout");
     }
     crate::app::automation::resolve_delivery_ownership(runtime, None).refusal()
@@ -91,7 +92,7 @@ pub(crate) fn condition_refusal(runtime: &OrbitRuntime) -> Option<&'static str> 
 
 /// The consumer key of a condition definition.
 pub(crate) fn condition_consumer(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     carrier: ConditionCarrier,
     name: &str,
 ) -> Result<String, OrbitError> {
@@ -106,7 +107,7 @@ pub(crate) fn evaluate_condition_definition(
     now: DateTime<Utc>,
 ) -> Result<ConditionDiagnostic, OrbitError> {
     let checked = definition.checked()?;
-    let consumer = condition_consumer(runtime, definition.carrier, definition.name)?;
+    let consumer = condition_consumer(runtime.stored(), definition.carrier, definition.name)?;
     let epoch = definition.epoch()?;
     let host = host::Host {
         runtime,
@@ -123,7 +124,7 @@ pub(crate) fn evaluate_condition_definition(
             epoch: &epoch,
             trigger: definition.condition,
             enabled: definition.enabled,
-            refusal: condition_refusal(runtime),
+            refusal: condition_refusal(runtime.stored()),
             dry_run,
             now,
             cadence_seconds: cadence_seconds(runtime.base()),

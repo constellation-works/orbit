@@ -355,7 +355,7 @@ fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
         None => {
             let name = format!(
                 "fixture-{}.txt",
-                task::list_task_metadata(runtime).unwrap().len()
+                task::list_task_metadata(runtime.stored()).unwrap().len()
             );
             std::fs::write(runtime.paths().repo_root.join(&name), "fixture\n").unwrap();
             vec![format!("file:{name}")]
@@ -531,7 +531,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -546,7 +546,7 @@ fn auto_drain(runtime: &OrbitRuntime) -> String {
 }
 
 fn last_pass(runtime: &OrbitRuntime, drain: &str) -> orbit_types::workflow::DrainAdmissionPass {
-    orbit_core::app::run::read_run_state(runtime, drain)
+    orbit_core::app::run::read_run_state(runtime.stored(), drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -1378,7 +1378,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             None,
         )
         .unwrap();
-        let history_before = task::get_task_history(&rt, &task.id).unwrap();
+        let history_before = task::get_task_history(rt.stored(), &task.id).unwrap();
         let mut input = json!({
             "job_run_id": run.run_id, "completed_task_ids": [task.id],
             "workspace_path": repo.canonicalize().unwrap(), "base": "main",
@@ -1445,7 +1445,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             assert_eq!(settled.is_ok(), verdict.passed(), "{settled:?}");
         }
         let cert: ReviewCertificate = serde_json::from_slice(
-            &task::get_task_artifact(&rt, &task.id, REVIEW_GATE_ARTIFACT)
+            &task::get_task_artifact(rt.stored(), &task.id, REVIEW_GATE_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -1464,7 +1464,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             Vec::new()
         };
         assert_eq!(cert.selectors_widened, expected_vec);
-        let manifest = task::get_task_artifact_manifest(&rt, &task.id).unwrap();
+        let manifest = task::get_task_artifact_manifest(rt.stored(), &task.id).unwrap();
         for (path, author) in [
             (REVIEW_MANIFEST_ARTIFACT, "system"),
             (REVIEW_GATE_ARTIFACT, "system"),
@@ -1475,12 +1475,12 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 entry.created_by, author,
                 "ORB-13916: {path} must retain its actual writer"
             );
-            let art = task::get_task_artifact(&rt, &task.id, path)
+            let art = task::get_task_artifact(rt.stored(), &task.id, path)
                 .unwrap()
                 .unwrap();
             assert_eq!(art.created_by.as_deref(), Some(author));
         }
-        let comments = task::get_task_comments(&rt, &task.id).unwrap();
+        let comments = task::get_task_comments(rt.stored(), &task.id).unwrap();
         assert_eq!(comments.len(), 2, "replay must not duplicate settlement");
         assert_eq!(comments[0].by, "codex");
         assert_eq!(
@@ -1491,7 +1491,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         // human creation history must survive without new human entries; a
         // repair outside the selectors records the semantic scope update and
         // the widening provenance, both attributed to the system.
-        let history = task::get_task_history(&rt, &task.id).unwrap();
+        let history = task::get_task_history(rt.stored(), &task.id).unwrap();
         assert_eq!(history[..history_before.len()], history_before[..]);
         let added = &history[history_before.len()..];
         let (settled, added) = added.split_last().expect("typed settlement row");
@@ -1532,7 +1532,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             assert_eq!(widening.activity, "review_gate_settle");
             assert_eq!(widening.selectors, widened_expected);
             assert_eq!(
-                task::get_task(&rt, &task.id).unwrap().context_files,
+                task::get_task(rt.stored(), &task.id).unwrap().context_files,
                 [
                     "file:src.txt",
                     "file:coupled.txt",

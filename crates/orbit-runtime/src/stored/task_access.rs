@@ -65,10 +65,16 @@ impl TaskRoute {
 }
 
 impl RuntimeKernel {
+    pub fn ensure_coordination_task_write_permitted(&self) -> Result<(), OrbitError> {
+        self.stored().ensure_coordination_task_write_permitted()
+    }
+}
+
+impl Stored {
     /// Refuse control-plane work in a replica checkout or claimed worker.
     pub fn ensure_coordination_task_write_permitted(&self) -> Result<(), OrbitError> {
-        self.ensure_registered_record_workspace()?;
-        self.stored().task().writer().map(|_| ())
+        self.base().ensure_registered_record_workspace()?;
+        self.task().writer().map(|_| ())
     }
 }
 

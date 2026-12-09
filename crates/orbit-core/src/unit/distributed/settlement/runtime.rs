@@ -19,6 +19,7 @@ use crate::OrbitRuntime;
 use crate::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// The admissions a pull drain carries that still hold a slot: every one
 /// it made itself and, while it is live, those for its owner whose own
@@ -26,7 +27,7 @@ use crate::runtime::Base;
 /// made, so cancelling one drain cannot touch another's work. Empty for
 /// every other run.
 pub(crate) fn pull_drain_admissions(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Vec<orbit_store::contract::LocalPullAdmission>, OrbitError> {
     let jobs = rt.stores().jobs();
@@ -68,7 +69,7 @@ pub(crate) fn pull_drain_admissions(
 /// belonging to other drains; reviewing claims earn capped admission credit.
 /// `None` for every other run. Reading capacity never writes state.
 pub fn pull_drain_occupancy(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Option<orbit_store::contract::DrainLeafOccupancy>, OrbitError> {
     let jobs = rt.stores().jobs();
@@ -83,7 +84,7 @@ pub fn pull_drain_occupancy(
 /// The claimed leaves a pull drain is still carrying: launched and not
 /// yet terminal. Empty for every other run.
 pub fn pull_drain_claimed_leaves(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Vec<DrainClaimedLeaf>, OrbitError> {
     use LocalPullPhase as Phase;
@@ -138,7 +139,7 @@ pub fn pull_drain_claimed_leaves(
 /// `None` when this host holds no live admission for the task — the
 /// caller must not guess a stage for a run it cannot read.
 pub fn claimed_leaf_stage_for_task(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<(ClaimedLeafStage, String, String)>, OrbitError> {
     use LocalPullPhase as Phase;
@@ -182,7 +183,7 @@ pub fn claimed_leaf_stage_for_task(
 /// The settlements a pull drain carries that its owner refused while
 /// still holding their claims [ORB-13979]. Empty for every other run.
 pub fn pull_drain_refused_settlements(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     drain_run_id: &str,
 ) -> Result<Vec<RefusedPullSettlement>, OrbitError> {
     Ok(pull_drain_admissions(rt, drain_run_id)?
@@ -201,7 +202,7 @@ pub fn pull_drain_crew_window(
         Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {}
         _ => return Ok(None),
     }
-    let preflight = crate::app::run::read_run_state(rt, drain_run_id)?
+    let preflight = crate::app::run::read_run_state(rt.stored(), drain_run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     crew_window_from(rt, drain_run_id, preflight).map(Some)
 }
@@ -217,7 +218,7 @@ pub(crate) fn crew_window_from(
         .as_ref()
         .map(|preflight| preflight.excluded.clone())
         .unwrap_or_default();
-    let stored_recovery = crate::app::run::read_run_state(rt, drain_run_id)?
+    let stored_recovery = crate::app::run::read_run_state(rt.stored(), drain_run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut auth_exclusions = Vec::new();
@@ -252,7 +253,7 @@ pub(crate) fn crew_window_from(
             // ago: its release still counts towards the episode bound,
             // and its backoff has passed. A failed read fails the window
             // instead, so it cannot add an episode.
-            let at = leaf_ended_at(rt, record.leaf_run_id.as_deref())?
+            let at = leaf_ended_at(rt.stored(), record.leaf_run_id.as_deref())?
                 .unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
             owner_busy.record(at, format!("{task} was released: {}", failure.reason));
             continue;
@@ -288,7 +289,7 @@ pub(crate) fn crew_window_from(
         // lapses. [ORB-15791] Capacity is transient too, so it backs the
         // crew off for a bounded time below rather than for the window.
         let authentication = evidence.provider_unavailable.is_some()
-            && leaf_reported_authentication(rt, record.leaf_run_id.as_deref());
+            && leaf_reported_authentication(rt.stored(), record.leaf_run_id.as_deref());
         if authentication
             && let Some(incident) = crate::unit::distributed::auth_recovery::pull_auth_incident(
                 rt,
@@ -313,7 +314,7 @@ pub(crate) fn crew_window_from(
                 .is_some_and(|failure| failure.provider_limit)
             && let Some(unavailable) = &evidence.provider_unavailable
             && let Some(crew) = unavailable.crew.as_deref()
-            && let Some(at) = leaf_ended_at(rt, record.leaf_run_id.as_deref())?
+            && let Some(at) = leaf_ended_at(rt.stored(), record.leaf_run_id.as_deref())?
         {
             capacity
                 .entry(crew.to_string())
@@ -540,7 +541,7 @@ pub(crate) fn crew_window_from(
 /// Whether `leaf`'s recorded step failure is provider authentication,
 /// not model capacity. Capacity is also stored as `provider_unavailable`
 /// evidence; only the authentication marker widens the exclusion.
-pub(crate) fn leaf_reported_authentication(rt: &OrbitRuntime, leaf: Option<&str>) -> bool {
+pub(crate) fn leaf_reported_authentication(rt: &Stored, leaf: Option<&str>) -> bool {
     let Some(leaf) = leaf else {
         return false;
     };
@@ -563,10 +564,7 @@ pub(crate) fn leaf_reported_authentication(rt: &OrbitRuntime, leaf: Option<&str>
 
 /// When `leaf` ended, or started when it records no end; `None` when its
 /// run is unknown here. A failed read is an error, not an unknown run.
-fn leaf_ended_at(
-    rt: &OrbitRuntime,
-    leaf: Option<&str>,
-) -> Result<Option<DateTime<Utc>>, OrbitError> {
+fn leaf_ended_at(rt: &Stored, leaf: Option<&str>) -> Result<Option<DateTime<Utc>>, OrbitError> {
     let Some(leaf) = leaf else {
         return Ok(None);
     };
@@ -613,7 +611,7 @@ fn crews_sharing_account(rt: &Base, failed: &str) -> Vec<String> {
 /// The pull admission a local run executes, when it is a claimed leaf.
 /// `None` for every other run, including runs on an owner checkout.
 pub fn pull_leaf_claim(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<Option<PullLeafClaim>, orbit_common::OrbitError> {
     let Some(admission) = crate::app::run::claimed_leaf_admission(rt, run_id)? else {

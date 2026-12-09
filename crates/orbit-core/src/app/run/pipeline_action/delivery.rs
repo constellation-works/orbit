@@ -31,7 +31,7 @@ pub(crate) fn resolve_delivery_job(
     let tasks = task_ids
         .iter()
         .map(|task_id| {
-            task::get_task(runtime, task_id).map_err(|error| {
+            task::get_task(runtime.stored(), task_id).map_err(|error| {
                 DispatchError::action_failed(action, format!("load task {task_id}: {error}"))
             })
         })

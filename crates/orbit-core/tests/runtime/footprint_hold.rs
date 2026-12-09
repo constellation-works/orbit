@@ -97,7 +97,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
@@ -133,7 +133,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
 
     let deferred = orbit_core::app::audit::audit_failure_incidents(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::FailureIncidentQuery::default(),
     )
     .unwrap()
@@ -147,12 +147,16 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     .collect::<Vec<_>>();
     assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
 
-    let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
+    let replay_count = task::get_task_history(fx.runtime.stored(), &task)
+        .unwrap()
+        .len();
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
         .unwrap();
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         replay_count,
         "held cleanup is idempotent"
     );
@@ -585,7 +589,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
             .unwrap();
         orbit_core::app::run::write_run_state(
-            &fx.runtime,
+            fx.runtime.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
         )
@@ -634,7 +638,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             TaskStatus::Backlog,
             "{recovery_activity}: task must return to backlog"
         );
-        let history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         assert!(
             history
                 .iter()
@@ -643,7 +647,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         );
 
         let events: Vec<V2AuditEventKind> = orbit_core::runtime::list_v2_audit_events(
-            &fx.runtime,
+            fx.runtime.stored(),
             orbit_store::V2AuditEventFilter {
                 workspace_id: fx.runtime.workspace_id().unwrap(),
                 run_id: Some(run.run_id.clone()),
@@ -705,7 +709,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         );
 
         let deferred = orbit_core::app::audit::audit_failure_incidents(
-            &fx.runtime,
+            fx.runtime.stored(),
             &orbit_store::contract::FailureIncidentQuery::default(),
         )
         .unwrap()
@@ -799,7 +803,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
@@ -833,7 +837,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
     let events: Vec<V2AuditEventKind> = orbit_core::runtime::list_v2_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         orbit_store::V2AuditEventFilter {
             workspace_id: fx.runtime.workspace_id().unwrap(),
             run_id: Some(run.run_id.clone()),
@@ -889,7 +893,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &stopped_run.run_id,
         &PipelineState::new(
             stopped_run.run_id.clone(),

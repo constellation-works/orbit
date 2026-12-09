@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use super::output::{read_verified_script_output, verify_script_output_set};
 use crate::OrbitRuntime;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Stored;
 
 const ACTION: &str = "attach_script_files";
 
@@ -46,8 +47,8 @@ pub(crate) fn attach_script_files(
     };
     let run_id =
         consumer_run_id.ok_or_else(|| refused("needs a host-attested consuming job run"))?;
-    let set = producer_output_set(runtime, run_id, step)?;
-    verify_script_output_set(runtime, run_id, &set)
+    let set = producer_output_set(runtime.stored(), run_id, step)?;
+    verify_script_output_set(runtime.stored(), run_id, &set)
         .map_err(|reason| refused(format!("the output set of step `{step}` {reason}")))?;
 
     let selected: Vec<_> = match input.get("files") {
@@ -130,7 +131,7 @@ fn required_string<'a>(input: &'a Value, field: &str) -> Result<&'a str, OrbitEr
 /// The output set the run's checkpoint holds for `step`: a unique, direct
 /// script step that precedes the current one and succeeded.
 fn producer_output_set(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step: &str,
 ) -> Result<ScriptOutputSet, OrbitError> {

@@ -173,10 +173,10 @@ impl Host<'_> {
         let mut subjects = Vec::new();
         for task in lap.into_iter().chain(tracked) {
             let (task_facts, mut history) =
-                facts::task_facts(self.runtime, task, &self.checked.reads)?;
+                facts::task_facts(self.runtime.stored(), task, &self.checked.reads)?;
             let when = evaluator.truth(&self.checked.when, Some(&task_facts));
             if when == Truth::True && history.is_none() {
-                history = Some(facts::history_facts(self.runtime, task)?);
+                history = Some(facts::history_facts(self.runtime.stored(), task)?);
             }
             let revision = history
                 .as_ref()
@@ -227,12 +227,12 @@ impl Host<'_> {
 
     /// Stamp the minted task with the fire that created it, once.
     fn stamp_origin(&self, task_id: &str, fire: &ConditionFire) -> Result<(), OrbitError> {
-        let history = task::get_task_history(self.runtime, task_id)?;
+        let history = task::get_task_history(self.runtime.stored(), task_id)?;
         if facts::origin_of(&history).is_some_and(|origin| origin.fire_id == fire.fire_id) {
             return Ok(());
         }
         task::append_system_history(
-            self.runtime,
+            self.runtime.stored(),
             task_id,
             vec![condition_entry(self.origin(fire).to_note())],
         )
@@ -251,7 +251,7 @@ impl Host<'_> {
             "revision": fire.revision,
         })
         .to_string();
-        let marked = task::get_task_history(self.runtime, &fire.subject)
+        let marked = task::get_task_history(self.runtime.stored(), &fire.subject)
             .map(|history| {
                 history.iter().any(|entry| {
                     entry.event == CONDITION_FIRED_EVENT
@@ -265,9 +265,11 @@ impl Host<'_> {
         if marked {
             return;
         }
-        if let Err(error) =
-            task::append_system_history(self.runtime, &fire.subject, vec![condition_entry(note)])
-        {
+        if let Err(error) = task::append_system_history(
+            self.runtime.stored(),
+            &fire.subject,
+            vec![condition_entry(note)],
+        ) {
             tracing::warn!(
                 subject = %fire.subject,
                 fire_id = %fire.fire_id,
