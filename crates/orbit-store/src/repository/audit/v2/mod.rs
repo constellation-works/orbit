@@ -141,6 +141,5 @@ impl<Access> V2AuditRepository<'_, Access> {
 
 #[cfg(test)]
 mod rendezvous;
-
 #[cfg(test)]
 mod tests;

@@ -564,6 +564,49 @@ impl Somewhere {
         self.assertIn("src/trailing_doc.rs:2: R12: not fixed", result.stderr)
         self.assertIn("rewrote 0 of", fix(root, "src/tight.rs").stdout)
 
+    def test_fix_moves_several_test_only_mods_as_one_tight_block(self):
+        files = {
+            "src/two.rs": "mod zeta;\n\n#[cfg(test)]\nmod rendezvous;\n\n#[cfg(test)]\nmod tests;\n"
+            + TAIL,
+            "src/after_mod.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\n#[cfg(test)]\nmod tests;\n",
+            "src/blank_end.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\n",
+        }
+        root = scratch_repo(self, files)
+        fix(root, "--mod-block", *files)
+        read = lambda path: (root / path).read_text(encoding="utf-8")
+        self.assertEqual(
+            read("src/two.rs"),
+            "mod zeta;\n" + TAIL + "\n#[cfg(test)]\nmod rendezvous;\n#[cfg(test)]\nmod tests;\n",
+        )
+        self.assertEqual(read("src/after_mod.rs"),
+                         "mod zeta;\n#[cfg(test)]\nmod alpha;\n#[cfg(test)]\nmod tests;\n")
+        self.assertEqual(read("src/blank_end.rs"), "mod zeta;\n#[cfg(test)]\nmod alpha;\n")
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
+    def test_fix_classifies_a_test_only_mod_by_its_outer_cfg_predicates(self):
+        stay = {
+            # The module is named `test`, but no cfg names it.
+            "src/named_test.rs": "#[cfg(unix)]\nmod test;\nmod zeta;\n" + TAIL,
+            # `cfg_attr` is not a cfg predicate.
+            "src/cfg_attr.rs": "#[cfg(unix)]\n#[cfg_attr(test, allow(dead_code))]\nmod alpha;\nmod beta;\n"
+            + TAIL,
+        }
+        cfgs = {
+            "src/all_not.rs": "#[cfg(all(test, not(windows)))]",
+            "src/any_all.rs": "#[cfg(any(all(test, unix), all(test, windows)))]",
+        }
+        moved = {path: f"{cfg}\nmod tests;\nmod zeta;\n" + TAIL for path, cfg in cfgs.items()}
+        root = scratch_repo(self, {**stay, **moved})
+        fix(root, "--mod-block", *stay, *moved)
+        for path, text in stay.items():
+            self.assertEqual((root / path).read_text(encoding="utf-8"), text, path)
+        for path, cfg in cfgs.items():
+            self.assertEqual((root / path).read_text(encoding="utf-8"),
+                             "mod zeta;\n" + TAIL + f"\n{cfg}\nmod tests;\n", path)
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *stay, *moved).stdout)
+
     def test_fix_closes_a_mod_run_and_a_second_run_changes_nothing(self):
         files = {"src/loose.rs": "mod gamma;\n\n#[cfg(test)]\nmod alpha;\n\nmod beta;\n" + TAIL}
         root = scratch_repo(self, files)

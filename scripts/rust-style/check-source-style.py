@@ -933,11 +933,60 @@ def fixed_mod_run(lines, run):
     return out, sorted(moved, key=name)
 
 
+def cfg_test_only(predicate):
+    """True for a positive cfg predicate that can hold only under `test`."""
+    if predicate is None:
+        return False
+    name, rest = predicate
+    if name == "test" and rest is None:
+        return True
+    if name in ("all", "any") and isinstance(rest, list) and rest:
+        decisions = [cfg_test_only(child) for child in rest]
+        return any(decisions) if name == "all" else all(decisions)
+    return False
+
+
 def test_only_module(lines, unit):
-    """True when a `#[cfg(...)]` on the module names `test` and no `any` or `not` can undo it."""
-    attributes = " ".join(line.code_text for line in lines[unit[0] : unit[1] + 1])
-    return bool(re.search(r"cfg\(", attributes) and re.search(r"(?<![\w\"-])test(?![\w-])", attributes)
-                and not re.search(r"\b(any|not)\(", attributes))
+    """True when an outer `#[cfg(...)]` on the module can hold only under `test`.
+
+    Only the unit's outer attributes count: not the `mod` head, and not `cfg_attr`. The
+    predicate rules are those of `check-rust-module-order.py`: `all` needs one test-only
+    argument, `any` needs every argument test-only, and `not` never qualifies.
+    """
+    tokens = cfg_tokens("\n".join(line.code_text for line in lines[unit[0] : unit[1] + 1]))
+    at = 0
+    while tokens[at : at + 2] == ["#", "["]:
+        level = 1
+        end = at + 2
+        while end < len(tokens) and level:
+            level += (tokens[end] == "[") - (tokens[end] == "]")
+            end += 1
+        if tokens[at + 2 : at + 4] == ["cfg", "("]:
+            predicate, _ = parse_cfg(tokens, at + 2)
+            if predicate is not None and len(predicate[1]) == 1 and cfg_test_only(predicate[1][0]):
+                return True
+        at = end
+    return False
+
+
+def append_moved(rows, appended):
+    """`rows` with the moved test-only modules as one tight block at the end.
+
+    One blank line parts the block from a last item that is not a `mod x;`; a trailing
+    `mod x;` takes the block with no blank line, as R12 needs, and trailing blank rows go.
+    """
+    while rows and rows[-1].strip() == "":
+        rows.pop()
+    block = [row for moved in appended for row in moved]
+    if not rows:
+        return block
+    lines, _ = lex("\n".join(rows))
+    last = None
+    for last in units(lines, module_header_end(lines), len(lines), 0):
+        pass
+    if last is None or not is_mod_declaration(last[3]):
+        rows.append("")
+    return rows + block
 
 
 def fix_text(path, text, mod_block):
@@ -980,8 +1029,8 @@ def fix_text(path, text, mod_block):
         rows = [line.text for line in lines]
         for first, last, replacement in sorted(edits, reverse=True):
             rows[first : last + 1] = replacement
-        for moved in appended:
-            rows.extend(["", *moved])
+        if appended:
+            rows = append_moved(rows, appended)
         text = "\n".join(rows) + ("\n" if trailing else "")
     return with_blank_lines(path, text)
 

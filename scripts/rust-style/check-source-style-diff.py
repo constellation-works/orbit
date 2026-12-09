@@ -62,7 +62,7 @@ MODES = ("names", "style")
 BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
 # rust-cli-template at 7539c089; the checker adds STD-12@10 R12 and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "d9367c3daabc86f40a1a19724f6167df424d66075466935d62133c1aac1ad1e4",
+    "scripts/rust-style/check-source-style.py": "03bd9b1322be7d587b7aba29de83070c7c77997c85002b6a405ad5d6840e782a",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
