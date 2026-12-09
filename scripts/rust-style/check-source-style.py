@@ -19,8 +19,10 @@ printed as file:line: rule: message, and any breach exits 1.
 - R12 (STD-12@6): a blank line separates the module documentation (`//!`,
   `/*! */` and inner attributes) from what follows, the mod block and the use
   block from the items around them, each top-level item from the next, and
-  each method of an `impl` (file-scope or in an inline module) from the member
-  before and after it. Consecutive `mod x;` declarations form one block, like
+  each member of an `impl` (methods, associated consts and types; file-scope or in
+  an inline module) from the member before and after it. An inline module's items
+  are read as top-level items of that scope; a `const` in a function body is not
+  an item or a member and is not read. Consecutive `mod x;` declarations form one block, like
   the use block: a blank line between them is neither required nor reported.
   Doc comments, comments and attributes belong to the item they precede, and
   a comment inside a use block does not split it.
@@ -415,23 +417,24 @@ def is_mod_declaration(head):
 
 
 def scan_units(path, lines, begin, end, depth, mode, report):
-    """The items at `depth` in lines[begin:end], in `mode` module, impl or nested."""
+    """The items at `depth` in lines[begin:end], in `mode` module or impl.
+
+    An inline module's items are read as the file's are; every member of an impl,
+    associated consts and types as well as methods, is separated from its neighbours.
+    """
     previous = None
     for unit_start, head_row, unit_end, head in units(lines, begin, end, depth):
         if USE_HEAD.match(head):
             kind = "use"
         elif mode == "module" and is_mod_declaration(head):
             kind = "mod"
-        elif mode == "impl" and FN_HEAD.match(head):
-            kind = "method"
         else:
             kind = "item"
-        if previous is not None and mode != "nested":
+        if previous is not None:
             gap = lines[previous[1] + 1 : unit_start]
             separated = any(between.is_blank() for between in gap)
             same_block = previous[0] == kind and kind in ("use", "mod")
-            grouped_members = mode == "impl" and "method" not in (previous[0], kind)
-            if not separated and not same_block and not grouped_members:
+            if not separated and not same_block:
                 if mode == "impl":
                     where = "member of an impl"
                 elif "use" in (kind, previous[0]):
@@ -446,7 +449,7 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             if body is not None and IMPL_HEAD.match(head):
                 scan_units(path, lines, body[0], body[1], depth + 1, "impl", report)
             elif body is not None and MOD_HEAD.match(head):
-                scan_units(path, lines, body[0], body[1], depth + 1, "nested", report)
+                scan_units(path, lines, body[0], body[1], depth + 1, "module", report)
         previous = (kind, unit_end)
 
 

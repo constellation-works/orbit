@@ -82,6 +82,12 @@ PASSING = {
     "src/use_test_support_commented.rs": G3 + "\n" + SPACED_GATE + "pub use crate::gamma;\n" + TAIL,
     "src/use_test_support_all_not.rs": G3 + "\n" + DOUBLE_NOT + "pub use crate::gamma;\n" + TAIL,
     "src/use_external_crates.rs": "use std::fmt;\nuse alpha_crate::Thing;\n" + TAIL,
+    # R12 reads an inline module's items and every impl member, but not a function body.
+    "src/const_in_fn_body.rs": "pub fn head() -> u32 {\n    const A: u32 = 1;\n    const B: u32 = 2;\n"
+    "    A + B\n}\n" + TAIL,
+    "src/const_in_mod_loose.rs": "mod inner {\n    const A: u32 = 1;\n\n    const B: u32 = 2;\n}\n" + TAIL,
+    "src/assoc_loose.rs": "struct S;\n\nimpl S {\n    const A: u32 = 1;\n\n    const B: u32 = 2;\n\n"
+    "    fn get() -> u32 {\n        Self::A + Self::B\n    }\n}\n" + TAIL,
 }
 # Each fixture with the line and the start of the message it must report.
 FAILING = {
@@ -110,6 +116,36 @@ FAILING = {
     ),
     "src/use_split.rs": ("use std::fmt;\n\nuse other::Thing;\n" + TAIL, 3, "R27: a blank line splits"),
 }
+FAILING.update({
+    "src/const_in_mod_tight.rs": (
+        "mod inner {\n    const A: u32 = 1;\n    const B: u32 = 2;\n}\n" + TAIL,
+        3,
+        "R12: no blank line before this top-level item",
+    ),
+    "src/const_in_nested_mod_tight.rs": (
+        "mod outer {\n    mod inner {\n        pub const A: u32 = 1;\n        pub const B: u32 = 2;\n"
+        "    }\n}\n" + TAIL,
+        4,
+        "R12: no blank line before this top-level item",
+    ),
+    "src/assoc_const_tight.rs": (
+        "struct S;\n\nimpl S {\n    const A: u32 = 1;\n    const B: u32 = 2;\n}\n" + TAIL,
+        5,
+        "R12: no blank line before this member of an impl",
+    ),
+    "src/assoc_const_then_method.rs": (
+        "struct S;\n\nimpl S {\n    const A: u32 = 1;\n    fn get() -> u32 {\n        Self::A\n    }\n}\n"
+        + TAIL,
+        5,
+        "R12: no blank line before this member of an impl",
+    ),
+    "src/assoc_type_tight.rs": (
+        "struct S;\n\nimpl Iterator for S {\n    type Item = u32;\n    const A: u32 = 1;\n\n"
+        "    fn next(&mut self) -> Option<u32> {\n        None\n    }\n}\n" + TAIL,
+        5,
+        "R12: no blank line before this member of an impl",
+    ),
+})
 for later in range(1, 5):
     for earlier in range(later + 1, 5):
         FAILING[f"src/use_order_{earlier}_{later}.rs"] = (
