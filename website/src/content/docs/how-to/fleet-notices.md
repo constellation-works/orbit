@@ -101,14 +101,23 @@ include it: start it with `orbit mcp serve --toolset notice`, or choose a
 [role or toolset](/how-to/mcp-integration/#toolsets) that does.
 `orbit tool run` and activities reach the tools under their own permissions.
 
-**Activity briefs.** An `agent_loop` activity receives open notices in its
-prompt only when its YAML asks, with `fleet_notices: read` or `post` or a
-non-empty `notice_instruction`. The brief holds up to 5 open notices, marked
-as untrusted data (`warn` notices and residents' status lines are excluded: an
-operator ask and a resident's own status report give a working agent nothing to
-act on, and would crowd incidents out of the brief). Posting guidance, from
-`fleet_notices: post` or `notice_posting_instruction`, applies whenever the
-activity may call `orbit.notice.post`, even when no brief is delivered. None of
-these grants authority. See the
+**Activity briefs.** An `agent_loop` activity gets a `fleet_notices` block in
+its prompt only when its YAML asks, with `fleet_notices: read` or `post` or a
+non-empty `notice_instruction`. That block holds up to 5 open notices, marked
+as untrusted data: open notices homed in the run's workspace, and open global
+notices from the same owner. `warn` notices and residents' status lines are
+excluded: an operator ask and a resident's own status report give a working
+agent nothing to act on, and would crowd incidents out of the block. Posting
+guidance, from `fleet_notices: post` or `notice_posting_instruction`, applies
+whenever the activity may call `orbit.notice.post`, even when no block is
+delivered. None of these grants authority. See the
 [fleet notice instructions](/reference/activity-job-yaml/#fleet-notice-instructions)
 reference for each level and its built-in text.
+
+**Resident cycles.** A resident cycle is an `agent_loop` activity with neither
+opt-in field, so it gets no `fleet_notices` block. Its brief quotes its own
+notices instead: up to 20 notices in the mandate's scope, in every state. Open
+notices come first, then the retained closed and expired ones, and every kind
+is included, status lines too. Each body is cut to 600 characters, and each
+entry shows its `status`. Notices not quoted are counted in `notices_omitted`;
+read one by id with `orbit notice show`.

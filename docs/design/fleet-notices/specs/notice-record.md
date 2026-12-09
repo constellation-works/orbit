@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec]
 related_features: [fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21207]
-last_updated: 2026-11-28
+last_updated: 2026-12-09
 ---
 
 # Spec: Notice record and lifecycle
@@ -69,7 +69,12 @@ Computed per read, in this order:
 3. `now >= expires_at` → **expired**.
 4. Otherwise → **open**.
 
-Only **open** notices are delivered to briefs, listed by default, and shown by `orbit attention`.
+Ordinary reads deliver only **open** notices: the `fleet_notices` block of an opted-in activity brief
+([notice-delivery](./notice-delivery.md#brief-delivery)), the default `orbit notice list` and
+`orbit attention`. The resident cycle brief is the exception. It does not filter by state: it
+quotes every state in its mandate's scope, open notices first, then retained closed and expired
+ones, at most 20 (`crates/orbit-core/src/app/resident/notice_brief.rs`). The resident cycle
+activity declares no `fleet_notices` opt-in, so it never receives the open-only block.
 A linked task that is terminal but not `done` (`archived` or `rejected`) does not close the
 notice; the list output carries `linked_task.status` and attention raises the notice's severity
 one step so a human or orchestrator decides ([notice-delivery](./notice-delivery.md#attention-kind)).
