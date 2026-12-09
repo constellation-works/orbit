@@ -21,11 +21,45 @@ impl RuntimeKernel {
         agent: Option<&str>,
         model: Option<&str>,
     ) -> RecordActor {
+        self.resolve_record_actor(session, run_id, task_id, agent, model, true)
+    }
+
+    /// Resolve the actor for a write made in the local process.
+    pub fn local_record_actor(&self) -> RecordActor {
+        self.session_record_actor(&ToolSessionContext::default(), None, None, None, None)
+    }
+
+    /// Attribute a built-in automation write to its run or the system routine.
+    ///
+    /// Ignores the process environment: an interactive agent shell that starts
+    /// automation never lends its session, model or provider to the record.
+    pub fn automated_record_actor(&self, run_id: Option<&str>) -> RecordActor {
+        self.resolve_record_actor(
+            &ToolSessionContext::default(),
+            run_id,
+            None,
+            None,
+            Some("system"),
+            false,
+        )
+    }
+
+    /// Resolve an actor; `ambient` lets the process environment contribute.
+    fn resolve_record_actor(
+        &self,
+        session: &ToolSessionContext,
+        run_id: Option<&str>,
+        task_id: Option<&str>,
+        agent: Option<&str>,
+        model: Option<&str>,
+        ambient: bool,
+    ) -> RecordActor {
         let env = self.env();
         let clean = |value: Option<&std::ffi::OsStr>| {
             value.and_then(std::ffi::OsStr::to_str).and_then(metadata)
         };
-        let native_env = (session.transport != Some(McpTransport::SshMcp)).then_some(env);
+        let native_env =
+            (ambient && session.transport != Some(McpTransport::SshMcp)).then_some(env);
         let native_session = native_env
             .filter(|_| session.origin_session_id.is_none())
             .and(self.base().native_record_session.as_deref());
@@ -161,22 +195,6 @@ impl RuntimeKernel {
             .map(ToOwned::to_owned);
         actor.model = model.filter(|model| client_family(model).is_none());
         actor
-    }
-
-    /// Resolve the actor for a write made in the local process.
-    pub fn local_record_actor(&self) -> RecordActor {
-        self.session_record_actor(&ToolSessionContext::default(), None, None, None, None)
-    }
-
-    /// Attribute a built-in automation write to its run or the system routine.
-    pub fn automated_record_actor(&self, run_id: Option<&str>) -> RecordActor {
-        self.session_record_actor(
-            &ToolSessionContext::default(),
-            run_id,
-            None,
-            None,
-            Some("system"),
-        )
     }
 }
 

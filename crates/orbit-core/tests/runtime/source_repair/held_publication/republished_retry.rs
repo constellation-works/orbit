@@ -37,6 +37,7 @@ fn system_entry(event: &str, note: String) -> TaskHistoryEntry {
         decision: None,
         surface: None,
         caller: None,
+        actor: None,
     }
 }
 
