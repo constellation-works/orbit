@@ -141,7 +141,7 @@ Today one number, the heartbeat, is both the liveness check and the poll, and th
 | Floor | The least time between two cycle starts | — | 10 min |
 | Hold | How long a condition stands before it counts | — | 10 min |
 | Heartbeat | Liveness. `resident_stalled` is measured against it | No, when nothing changed (as today) | 60 min |
-| Sweep | The just-in-case look | Always | 6 h |
+| Sweep | The just-in-case look | Yes when due alone; a coincident sweep can skip only with an unchanged watch baseline, a complete matching attention read and clear skip guards | 6 h |
 
 - **None of the values is measured.** They are starting points for the would-wake log (§8) to correct.
 - **`sweep_minutes` is a third field of the mandate's `cadence`,** beside `floor_minutes` and `heartbeat_minutes`. A seat's shifts take the defaults. A hand-opened mandate may set its own. As built (ORB-32067), the field is optional and at least `floor_minutes`; unset means no sweep. The sweep clock is the start of the last cycle that started a model, so an unchanged heartbeat check (which records `unchanged`) does not reset it, and the wake reason is `sweep`.
@@ -205,7 +205,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | Drain churn does not | A run that fails and is retried successfully inside the hold starts no cycle |
 | The checkpoint is the cursor | An item the resident checkpointed and left starts no second cycle until its fingerprint changes |
 | Rights choose the kinds | A mandate without `merge` is not woken by `review_waiting` |
-| The sweep runs | With nothing changed for the sweep period, a model cycle starts unless the heartbeat is due in the same check and the sweep's attention read matches the previous sweep's, which records `unchanged`. Between sweeps an unchanged heartbeat starts none |
+| The sweep runs | A sweep due alone starts a model cycle. When it coincides with the heartbeat, an unchanged watch baseline and complete qualifying attention read matching the last complete digest can record `unchanged`, if no other wake or skip guard applies. An incomplete, degraded, truncated or unresolved-workspace read starts a model cycle and keeps the last complete digest. Between sweeps an unchanged heartbeat starts none when its skip guards pass |
 | The keeper grants only the key | With `resident.default_rights` empty, a keeper-opened shift is observe-only |
 | Only the human widens the key | Adding a right to `resident.default_rights` from any caller other than the human at a terminal raises a `resident_authority` request and changes nothing (Orbit has no `orbit.config.set` MCP tool) |
 | One mandate per seat | Opening a second mandate on a filled seat is refused |

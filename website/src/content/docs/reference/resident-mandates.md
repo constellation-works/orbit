@@ -71,7 +71,7 @@ The crew must be a name from your `[crews]` table in
 | `crew` | Yes | The name of a configured crew. |
 | `cadence.heartbeat_minutes` | Yes | An integer of at least 5 and at least `floor_minutes`: the most minutes between heartbeat checks. |
 | `cadence.floor_minutes` | No | An integer of at least 5: the fewest minutes between two cycles. Defaults to `heartbeat_minutes`. Set it lower only when the mandate must react to a change faster than its heartbeat. |
-| `cadence.sweep_minutes` | No | An integer of at least `floor_minutes`. When no model cycle has started for this long, the mandate is due with reason `sweep` and a model cycle starts even if nothing changed. It is independent of the heartbeat and of changes, and waits for the floor and for no live cycle like any other wake. A sweep due in the same check as the heartbeat does not force a model: with nothing changed, new attention included, the check records `unchanged` instead, so a sweep that matches the heartbeat adds no model cycles. An unchanged heartbeat check starts no model and does not reset this clock. Unset means no sweep. |
+| `cadence.sweep_minutes` | No | An integer of at least `floor_minutes`. When no model cycle has started for this long, the mandate is due with reason `sweep` and a model cycle starts even if nothing changed. It is independent of the heartbeat and of changes, and waits for the floor and for no live cycle like any other wake. When a sweep and heartbeat coincide, the model is skipped only if the watched baseline is unchanged, no other wake or skip guard applies, and a complete qualifying attention read matches the last complete read. A failed, degraded, truncated or unresolved-workspace read starts a model cycle even when its visible items appear unchanged; it keeps the last complete digest as the baseline until a complete read is available. A later complete read that matches that baseline can restore the unchanged skip. An unchanged heartbeat check starts no model and does not reset this clock. Unset means no sweep. |
 | `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline`, whether or not the cycle routine runs. The assignment moves to review, except a routine shift of a standing seat (`resident.seats`): that assignment is archived, and its notes, open requests and planned wake carry into the next shift. Review is still required when a blocking request is open, the last checkpoint is `incomplete`, or an operator stops the mandate. |
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
 | `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. See [Continuity](#continuity) for when `prefer` rebuilds. |
@@ -126,9 +126,14 @@ planned check. Ignoring that planned wake does not suppress the other wake
 reasons: a change, a sweep, a deadline or a control action still wakes the
 mandate, subject to the floor and to no live cycle. An unchanged heartbeat
 check, alone or with a sweep due in the same check, writes an `unchanged`
-checkpoint without starting a model cycle. Changed wake items, open requests,
-deadlines, a mandate reopened after a handoff, a sweep due alone and other wake
-reasons still run a cycle.
+checkpoint without starting a model cycle only when the watched baseline is
+unchanged and every applicable skip guard passes. A coincident sweep also
+requires a complete qualifying attention read whose digest matches the last
+complete read. A failed, degraded, truncated or unresolved-workspace read
+starts a model cycle even when no new visible item appears, and leaves the last
+complete digest in place until a complete read is available. Changed wake
+items, open requests, deadlines, a mandate reopened after a handoff, a sweep
+due alone and other wake reasons still run a cycle.
 
 ## Inspect a mandate
 

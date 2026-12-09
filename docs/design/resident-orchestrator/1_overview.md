@@ -24,10 +24,12 @@ rather than held in an open chat. It is an Orbit activity, not a daemon and not 
 **fire** comes from the clock or from a change in the state the mandate watches. A fire reloads
 the mandate's assignment task, runs one bounded **cycle** (check, recover, dispatch, promote,
 merge, only within the authority the human granted), writes a structured **checkpoint** and
-exits. When nothing has changed and only the heartbeat is due (alone, or with a sweep due in the
-same check that finds no new attention), a fire can end as an `unchanged` checkpoint core writes
-without starting a model; a sweep due alone, a change, new attention, a deadline, maintenance or an
-open request still runs one cycle. In front
+exits. When nothing has changed and only the heartbeat is due, a fire can end as an `unchanged`
+checkpoint without starting a model if every skip guard passes. A coincident sweep also needs a
+complete qualifying attention read that matches the last complete read; a failed, degraded,
+truncated or unresolved-workspace read starts a model cycle and keeps the last complete digest in
+place. A sweep due alone, a change, new attention, a deadline, maintenance or an open request still
+runs one cycle. In front
 of the residents sits one **manager**: an interactive session of any provider and the human's
 only conversational surface. It files and scopes mandates, relays the human's grants and
 directions verbatim, posts fleet notices and summarises progress. It holds no loop and no state
@@ -89,9 +91,10 @@ resident that quietly works around a gap hides it. The manager digest and fricti
   `taken_over`, `ended`) but no process between cycles.
 - **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
   next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor
-  (which defaults to the heartbeat). A heartbeat fire, or a heartbeat with a coincident sweep, over an
-  unchanged baseline (and, for the sweep, unchanged attention) records an `unchanged` checkpoint
-  without a model.
+  (which defaults to the heartbeat). A heartbeat fire, or a heartbeat with a coincident sweep, records
+  an `unchanged` checkpoint without a model only when the watched baseline is unchanged, applicable
+  skip guards pass and (for the sweep) a complete qualifying attention read matches the last complete
+  read. An incomplete sweep read starts a model cycle and keeps the last complete digest as baseline.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment
