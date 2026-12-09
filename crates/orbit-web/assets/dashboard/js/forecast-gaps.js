@@ -100,6 +100,12 @@ function coverageItems() {
     ["risk_unestimated", "Risk not estimated", coverage.risk_unestimated, "Tasks whose regression risk has no estimate."],
     ["regression_history_thin", "Thin regression history", coverage.regression_history_thin, "Tasks with some regression history, but fewer bundles than the minimum sample."],
   ] : boundedItem;
+  // An older response predates these counts; its missing keys are not a
+  // reported zero, so the checks appear only when the response carries them.
+  const resourceItems = [
+    ["resource_profile_fallbacks", "Resource profile fallback", coverage.resource_profile_fallbacks, "Tasks whose resource profile comes from a broader level than their exact kind of work. Resource fit holds or admits them against that broader profile."],
+    ["resource_profile_missing", "No resource profile", coverage.resource_profile_missing, "Tasks with no resource profile at any level. Resource fit admits them permissively, as the drain does, and does not claim a measured fit."],
+  ].filter(([key]) => Object.prototype.hasOwnProperty.call(coverage, key));
   return [
     ...regressionItems,
     ["unassessed", "Unassessed", coverage.unassessed, unassessedHint],
@@ -122,6 +128,7 @@ function coverageItems() {
     ["return_unsupported", "No return history", coverage.return_unsupported, "Blocked, with no recorded wait to draw a return from. Left out of the full totals."],
     ["return_tail_unsupported", "Unknown return tail", coverage.return_tail_unsupported, "Recorded waits run out before the task's wait age (or before 90 days) across every fallback pool: a blocked task past all recorded return history is left out of the full totals."],
     ["phase_age_unknown", "Unknown elapsed time", coverage.phase_age_unknown, "Running or blocked, but the history does not say since when: treated as just started."],
+    ...resourceItems,
     ["arrivals_missing_tokens", "Arrival history: missing tokens", arrivals.missing_tokens, "Deliveries missing normalized tokens across the full history lookback."],
     ["arrivals_missing_usd", "Arrival history: missing cost", arrivals.missing_usd, "Deliveries missing provider cost across the full history lookback."],
   ];

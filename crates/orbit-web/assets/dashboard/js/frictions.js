@@ -5,7 +5,7 @@
 
 import {
   el, enableRovingRows, fetchJson, formatAge, formatBigInt, formatDateTime, getClockZone,
-  getHost, getWorkspace, getWorkspaceRevision, isAggregateView, makeRowDisclosure, onWorkspaceChange,
+  getHost, getWorkspace, getWorkspaceRevision, hostWriteRefusal, isAggregateView, makeRowDisclosure, onWorkspaceChange,
   onWorkspaceNamesChange, positiveIntParam, renderPanelPlaceholder, requestPanel, syncNodes, truncate,
   workspaceCatalogEntries, workspaceDisplayName,
 } from './common.js';
@@ -483,7 +483,7 @@ function renderFrictions(payload) {
     nodes.push(row);
     if (accordion && expanded) {
       const detailKey = `friction-detail-${key}`;
-      const detailHash = JSON.stringify({ friction, tags: lastFrictionPayload.tags, clock: getClockZone() });
+      const detailHash = JSON.stringify({ friction, tags: lastFrictionPayload.tags, clock: getClockZone(), writeRefusal: hostWriteRefusal() });
       const existingDetail = existing.get(detailKey);
       const inlineDetail = existingDetail || el("section", { class: "friction-accordion-detail" });
       inlineDetail.id = detailId;
