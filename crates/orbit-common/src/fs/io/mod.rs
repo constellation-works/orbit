@@ -41,6 +41,8 @@ pub use lock::{
 pub(crate) use lock::{classify_lock_io, classify_or_wrap_lock_io};
 #[cfg(any(unix, windows))]
 pub use private::create_dir_symlink;
+#[cfg(unix)]
+pub use private::fail_next_private_dir_mode;
 #[cfg(feature = "sqlite")]
 pub(crate) use private::set_private_file_permissions;
 pub use private::{
