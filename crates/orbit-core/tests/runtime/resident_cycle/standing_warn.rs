@@ -5,6 +5,7 @@
 //! has an open landing-stop request to that request.
 
 use orbit_core::app::task::{self, AgentDecisionRaise, LANDING_STOP_DECISION_TAG, TaskAddParams};
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::AgentDecisionOptionInput;
 
 use super::*;
@@ -74,6 +75,20 @@ fn cycle_brief(
     overrides: Value,
     act: impl FnOnce(),
 ) -> Value {
+    cycle_brief_by(fx, None, mandate, index, entries, overrides, act)
+}
+
+/// As [`cycle_brief`]; `operator` writes the checkpoint under its own label
+/// instead of Codex attribution.
+fn cycle_brief_by(
+    fx: &Fixture,
+    operator: Option<&OrbitRuntime>,
+    mandate: &str,
+    index: i64,
+    entries: &[(&str, &str, &str)],
+    overrides: Value,
+    act: impl FnOnce(),
+) -> Value {
     // A heartbeat alone is skipped by core; an operator comment is a wake.
     fx.update_task(
         mandate,
@@ -108,7 +123,14 @@ fn cycle_brief(
         .as_object_mut()
         .unwrap()
         .extend(overrides.as_object().unwrap().clone());
-    fx.write_checkpoint(&brief, &run, record);
+    match operator {
+        Some(runtime) => {
+            fx.write_checkpoint_as(runtime, None, &brief, &run, record);
+        }
+        None => {
+            fx.write_checkpoint(&brief, &run, record);
+        }
+    }
     fx.finish_cycle(&run);
     brief
 }
@@ -345,6 +367,54 @@ fn an_incomplete_checkpoint_the_agent_wrote_keeps_its_escalation() {
         || {},
     );
     assert_eq!(cycle(&fx, &mandate, 7, &[warn]), json!([]));
+}
+
+#[test]
+fn an_operator_checkpoint_labelled_like_a_synthesized_one_keeps_its_escalation() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_operator_checkpoint_labelled_like_a_synthesized_one_keeps_its_escalation",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+    // `system` is a label a local operator may write under; the comment then
+    // reads as the author core's own synthesized records carry.
+    let operator = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+        ActorIdentity::human("system"),
+    );
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    let fourth = cycle_brief_by(
+        &fx,
+        Some(&operator),
+        &mandate,
+        4,
+        &[warn, ("warn-escalation", key.as_str(), "DR-example")],
+        json!({"outcome": "incomplete", "error": "ran out of time before the rerun"}),
+        || {},
+    );
+    assert_eq!(
+        only(&fourth["standing_warns"])["state"],
+        "escalate",
+        "{fourth}"
+    );
+    let comments = task::get_task_comments(&fx.runtime, &mandate).unwrap();
+    assert!(
+        comments.iter().any(|comment| comment.by == "system"
+            && comment.message.contains("ran out of time before the rerun")),
+        "the operator's checkpoint must carry the synthesized author label: {comments:?}"
+    );
+
+    // The accepted escalation is observed, so it is not asked for again.
+    let fifth = cycle(&fx, &mandate, 5, &[warn]);
+    assert_eq!(only(&fifth)["state"], "escalated", "{fifth}");
+    assert_eq!(only(&fifth)["restated_checkpoints"], 4);
 }
 
 #[test]

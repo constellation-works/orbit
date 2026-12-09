@@ -546,7 +546,15 @@ pub fn record_resident_cycle_event_for_run(
 }
 
 /// Cycles whose `incomplete` checkpoint core synthesized for a crashed or
-/// timed-out run: written by `system`, never by the cycle's agent.
+/// timed-out run, never written by the cycle's agent or an operator.
+///
+/// The author label cannot tell the two apart: `system` is also a label a
+/// local operator may write under, and every record write stamps the same
+/// attribution. What only [`synthesize_resident_checkpoint`] produces is a
+/// record whose `next_wake.not_before` is the very instant its comment was
+/// stamped (`append_system_resident_checkpoint` takes both from one `now`).
+/// Every stored format of that record carries it, and a checkpoint admitted
+/// through the live-cycle write path takes its comment time from the write.
 fn synthesized_cycles(
     task_id: &str,
     comments: &[TaskComment],
@@ -557,7 +565,10 @@ fn synthesized_cycles(
         .filter_map(
             |comment| match ResidentComment::parse(&comment.message).ok()? {
                 ResidentComment::Checkpoint(record)
-                    if record.mandate == task_id && record.outcome == "incomplete" =>
+                    if record.mandate == task_id
+                        && record.outcome == "incomplete"
+                        && record.next_wake.reason == "recovery"
+                        && record.next_wake.not_before == comment.at =>
                 {
                     Some(record.cycle)
                 }
