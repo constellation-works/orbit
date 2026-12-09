@@ -905,5 +905,63 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertTrue(is_ubuntu_24_04_digest_pinned_image(f"ubuntu:24.04@sha256:{digest}"))
 
 
+SMOKE_WORKFLOW = ROOT / ".github/workflows/smoke-npm-install.yml"
+GROUPED_SMOKE = "scripts/release/smoke-npm-install.sh"
+FLAT_SMOKE = "scripts/smoke-npm-install.sh"
+
+
+@unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
+class SmokeNpmInstallWorkflowTests(unittest.TestCase):
+    """The npm smoke step runs the script its checked-out tag carries, in either layout."""
+
+    def setUp(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="smoke-npm-install-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        steps = yaml.safe_load(SMOKE_WORKFLOW.read_text())["jobs"]["smoke"]["steps"]
+        self.smoke_step = next(step for step in steps if step.get("name") == "Run npm install smoke")
+
+    def checkout(self, version, script):
+        """A release checkout holding one smoke script; the script records the tag and metadata it sees."""
+        tree = self.root / version
+        path = tree / script
+        path.parent.mkdir(parents=True)
+        path.write_text('#!/usr/bin/env bash\n'
+                        'printf \'%s\\n\' "$0" "$SMOKE_NPM_INSTALL_TAG" > smoke-ran.txt\n'
+                        'cat server.json >> smoke-ran.txt\n')
+        path.chmod(0o755)
+        (tree / "server.json").write_text(json.dumps({"version": version.lstrip("v")}) + "\n")
+        return tree
+
+    def run_smoke(self, tree, tag):
+        return self_test_hang.run(
+            ["bash", "-e", "-o", "pipefail", "-c", self.smoke_step["run"]],
+            step="npm install smoke", cwd=tree,
+            env=dict(PATH=os.environ["PATH"], LANG="C", SMOKE_NPM_INSTALL_TAG=tag),
+            text=True, capture_output=True)
+
+    def assert_runs_script(self, version, script):
+        tree = self.checkout(version, script)
+        result = self.run_smoke(tree, version)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((tree / "smoke-ran.txt").read_text(),
+                         f'./{script}\n{version}\n{{"version": "{version.lstrip("v")}"}}\n')
+
+    def test_pre_move_tag_runs_its_flat_script_with_its_metadata(self):
+        self.assert_runs_script("v0.60.0", FLAT_SMOKE)
+
+    def test_grouped_tag_runs_its_grouped_script(self):
+        self.assert_runs_script("v0.61.0", GROUPED_SMOKE)
+
+    def test_checkout_without_a_smoke_script_fails_the_step(self):
+        tree = self.root / "empty"
+        tree.mkdir()
+        (tree / "server.json").write_text("{}\n")
+        result = self.run_smoke(tree, "v0.1.0")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
