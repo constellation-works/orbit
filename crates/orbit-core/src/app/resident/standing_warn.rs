@@ -22,7 +22,6 @@ use orbit_types::workflow::ResidentCheckpoint;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::app::run::JobAutomationPort as _;
 use crate::app::task;
 
 /// Action kind of a posted or re-posted warn.
@@ -170,17 +169,12 @@ impl StandingWarns<'_> {
         }
     }
 
-    /// The workspace's own GitHub repository as `owner/repo`; `None` when it has
-    /// no GitHub remote or its identity cannot be read, so no qualified evidence
-    /// is local.
+    /// The workspace's own GitHub repository as `owner/repo`, from its `origin`
+    /// remote in any form Orbit recognizes (HTTPS, scp-style or SSH URL); `None`
+    /// when it has no GitHub remote, so no qualified evidence is local. This is
+    /// read apart from the persisted source identity, which hashes SSH URLs.
     fn home_repository(&self) -> Option<String> {
-        let identity = crate::app::port::JobAutomation(self.0)
-            .source_repository()
-            .inspect_err(|error| {
-                tracing::debug!(%error, "standing warns: workspace repository unreadable");
-            })
-            .ok()?;
-        (!identity.starts_with("git:")).then_some(identity)
+        task::origin_repository(&self.0.paths().repo_root)
     }
 }
 
