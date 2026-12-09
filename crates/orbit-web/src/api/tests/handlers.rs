@@ -27,7 +27,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         ("ORBIT_AGENT_NAME", Some("orbit-web-test")),
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
         &orbit_common::Env::capture(),
         &runtime.global_root(),
@@ -124,7 +124,7 @@ async fn routine_health_clock_token_for_each_status_combination() {
     ) {
         return;
     }
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
         &orbit_common::Env::capture(),
         &runtime.global_root(),
@@ -202,7 +202,7 @@ async fn routine_health_clock_token_for_each_status_combination() {
 /// `POST /routines/clock` needs, served with `--operator` as given.
 #[cfg(unix)]
 fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String) {
-    let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+    let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
     orbit_registry::ensure_machine_identity(
         &orbit_common::Env::capture(),
         &runtime.global_root(),

@@ -13,7 +13,7 @@ use super::super::context::GateContext;
 use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
-use crate::application::contracts::AutoEffortSubject;
+use crate::app::task::AutoEffortSubject;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, seeded_crew_ticket};
 
@@ -100,7 +100,7 @@ pub(super) fn resolve_reviewer_crew(
             reviewer.crew_source = format!(
                 "{}; {}",
                 reviewer.crew_source,
-                crate::application::contracts::auto_effort_note(choice)
+                crate::app::task::auto_effort_note(choice)
             );
         }
         reviewer.auto_effort = draw.auto_effort;

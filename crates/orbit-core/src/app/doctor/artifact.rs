@@ -70,12 +70,12 @@ use crate::app::skill::{
     DEFAULT_SKILL_FILES, dangling_client_skill_links, inject_skill_template_tokens,
     skill_link_remediation, skill_link_roots,
 };
-use crate::application::seeding_policy::SeedingPolicyExclusions;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
     load_managed_asset_manifest, preserve_modified_retired_asset, resolve_confined_asset_path,
 };
+use crate::unit::seeding_policy::SeedingPolicyExclusions;
 
 /// The five definition-artifact kinds Orbit ships defaults for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,8 +452,7 @@ fn managed_catalogs(runtime: &OrbitRuntime) -> Vec<ManagedCatalog> {
     let local_dir = runtime.paths().local_dir.clone();
     // An unreadable policy is a config fault the config check reports; the
     // artifact pass judges the catalog as the default policy would.
-    let left_out = runtime
-        .workspace_seeding_policies()
+    let left_out = crate::unit::seeding_policy::runtime_seeding_policies(runtime)
         .map(|policies| SeedingPolicyExclusions::of(&policies))
         .unwrap_or_default();
     let auto_task_base_branch = catalog_auto_task_base_branch(runtime);

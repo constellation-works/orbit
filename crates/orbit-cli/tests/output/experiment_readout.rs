@@ -10,7 +10,6 @@ use orbit_core::app::experiment::{
 };
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::json;
 use std::path::PathBuf;
@@ -58,9 +57,11 @@ impl Fixture {
     /// unforced assignment, so the readout has a per-protocol table and a
     /// settled intention-to-treat metric.
     fn seed_delivered_and_assigned(&self) {
-        let runtime =
-            OrbitRuntime::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
-                .expect("fixture runtime");
+        let runtime = orbit_core::composition::from_roots(
+            &self.home.join(".orbit"),
+            &self.work.join(".orbit"),
+        )
+        .expect("fixture runtime");
         let actor = ExperimentActor {
             actor: "readout-caption".into(),
             reason: None,

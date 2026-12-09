@@ -25,7 +25,7 @@ use crate::app::run::record::action::{CANCELLATION_REQUEST_AUDIT, CancellationRe
 use crate::app::run::record::owner::signal_run_owner_process;
 use crate::app::run::record::root_cause::{RunFailureContextProfile, RunFailureRead};
 use crate::app::task;
-use crate::application::run_isolated_test;
+use crate::runtime::run_isolated_test;
 
 /// What preservation must not change: the branch, both distinct file versions,
 /// and the status that names them.

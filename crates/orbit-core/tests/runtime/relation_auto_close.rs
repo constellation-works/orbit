@@ -24,8 +24,8 @@ fn test_runtime() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
     let workspace_root = repo_root.join(".orbit");
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     (root, runtime, repo_root)
 }
 
@@ -36,7 +36,7 @@ fn frictions(runtime: &OrbitRuntime) -> FrictionStore {
     FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(runtime).join("frictions"),
     )
     .expect("open friction store")
 }
@@ -63,71 +63,74 @@ fn add_task_with_resolves(
     target: &str,
     status: &str,
 ) -> String {
-    let task = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": format!("Resolve {target}"),
-                "description": "Fixture task with a resolves relation.",
-                "acceptance_criteria": ["Relation is visible."],
-                "complexity": "low",
-                "workspace": repo_root.to_string_lossy(),
-                "type": "feature",
-                "relations": [
-                    { "type": "resolves", "target": target }
-                ],
-                "model": "codex"
-            }),
-        )
-        .expect("add task");
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.task.add",
+        json!({
+            "title": format!("Resolve {target}"),
+            "description": "Fixture task with a resolves relation.",
+            "acceptance_criteria": ["Relation is visible."],
+            "complexity": "low",
+            "workspace": repo_root.to_string_lossy(),
+            "type": "feature",
+            "relations": [
+                { "type": "resolves", "target": target }
+            ],
+            "model": "codex"
+        }),
+    )
+    .expect("add task");
     let task_id = task["id"].as_str().expect("task id").to_string();
     // ORB-00255 retired `plan` and `status` from the orbit.task.add schema,
     // so seed the plan via update and approve into the desired status here.
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task_id,
-                "plan": "1. Exercise the relation transition.",
-                "model": "codex",
-            }),
-        )
-        .expect("set plan via update");
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.task.update",
+        json!({
+            "id": task_id,
+            "plan": "1. Exercise the relation transition.",
+            "model": "codex",
+        }),
+    )
+    .expect("set plan via update");
     if status == "backlog" {
-        runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({ "id": task_id, "status": "backlog", "model": "codex" }),
-            )
-            .expect("approve task into backlog");
+        orbit_core::adapter::tool_execution::run_tool(
+            runtime,
+            "orbit.task.update",
+            json!({ "id": task_id, "status": "backlog", "model": "codex" }),
+        )
+        .expect("approve task into backlog");
     }
     task_id
 }
 
 fn move_backlog_task_to_review(runtime: &OrbitRuntime, task_id: &str) {
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "in_progress", "model": "codex" }),
-        )
-        .expect("start task");
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task_id,
-                "status": "review",
-                "execution_summary": "Ready for approval.",
-                "model": "codex"
-            }),
-        )
-        .expect("move task to review");
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "in_progress", "model": "codex" }),
+    )
+    .expect("start task");
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.task.update",
+        json!({
+            "id": task_id,
+            "status": "review",
+            "execution_summary": "Ready for approval.",
+            "model": "codex"
+        }),
+    )
+    .expect("move task to review");
 }
 
 fn assert_friction_resolved_by(runtime: &OrbitRuntime, friction_id: &str, task_id: &str) {
-    let friction = runtime
-        .run_tool("orbit.friction.show", json!({ "id": friction_id }))
-        .expect("show friction");
+    let friction = orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.friction.show",
+        json!({ "id": friction_id }),
+    )
+    .expect("show friction");
     assert_eq!(friction["status"], json!("resolved"));
     assert!(friction["resolved_at"].as_str().is_some());
     assert_eq!(friction["resolved_by_task"], json!(task_id));
@@ -139,18 +142,21 @@ fn review_approval_resolves_related_friction_and_surfaces_json_fields_scenario()
     let task_id = add_task_with_resolves(&runtime, &repo_root, &friction_id, "backlog");
     move_backlog_task_to_review(&runtime, &task_id);
 
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "done", "model": "codex" }),
-        )
-        .expect("approve task");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "done", "model": "codex" }),
+    )
+    .expect("approve task");
 
     assert_friction_resolved_by(&runtime, &friction_id, &task_id);
 
-    let task = runtime
-        .run_tool("orbit.task.show", json!({ "id": task_id }))
-        .expect("show task");
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({ "id": task_id }),
+    )
+    .expect("show task");
     assert_eq!(task["relations"][0]["type"], json!("resolves"));
     assert_eq!(task["relations"][0]["target"], json!(friction_id));
 }
@@ -178,12 +184,12 @@ fn approving_task_with_dangling_friction_relation_succeeds_scenario() {
     let task_id = add_task_with_resolves(&runtime, &repo_root, "F9999-12-999", "backlog");
     move_backlog_task_to_review(&runtime, &task_id);
 
-    let approved = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "done", "model": "codex" }),
-        )
-        .expect("approve task");
+    let approved = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "done", "model": "codex" }),
+    )
+    .expect("approve task");
     assert_eq!(approved["status"], json!("done"));
 
     assert!(
@@ -204,12 +210,12 @@ fn approving_task_does_not_overwrite_existing_friction_resolution_scenario() {
 
     let task_id = add_task_with_resolves(&runtime, &repo_root, &friction_id, "backlog");
     move_backlog_task_to_review(&runtime, &task_id);
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "done", "model": "codex" }),
-        )
-        .expect("approve task");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "done", "model": "codex" }),
+    )
+    .expect("approve task");
 
     let stored = frictions(&runtime)
         .show(&friction_id)
@@ -225,12 +231,12 @@ fn approving_proposed_task_does_not_resolve_friction_scenario() {
     let friction_id = add_test_friction(&runtime);
     let task_id = add_task_with_resolves(&runtime, &repo_root, &friction_id, "proposed");
 
-    let approved = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "backlog", "model": "codex" }),
-        )
-        .expect("approve proposed task");
+    let approved = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "backlog", "model": "codex" }),
+    )
+    .expect("approve proposed task");
     assert_eq!(approved["status"], json!("backlog"));
 
     let stored = frictions(&runtime)
@@ -260,14 +266,14 @@ fn dual_workspace_runtimes() -> (
     let repo_a = root.path().join("repo_a");
     let orbit_a = repo_a.join(".orbit");
     std::fs::create_dir_all(&orbit_a).expect("create workspace a");
-    let runtime_a =
-        OrbitRuntime::from_roots(&global_root, &orbit_a).expect("build workspace a runtime");
+    let runtime_a = orbit_core::composition::from_roots(&global_root, &orbit_a)
+        .expect("build workspace a runtime");
 
     let repo_b = root.path().join("repo_b");
     let orbit_b = repo_b.join(".orbit");
     std::fs::create_dir_all(&orbit_b).expect("create workspace b");
-    let runtime_b =
-        OrbitRuntime::from_roots(&global_root, &orbit_b).expect("build workspace b runtime");
+    let runtime_b = orbit_core::composition::from_roots(&global_root, &orbit_b)
+        .expect("build workspace b runtime");
 
     (root, runtime_a, repo_a, runtime_b, repo_b)
 }
@@ -308,16 +314,16 @@ fn cross_workspace_resolves_update_to_done_is_rejected_scenario() {
     let task_id = add_task_with_resolves(&runtime_b, &repo_b, &friction_id, "backlog");
     move_backlog_task_to_review(&runtime_b, &task_id);
 
-    let error = runtime_b
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task_id,
-                "status": "done",
-                "model": "codex"
-            }),
-        )
-        .expect_err("cross-workspace resolves must not complete");
+    let error = orbit_core::adapter::tool_execution::run_tool(
+        &runtime_b,
+        "orbit.task.update",
+        json!({
+            "id": task_id,
+            "status": "done",
+            "model": "codex"
+        }),
+    )
+    .expect_err("cross-workspace resolves must not complete");
     assert_friction_not_local(&error, &friction_id, &owner);
     assert_friction_still_open(&runtime_a, &friction_id);
     assert_eq!(
@@ -361,16 +367,16 @@ fn same_workspace_resolves_still_wins_when_another_workspace_shares_the_id_scena
 
     let task_id = add_task_with_resolves(&runtime_b, &repo_b, &local_id, "backlog");
     move_backlog_task_to_review(&runtime_b, &task_id);
-    runtime_b
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task_id,
-                "status": "done",
-                "model": "codex"
-            }),
-        )
-        .expect("local resolves still completes");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime_b,
+        "orbit.task.update",
+        json!({
+            "id": task_id,
+            "status": "done",
+            "model": "codex"
+        }),
+    )
+    .expect("local resolves still completes");
 
     assert_friction_resolved_by(&runtime_b, &local_id, &task_id);
     assert_friction_still_open(&runtime_a, &foreign_id);
@@ -383,32 +389,32 @@ fn complete_task_with_resolves(
     let friction_id = add_test_friction(runtime);
     let task_id = add_task_with_resolves(runtime, repo_root, &friction_id, "backlog");
     move_backlog_task_to_review(runtime, &task_id);
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "done", "model": "codex" }),
-        )
-        .expect("complete task");
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "done", "model": "codex" }),
+    )
+    .expect("complete task");
     (friction_id, task_id)
 }
 
 fn reopen_friction(runtime: &OrbitRuntime, friction_id: &str) {
-    runtime
-        .run_tool(
-            "orbit.friction.update",
-            json!({ "id": friction_id, "status": "open" }),
-        )
-        .expect("reopen friction");
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.friction.update",
+        json!({ "id": friction_id, "status": "open" }),
+    )
+    .expect("reopen friction");
     assert_friction_still_open(runtime, friction_id);
 }
 
 fn comment_on_task(runtime: &OrbitRuntime, task_id: &str, comment: &str) {
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "comment": comment, "model": "codex" }),
-        )
-        .expect("comment on done task");
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "comment": comment, "model": "codex" }),
+    )
+    .expect("comment on done task");
 }
 
 fn writes_to_a_done_task_do_not_re_resolve_a_friction_a_human_reopened_scenario() {
@@ -475,12 +481,12 @@ fn a_resolves_side_effect_that_failed_at_done_is_retried_by_a_later_write_scenar
         .unwrap();
 
     // The task write commits even though resolving its friction fails.
-    let updated = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "done", "model": "codex" }),
-        )
-        .expect("completing the task survives a failed side effect");
+    let updated = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "done", "model": "codex" }),
+    )
+    .expect("completing the task survives a failed side effect");
     assert_eq!(updated["status"], json!("done"));
     assert_friction_still_open(&runtime, &friction_id);
 
@@ -505,16 +511,16 @@ fn manual_done_settles_a_text_target_without_resolving_it_scenario() {
     let text = add_test_friction(&runtime);
     let related = add_test_friction(&runtime);
     let task = add_task_with_resolves(&runtime, &repo_root, &related, "backlog");
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task,
-                "model": "codex",
-                "description": format!("Background: {text}."),
-            }),
-        )
-        .expect("name the text target");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({
+            "id": task,
+            "model": "codex",
+            "description": format!("Background: {text}."),
+        }),
+    )
+    .expect("name the text target");
     move_backlog_task_to_review(&runtime, &task);
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(

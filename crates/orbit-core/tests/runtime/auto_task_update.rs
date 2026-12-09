@@ -21,7 +21,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     ) {
         return;
     }
-    let runtime = Arc::new(OrbitRuntime::in_memory().unwrap());
+    let runtime = Arc::new(orbit_core::composition::in_memory().unwrap());
     let original = orbit_core::app::auto_task::auto_task_add(
         &runtime,
         AutoTaskAddParams {
@@ -117,7 +117,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
 }
 
 fn schedule_fixture(name: &str) -> OrbitRuntime {
-    let runtime = OrbitRuntime::in_memory().unwrap();
+    let runtime = orbit_core::composition::in_memory().unwrap();
     orbit_core::app::auto_task::auto_task_add(
         &runtime,
         AutoTaskAddParams {

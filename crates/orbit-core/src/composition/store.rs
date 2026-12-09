@@ -7,7 +7,7 @@ use orbit_common::OrbitError;
 use orbit_store::Store;
 use std::path::Path;
 
-use crate::application::store_opener::StoreOpener;
+use crate::unit::store_opener::StoreOpener;
 
 /// The opener code below composition receives to open an Orbit database by
 /// path.

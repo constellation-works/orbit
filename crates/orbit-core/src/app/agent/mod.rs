@@ -13,7 +13,7 @@
 //! commands outside the registry. The scan and the facts the dashboard slices
 //! from it are read models: their [`Outcome`] is the model.
 //!
-//! Tier: composing. Names: task, codebase.
+//! Tier: composing. Names: task, run, codebase.
 
 mod api;
 
@@ -47,6 +47,8 @@ mod score;
 
 mod task_port;
 
+mod vision_probe;
+
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::agents::AgentsVerb;
@@ -57,7 +59,6 @@ use serde_json::Value;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
-use crate::application::vision_probe::VisionProbeReport;
 #[cfg(not(feature = "test-support"))]
 use attribution::Owner;
 #[cfg(not(feature = "test-support"))]
@@ -74,6 +75,8 @@ pub use ci_failure::CiFailureQuery;
 pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
+pub use vision_probe::{VisionProbeReport, VisionProbeResult, VisionProbeRow, VisualHold};
+pub use vision_probe::{vision_probe, visual_hold};
 // Crate-internal re-exports for sibling apps, units and adapters.
 pub(crate) use effort::leaf_reported_effort;
 #[cfg(not(feature = "test-support"))]
@@ -365,7 +368,11 @@ impl App for AgentApp {
             Command::VisionProbe {
                 crews,
                 timeout_seconds,
-            } => Outcome::VisionProbe(runtime.vision_probe(&crews, timeout_seconds)?),
+            } => Outcome::VisionProbe(crate::app::agent::vision_probe(
+                runtime,
+                &crews,
+                timeout_seconds,
+            )?),
             Command::Scan => Outcome::Scan(Box::new(api::agent_scan(runtime)?)),
             Command::TaskTypes => Outcome::TaskTypes(runtime.task_types().to_vec()),
             Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime)?),

@@ -92,7 +92,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global root");
     std::fs::create_dir_all(&workspace).expect("workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
     // Resolve the same host-managed invocation shape as the agent launcher,
     // keeping every policy deny and the corresponding post-run guard.
     let worktree = workspace.join("state/worktrees/orbit-jrun-agent-mask");

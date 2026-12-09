@@ -53,7 +53,7 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
     let workspace = home.join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global root");
     std::fs::create_dir_all(&workspace).expect("workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
     let worktree = workspace.join("state/worktrees/orbit-jrun-muse-grant");
     std::fs::create_dir_all(&worktree).expect("managed fixture checkout");
 
@@ -158,7 +158,7 @@ fn only_the_muse_lane_may_write_muse_state_roots() {
                 Some(composed_data.to_str().expect("utf-8")),
             ),
         ]);
-        OrbitRuntime::from_roots(&global, &workspace).expect("runtime with composed XDG")
+        orbit_core::composition::from_roots(&global, &workspace).expect("runtime with composed XDG")
     };
     let child_environment = orbit_core::test_support::EngineHost::new(&composed_runtime)
         .agent_subprocess_environment(&[]);

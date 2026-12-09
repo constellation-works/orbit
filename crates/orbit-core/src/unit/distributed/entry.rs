@@ -5,8 +5,8 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{JobRunState, ResourceThrottle};
 
 use crate::OrbitRuntime;
+use crate::app::run::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::app::task;
-use crate::application::contracts::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
 
@@ -203,7 +203,7 @@ pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
     if !sandboxed {
         return Ok(());
     }
-    rt.check_git_protection().map_err(|error| match error {
+    crate::runtime::check_git_protection(rt).map_err(|error| match error {
         OrbitError::PolicyDenied(reason) | OrbitError::GitObjectLinkEscape(reason) => {
             OrbitError::PolicyDenied(format!(
                 "this host's Git protection would refuse every sandboxed leaf, so no task was \
@@ -226,9 +226,7 @@ pub fn admission_resource_throttle(rt: &OrbitRuntime) -> ResourceAdmission {
 }
 
 fn live_drain_resource_throttle(rt: &OrbitRuntime) -> Option<ResourceThrottle> {
-    let auto = crate::application::workflow::find_workflow(
-        crate::application::workflow::AUTO_WORKFLOW_ALIAS,
-    )?;
+    let auto = crate::app::run::find_workflow(crate::app::run::AUTO_WORKFLOW_ALIAS)?;
     let cutoff = Utc::now() - chrono::Duration::seconds(RECORDED_THROTTLE_MAX_AGE_SECONDS);
     [auto.job_id, PULL_DRAIN_JOB]
         .into_iter()

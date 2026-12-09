@@ -13,7 +13,6 @@ use orbit_types::task::{
 use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunState};
 
 use super::EngineHost;
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{claims, executors, task_automation};
 use crate::app::task;
 
@@ -42,7 +41,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-        OrbitRuntime::worker_invocation(self.runtime).cloned()
+        crate::runtime::worker_invocation(self.runtime).cloned()
     }
 
     fn record_direct_landing_intent(

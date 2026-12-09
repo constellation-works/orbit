@@ -142,7 +142,7 @@ fn ship(
             task_ids: &task_ids,
             // [ORB-11187] Completion authority is an operator decision made at the
             // CLI; this tool surface does not advertise or accept it.
-            completion: crate::application::workflow::CompletionPolicy::Review,
+            completion: crate::app::run::CompletionPolicy::Review,
             allowed_crews: &allowed_crews,
             actor: Some(&actor),
             claim_token: claim_token.as_deref(),
@@ -196,7 +196,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
     // never as a failed read of the run.
     let evidence =
         crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
-    let url = runtime.run_permalink_url(&run);
+    let url = crate::runtime::run_permalink_url(runtime, &run);
     let mut value = run_json_enriched(
         runtime,
         &run,

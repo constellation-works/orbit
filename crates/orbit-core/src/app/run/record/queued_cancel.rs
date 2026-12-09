@@ -129,16 +129,19 @@ fn complete_queued_cancel(
     )?;
     super::action::mark_cancelled_pipeline_state(rt, &cancelled)?;
     super::action::settle_child_dispatches_on_cancel(rt, &cancelled, request, 0)?;
-    rt.record_event(OrbitEvent::JobRunCancelled {
-        job_id: cancelled.job_id.clone(),
-        run_id: run_id.to_string(),
-        previous_state: Some(JobRunState::Pending.to_string()),
-        final_state: Some(JobRunState::Cancelled.to_string()),
-        actor: Some(request.actor.to_string()),
-        source: Some(request.source.to_string()),
-        signal_attempted: Some(false),
-        signal_outcome: None,
-    })?;
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunCancelled {
+            job_id: cancelled.job_id.clone(),
+            run_id: run_id.to_string(),
+            previous_state: Some(JobRunState::Pending.to_string()),
+            final_state: Some(JobRunState::Cancelled.to_string()),
+            actor: Some(request.actor.to_string()),
+            source: Some(request.source.to_string()),
+            signal_attempted: Some(false),
+            signal_outcome: None,
+        },
+    )?;
     super::action::record_cancellation_completion(
         rt,
         &cancelled,

@@ -493,25 +493,27 @@ fn sandbox_fixture() {
     .expect("machine identity")
     .process_machine_id;
     let owner = Arc::new(RecordingOwner::default());
-    let runtime = OrbitRuntime::from_roots(&global, &work.join(".orbit"))
-        .expect("follower runtime")
-        .with_automation_machine_identity(Some(machine.clone()))
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: "ws_owner".into(),
-                owner_destination: format!("{OWNER}/ws_owner"),
-                task_id: TASK.into(),
-                claim_id: "claim-1".into(),
-                execution: ExecutionLocation {
-                    machine_id: machine,
-                    machine_name: None,
-                },
-                bound_run_id: LEAF.into(),
+    let runtime = orbit_core::runtime::with_worker_invocation(
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&global, &work.join(".orbit"))
+                .expect("follower runtime"),
+            Some(machine.clone()),
+        ),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: "ws_owner".into(),
+            owner_destination: format!("{OWNER}/ws_owner"),
+            task_id: TASK.into(),
+            claim_id: "claim-1".into(),
+            execution: ExecutionLocation {
+                machine_id: machine,
+                machine_name: None,
             },
-            owner.clone(),
-        )
-        .expect("bind the leaf to its claim");
+            bound_run_id: LEAF.into(),
+        },
+        owner.clone(),
+    )
+    .expect("bind the leaf to its claim");
 
     let bound = launch(&runtime, kind, &base, &work, "bound", true);
     assert_eq!(

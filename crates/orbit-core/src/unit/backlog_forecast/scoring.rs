@@ -63,7 +63,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::ForecastRun;
 use super::history::{CompletionRoute, LoadedForecastHistory};
 use super::outcomes::{self, EpisodeOutcome, TaskEpisodes};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// The forecasts task-level calibration and the residual correction read:
 /// per task, the first stored forecast taken while it had not started.

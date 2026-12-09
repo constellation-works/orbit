@@ -67,10 +67,13 @@ fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
 /// pull drain, whose owner prepares its work, never warns.
 fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     let (_root, runtime, repo) = runtime();
-    let runtime = runtime.with_automation_execution_location(Some(ExecutionLocation {
-        machine_id: MACHINE.into(),
-        machine_name: Some("fixture-host".into()),
-    }));
+    let runtime = orbit_core::runtime::with_automation_execution_location(
+        runtime,
+        Some(ExecutionLocation {
+            machine_id: MACHINE.into(),
+            machine_name: Some("fixture-host".into()),
+        }),
+    );
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
     let names_workspace_and_machine = |warning: &str| {
         assert!(

@@ -112,7 +112,8 @@ fn audit_insert_held_out_by_a_sqlite_writer_lock_is_retried() {
             release: Mutex::new(release.clone()),
         });
         let added = tracing::subscriber::with_default(subscriber, || {
-            runtime.execute_tool_command(
+            orbit_core::adapter::command::execute_tool_command(
+                &runtime,
                 "orbit.task.add",
                 add_input(&repo_root, FAILED_AUDIT_TITLE),
                 None,
@@ -172,11 +173,22 @@ fn add_unless_the_call_reports_failure(
     title: &str,
 ) -> Value {
     let input = add_input(repo_root, title);
-    match runtime.execute_tool_command("orbit.task.add", input.clone(), None, Some("grok".into())) {
+    match orbit_core::adapter::command::execute_tool_command(
+        runtime,
+        "orbit.task.add",
+        input.clone(),
+        None,
+        Some("grok".into()),
+    ) {
         Ok(value) => value,
         Err(error) => {
-            let retry =
-                runtime.execute_tool_command("orbit.task.add", input, None, Some("grok".into()));
+            let retry = orbit_core::adapter::command::execute_tool_command(
+                runtime,
+                "orbit.task.add",
+                input,
+                None,
+                Some("grok".into()),
+            );
             panic!(
                 "orbit.task.add reported failure after committing ({error}); \
                  retrying that failure left {:?} task(s) titled {title:?}. \
@@ -228,8 +240,8 @@ fn test_runtime() -> (TempDir, OrbitRuntime, PathBuf, PathBuf) {
     let workspace_root = repo_root.join(".orbit");
     std::fs::create_dir_all(&global_root).expect("global root");
     std::fs::create_dir_all(&workspace_root).expect("workspace root");
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     let database = orbit_config::resolved_audit_db_path(
         &orbit_common::Env::capture(),
         &orbit_config::ConfigRoots::new(&global_root, &workspace_root),

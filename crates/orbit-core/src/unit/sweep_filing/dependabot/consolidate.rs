@@ -32,7 +32,7 @@ use super::filing::{CODE_KEY_PREFIX, field};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
-use crate::application::contracts::CODE_SCANNING_TAG;
+use crate::unit::crew_pool::CODE_SCANNING_TAG;
 use crate::unit::sweep_filing::bounded_u64;
 
 const DEFAULT_MAX_GROUPS: u64 = 10;

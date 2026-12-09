@@ -8,5 +8,5 @@ pub mod engine_host;
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod engine_host;
 
-mod tool_execution;
+pub mod tool_execution;
 pub(crate) mod tool_host;

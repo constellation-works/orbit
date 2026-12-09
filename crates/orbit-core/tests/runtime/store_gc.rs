@@ -79,7 +79,7 @@ fn gc_runtime() -> (tempfile::TempDir, OrbitRuntime) {
             .unwrap()
             .success
     );
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     (root, runtime)
 }
 

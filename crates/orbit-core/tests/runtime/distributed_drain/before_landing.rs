@@ -3,8 +3,8 @@
 //! the owner accepts — and so can land — only a handoff whose before-landing
 //! review settled the exact head handed off [ORB-14849].
 
+use orbit_core::app::run::ClaimedLeafStage;
 use orbit_core::app::task;
-use orbit_core::application::contracts::ClaimedLeafStage;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{Recovery, RunLifecycle};
 use orbit_types::workflow::handoff::HandoffReviewEvidence;

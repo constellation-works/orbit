@@ -82,21 +82,23 @@ impl Fixture {
             format!("[machine.auto_concurrency]\nmode = '{mode}'\nmin_profile_deliveries = 1\n"),
         )
         .unwrap();
-        OrbitRuntime::from_roots_with_binding(
-            &self.global(),
-            &workspace,
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_forecast_fit".into(),
-                task_partition_id: "ws_forecast_fit".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: self.root.path().join("repo"),
-                ship_mode: ShipMode::Pr,
-                base_branch: Some("agent-main".into()),
-            },
+        orbit_core::runtime::with_host_load_proc_root(
+            orbit_core::composition::from_roots_with_binding(
+                &self.global(),
+                &workspace,
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_forecast_fit".into(),
+                    task_partition_id: "ws_forecast_fit".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: self.root.path().join("repo"),
+                    ship_mode: ShipMode::Pr,
+                    base_branch: Some("agent-main".into()),
+                },
+            )
+            .unwrap(),
+            self.root.path().join("proc"),
         )
-        .unwrap()
-        .with_host_load_proc_root(self.root.path().join("proc"))
     }
 
     fn forecast(&self, mode: &str) -> Value {

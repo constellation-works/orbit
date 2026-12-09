@@ -69,7 +69,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::AgentDecisionRaise;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
 
 /// History event on the repair task recording one proven shared-base wait
 /// and the decision request it raised. The note is the wait's JSON.

@@ -21,7 +21,7 @@ fn frictions(owner: &OrbitRuntime) -> FrictionStore {
     FrictionStore::open(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
-        owner.data_root().join("frictions"),
+        orbit_core::runtime::data_root(owner).join("frictions"),
     )
     .unwrap()
 }
@@ -115,7 +115,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
         })
         .collect::<Vec<_>>();
         if named {
-            owner.run_tool("orbit.task.update", json!({
+            orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.update", json!({
                 "id": pair.tasks[0], "model": "codex",
                 "description": format!("Fix `{}`; also cites {}.", records[0].id, records[1].id),
                 "acceptance_criteria": [format!("Friction {} is resolved with the merge sha; duplicate {}.", records[2].id, records[0].id)],
@@ -200,9 +200,14 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         })
         .unwrap()
         .record;
-    owner.run_tool("orbit.task.update", json!({
-        "id": pair.tasks[0], "model": "codex", "description": format!("Fix {}.", friction.id),
-    })).unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": pair.tasks[0], "model": "codex", "description": format!("Fix {}.", friction.id),
+        }),
+    )
+    .unwrap();
     let database = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
     database.execute_batch("CREATE TRIGGER fail_landing_resolution BEFORE UPDATE ON friction_records WHEN NEW.status = 'resolved' BEGIN SELECT RAISE(ABORT, 'injected landing write failure'); END;").unwrap();
     let task = complete_landing(&pair);
@@ -236,12 +241,12 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
     database
         .execute_batch("DROP TRIGGER fail_landing_resolution;")
         .unwrap();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "comment": "Store recovered.", "model": "codex"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": task, "comment": "Store recovered.", "model": "codex"}),
+    )
+    .unwrap();
     let resolved = store.show(&friction.id).unwrap().unwrap().record;
     assert_eq!(resolved.status, FrictionStatus::Resolved);
     assert!(resolved.body.contains(&"e".repeat(40)) && resolved.body.contains("PR #42"));
@@ -251,18 +256,18 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
             .iter()
             .any(|entry| entry.event == "resolves_side_effect_recovered")
     );
-    owner
-        .run_tool(
-            "orbit.friction.update",
-            json!({"id": friction.id, "status": "open"}),
-        )
-        .unwrap();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "comment": "Reopened by an operator.", "model": "codex"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.friction.update",
+        json!({"id": friction.id, "status": "open"}),
+    )
+    .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": task, "comment": "Reopened by an operator.", "model": "codex"}),
+    )
+    .unwrap();
     assert_eq!(
         store.show(&friction.id).unwrap().unwrap().record.status,
         FrictionStatus::Open
@@ -332,24 +337,24 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
             &format!("https://github.com/{REPOSITORY}.git"),
         ],
     );
-    owner
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": CONSUMER,
-                "schedule": {"deliveries_landed": {
-                    "branch": "main",
-                    "owner_machine": OWNER,
-                    "threshold": 4,
-                    "max_wait_minutes": 60,
-                    "coverage": "landed_code_review_v1",
-                    "max_items": 20,
-                    "retries": 0,
-                }},
-                "template": {"title": "Review landed deliveries"},
-            }),
-        )
-        .expect("consumer");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.auto_task.add",
+        json!({
+            "name": CONSUMER,
+            "schedule": {"deliveries_landed": {
+                "branch": "main",
+                "owner_machine": OWNER,
+                "threshold": 4,
+                "max_wait_minutes": 60,
+                "coverage": "landed_code_review_v1",
+                "max_items": 20,
+                "retries": 0,
+            }},
+            "template": {"title": "Review landed deliveries"},
+        }),
+    )
+    .expect("consumer");
     orbit_core::app::auto_task::auto_task_toggle(owner, CONSUMER, true).unwrap();
     let definition = orbit_core::app::auto_task::auto_task_show(owner, CONSUMER)
         .unwrap()

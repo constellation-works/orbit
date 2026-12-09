@@ -740,14 +740,14 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         "validation": [{"id": "V1", "command": "native fixture", "outcome": "not_run", "role": "required"}],
         "external_evidence": [{"kind": "native_os", "name": "Native fixture", "command": "native fixture", "artifact": "evidence/native.json"}],
     }).to_string()).unwrap();
-    runtime
-        .run_tool(
-            "orbit.task.artifact",
-            json!({"action": "put",
-                "id": id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT, "source_path": report,
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.artifact",
+        json!({"action": "put",
+            "id": id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT, "source_path": report,
+        }),
+    )
+    .unwrap();
     assert!(matches!(
         orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
             "review_gate_settle",

@@ -12,7 +12,7 @@ use super::measures::{
 use super::sample::{BOOTSTRAP_SEED, DRAWS, Record, by_tier, draw};
 use crate::app::agent::role::LedgerRow;
 use crate::app::agent::{CREW_UNKNOWN, MODEL_UNKNOWN};
-use crate::application::statistics::{SplitMix64, percentile};
+use crate::unit::statistics::{SplitMix64, percentile};
 
 /// Units of the other models' evidence a score is blended with.
 pub(super) const SHRINKAGE_K: f64 = 30.0;

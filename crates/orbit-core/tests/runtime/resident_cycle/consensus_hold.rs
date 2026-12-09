@@ -41,7 +41,7 @@ fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
          [resident.seats]\n{seat:?} = \"sol\"\nreview-desk = \"other\"\n"
     );
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (watched, requester) = fx.watched_mandate("Review the delivery");
     let mut mandate =
         resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"].clone();
@@ -244,7 +244,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     let config =
         format!("{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n");
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
 
     let watched = fx.add_task(TaskAddParams {
         title: "Held consensus subject".into(),

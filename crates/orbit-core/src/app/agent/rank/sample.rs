@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
 use super::measures::{MEASURE_COUNT, MEASURES, Observations, totals};
-use crate::application::statistics::{SplitMix64, percentile};
+use crate::unit::statistics::{SplitMix64, percentile};
 
 /// Draws per resample, for scales and for intervals alike.
 pub(super) const DRAWS: usize = 1000;

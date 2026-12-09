@@ -16,8 +16,8 @@ use super::crew_window::{
 };
 use super::entries::{PullLeafClaim, RefusedPullSettlement};
 use crate::OrbitRuntime;
+use crate::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
 use crate::app::task;
-use crate::application::contracts::{ClaimedLeafStage, DrainClaimedLeaf};
 
 /// The admissions a pull drain carries that still hold a slot: every one
 /// it made itself and, while it is live, those for its owner whose own
@@ -32,7 +32,7 @@ pub(crate) fn pull_drain_admissions(
     let Some(run) = jobs.get_job_run(drain_run_id)? else {
         return Ok(Vec::new());
     };
-    if run.job_id != crate::application::contracts::PULL_DRAIN_JOB {
+    if run.job_id != crate::app::run::PULL_DRAIN_JOB {
         return Ok(Vec::new());
     }
     let inherits = (!run.state.is_terminal())
@@ -72,7 +72,7 @@ pub fn pull_drain_occupancy(
 ) -> Result<Option<orbit_store::contract::DrainLeafOccupancy>, OrbitError> {
     let jobs = rt.stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
-        Some(run) if run.job_id == crate::application::contracts::PULL_DRAIN_JOB => {
+        Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {
             jobs.drain_leaf_occupancy().map(Some)
         }
         _ => Ok(None),
@@ -197,7 +197,7 @@ pub fn pull_drain_crew_window(
 ) -> Result<Option<PullCrewWindow>, OrbitError> {
     let jobs = rt.stores().jobs();
     match jobs.get_job_run(drain_run_id)? {
-        Some(run) if run.job_id == crate::application::contracts::PULL_DRAIN_JOB => {}
+        Some(run) if run.job_id == crate::app::run::PULL_DRAIN_JOB => {}
         _ => return Ok(None),
     }
     let preflight = crate::app::run::read_run_state(rt, drain_run_id)?

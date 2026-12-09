@@ -115,7 +115,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(&runtime).join("frictions"),
     )
     .unwrap();
     let filed = frictions
@@ -227,9 +227,14 @@ hard_complexity_crews = ["opus@medium:100", "opus:100"]
 {crews}"#
     );
     std::fs::write(runtime.paths().global_dir.join("config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&runtime.paths().global_dir, &runtime.paths().orbit_dir)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(
+            &runtime.paths().global_dir,
+            &runtime.paths().orbit_dir,
+        )
+        .unwrap(),
+        PressureProbe::calm(),
+    );
     let backlog = list_backlog_tasks(&runtime, json!({}));
     let excluded = backlog["excluded"]
         .as_array()
@@ -395,13 +400,15 @@ env = ["OPENAI_API_KEY={SOURCE}"]
 }
 
 fn reopen_submission_runtime(runtime: &OrbitRuntime) -> OrbitRuntime {
-    OrbitRuntime::from_roots_with_binding(
-        &runtime.paths().global_dir,
-        &runtime.paths().orbit_dir,
-        runtime.workspace_runtime_binding().unwrap().clone(),
+    orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(
+            &runtime.paths().global_dir,
+            &runtime.paths().orbit_dir,
+            runtime.workspace_runtime_binding().unwrap().clone(),
+        )
+        .unwrap(),
+        PressureProbe::calm(),
     )
-    .unwrap()
-    .with_host_resource_probe(PressureProbe::calm())
 }
 
 /// The submission probe reaches a real owner; no provider worker is launched.
@@ -466,7 +473,10 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         let (_root, owner) = super::super::review_run_option::open(ShipMode::Pr, "", true);
         std::fs::write(owner.paths().global_dir.join("config.toml"), &config).unwrap();
         let mut owner = reopen_submission_runtime(&owner);
-        owner = owner.with_automation_machine_identity(Some("credential-owner".into()));
+        owner = orbit_core::runtime::with_automation_machine_identity(
+            owner,
+            Some("credential-owner".into()),
+        );
         let (_follower_root, follower) =
             super::super::review_run_option::open(ShipMode::Pr, "", true);
         std::fs::write(follower.paths().global_dir.join("config.toml"), &config).unwrap();
@@ -474,10 +484,16 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             owner: owner.clone(),
             calls: AtomicUsize::new(0),
         });
-        let mut follower = reopen_submission_runtime(&follower)
-            .with_automation_machine_identity(Some("credential-follower".into()))
-            .with_coordination_write_owner(Some("credential-owner".into()))
-            .with_drain_owner_transport(probe.clone());
+        let mut follower = orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(
+                orbit_core::runtime::with_automation_machine_identity(
+                    reopen_submission_runtime(&follower),
+                    Some("credential-follower".into()),
+                ),
+                Some("credential-owner".into()),
+            ),
+            probe.clone(),
+        );
         let submit = |runtime: &OrbitRuntime, names: &[String], pull: bool| {
             if pull {
                 orbit_core::unit::distributed::submit_workspace_pull_run(
@@ -618,8 +634,9 @@ model = "fixture-beta"
 "#;
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
     // One provider quota, exhausted until a known reset, limits both claude crews.
-    runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        &runtime,
+        &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
             model: None,
@@ -635,8 +652,9 @@ model = "fixture-beta"
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     task::add_task(
         &runtime,
         TaskAddParams {
@@ -684,7 +702,7 @@ model = "fixture-beta"
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(&runtime).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -786,7 +804,7 @@ model = "fixture-beta"
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(&runtime).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -874,7 +892,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(&runtime).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions

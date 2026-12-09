@@ -69,7 +69,8 @@ pub(super) fn record_model(fx: &Fixture, run: &str, model: &str) {
 pub(super) fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
     let seed = orbit_common::Env::capture();
     let env = orbit_common::Env::from_vars(seed.utf8_vars().chain([("ORBIT_OPERATOR", "1")]));
-    orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env).with_actor(
+    orbit_core::runtime::with_actor(
+        orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env),
         orbit_core::runtime::context::ActorIdentity::human("human:fixture"),
     )
 }
@@ -139,7 +140,7 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
         "[consensus]\nshadow = {shadow}\nquorum = {quorum:?}\n[consensus.tools]\nquorum_approval = [\"orbit.task.update\"]\n[consensus.decisions]\nno_approval = [\"routine\"]\nquorum_approval = [\"review\"]\noperator_only = [\"operator\"]\n[resident.seats]\n{first_seat:?} = \"sol\"\nother = \"sol\"\n{more_seats}"
     );
     std::fs::write(fx.global.join("config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let requester_rt = peers[0].clone();
@@ -669,7 +670,7 @@ fn exercise_reader(shadow: bool) {
             "[consensus]\nshadow = {shadow}\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[resident.seats]\n{reader_seat:?} = \"sol\"\nother = \"sol\"\n"
         ),
     ).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (_, requester_rt, _other) = super::drain_status_read::add_host_workspace(&mut fx);
     let reader_rt = fx.runtime.clone();
     let (_, reader) = seated(&fx, &reader_seat, "Reader's work");
@@ -733,10 +734,10 @@ fn exercise_reader(shadow: bool) {
     );
 
     select_workspace(&mut fx, reader_rt.clone());
-    let clock = fx
-        .runtime
-        .clone()
-        .with_automation_machine_identity(Some("fixture-machine".into()));
+    let clock = orbit_core::runtime::with_automation_machine_identity(
+        fx.runtime.clone(),
+        Some("fixture-machine".into()),
+    );
     let due = |at| {
         evaluate_routine(&clock, &routine(), true, at)
             .unwrap()
@@ -985,7 +986,7 @@ fn exercise_lease_transitions() {
             "[consensus]\nleader = [\"other\", {home_seat:?}]\n[resident.seats]\n{home_seat:?} = \"sol\"\nother = \"sol\"\n"
         ),
     ).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (_, preferred_rt, _other) = super::drain_status_read::add_host_workspace(&mut fx);
     let store = fx.runtime.sqlite_store().unwrap();
     let (_, home) = seated(&fx, &home_seat, "First leader");

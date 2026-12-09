@@ -50,7 +50,9 @@ impl WorkspaceCatalog for HostWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes.get().unwrap()[index].clone().into_kernel())
+        Ok(orbit_core::runtime::into_kernel(
+            self.runtimes.get().unwrap()[index].clone(),
+        ))
     }
 }
 
@@ -77,7 +79,8 @@ pub(super) fn add_host_workspaces(
         let repo = root.path().join(name);
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
         let workspace_id = runtime.workspace_id().unwrap();
         assert!(
             targets
@@ -95,9 +98,9 @@ pub(super) fn add_host_workspaces(
         targets,
         runtimes: OnceLock::new(),
     });
-    fx.runtime = fx.runtime.clone().with_workspace_catalog(catalog.clone());
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
     for runtime in &mut peers {
-        *runtime = runtime.clone().with_workspace_catalog(catalog.clone());
+        *runtime = orbit_core::runtime::with_workspace_catalog(runtime.clone(), catalog.clone());
     }
     let _ = catalog.runtimes.set(
         std::iter::once(fx.runtime.clone())
@@ -379,7 +382,8 @@ fn add_colliding_basename_workspaces(
         let repo_root = root.path().join(&label);
         std::fs::create_dir_all(repo_root.join(".orbit")).unwrap();
         std::fs::write(repo_root.join(".orbit/config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
         assert_eq!(runtime.workspace_label(), label);
         let id = runtime.workspace_id().unwrap();
         (id, registered_name.to_string(), repo_root, runtime, root)
@@ -421,10 +425,10 @@ fn add_colliding_basename_workspaces(
         ],
         runtimes: OnceLock::new(),
     });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let covered_runtime = covered_raw.with_workspace_catalog(catalog.clone());
-    let label_runtime = label_raw.with_workspace_catalog(catalog.clone());
-    let other_runtime = other_raw.with_workspace_catalog(catalog.clone());
+    let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let covered_runtime = orbit_core::runtime::with_workspace_catalog(covered_raw, catalog.clone());
+    let label_runtime = orbit_core::runtime::with_workspace_catalog(label_raw, catalog.clone());
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
     let _ = catalog.runtimes.set(vec![
         home.clone(),
         covered_runtime.clone(),
@@ -798,9 +802,9 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
         "orbit.workflow",
         json!({"action": "auto", "workspace": workspace}),
     );
-    let error = fx
-        .runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
+    let error =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+            &fx.runtime,
             &dispatching,
             orbit_core::adapter::command::ToolCommandCall {
                 name: &tool,

@@ -40,7 +40,9 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         return;
     }
     let forge = Arc::new(RetentionForge::default());
-    let pair = Pair::with_owner(1, |owner| owner.with_task_pr_forge(forge.clone()));
+    let pair = Pair::with_owner(1, |owner| {
+        orbit_core::runtime::with_task_pr_forge(owner, forge.clone())
+    });
     let owner = &pair.wire.owner;
     let probe = pair.wire.call("", "orbit.drain.probe", json!({})).unwrap();
     let admitted = pair

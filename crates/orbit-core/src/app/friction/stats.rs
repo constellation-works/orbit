@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::change_watch::TaskChangeStamp;
+use crate::unit::change_watch::TaskChangeStamp;
 
 pub(crate) struct TaskSnapshot {
     raw_stamps: Arc<Vec<TaskChangeStamp>>,
@@ -49,7 +49,7 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
         })?;
         // Sample before reading metadata: a concurrent index commit forces the
         // following request to refresh, even if it overlaps this read.
-        let raw_stamps = runtime.task_change_stamps()?;
+        let raw_stamps = crate::unit::change_watch::task_change_stamps(runtime)?;
         if let Some(snapshot) = cache
             .as_ref()
             .filter(|snapshot| Arc::ptr_eq(&snapshot.raw_stamps, &raw_stamps))

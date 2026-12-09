@@ -45,7 +45,7 @@ impl Fixture {
         )
         .unwrap();
         super::fixture_template::seed_store(&global);
-        OrbitRuntime::from_roots_with_binding(
+        orbit_core::composition::from_roots_with_binding(
             &global,
             &workspace,
             WorkspaceRuntimeBinding {

@@ -63,8 +63,8 @@ fn lease_runtime(config: &str, policy: LeasePolicy) -> (tempfile::TempDir, Orbit
         std::fs::create_dir_all(path.parent().unwrap()).expect("create parent");
         std::fs::write(path, body).expect("write fixture file");
     }
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     (root, runtime, repo_root)
 }
 
@@ -206,12 +206,14 @@ fn notices_survive_restart_and_capture_lease_and_task_transitions() {
             .is_empty()
     );
     let reopened =
-        OrbitRuntime::from_roots(&runtime.global_root(), &repo_root.join(".orbit")).unwrap();
+        orbit_core::composition::from_roots(&runtime.global_root(), &repo_root.join(".orbit"))
+            .unwrap();
     assert_eq!(read(&reopened), page);
     let other_workspace = repo_root.parent().unwrap().join("another/.orbit");
     std::fs::create_dir_all(&other_workspace).unwrap();
     install_test_lease_policy(&other_workspace, enabled_policy());
-    let isolated = OrbitRuntime::from_roots(&runtime.global_root(), &other_workspace).unwrap();
+    let isolated =
+        orbit_core::composition::from_roots(&runtime.global_root(), &other_workspace).unwrap();
     assert!(read(&isolated)["notices"].as_array().unwrap().is_empty());
 }
 
@@ -301,9 +303,12 @@ fn landed_facts_notify_only_matching_bases_once() {
     )
     .unwrap();
     for _ in 0..2 {
-        runtime
-            .run_tool("orbit.codebase.show", json!({"path":"src/lib.rs"}))
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.codebase.show",
+            json!({"path":"src/lib.rs"}),
+        )
+        .unwrap();
     }
     let page = lease::notices(&runtime, json!({})).unwrap();
     let landings: Vec<_> = page["notices"]

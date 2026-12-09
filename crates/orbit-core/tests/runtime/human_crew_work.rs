@@ -67,7 +67,7 @@ impl HumanCrewFixture {
         ] {
             human_crew_git(&repo, args);
         }
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         Self {
             _root: root,
             repo,
@@ -121,7 +121,7 @@ impl HumanCrewFixture {
     }
 
     fn update(&self, input: Value) -> Result<Value, orbit_common::OrbitError> {
-        self.runtime.run_tool("orbit.task.update", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
     }
 
     fn prepare_pilot(&self, task_ids: Option<&[&str]>) -> Value {
@@ -608,19 +608,18 @@ fn crew_analytics_leave_human_crew_tasks_out() {
 fn filing_a_human_crew_task_warns_unless_the_body_is_short_with_steps_commands_and_verify() {
     let fx = HumanCrewFixture::new();
     let file = |crew: &str, description: &str| -> Vec<String> {
-        let added = fx
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "workspace": "test",
-                    "title": "Rotate the expired token",
-                    "description": description,
-                    "complexity": "low",
-                    "crew": crew,
-                }),
-            )
-            .expect("task add");
+        let added = orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime,
+            "orbit.task.add",
+            json!({
+                "workspace": "test",
+                "title": "Rotate the expired token",
+                "description": description,
+                "complexity": "low",
+                "crew": crew,
+            }),
+        )
+        .expect("task add");
         added["warnings"]
             .as_array()
             .map(|warnings| {

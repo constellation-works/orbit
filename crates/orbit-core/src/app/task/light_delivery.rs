@@ -20,8 +20,8 @@ use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskDispatchPort;
-use crate::application::contracts::EngineHostPort;
 
 /// This owner's light-delivery decisions for a claimed `task_id`'s
 /// handed-off candidate, judged in its own checkout against its own

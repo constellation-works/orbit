@@ -6,15 +6,14 @@ use orbit_engine::ReviewGate;
 use super::*;
 
 fn reload(f: &mut Fixture) {
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
 }
 
 fn capture_legacy_no_gate(f: &mut Fixture, checkout: &std::path::Path) {

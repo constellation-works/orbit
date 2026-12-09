@@ -66,9 +66,10 @@ impl Fixture {
     }
 
     fn automation_runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            Some("fixture-machine".into()),
+        )
     }
 
     fn install_job(&self) {
@@ -110,21 +111,20 @@ impl Fixture {
     }
 
     fn task(&self) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Clear a standing notice",
-                    "description": "Notice-standing fixture task.",
-                    "acceptance_criteria": ["The notice can link this task."],
-                    "complexity": "low",
-                    "type": "chore",
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Clear a standing notice",
+                "description": "Notice-standing fixture task.",
+                "acceptance_criteria": ["The notice can link this task."],
+                "complexity": "low",
+                "type": "chore",
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         task["id"].as_str().unwrap().to_string()
     }
 }
@@ -170,7 +170,7 @@ fn fixture_with(extra_config: &str) -> Fixture {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -1141,7 +1141,7 @@ fn notice_after_rejects_a_duration_outside_its_bounds() {
         format!("{CONFIG}[decision_channel]\nnotice_after = \"5s\"\n"),
     )
     .unwrap();
-    let error = match OrbitRuntime::from_roots(&global, &orbit) {
+    let error = match orbit_core::composition::from_roots(&global, &orbit) {
         Ok(_) => panic!("a wait under one minute is refused"),
         Err(error) => error.to_string(),
     };
@@ -1151,7 +1151,7 @@ fn notice_after_rejects_a_duration_outside_its_bounds() {
         format!("{CONFIG}[decision_channel]\nnotice_after = \"OFF\"\n"),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     assert_eq!(runtime.decision_channel_notice_after(), None);
 }
 

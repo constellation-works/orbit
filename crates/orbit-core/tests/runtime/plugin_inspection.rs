@@ -65,7 +65,7 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     let malformed_pins = "schemaVersion: 1\nplugins: [\n";
     std::fs::write(shared_root.join("plugins.yaml"), malformed_pins).unwrap();
     std::env::set_current_dir(&linked).unwrap();
-    let runtime = OrbitRuntime::initialize().expect("initialize from a linked worktree");
+    let runtime = orbit_core::composition::initialize().expect("initialize from a linked worktree");
     assert_eq!(runtime.shared_root(), shared_root);
     assert_eq!(runtime.paths().orbit_dir, shared_root);
     assert_eq!(runtime.paths().local_dir, local_root);
@@ -122,7 +122,7 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     .unwrap();
     std::fs::create_dir_all(&local_root).unwrap();
     std::fs::write(local_root.join("plugins.yaml"), malformed_pins).unwrap();
-    let runtime = OrbitRuntime::initialize().expect("reload with valid shared pins");
+    let runtime = orbit_core::composition::initialize().expect("reload with valid shared pins");
     assert!(plugin_doctor(&runtime).unwrap().is_empty());
     assert!(sync_plugins(&runtime, true, &[]).unwrap().is_empty());
     assert!(list_plugins(&runtime).unwrap().is_empty());
@@ -212,7 +212,7 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
     std::fs::write(local_routines.join("broken-local.yaml"), malformed).unwrap();
 
     std::env::set_current_dir(&linked).unwrap();
-    let runtime = OrbitRuntime::initialize().expect("initialize from a linked worktree");
+    let runtime = orbit_core::composition::initialize().expect("initialize from a linked worktree");
     assert_eq!(runtime.shared_root(), shared_root);
     assert_eq!(runtime.paths().local_dir, local_root);
     assert_ne!(runtime.shared_root(), runtime.paths().local_dir);
@@ -255,7 +255,7 @@ struct SkillPluginFixture {
 impl SkillPluginFixture {
     fn new() -> Self {
         let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        let runtime = OrbitRuntime::from_roots(
+        let runtime = orbit_core::composition::from_roots(
             &root.path().join("global"),
             &root.path().join("repo/.orbit"),
         )
@@ -400,7 +400,7 @@ fn doctor_reports_dangling_skill_links_across_namespace_versions() {
     )
     .unwrap();
     let current = PathBuf::from(installed.install_path);
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &fixture.runtime.global_root(),
         &fixture.runtime.shared_root(),
     )

@@ -75,7 +75,7 @@ fn fixture() -> (tempfile::TempDir, OrbitRuntime) {
             "rust/example",
         ],
     );
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root).unwrap();
     (root, runtime)
 }
 
@@ -269,7 +269,8 @@ fn add_code_scanning_task(
 }
 
 fn reopen_runtime(root: &Path) -> OrbitRuntime {
-    OrbitRuntime::from_roots(&root.join("home/.orbit"), &root.join("repo/.orbit")).unwrap()
+    orbit_core::composition::from_roots(&root.join("home/.orbit"), &root.join("repo/.orbit"))
+        .unwrap()
 }
 
 fn created_decision(runtime: &OrbitRuntime, task_id: &str) -> Option<TaskDecision> {
@@ -1008,8 +1009,9 @@ fn held_code_alert(number: u64, rule: &str, path: &str, message: &str) -> Value 
 }
 
 fn drift_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
-    let response = runtime
-        .execute_tool_command_dispatch_with_session_context(
+    let response =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            runtime,
             "orbit.attention",
             json!({"kind": "friction_untriaged"}),
             None,

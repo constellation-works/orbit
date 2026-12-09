@@ -30,7 +30,6 @@ APP_ORDER_HELPERS = ("app_order.py", "rust_source.py")
 APP_ORDER_PAGE = "docs/architecture/orbit-core.md"
 EMPTY_APP_ORDER = "# orbit-core\n\n## App order\n\n| App | Tier | Names |\n|---|---|---|\n"
 
-CORE_APPLICATION = "crates/orbit-core/src/application"
 VCS = "crates/orbit-engine/src/executor/automation/vcs"
 
 # Directories the architecture scan walks, even in a small manifest fixture.
@@ -38,7 +37,6 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/agent",
     "crates/orbit-core/src/app/experiment",
     "crates/orbit-core/src/app/review/gate",
-    f"{CORE_APPLICATION}/contracts",
     "crates/orbit-core/src/app/task/pilot",
     "crates/orbit-core/src/app/task/decision",
     "crates/orbit-core/src/app/task/decision_channel",
@@ -59,6 +57,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/workspace",
     "crates/orbit-core/src/app/attention",
     "crates/orbit-core/src/app/automation",
+    # The migrate layer names no adapter or joiner.
+    "crates/orbit-core/src/migrate",
     "crates/orbit-core/src/unit/crew_pool",
     "crates/orbit-core/src/unit/distributed",
     "crates/orbit-core/src/unit/pull_drain",
@@ -113,7 +113,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-engine/src/activity_job/job_executor",
 )
 
-# Single-file modules scanned directly. tag_instructions is
+# Single-file modules scanned directly. tag_instruction is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
     "crates/orbit-core/src/app/task/add.rs",
@@ -127,7 +127,7 @@ SCAN_FILES = (
     *(f"crates/orbit-core/src/app/task/final_recovery/{module}.rs" for module in (
         "requeue_count", "publication", "mechanical", "planning",
     )),
-    f"{CORE_APPLICATION}/tag_instructions.rs",
+    "crates/orbit-core/src/unit/tag_instruction.rs",
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].

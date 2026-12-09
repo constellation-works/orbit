@@ -4,7 +4,7 @@
 //! reports what it would reclaim; with it, the command reaps, and only then is
 //! the caller held to the class's `gc <class>` governance row.
 //!
-//! Tier: composing. Names: run.
+//! Tier: composing. Names: task, run.
 
 mod deployment;
 

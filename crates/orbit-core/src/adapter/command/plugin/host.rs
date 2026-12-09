@@ -8,8 +8,8 @@ use std::path::Path;
 
 use crate::adapter::command::ToolEntryPoint;
 use crate::app::plugin::{global_only_config, global_only_config_with_env};
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::plugin::discovery::{self, PluginCliGroup};
+use crate::unit::store_opener::StoreOpener;
 
 /// The `orbit <ns>` groups this host serves, read without a workspace
 /// runtime (design §4.6).

@@ -1,6 +1,6 @@
 use crate::app::run::pipeline::admission::SubmissionAuditOutcome;
 use crate::app::run::pipeline::*;
-use crate::application::contracts::RetryKey;
+use crate::app::task::RetryKey;
 
 /// One durable pipeline submission: what to run, with what input, and how the
 /// detached worker will find the definition again.

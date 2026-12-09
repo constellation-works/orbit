@@ -361,12 +361,12 @@ fn row_of<'a>(page: &'a Value, id: &str) -> &'a Value {
 
 fn show_task(fixture: &Fixture, id: &str) -> Value {
     let rt = &fixture.runtime;
-    rt.run_tool("orbit.task.show", json!({"id": id})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.show", json!({"id": id})).unwrap()
 }
 
 fn listed_tasks(fixture: &Fixture) -> Value {
     let rt = &fixture.runtime;
-    rt.run_tool("orbit.task.list", json!({})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.list", json!({})).unwrap()
 }
 
 fn tool_row<'a>(listed: &'a Value, id: &str) -> &'a Value {
@@ -479,12 +479,12 @@ fn assert_pilot_warnings(fixture: &Fixture, server: &Server, id: &str, expected:
     check_eq!(&task_detail(server, id)["pilot_warnings"] => expected; "detail pilot_warnings for {id}");
     check_eq!(&row_of(&task_page(server), id)["pilot_warnings"] => expected; "list pilot_warnings for {id}");
     let rt = &fixture.runtime;
-    let shown = rt
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": id, "fields": ["pilot_warnings"]}),
-        )
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        rt,
+        "orbit.task.show",
+        json!({"id": id, "fields": ["pilot_warnings"]}),
+    )
+    .unwrap();
     check_eq!(&shown["pilot_warnings"] => expected; "field-scoped show pilot_warnings for {id}");
     check_eq!(&show_task(fixture, id)["pilot_warnings"] => expected; "show pilot_warnings for {id}");
     check_eq!(&tool_row(&listed_tasks(fixture), id)["pilot_warnings"] => expected; "tool list pilot_warnings for {id}");
@@ -608,7 +608,9 @@ projections_test!(
     {
         // The dashboard API's per-message cap for list projections.
         const CAP: usize = 2048;
-        let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+        let blobs = BlobStore::new(
+            orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+        );
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         let cases = [
             ("oversized", "x".repeat(1024 * 1024), "x".repeat(CAP), true),
@@ -661,7 +663,9 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+        let blobs = BlobStore::new(
+            orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+        );
         let blob_ref = blobs.write(b"cached stderr").unwrap();
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         seed_cli_failure(&fixture, "first", ts, &blob_ref);
@@ -1349,7 +1353,9 @@ projections_test!(
     {
         // The friction feed starts with one row, so a poll that bypassed its
         // memo after the second row lands would return a different payload.
-        let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+        let blobs = BlobStore::new(
+            orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+        );
         let blob_ref = blobs.write(b"memoized stderr").unwrap();
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         seed_cli_failure(&fixture, "first", ts, &blob_ref);
@@ -1461,7 +1467,15 @@ projections_test!(
         let id = create(&server, body);
         let source = fixture.runtime.paths().repo_root.join("parity.txt");
         fs::write(&source, "parity artifact\n").unwrap();
-        fixture.runtime.run_tool("orbit.task.artifact", json!({"action": "put", "id": id, "source_path": source, "path": "reports/parity.txt", "model": "codex"})).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.task.artifact",
+            json!({
+                "action": "put", "id": id, "source_path": source,
+                "path": "reports/parity.txt", "model": "codex"
+            }),
+        )
+        .unwrap();
         let full_detail = task_detail(&server, &id);
         let mut detail = full_detail.clone();
         strip(

@@ -25,9 +25,9 @@ use crate::app::review::evidence::{
     canonical_requirements, evidence_artifact_path, route_evidence_findings,
 };
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::recovery_checkout_path;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 
 /// Bytes of the findings summary a task comment carries; the artifact has
 /// every summarized result.

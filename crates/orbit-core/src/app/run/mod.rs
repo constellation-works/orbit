@@ -102,6 +102,14 @@ mod task_labels;
 
 mod workflow;
 
+mod claimed_leaf;
+mod drain_entry;
+mod published_delivery;
+mod pull_run_detail;
+mod pull_settlement;
+mod review_layer;
+mod workflow_rule;
+
 use std::marker::PhantomData;
 
 use super::exec::{self as app_exec, App, DashboardRow, Operation};
@@ -157,6 +165,7 @@ pub(crate) use delivery_attention::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
+pub use drain_entry::DrainEntryPoint;
 pub(crate) use drain_leaf_port::JobDrainLeafPort;
 pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
 pub use exec::V2JobRunResult;
@@ -234,6 +243,9 @@ pub(crate) use pr_repair::{
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
+pub(crate) use published_delivery::PublishedDelivery;
+pub use pull_run_detail::{OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
+pub(crate) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub use read::RunRead;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use record::watchdog_diagnostic_step;
@@ -293,6 +305,11 @@ pub(crate) use record::{
     running_run_has_verified_owner, running_run_owner_is_stale, stat_value, terminal_run_error,
     validate_step_recovery_mutation,
 };
+pub(crate) use review_layer::{review_layer_json, review_layer_json_for_run};
+pub(crate) use workflow_rule::{
+    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
+    drain_window_input_error, find_workflow, validate_drain_window,
+};
 // Linux workers write stop evidence and unix tests read it back; no other build uses these names.
 #[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) use record::{
@@ -345,13 +362,9 @@ pub(crate) use upgrade_resume::{
     yield_run_at_step_boundary,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::application::change_watch::{RunStateStamp, TaskChangeStamp};
-pub use crate::application::contracts::{
-    ClaimedLeafStage, DrainClaimedLeaf, PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome,
-    SUPERVISOR_LOCAL_REVIEW_SCOPE,
-};
-pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
+pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
+pub use claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };
@@ -367,6 +380,9 @@ pub use orbit_runtime::host_resource::profile::{
 };
 pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
+pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
+pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
+pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -424,6 +440,13 @@ pub use triage_submit::{escalation_triage_eligibility_json, submit_explicit_esca
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use upgrade_resume::record_upgrade_interruption_for_test;
+
+/// The job a follower drain runs. Run records persist this string, so its
+/// value never changes.
+pub const PULL_DRAIN_JOB: &str = orbit_types::workflow::WORKSPACE_PULL_PIPELINE_JOB;
+
+/// Audit identity used for system-initiated (non-agent) mutations.
+pub(crate) const SYSTEM_AUDIT_IDENTITY: &str = "system";
 
 /// A run operation whose result has type `T`.
 pub struct Command<'a, T> {

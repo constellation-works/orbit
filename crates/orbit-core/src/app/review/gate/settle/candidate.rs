@@ -7,7 +7,7 @@ use super::{output, publication};
 use crate::OrbitRuntime;
 use crate::app::review::gate::baseline;
 use crate::app::review::gate::context::GateContext;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// Publish a claimed leaf's held candidate on `origin`, where the owner
 /// fetches it to run a named check. Best-effort: a failed push leaves the

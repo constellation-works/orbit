@@ -21,6 +21,7 @@ use tempfile::tempdir;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::blocked_recovery::ATTRIBUTION_SLACK_MS;
 use crate::app::task::blocked_recovery::MAX_ACTIVE_BLOCKED_RECOVERIES;
 use crate::app::task::blocked_recovery::backstop::{
@@ -35,7 +36,6 @@ use crate::app::task::{
     EpisodeDisposition, FinalRecoveryOutcome, FinalRecoveryRecord,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 use crate::git_test_support::run as run_git;
 
 const EDITED_PLAN: &str = "1) fix the fixture by hand 2) requeue";
@@ -70,7 +70,7 @@ backend = "cli"
     .expect("write crew config");
     commit_on_main(&repo_root);
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime)
 }
 
@@ -673,7 +673,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         } else {
             ExecutorSandboxKind::MacosSandboxExec
         };
-        crate::application::test_support::seed_executor(&runtime, "claude", Some(kind));
+        crate::composition::tests::fixture::seed_executor(&runtime, "claude", Some(kind));
         let sandbox = runtime
             .engine_host()
             .resolve_executor_sandbox("claude", None, Some(&prepared.checkout))
@@ -1086,8 +1086,8 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     use orbit_types::workflow::ExecutorSandboxKind;
 
     use crate::app::task::BACKSTOP_DECISIONS;
-    use crate::application::test_support::seed_executor;
     use crate::bootstrap::init::{InitOptions, init_workspace_at_root};
+    use crate::composition::tests::fixture::seed_executor;
 
     if !enter_isolated_child(
         module_path!(),
@@ -1105,7 +1105,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
         },
     )
     .expect("seed the shipped recovery job and activities");
-    let runtime = OrbitRuntime::from_roots(
+    let runtime = crate::composition::from_roots(
         &runtime.global_root(),
         &runtime.paths().repo_root.join(".orbit"),
     )

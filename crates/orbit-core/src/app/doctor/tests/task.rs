@@ -39,7 +39,7 @@ fn stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers() {
 
     use crate::app::doctor::task::remove_stale_lock_file_after_acquire;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers,
     )) {
         return;
@@ -116,7 +116,7 @@ fn blocked_task_checks_wait_for_a_held_bundle_and_answer_unchanged() {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &blocked_task_checks_wait_for_a_held_bundle_and_answer_unchanged,
     )) {
         return;
@@ -143,7 +143,7 @@ backend = "cli"
 "#,
     )
     .expect("config");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("runtime");
     let added = task::add_task(
         &runtime,
         TaskAddParams {
@@ -182,7 +182,7 @@ backend = "cli"
     let expected = answer(&runtime);
     // A reader that has never read the bundle: a settled bundle it already
     // remembers is served without taking the bundle's lock.
-    let cold = OrbitRuntime::from_roots(&global, &workspace).expect("second runtime");
+    let cold = crate::composition::from_roots(&global, &workspace).expect("second runtime");
 
     let bundle = TaskRegistryStore::open(&task_registry_path(&runtime.global_root()))
         .expect("registry")

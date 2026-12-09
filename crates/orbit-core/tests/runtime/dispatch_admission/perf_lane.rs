@@ -154,7 +154,8 @@ fn perf_claim_only_holds_the_lane_on_its_execution_machine() {
     };
     for (machine, local) in [("remote", false), ("owner", true)] {
         let (_root, runtime, repo) = runtime();
-        let runtime = runtime.with_automation_machine_identity(Some("owner".into()));
+        let runtime =
+            orbit_core::runtime::with_automation_machine_identity(runtime, Some("owner".into()));
         write_files(&repo, &["holder.rs", "candidate.rs"]);
         let holder = seed(
             &runtime,

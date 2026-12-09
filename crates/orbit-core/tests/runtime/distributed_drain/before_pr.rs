@@ -153,24 +153,24 @@ impl ReviewedHandoff {
             ],
         );
         install_pull_lookup();
-        owner
-            .run_tool(
-                "orbit.auto_task.add",
-                json!({
-                    "name": CONSUMER,
-                    "schedule": {"deliveries_landed": {
-                        "branch": "main",
-                        "owner_machine": OWNER,
-                        "threshold": 1,
-                        "max_wait_minutes": 60,
-                        "coverage": "landed_code_review_v1",
-                        "max_items": 20,
-                        "retries": 0,
-                    }},
-                    "template": {"title": "Review landed deliveries"},
-                }),
-            )
-            .expect("consumer");
+        orbit_core::adapter::tool_execution::run_tool(
+            &owner,
+            "orbit.auto_task.add",
+            json!({
+                "name": CONSUMER,
+                "schedule": {"deliveries_landed": {
+                    "branch": "main",
+                    "owner_machine": OWNER,
+                    "threshold": 1,
+                    "max_wait_minutes": 60,
+                    "coverage": "landed_code_review_v1",
+                    "max_items": 20,
+                    "retries": 0,
+                }},
+                "template": {"title": "Review landed deliveries"},
+            }),
+        )
+        .expect("consumer");
         orbit_core::app::auto_task::auto_task_toggle(&owner, CONSUMER, true).unwrap();
         let definition = orbit_core::app::auto_task::auto_task_show(&owner, CONSUMER)
             .unwrap()

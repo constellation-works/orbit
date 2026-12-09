@@ -13,7 +13,7 @@ use super::crew::configured_pool_members;
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationReviewPort;
 use crate::app::automation::source::Source;
-use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
+use crate::app::task::{CrewCandidate, CrewPoolDraw};
 
 /// Review's implementation of the automation-owned [`AutomationReviewPort`],
 /// bound in `app::port`.

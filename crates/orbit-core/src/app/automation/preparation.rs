@@ -23,7 +23,7 @@ use crate::app::automation::source::{
     BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
 };
 use crate::app::task;
-use crate::application::contracts::PilotFingerprints;
+use crate::app::task::PilotFingerprints;
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -745,10 +745,7 @@ pub(crate) fn active_task_pilot_preparations(
 pub(crate) fn active_escalation_triages(
     runtime: &OrbitRuntime,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
-    active_preparations(
-        runtime,
-        crate::application::contracts::ESCALATION_TRIAGE_JOB,
-    )
+    active_preparations(runtime, crate::app::task::ESCALATION_TRIAGE_JOB)
 }
 
 /// The prepared checkpoint of each live escalation triage run that holds
@@ -760,7 +757,7 @@ pub(crate) fn escalation_triage_checkpoints_holding(
     let mut holding = BTreeMap::new();
     for_each_active_preparation(
         runtime,
-        crate::application::contracts::ESCALATION_TRIAGE_JOB,
+        crate::app::task::ESCALATION_TRIAGE_JOB,
         |run_id, output, task_ids| {
             if task_ids.iter().any(|id| id == task_id) {
                 holding.insert(run_id.to_string(), output.clone());

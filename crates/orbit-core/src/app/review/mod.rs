@@ -70,6 +70,10 @@ mod switches;
 
 mod task_port;
 
+mod distributed_gate;
+
+pub(crate) mod operator_input;
+
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::handoff::LandingAttemptState;
@@ -79,7 +83,6 @@ use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 use crate::app::task;
 
-pub use crate::application::operator_input::replay_key;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use admission::pull_review_request_refusal;
 pub(crate) use admission::{
@@ -94,6 +97,7 @@ pub(crate) use cargo_target::CargoOwners;
 pub(crate) use crew::{
     draw_review_crew, pre_landing_review_crew_pool_members, review_crew_candidates,
 };
+pub use distributed_gate::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 pub(crate) use distributed_port::ReviewDistributedPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fulfilment::run_review_evidence_fulfilment_tick;
@@ -110,6 +114,7 @@ pub(crate) use handoff::{
 };
 pub(crate) use landing::record_review_landing;
 pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
+pub use operator_input::replay_key;
 pub(crate) use projection::task_review_projection;
 pub(crate) use scenario_row::unreconciled_scenario_deferrals;
 #[cfg(not(feature = "test-support"))]

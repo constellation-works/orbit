@@ -13,7 +13,6 @@
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
 use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
@@ -514,12 +513,14 @@ printf '{"ok":true,"output":{}}\n'
         let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
         let workspace_root = host.ok(&["workspace", "show", "--format", "json"]).stdout;
         let workspace: Value = serde_json::from_slice(&workspace_root).expect("workspace JSON");
-        let runtime = OrbitRuntime::from_roots(
-            &host.home.join(".orbit"),
-            Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
-        )
-        .expect("runtime")
-        .with_actor(ActorIdentity::human("fixture-operator"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(
+                &host.home.join(".orbit"),
+                Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
+            )
+            .expect("runtime"),
+            ActorIdentity::human("fixture-operator"),
+        );
         let task = task::get_task(&runtime, &task_id).expect("proposed task");
         let request = DecisionRequest::new(
             task.id.clone(),
@@ -954,12 +955,14 @@ esac
     let workspace: Value =
         serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
             .expect("workspace JSON");
-    let runtime = OrbitRuntime::from_roots(
-        &host.home.join(".orbit"),
-        Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
-    )
-    .expect("runtime")
-    .with_actor(ActorIdentity::human("fixture-operator"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(
+            &host.home.join(".orbit"),
+            Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
+        )
+        .expect("runtime"),
+        ActorIdentity::human("fixture-operator"),
+    );
     task::register_decision_channel(&runtime, "channel-a", "fixture-operator", "settler", vec![])
         .unwrap();
     task::register_decision_channel(&runtime, "channel-b", "fixture-operator", "settler", vec![])
@@ -1098,12 +1101,14 @@ esac
         let workspace: Value =
             serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
                 .expect("workspace JSON");
-        let runtime = OrbitRuntime::from_roots(
-            &host.home.join(".orbit"),
-            Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
-        )
-        .expect("runtime")
-        .with_actor(ActorIdentity::human("fixture-operator"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(
+                &host.home.join(".orbit"),
+                Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
+            )
+            .expect("runtime"),
+            ActorIdentity::human("fixture-operator"),
+        );
         for writer in ["precedent", "system", "claude"] {
             let refused = task::answer_decision_request_as_human(
                 &runtime,

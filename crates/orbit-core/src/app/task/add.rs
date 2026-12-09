@@ -11,13 +11,13 @@ use orbit_types::tool::{TOOL_ACTION_SEPARATOR, tool_family_action, tool_requirem
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::CreationCrewAssignment;
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskCrewPoolPort, TaskDispatchPort,
     TaskRecordUpdateParams as StoreTaskUpdateParams, TaskRecords, authored_role_value,
     build_task_comments, crew_assigned_history, effective_actor_label,
     normalize_context_files_for_write,
 };
-use crate::application::contracts::CreationCrewAssignment;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
 
@@ -247,7 +247,7 @@ pub fn add_task_with_options(
     // before anything is stored, naming the labels and the known sets.
     let requires_labels =
         normalize_host_labels(params.requires_labels.clone(), REQUIRES_LABELS_FIELD)?;
-    rt.refuse_unservable_labels(&normalized_tags, &requires_labels)?;
+    crate::unit::host_label::refuse_unservable_labels(rt, &normalized_tags, &requires_labels)?;
     let provenance_prefix = provenance_title_prefix(&normalized_tags);
     // A system filer, or a sweep finding its provenance tag marks, is
     // automation unless the caller stated an origin. Any other filing

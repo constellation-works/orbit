@@ -197,18 +197,16 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
     let config_path = f.repo.join(".orbit/config.toml");
     let config = std::fs::read_to_string(&config_path).unwrap();
     std::fs::write(&config_path, format!("{config}\n[[completion.hold]]\nname = \"owner sign-off\"\ntypes = [\"feature\", \"bug\", \"chore\", \"refactor\"]\n")).unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_machine_identity(Some("hm_fixture".into()));
+    f.runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some("hm_fixture".into()),
+    );
     let forge = Forge::for_fixture(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()))
-        .with_actor(ActorIdentity::human("human:owner"));
+    f.runtime = orbit_core::runtime::with_actor(
+        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
+        ActorIdentity::human("human:owner"),
+    );
     let request = raise_block_triage(&f);
     assert_eq!(
         request.answers.len(),
@@ -314,7 +312,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
     }
     forge.0.lock().unwrap().pull = green;
     forge.0.lock().unwrap().merge_refusal = None;
-    let agent = f.runtime.clone().with_actor(ActorIdentity::agent("codex"));
+    let agent = orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::agent("codex"));
     let error = task::answer_decision_request_as_human(
         &agent,
         &request.id,
@@ -393,21 +391,18 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
 fn green_landing() -> (Fixture, Forge, DecisionRequest) {
     let (mut f, _) = escalated_handoff_fixture(Some(false), None);
     let forge = Forge::for_fixture(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()))
-        .with_actor(ActorIdentity::human("human:owner"));
+    f.runtime = orbit_core::runtime::with_actor(
+        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
+        ActorIdentity::human("human:owner"),
+    );
     let request = raise_block_triage(&f);
     (f, forge, request)
 }
 
 /// A second operator's requeue, the plain approval option `2`.
 fn competing_requeue(f: &Fixture, request: &DecisionRequest) -> impl FnOnce() + 'static {
-    let runtime = f
-        .runtime
-        .clone()
-        .with_actor(ActorIdentity::human("human:other"));
+    let runtime =
+        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:other"));
     let id = request.id.clone();
     move || {
         task::answer_decision_request_as_human(
@@ -526,11 +521,10 @@ fn a_competing_decision_during_the_merge_settles_from_the_merge() {
 fn requeued_failure_handoff_settles_after_external_merge() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
     let forge = Forge::for_fixture(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()))
-        .with_actor(ActorIdentity::human("human:owner"));
+    f.runtime = orbit_core::runtime::with_actor(
+        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
+        ActorIdentity::human("human:owner"),
+    );
     let request = raise_block_triage(&f);
     task::answer_decision_request_as_human(
         &f.runtime,
@@ -569,10 +563,8 @@ fn requeued_failure_handoff_settles_after_external_merge() {
 fn required_review_hides_land_for_an_unreviewed_handoff() {
     for (reviewer, offered) in [(Some(true), false), (Some(false), true)] {
         let (mut f, _) = escalated_handoff_fixture(reviewer, None);
-        f.runtime = f
-            .runtime
-            .clone()
-            .with_actor(ActorIdentity::human("human:owner"));
+        f.runtime =
+            orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:owner"));
         let request = raise_block_triage(&f);
         let current = task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
@@ -739,10 +731,7 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
         )
         .unwrap();
     let forge = Forge::for_fixture(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let moved = "b".repeat(40);
     forge
         .0
@@ -822,10 +811,7 @@ fn squash_merged_at(f: &mut Fixture, checkout: &Path, head: &str) -> (Forge, Str
         merged.head_sha = head.to_string();
         merged.merge_commit = merge.clone();
     }
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     (forge, merge)
 }
 
@@ -1011,13 +997,12 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
         reason.contains("explicit task completion transition"),
         "{reason}"
     );
-    let inspection = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.task.reconcile_review",
-            json!({"action":"inspect", "id":f.task}),
-        )
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.reconcile_review",
+        json!({"action":"inspect", "id":f.task}),
+    )
+    .unwrap();
     assert_eq!(inspection["eligible"], false);
     assert!(
         inspection["refusal"]
@@ -1245,11 +1230,10 @@ fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
     answer["headRefOid"] = json!(&f.head);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
     let forge = Forge::for_fixture(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()))
-        .with_actor(ActorIdentity::human("human:owner"));
+    f.runtime = orbit_core::runtime::with_actor(
+        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone())),
+        ActorIdentity::human("human:owner"),
+    );
     let request = raise_block_triage(&f);
     (f, forge, request)
 }

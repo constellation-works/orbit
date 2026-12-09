@@ -117,7 +117,7 @@ impl Workspace {
                 "HEAD:refs/heads/main",
             ],
         );
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let state = PathBuf::from(std::env::var_os(STATE_ENV).expect("fake gh state"));
         write_json(
             &state.join("repo.json"),

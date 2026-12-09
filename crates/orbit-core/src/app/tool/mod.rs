@@ -260,11 +260,13 @@ impl App for ToolApp {
         let runtime = core.runtime();
         let outcome = match command {
             Command::List { all } => Outcome::Listed(if all {
-                runtime.list_all_tools()?
+                crate::adapter::command::list_all_tools(runtime)?
             } else {
-                runtime.list_tools()?
+                crate::adapter::command::list_tools(runtime)?
             }),
-            Command::Show(name) => Outcome::Shown(Box::new(runtime.show_tool(&name)?)),
+            Command::Show(name) => Outcome::Shown(Box::new(crate::adapter::command::show_tool(
+                runtime, &name,
+            )?)),
             Command::Add {
                 name,
                 audit_name: _,
@@ -272,22 +274,22 @@ impl App for ToolApp {
                 description,
                 parameters,
             } => {
-                runtime.add_tool(&name, &path, &description, parameters)?;
+                crate::adapter::command::add_tool(runtime, &name, &path, &description, parameters)?;
                 Outcome::Done
             }
             Command::Remove(name) => {
-                runtime.remove_tool(&name)?;
+                crate::adapter::command::remove_tool(runtime, &name)?;
                 Outcome::Done
             }
             Command::Enable(name) => {
-                runtime.enable_tool(&name)?;
+                crate::adapter::command::enable_tool(runtime, &name)?;
                 Outcome::Done
             }
             Command::Disable(name) => {
-                runtime.disable_tool(&name)?;
+                crate::adapter::command::disable_tool(runtime, &name)?;
                 Outcome::Done
             }
-            Command::Doctor { .. } => Outcome::Diagnosed(runtime.doctor()?),
+            Command::Doctor { .. } => Outcome::Diagnosed(crate::adapter::command::doctor(runtime)?),
             Command::DryRun {
                 name,
                 input,
@@ -295,7 +297,9 @@ impl App for ToolApp {
                 model: _,
                 session,
             } => Outcome::DryRun(
-                runtime.run_tool_dry_run_with_session_context(&name, &input, session)?,
+                crate::adapter::command::run_tool_dry_run_with_session_context(
+                    runtime, &name, &input, session,
+                )?,
             ),
             Command::Run {
                 name,
@@ -305,8 +309,9 @@ impl App for ToolApp {
                 entry_point,
                 session,
             } => {
-                let output = runtime
-                    .execute_tool_command_dispatch_with_session_context(
+                let output =
+                    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+                        runtime,
                         &name,
                         input,
                         agent,
@@ -324,15 +329,15 @@ impl App for ToolApp {
                 session,
                 error,
             } => {
-                let output = runtime
-                    .execute_in_process_tool_dispatch(
-                        &name,
-                        input,
-                        entry_point,
-                        session,
-                        move |_| Err(error),
-                    )?
-                    .value;
+                let output = crate::adapter::command::execute_in_process_tool_dispatch(
+                    runtime,
+                    &name,
+                    input,
+                    entry_point,
+                    session,
+                    move |_| Err(error),
+                )?
+                .value;
                 Outcome::Executed(output)
             }
             Command::CliWorkspaceBinding => {

@@ -40,7 +40,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
         let runs = crate::app::run::list_job_runs_observed(
             runtime,
             crate::app::run::JobRunListParams {
-                job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
+                job_id: Some(crate::app::run::PULL_DRAIN_JOB.to_string()),
                 limit: Some(1),
                 ..Default::default()
             },
@@ -93,7 +93,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
         let runs = crate::app::run::list_job_runs_observed(
             runtime,
             crate::app::run::JobRunListParams {
-                job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
+                job_id: Some(crate::app::run::PULL_DRAIN_JOB.to_string()),
                 limit: Some(1),
                 ..Default::default()
             },

@@ -37,7 +37,8 @@ impl Delivery {
     fn new() -> Self {
         let cli = Fixture::new();
         let runtime =
-            OrbitRuntime::from_roots(&cli.home.join(".orbit"), &cli.repo.join(".orbit")).unwrap();
+            orbit_core::composition::from_roots(&cli.home.join(".orbit"), &cli.repo.join(".orbit"))
+                .unwrap();
         let db = Connection::open(cli.home.join(".orbit/orbit.db")).unwrap();
         let task = cli.json(&[
             "task",
@@ -704,18 +705,31 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                         },
                     )
                     .unwrap();
-                fx.runtime.run_tool("orbit.task.update", json!({"id":fx.task,"status":"blocked","model":"codex","note":"Operator holds this delivery."})).unwrap();
+                orbit_core::adapter::tool_execution::run_tool(
+                    &fx.runtime,
+                    "orbit.task.update",
+                    json!({
+                        "id":fx.task,"status":"blocked","model":"codex",
+                        "note":"Operator holds this delivery."
+                    }),
+                )
+                .unwrap();
             }
             "proposed" | "archived" | "someday" => {
                 if case != "archived" {
-                    fx.runtime
-                        .run_tool(
-                            "orbit.task.update",
-                            json!({"id":fx.task,"status":"backlog","model":"codex"}),
-                        )
-                        .unwrap();
+                    orbit_core::adapter::tool_execution::run_tool(
+                        &fx.runtime,
+                        "orbit.task.update",
+                        json!({"id":fx.task,"status":"backlog","model":"codex"}),
+                    )
+                    .unwrap();
                 }
-                fx.runtime.run_tool("orbit.task.update", json!({"id":fx.task,"status":case,"model":"codex","note":"Withdraw delivery."})).unwrap();
+                orbit_core::adapter::tool_execution::run_tool(
+                    &fx.runtime,
+                    "orbit.task.update",
+                    json!({"id":fx.task,"status":case,"model":"codex","note":"Withdraw delivery."}),
+                )
+                .unwrap();
             }
             _ => {}
         }
@@ -872,15 +886,15 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             fx.promote();
         }
         if case == "manual_block" {
-            fx.runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": fx.task, "status": "blocked", "model": "codex",
-                        "note": "Operator holds this delivery."
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &fx.runtime,
+                "orbit.task.update",
+                json!({
+                    "id": fx.task, "status": "blocked", "model": "codex",
+                    "note": "Operator holds this delivery."
+                }),
+            )
+            .unwrap();
         } else {
             fx.block_handoff(
                 "review_gate_escalation",

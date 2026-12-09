@@ -7,7 +7,6 @@ use orbit_config::ConfigSeed;
 use orbit_core::app::skill::{self, Command, Outcome};
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::composition::core_for_command;
-use orbit_core::runtime::OrbitRuntime;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir_in;
@@ -257,7 +256,8 @@ fn unlink_skills_does_not_follow_a_symlinked_discovery_directory() {
 
     let workspace_root = root.join("workspace/.orbit");
     fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("build runtime");
     let Outcome::Unlinked(result) =
         skill::exec(&core_for_command(runtime), Command::Unlink).expect("unlink skills")
     else {

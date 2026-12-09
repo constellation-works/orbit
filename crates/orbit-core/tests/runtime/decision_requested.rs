@@ -62,7 +62,7 @@ fn fixture() -> Fixture {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -79,33 +79,34 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn automation_runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            Some("fixture-machine".into()),
+        )
     }
 
     fn human(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     fn task(&self) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Decide an escalated block",
-                    "description": "Decision-requested fixture task.",
-                    "acceptance_criteria": ["Recovered."],
-                    "complexity": "low",
-                    "type": "chore",
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Decide an escalated block",
+                "description": "Decision-requested fixture task.",
+                "acceptance_criteria": ["Recovered."],
+                "complexity": "low",
+                "type": "chore",
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         let id = task["id"].as_str().unwrap().to_string();
         self.update(json!({"id": id, "plan": "1. Do it."}));
         self.update(json!({"id": id, "status": "backlog"}));
@@ -114,7 +115,8 @@ impl Fixture {
 
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        self.runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     /// Start `task` and let final recovery escalate it as a two-option decision.
@@ -404,12 +406,12 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
     assert!(fx.members().pending.contains_key(&task));
 
     // Leaving the block episode supersedes the request (slice 1's rule).
-    fx.human()
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "status": "backlog"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.human(),
+        "orbit.task.update",
+        json!({"id": task, "status": "backlog"}),
+    )
+    .unwrap();
     assert_eq!(
         task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Superseded
@@ -499,12 +501,12 @@ fn an_active_member_settles_when_its_request_is_superseded() {
     fx.raise_request(&task);
     let now = Utc::now();
     fire(&fx, &task, now);
-    fx.human()
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "status": "backlog"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.human(),
+        "orbit.task.update",
+        json!({"id": task, "status": "backlog"}),
+    )
+    .unwrap();
     let runtime = fx.automation_runtime();
     evaluate_routine(
         &runtime,

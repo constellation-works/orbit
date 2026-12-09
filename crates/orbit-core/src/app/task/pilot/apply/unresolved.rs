@@ -13,8 +13,8 @@ use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
 use super::input::{PartitionResult, Record};
 use super::{ApplyContext, settled};
 use crate::app::task;
+use crate::app::task::INSPECTION_CREW_UNAVAILABLE;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
-use crate::application::contracts::INSPECTION_CREW_UNAVAILABLE;
 
 /// Record both proposed and backlog failures here: standalone scheduled runs
 /// have no drain to record unresolved children after they finish. A later

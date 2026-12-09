@@ -87,12 +87,12 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ReconsideringForge {
             DecisionRequestState::Answered
         );
         if self.reconsider {
-            self.runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({"id": self.task, "status": "backlog", "model": "codex"}),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &self.runtime,
+                "orbit.task.update",
+                json!({"id": self.task, "status": "backlog", "model": "codex"}),
+            )
+            .unwrap();
             orbit_core::test_support::EngineHost::new(&self.runtime)
                 .apply_task_automation_update(
                     &self.task,
@@ -134,7 +134,7 @@ fn deferred_rejection_respects_reconsideration() {
             closed: std::sync::Mutex::new(Vec::new()),
         });
         task::answer_decision_request_as_human(
-            &fx.human().with_task_pr_forge(forge.clone()),
+            &orbit_core::runtime::with_task_pr_forge(fx.human(), forge.clone()),
             &request,
             "1",
             None,
@@ -588,7 +588,7 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
         request: request_id.clone(),
         seen: std::sync::Mutex::new(Vec::new()),
     });
-    let human = fx.human().with_task_pr_forge(forge.clone());
+    let human = orbit_core::runtime::with_task_pr_forge(fx.human(), forge.clone());
 
     task::answer_decision_request_as_human(
         &human,

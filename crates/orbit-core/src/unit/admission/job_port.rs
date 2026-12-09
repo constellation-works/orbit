@@ -11,7 +11,7 @@ use super::backlog_exclusion;
 use super::claim_holder::ClaimHolders;
 use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
-use crate::application::contracts::PublishedDelivery;
+use crate::app::run::PublishedDelivery;
 use crate::runtime::stored::locks::ReservationOutcome;
 
 /// Adapter binding the job admission port to the admission unit.

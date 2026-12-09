@@ -109,7 +109,7 @@ fn fixture(requests: &str, args: &str, grant: ScriptGrantOptions) -> Fixture {
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     runtime
         .grant_script(
             SCRIPT,

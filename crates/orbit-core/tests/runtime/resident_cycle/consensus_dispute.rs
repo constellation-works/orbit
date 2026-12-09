@@ -63,7 +63,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
@@ -626,7 +626,7 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["elect", "dispute", "appeal"]);
     let home_rt = fx.runtime.clone();
@@ -844,7 +844,7 @@ fn checked_evidence_keeps_held_call_commands() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
@@ -972,7 +972,7 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing"]);
     let home_rt = fx.runtime.clone();
@@ -1177,7 +1177,7 @@ fn operator_naming_fences_elections_opened_during_naming() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();
@@ -1463,7 +1463,7 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, _root) =
         super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
     let home_rt = fx.runtime.clone();

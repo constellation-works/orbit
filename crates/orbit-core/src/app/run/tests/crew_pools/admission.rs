@@ -18,7 +18,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
     use orbit_types::task::{TaskComplexity, TaskStatus};
     use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_limited_pool_member_is_never_drawn_until_its_reading_resets,
     )) {
         return;
@@ -41,7 +41,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
     // admission draws it from the whole pool.
     write("");
     let task = task::add_task(
-        &OrbitRuntime::from_roots(&global, &workspace).expect("build runtime"),
+        &crate::composition::from_roots(&global, &workspace).expect("build runtime"),
         crate::app::task::TaskAddParams {
             title: "Provider limit draw fixture".into(),
             complexity: TaskComplexity::Medium,
@@ -58,7 +58,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
         Some("default")
     );
     write("medium_complexity_crews = [\"sol:50\", \"sonnet:50\"]");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
 
     let reading = |used_percent: f64, resets_at| ProviderLimitObservation {
         provider: "claude".into(),
@@ -109,8 +109,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
 
     // The store keeps microseconds, so the expected reset must too.
     let resets_at = (Utc::now() + Duration::hours(1)).trunc_subsecs(6);
-    runtime
-        .record_provider_limit(&reading(93.0, resets_at))
+    crate::runtime::record_provider_limit(&runtime, &reading(93.0, resets_at))
         .expect("seed the reading");
     let (drawn, sources) = draws(&runtime);
     assert_eq!(drawn.keys().collect::<Vec<_>>(), ["sol"], "{drawn:?}");
@@ -125,9 +124,11 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
         sources.first()
     );
 
-    runtime
-        .record_provider_limit(&reading(93.0, Utc::now() - Duration::minutes(1)))
-        .expect("record the reset reading");
+    crate::runtime::record_provider_limit(
+        &runtime,
+        &reading(93.0, Utc::now() - Duration::minutes(1)),
+    )
+    .expect("record the reset reading");
     let (drawn, _) = draws(&runtime);
     assert_eq!(
         drawn.keys().collect::<Vec<_>>(),
@@ -151,7 +152,7 @@ fn a_claimed_leaf_redraws_an_automatic_crew_on_the_followers_own_pressure() {
 
     use crate::runtime::engine::crew::BundleCrews;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_claimed_leaf_redraws_an_automatic_crew_on_the_followers_own_pressure,
     )) {
         return;
@@ -192,11 +193,9 @@ fn a_claimed_leaf_redraws_an_automatic_crew_on_the_followers_own_pressure() {
             ),
         )
         .expect("write crew config");
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+        let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
         for reading in readings {
-            runtime
-                .record_provider_limit(reading)
-                .expect("seed reading");
+            crate::runtime::record_provider_limit(&runtime, reading).expect("seed reading");
         }
         (root, runtime)
     };
@@ -280,7 +279,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
 
     use orbit_types::task::{TaskComplexity, TaskStatus};
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_running_drains_admission_follows_the_current_crew_pools,
     )) {
         return;
@@ -303,7 +302,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
     // Created before the pool exists, the task draws the whole pool.
     write("");
     let task = task::add_task(
-        &OrbitRuntime::from_roots(&global, &workspace).expect("build runtime"),
+        &crate::composition::from_roots(&global, &workspace).expect("build runtime"),
         crate::app::task::TaskAddParams {
             title: "Running drain pool fixture".into(),
             complexity: TaskComplexity::Medium,
@@ -313,7 +312,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
     )
     .expect("add task");
     write("medium_complexity_crews = [\"sol\", \"sonnet\"]");
-    let launch = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let launch = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let frozen =
         crew_pool::workspace_complexity_crew_pools(&launch).expect("capture the launch pools");
     let drain = |pools: serde_json::Value| {
@@ -339,7 +338,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
 
     // The operator removes `sonnet` and adds `neon` while the drain runs.
     write("medium_complexity_crews = [\"sol\", \"neon\"]");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let draws = |parent: &str| {
         let mut ticket = 16_u64;
         let mut drawn = BTreeSet::new();

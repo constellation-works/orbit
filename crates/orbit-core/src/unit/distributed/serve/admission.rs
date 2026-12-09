@@ -17,13 +17,13 @@ use crate::app::run::PublishedResume;
 use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::standing_baseline_hold_from_history;
-use crate::application::host_labels;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
     owner_binary_version,
 };
+use crate::unit::host_label;
 
 /// Explicit owner maintenance used by `doctor admission-receipts --compact`.
 /// Retains full receipts for unsettled claims and permanent tombstones for
@@ -245,7 +245,10 @@ pub(crate) fn admit_pull_request(
             gates: Some(crate::unit::distributed::contract::owner_validation_gates(
                 rt,
             )),
-            tag_instructions: Some(rt.captured_tag_instructions(&request.ship)),
+            tag_instructions: Some(crate::unit::tag_instruction::captured_tag_instructions(
+                rt,
+                &request.ship,
+            )),
             executor_host_os: rt.executor_host_os_limits()?,
             tag_label_requirements: rt.tag_label_requirements().clone(),
             repairs_only,
@@ -255,7 +258,7 @@ pub(crate) fn admit_pull_request(
         },
         owner_version: owner_binary_version(),
         repo_root: &rt.paths().repo_root,
-        orbit_dir: &rt.data_root(),
+        orbit_dir: &crate::runtime::data_root(rt),
         admission_holds: &admission_holds,
         held: &baseline_held_tasks(rt, &backlog, &history_by_task),
         validation_hold: &|task, comments, history| {
@@ -514,8 +517,10 @@ fn human_crew_pull_hold(runtime: &crate::OrbitRuntime, task: &Task) -> Option<St
 /// A grant pins execution to the owner, intersected with its required labels.
 /// Ungranted tasks keep the claimed implementer's existing restrictions.
 fn claimed_tool_hold(runtime: &crate::OrbitRuntime, task: &Task) -> Option<String> {
-    if let Some(grant) = host_labels::granted_tools_owner_hold(task) {
-        return Some(runtime.task_host_labels_wait(task).unwrap_or(grant));
+    if let Some(grant) = host_label::granted_tools_owner_hold(task) {
+        return Some(
+            crate::unit::host_label::task_host_labels_wait(runtime, task).unwrap_or(grant),
+        );
     }
     claimed_required_tool_hold(task)
 }

@@ -2,7 +2,6 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -18,7 +17,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let owner = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let owner = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &owner,
         TaskAddParams {
@@ -32,7 +31,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         "required":[{"context":"protected","app_id":900}],"missing":{"context":"protected","app_id":900},"app_id":900,"workflow_id":600,"workflow_path":".github/workflows/ci.yml","workflow_source":"jobs: {}","workflow_blob":"c".repeat(40),"workflow_job":"protected","prerequisite":"state","prerequisite_job_id":1000,"run_id":700,"run_attempt":1,"event":"pull_request","policy":{"effective_rules":[]},"provider":{},"run":{"id":700},"jobs":{"total_count":1},"log":"gh: Service Unavailable (HTTP 503)"
     })).unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let sibling = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let sibling = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let calls =
         [(owner.clone(), "source-run"), (sibling, "sibling-run")].map(|(host, execution)| {
             let barrier = barrier.clone();
@@ -65,7 +64,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
             .count(),
         1
     );
-    let reopened = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let reopened = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let ids = vec![task.id.to_string()];
     assert!(matches!(
         ReviewGate::admit_pr_infrastructure(
@@ -158,7 +157,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let owner = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let owner = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &owner,
         TaskAddParams {
@@ -179,7 +178,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         evidence: json!({"policy":"frozen","cause":"absent"}),
     };
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let sibling = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let sibling = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let calls = [owner.clone(), sibling].map(|host| {
         let barrier = barrier.clone();
         let request = request.clone();
@@ -210,7 +209,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
             .count(),
         1
     );
-    let reopened = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let reopened = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let ids = vec![task.id.clone()];
     let mut resumed = request.clone();
     resumed.execution = "resumed-sibling".into();

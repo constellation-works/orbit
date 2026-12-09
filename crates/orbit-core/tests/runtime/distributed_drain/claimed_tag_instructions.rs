@@ -102,7 +102,9 @@ impl OwnerCoordinator for CaptureOwner {
             McpTransport::SshMcp
         });
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
-        self.0.execute_owner_coordination(name, input, session)
+        orbit_core::adapter::tool_execution::execute_owner_coordination(
+            &self.0, name, input, session,
+        )
     }
 }
 
@@ -125,8 +127,8 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
             &[None],
             |owner| {
                 let repo = owner.paths().repo_root.clone();
-                calm_host(
-                    OrbitRuntime::from_roots_with_binding(
+                calm_host(orbit_core::runtime::with_automation_machine_identity(
+                    orbit_core::composition::from_roots_with_binding(
                         &owner.global_root(),
                         &repo.join(".orbit"),
                         orbit_core::runtime::WorkspaceRuntimeBinding {
@@ -139,9 +141,9 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
                             base_branch: Some(base.into()),
                         },
                     )
-                    .unwrap()
-                    .with_automation_machine_identity(Some(super::OWNER.into())),
-                )
+                    .unwrap(),
+                    Some(super::OWNER.into()),
+                ))
             },
         );
         let pair = if mode == ShipMode::Local {
@@ -196,22 +198,20 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
         let receipt = record.receipt.unwrap();
         let captured = receipt.tag_instructions.unwrap();
         let claim = receipt.claim.unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: super::OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id,
-                    owner_destination: record.destination.selector,
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id,
-                    execution: claim.executed_on,
-                    bound_run_id: leaf.clone(),
-                },
-                Arc::new(CaptureOwner(pair.wire.owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: super::OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id,
+                owner_destination: record.destination.selector,
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id,
+                execution: claim.executed_on,
+                bound_run_id: leaf.clone(),
+            },
+            Arc::new(CaptureOwner(pair.wire.owner.clone())),
+        )
+        .unwrap();
         let received = Dispatch::tag_instructions_for_activity(
             &orbit_core::test_support::EngineHost::new(&bound),
             &leaf,
@@ -309,8 +309,8 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
         &[None, None, None, None],
         |owner| {
             let repo = owner.paths().repo_root.clone();
-            calm_host(
-                OrbitRuntime::from_roots_with_binding(
+            calm_host(orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::from_roots_with_binding(
                     &owner.global_root(),
                     &repo.join(".orbit"),
                     orbit_core::runtime::WorkspaceRuntimeBinding {
@@ -323,9 +323,9 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
                         base_branch: Some("main".into()),
                     },
                 )
-                .unwrap()
-                .with_automation_machine_identity(Some(super::OWNER.into())),
-            )
+                .unwrap(),
+                Some(super::OWNER.into()),
+            ))
         },
     );
     let repo = &pair.owner_repo;
@@ -437,22 +437,20 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
         let leaf = pair.launched_leaf(&drain, 4, std::process::id());
         let record = pair.admission(&leaf);
         let claim = record.receipt.unwrap().claim.unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: super::OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id,
-                    owner_destination: record.destination.selector,
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id,
-                    execution: claim.executed_on,
-                    bound_run_id: leaf.clone(),
-                },
-                Arc::new(CaptureOwner(pair.wire.owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: super::OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id,
+                owner_destination: record.destination.selector,
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id,
+                execution: claim.executed_on,
+                bound_run_id: leaf.clone(),
+            },
+            Arc::new(CaptureOwner(pair.wire.owner.clone())),
+        )
+        .unwrap();
         by_task.insert(claim.task_id, (leaf, bound));
     }
 

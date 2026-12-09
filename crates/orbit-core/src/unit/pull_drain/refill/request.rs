@@ -16,7 +16,7 @@ use super::gate::{AdmissionGate, PassLedger};
 use super::owner::{ProbeVerdict, captured_before_pr, probe};
 use super::pass::Pass;
 use super::record::protocol_skew_failure;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::unit::distributed::{PullCrewWindow, PullWorkFit, owner_binary_version};
 use crate::unit::pull_drain::drain::{BreakerGate, RefillPass, admits_request};
 
@@ -220,7 +220,7 @@ impl Pass<'_, '_> {
             },
             ship: ship.clone(),
             crews: Some(capability),
-            os: self.runtime.host_os(),
+            os: crate::runtime::host_os(self.runtime),
             // Read for each request, so a kit verified
             // mid-window is declared from the next pull.
             browser_kit: self.runtime.browser_kit_verified(),

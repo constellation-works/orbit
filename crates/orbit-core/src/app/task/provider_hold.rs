@@ -29,8 +29,8 @@ use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::CrewCandidate;
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
-use crate::application::contracts::CrewCandidate;
 use crate::runtime::run::task_coupling::provider_hold::{
     same_provider, standing_provider_hold_from_history,
 };

@@ -12,14 +12,14 @@ fn test_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime)
 }
 
 #[cfg(unix)]
 #[test]
 fn definition_snapshot_refuses_external_internal_and_dangling_symlinks() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &definition_snapshot_refuses_external_internal_and_dangling_symlinks,
     )) {
         return;
@@ -57,7 +57,7 @@ fn definition_snapshot_refuses_external_internal_and_dangling_symlinks() {
 #[cfg(unix)]
 #[test]
 fn audit_failure_preserves_admitted_runs_and_submission_errors() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &audit_failure_preserves_admitted_runs_and_submission_errors,
     )) {
         return;
@@ -206,7 +206,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
 #[cfg(unix)]
 #[test]
 fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &trigger_recording_preserves_a_competing_checkpoint_and_drain_controls,
     )) {
         return;
@@ -318,7 +318,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
 #[cfg(unix)]
 #[test]
 fn repeated_automation_admission_preserves_pending_running_and_terminal_state() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &repeated_automation_admission_preserves_pending_running_and_terminal_state,
     )) {
         return;
@@ -432,7 +432,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
 #[cfg(unix)]
 #[test]
 fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic,
     )) {
         return;
@@ -542,7 +542,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
 /// as its admitted run left it.
 #[test]
 fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew,
     )) {
         return;
@@ -577,7 +577,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
 
     write_pool("medium_complexity_crews = [\"luna\"]");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -619,7 +619,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
 
     // The pool now draws sol, which the admitted run did not record.
     write_pool("medium_complexity_crews = [\"sol\"]");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let error = keyed(&runtime).expect_err("a redrawn resubmission is refused");
     assert!(error.to_string().contains("key input changed"), "{error}");
     assert_eq!(

@@ -5,7 +5,6 @@ use chrono::Utc;
 use isolated_cli_fixture::Fixture;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
@@ -25,9 +24,10 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
     fs::write(fixture.repo.join("shared.txt"), "fixture\n").unwrap();
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("rescue-close-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("rescue-close-fixture"),
+    );
     let add = |title: &str, status| {
         task::add_task(
             &runtime,

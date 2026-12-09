@@ -56,7 +56,7 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
         run_id,
         "invocation evidence",
     );
-    let url = runtime.run_permalink_url(run);
+    let url = crate::runtime::run_permalink_url(runtime, run);
     let mut full = project_job_run(
         run,
         JobRunProjectionProfile::FullDetailSiblingSteps,
@@ -181,7 +181,8 @@ pub(super) fn recorded_run_detail_to_json(
     let run = &recorded.run;
     let run_id = run.run_id.as_str();
     let state = recorded.state.as_ref();
-    let url = reader.run_permalink_for_location(
+    let url = crate::runtime::run_permalink_for_location(
+        reader,
         &run.run_id,
         run.executed_on.as_ref(),
         Some(&recorded.workspace_id),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce STD-02 §R43: unit map in ARCHITECTURE.md + crate pages, path existence, first-line //! docs, one destination row per orbit-core application entry, and one declared-order row per orbit-core app matching its mod.rs Tier line."""
+"""Enforce STD-02 §R43: unit map in ARCHITECTURE.md + crate pages, path existence, first-line //! docs, one declared-order row per orbit-core app matching its mod.rs Tier line, and `Command`, `Outcome` and a public `exec` in each app's mod.rs."""
 
 import argparse
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 import app_order
+from rust_source import mask_source
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,11 +61,27 @@ TABLE_MODULE = re.compile(r"^\s*\|\s*`([A-Za-z_][A-Za-z0-9_]*)`\s*\|\s*(.*?)\s*\
 RELATIVE_PATH_TOKEN = re.compile(r"^[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+$")
 TRAILING_SLASH_TOKEN = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/$")
 PATH_SUFFIX = re.compile(r"(?:::\S+|:\d+(?::\d+)?|#L\d+(?:-L\d+)?)$")
-APPLICATION_DIR = Path("crates/orbit-core/src/application")
-APPLICATION_PAGE = Path("docs/architecture/orbit-core.md")
-APPLICATION_MAP_HEADING = "Application module destinations"
-APPLICATION_DESTINATION_PREFIXES = ("app::", "unit::", "migrate", "dissolved")
-APPLICATION_ENTRY_CELL = re.compile(r"^`([A-Za-z0-9_.-]+)`$")
+# Apps whose mod.rs need not expose `Command`, `Outcome` and a public `exec`,
+# each with the reason. Every other app exposes all three; `Error` is the
+# shared `orbit_core::Error` and is not checked.
+ENTRY_POINT_EXEMPT_APPS = {
+    "drain": "its commands are run commands, which a surface runs through app::run::exec",
+    "host": "host-registry commands start machine-global, before a workspace is selected, "
+            "so a surface calls the app's functions and keeps its own authorization",
+    "inventory": "it opens no workspace and only reads; its surfaces call `list` directly",
+    "update": "an update runs without an opened workspace; its entry is `run_update`",
+}
+ENTRY_POINT_ITEM = r"^[ \t]*pub\s+(?:enum|struct|type)\s+{name}\b"
+ENTRY_POINT_REEXPORT = r"^[ \t]*pub\s+use\b[^;]*\b{name}\s*[,;}}]"
+ENTRY_POINTS = (
+    ("`Command`", re.compile("|".join(pattern.format(name="Command") for pattern in
+                                      (ENTRY_POINT_ITEM, ENTRY_POINT_REEXPORT)), re.MULTILINE)),
+    ("`Outcome`", re.compile("|".join(pattern.format(name="Outcome") for pattern in
+                                      (ENTRY_POINT_ITEM, ENTRY_POINT_REEXPORT)), re.MULTILINE)),
+    ("a public `exec`", re.compile(
+        r"^[ \t]*pub\s+(?:async\s+)?fn\s+exec\b|" + ENTRY_POINT_REEXPORT.format(name="exec"),
+        re.MULTILINE)),
+)
 
 
 @dataclass(frozen=True)
@@ -406,84 +423,28 @@ def check_doc_paths_and_links(doc_path, masked_text, root, crate_dir=None):
     return errors
 
 
-def application_entries(root):
-    """Top-level entries of orbit-core's application/: directories and .rs files, minus the module root."""
-    app_dir = root / APPLICATION_DIR
+def check_app_entry_points(root):
+    """Require `Command`, `Outcome` and a public `exec` in each app's mod.rs, except the
+    named exempt apps (design §3)."""
+    app_dir = root / app_order.APP_DIR
     if not app_dir.is_dir():
-        return {}
-    entries = {}
-    for child in sorted(app_dir.iterdir(), key=lambda p: p.name):
-        if child.name.startswith(".") or child.name == "mod.rs":
-            continue
-        if child.is_dir() or (child.is_file() and child.suffix == ".rs"):
-            entries[child.name] = child
-    return entries
-
-
-def parse_application_map(masked_text, doc_label):
-    """Parse the `## Application module destinations` table into {entry: lineno}."""
-    section = extract_section(masked_text, APPLICATION_MAP_HEADING, level=2)
-    if section is None:
-        return None, []
-    start_line, lines = section
-    rows = {}
+        return []
+    apps = app_order.app_names(root)
     errors = []
-    header_seen = False
-    for offset, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped.startswith("|"):
+    for name in sorted(apps):
+        mod_rs = app_dir / name / "mod.rs"
+        if not mod_rs.is_file():
             continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        if not header_seen:
-            header_seen = True
+        masked = mask_source(mod_rs.read_text(encoding="utf-8"))
+        missing = [label for label, pattern in ENTRY_POINTS if not pattern.search(masked)]
+        if name in ENTRY_POINT_EXEMPT_APPS:
+            if not missing:
+                errors.append(f"{rel(root, mod_rs)}: app `{name}` exposes `Command`, `Outcome` "
+                              "and `exec`; remove it from ENTRY_POINT_EXEMPT_APPS")
             continue
-        if all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells if cell):
-            continue
-        lineno = start_line + offset + 1
-        entry = APPLICATION_ENTRY_CELL.fullmatch(cells[0]) if cells else None
-        if not entry:
-            errors.append(
-                f"{doc_label}:{lineno}: application map entry must be a backticked name: {cells[0]!r}"
-            )
-            continue
-        name = entry.group(1)
-        if name in rows:
-            errors.append(f"{doc_label}:{lineno}: duplicate application map row '{name}'")
-            continue
-        destination = cells[1].replace("`", "") if len(cells) > 1 else ""
-        if not destination.startswith(APPLICATION_DESTINATION_PREFIXES):
-            errors.append(
-                f"{doc_label}:{lineno}: '{name}' destination must start with app::, unit::, migrate or dissolved"
-            )
-        rows[name] = lineno
-    return rows, errors
-
-
-def check_application_map(root):
-    """Require one destination row per top-level entry of orbit-core's application/ (STD-02 §R43)."""
-    entries = application_entries(root)
-    app_dir_present = (root / APPLICATION_DIR).is_dir()
-    label = APPLICATION_PAGE.as_posix()
-    page = root / APPLICATION_PAGE
-    if not page.is_file():
-        return [f"{label}: missing application destination page"] if app_dir_present else []
-    masked = strip_non_prose(page.read_text(encoding="utf-8"))
-    rows, errors = parse_application_map(masked, label)
-    if rows is None:
-        if app_dir_present:
-            errors.append(
-                f"{label}: missing `## {APPLICATION_MAP_HEADING}` section for {APPLICATION_DIR.as_posix()}"
-            )
-        return errors
-    for name in sorted(entries):
-        if name not in rows:
-            errors.append(f"{label}: no destination row for application/{name}")
-    for name, lineno in sorted(rows.items(), key=lambda item: item[1]):
-        if name in entries:
-            continue
-        errors.append(
-            f"{label}:{lineno}: row '{name}' does not match an entry of {APPLICATION_DIR.as_posix()}/"
-        )
+        for label in missing:
+            errors.append(f"{rel(root, mod_rs)}: app `{name}` must expose {label}, or be "
+                          "named in ENTRY_POINT_EXEMPT_APPS with its reason")
     return errors
 
 
@@ -657,8 +618,8 @@ def check(root):
         readme_masked = strip_non_prose(readme_path.read_text(encoding="utf-8"))
         errors.extend(check_doc_paths_and_links(readme_path, readme_masked, root))
 
-    errors.extend(check_application_map(root))
     errors.extend(check_app_order(root))
+    errors.extend(check_app_entry_points(root))
     return crates, errors
 
 

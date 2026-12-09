@@ -2,7 +2,6 @@
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
 use orbit_store::contract::{
     AdmissionForecastPoint, AdmissionForecastRecord, ForecastDelivery, HostResourceMinute,
@@ -21,7 +20,7 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let minute: DateTime<Utc> = "2026-10-15T12:00:00Z".parse().unwrap();
     let report_at = minute + Duration::seconds(30);
@@ -216,7 +215,7 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let report_at: DateTime<Utc> = "2026-10-27T12:00:00Z".parse().unwrap();
     // The newest drain ran 45 days before the report.
@@ -306,7 +305,7 @@ fn gc_retained_forecast_excludes_missing_worker_attribution() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let forecast_at = (Utc::now() - Duration::days(45))
         .duration_trunc(Duration::minutes(1))

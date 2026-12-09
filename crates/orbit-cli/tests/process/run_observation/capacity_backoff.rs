@@ -15,9 +15,11 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let drain = "jrun-capacity-drain";
     let leaf = "jrun-capacity-leaf";
     let at = Utc::now().trunc_subsecs(0);

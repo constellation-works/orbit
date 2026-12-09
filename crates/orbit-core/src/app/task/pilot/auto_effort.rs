@@ -92,7 +92,7 @@ pub(crate) fn pilot_partition_draw(
         .or_else(|| input.get("run_id"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let subject = crate::application::contracts::AutoEffortSubject {
+    let subject = crate::app::task::AutoEffortSubject {
         signal,
         seed: Some(format!("pilot-auto-effort:{run}:{round}:{index}")),
         forced,
@@ -102,7 +102,7 @@ pub(crate) fn pilot_partition_draw(
         crew: resolved.resolved.clone(),
         source: family
             .source
-            .with_note(&crate::application::contracts::auto_effort_note(&resolved)),
+            .with_note(&crate::app::task::auto_effort_note(&resolved)),
         eligible_pool: family.eligible_pool.clone(),
         auto_effort: Some(resolved),
     };

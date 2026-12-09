@@ -30,10 +30,10 @@ use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
 use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
+#[cfg(feature = "test-support")]
+use crate::app::run::review_layer_json_for_run;
 use crate::app::task;
 use crate::app::task::{HandoffLandingReview, TaskReviewPort};
-#[cfg(feature = "test-support")]
-use crate::application::contracts::review_layer_json_for_run;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
@@ -345,7 +345,7 @@ fn install_review_admission(
         }
         return Ok(());
     }
-    if request.is_some() && job_name == crate::application::contracts::PULL_DRAIN_JOB {
+    if request.is_some() && job_name == crate::app::run::PULL_DRAIN_JOB {
         return Err(OrbitError::InvalidInput(
             pull_review_request_refusal().to_string(),
         ));
@@ -692,7 +692,7 @@ pub(crate) fn snapshot(runtime: &OrbitRuntime) -> Result<ReviewAdmission, OrbitE
         required_validation_commands: Some(
             runtime.workflow_required_validation_commands().to_vec(),
         ),
-        baseline_commands: runtime.review_baseline_commands().to_vec(),
+        baseline_commands: crate::runtime::review_baseline_commands(runtime).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
         selective_before_landing: None,
         captured_at: Utc::now(),

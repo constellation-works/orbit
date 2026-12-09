@@ -31,22 +31,20 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
     let other = pair.tasks.iter().find(|id| **id != task).unwrap();
     let record = pair.admission(&leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: task.clone(),
-                claim_id: claim.claim_id,
-                execution: claim.executed_on,
-                bound_run_id: leaf.clone(),
-            },
-            Arc::new(ToOwner(pair.wire.owner.clone())),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: task.clone(),
+            claim_id: claim.claim_id,
+            execution: claim.executed_on,
+            bound_run_id: leaf.clone(),
+        },
+        Arc::new(ToOwner(pair.wire.owner.clone())),
+    )
+    .unwrap();
     let mut state = PipelineState::new(leaf.clone(), "claimed_task_pipeline".into(), json!({}));
     state.final_recovery = Some(FinalRecoveryCheckpoint {
         fault: Default::default(),
@@ -369,22 +367,20 @@ fn setup_claimed_recovery_fixture(refuse_artifact_put: bool) -> ClaimedRecoveryF
         refuse_artifact_put: AtomicBool::new(refuse_artifact_put),
         calls: Mutex::new(Vec::new()),
     });
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: task.clone(),
-                claim_id: claim.claim_id,
-                execution: claim.executed_on,
-                bound_run_id: leaf.clone(),
-            },
-            boundary.clone(),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: task.clone(),
+            claim_id: claim.claim_id,
+            execution: claim.executed_on,
+            bound_run_id: leaf.clone(),
+        },
+        boundary.clone(),
+    )
+    .unwrap();
     ClaimedRecoveryFixture {
         pair,
         drain,
@@ -535,13 +531,12 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     let patch_text = String::from_utf8_lossy(&stored.content);
     assert!(patch_text.contains("repaired"), "{patch_text}");
     assert!(patch_text.contains("TOKEN=x"), "{patch_text}");
-    let retrieved = accepted
-        .bound
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({"id": accepted.task, "path": artifact_name}),
-        )
-        .expect("bound worker can retrieve matching artifact from owner");
+    let retrieved = orbit_core::adapter::tool_execution::run_tool(
+        &accepted.bound,
+        "orbit.task.artifact.get",
+        json!({"id": accepted.task, "path": artifact_name}),
+    )
+    .expect("bound worker can retrieve matching artifact from owner");
     assert_eq!(retrieved["encoding"], "base64", "{retrieved}");
     let decoded = base64::Engine::decode(
         &base64::engine::general_purpose::STANDARD,
@@ -549,12 +544,12 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     )
     .unwrap();
     assert_eq!(decoded, stored.content);
-    let owner_retrieved = owner
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({"id": accepted.task, "path": artifact_name}),
-        )
-        .expect("owner can retrieve matching artifact via tool");
+    let owner_retrieved = orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.artifact.get",
+        json!({"id": accepted.task, "path": artifact_name}),
+    )
+    .expect("owner can retrieve matching artifact via tool");
     assert_eq!(
         owner_retrieved["content_base64"],
         retrieved["content_base64"]
@@ -610,35 +605,35 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     // - Direct artifact payload inside `_worker_update` stays rejected by owner.
     let record = accepted.pair.admission(&accepted.leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    let direct_err = owner
-        .execute_owner_coordination(
-            "orbit.task.update",
-            json!({
-                "id": accepted.task,
-                "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
-                    evidence: ClaimEvidence {
-                        artifacts: vec![TaskArtifact::from_text("direct.patch", "diff")],
-                        ..Default::default()
-                    },
+    let direct_err = orbit_core::adapter::tool_execution::execute_owner_coordination(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": accepted.task,
+            "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
+                evidence: ClaimEvidence {
+                    artifacts: vec![TaskArtifact::from_text("direct.patch", "diff")],
                     ..Default::default()
-                }
-            }),
-            ToolSessionContext {
-                worker_invocation: Some(WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id,
-                    owner_destination: record.destination.selector,
-                    task_id: accepted.task.clone(),
-                    claim_id: claim.claim_id,
-                    execution: claim.executed_on,
-                    bound_run_id: accepted.leaf.clone(),
-                }),
-                worker_host_call: true,
-                effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                },
                 ..Default::default()
-            },
-        )
-        .unwrap_err();
+            }
+        }),
+        ToolSessionContext {
+            worker_invocation: Some(WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id,
+                owner_destination: record.destination.selector,
+                task_id: accepted.task.clone(),
+                claim_id: claim.claim_id,
+                execution: claim.executed_on,
+                bound_run_id: accepted.leaf.clone(),
+            }),
+            worker_host_call: true,
+            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
     assert!(
         direct_err
             .to_string()

@@ -74,7 +74,7 @@ impl<'a> ConditionDefinition<'a> {
 
 /// The clock cadence a hold's continuity limit is measured against.
 fn cadence_seconds(runtime: &OrbitRuntime) -> u64 {
-    crate::application::contracts::load_clock_settings(&runtime.global_root())
+    orbit_clock::load_clock_settings(&runtime.global_root())
         .map(|settings| settings.cadence_seconds)
         .unwrap_or(60)
 }

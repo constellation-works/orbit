@@ -106,7 +106,7 @@ fn fixture() -> Fixture {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let root_path = root.path().to_path_buf();
     Fixture {
         _root: root,

@@ -471,21 +471,20 @@ fn bound_to(
 ) -> OrbitRuntime {
     let record = pair.admission(leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    runtime
-        .clone()
-        .with_worker_invocation(
-            orbit_types::tool::WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: claim.task_id.clone(),
-                claim_id: claim.claim_id.clone(),
-                execution: claim.executed_on.clone(),
-                bound_run_id: leaf.into(),
-            },
-            route,
-        )
-        .unwrap()
+    orbit_core::runtime::with_worker_invocation(
+        runtime.clone(),
+        orbit_types::tool::WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            execution: claim.executed_on.clone(),
+            bound_run_id: leaf.into(),
+        },
+        route,
+    )
+    .unwrap()
 }
 
 fn git_head(repo: &Path, rev: &str) -> String {
@@ -1013,10 +1012,12 @@ fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
     // history never holds that run.
     let run = pair.follower_jobs.get_job_run(&leaf).unwrap().unwrap();
     assert!(
-        pair.wire
-            .owner
-            .run_tool("orbit.workflow.run.show", json!({"id": leaf}))
-            .is_err(),
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.workflow.run.show",
+            json!({"id": leaf})
+        )
+        .is_err(),
         "the owner holds no record of the follower's leaf"
     );
     let evidence = &settlement.run_evidence;
@@ -1508,11 +1509,9 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
             effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
             ..Default::default()
         };
-        let attention = ctx
-            .pair
-            .wire
-            .owner
-            .execute_tool_command_dispatch_with_session_context(
+        let attention =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &ctx.pair.wire.owner,
                 "orbit.attention",
                 json!({"kind": "blocked"}),
                 None,
@@ -1932,15 +1931,12 @@ fn a_failed_leaf_names_its_cause_in_owner_history() {
     // The Blocked ranking reads the cause off the note, and off the claim's
     // settlement for an entry written before the note existed.
     let run_failures = || {
-        let view = ctx
-            .pair
-            .wire
-            .owner
-            .run_tool(
-                "orbit.codebase.analytics",
-                json!({"window": "all", "min_support": 1}),
-            )
-            .expect("codebase analytics");
+        let view = orbit_core::adapter::tool_execution::run_tool(
+            &ctx.pair.wire.owner,
+            "orbit.codebase.analytics",
+            json!({"window": "all", "min_support": 1}),
+        )
+        .expect("codebase analytics");
         view["blocked"]["causes"]
             .as_array()
             .and_then(|causes| causes.iter().find(|cause| cause["cause"] == "run_failure"))
@@ -2208,14 +2204,12 @@ fn a_base_conflict_keeps_the_candidate_and_the_next_claim_resumes_it() {
         &next,
         "[transient_failure] the network dropped",
     );
-    ctx.pair
-        .wire
-        .owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": ctx.task, "description": "A different change than the candidate made."}),
-        )
-        .expect("change the task's spec");
+    orbit_core::adapter::tool_execution::run_tool(
+        &ctx.pair.wire.owner,
+        "orbit.task.update",
+        json!({"id": ctx.task, "description": "A different change than the candidate made."}),
+    )
+    .expect("change the task's spec");
     // A new drain: this one's window may have excluded the crew the
     // transient release ran on.
     let fresh = ctx.pair.running_leaf(&ctx.pair.run_drain(), 1);
@@ -2270,9 +2264,12 @@ fn a_lost_owner_route_fails_the_step_as_owner_route() {
     let ctx = Claimed::sol();
     let bound = ctx.bound(Arc::new(Unreachable));
 
-    let error = bound
-        .run_tool("orbit.task.show", json!({"id": ctx.task}))
-        .expect_err("the owner is unreachable");
+    let error = orbit_core::adapter::tool_execution::run_tool(
+        &bound,
+        "orbit.task.show",
+        json!({"id": ctx.task}),
+    )
+    .expect_err("the owner is unreachable");
     assert!(
         matches!(error, OrbitError::UnreachableDestination(_)),
         "the variant is kept: {error:?}"

@@ -18,8 +18,7 @@ use std::collections::BTreeSet;
 
 use super::draw::seeded_crew_ticket;
 use crate::OrbitRuntime;
-use crate::app::codebase::Anchor;
-use crate::application::contracts::{AutoEffortSubject, CrewCandidate};
+use crate::app::task::{Anchor, AutoEffortSubject, CrewCandidate};
 
 /// The draw candidate one pool entry `name` contributes, or `None` when
 /// it names no enabled crew. A `<crew>@auto` entry resolves against

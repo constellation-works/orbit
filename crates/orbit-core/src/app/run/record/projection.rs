@@ -338,8 +338,7 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
         .and_then(|input| orbit_types::workflow::ReviewAdmission::from_run_input(input).ok())
         .flatten()
     {
-        value["review_layer"] =
-            crate::application::contracts::review_layer_json_for_run(&run.job_id, &admission);
+        value["review_layer"] = crate::app::run::review_layer_json_for_run(&run.job_id, &admission);
     }
     value["task_ids"] = json!((!task_ids.is_empty()).then_some(task_ids));
     value["drain_window_extension"] = drain_window_extension;

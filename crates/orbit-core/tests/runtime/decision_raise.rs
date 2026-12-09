@@ -65,7 +65,7 @@ impl Fixture {
                 .unwrap();
             assert!(status.success(), "git {args:?}");
         }
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         Self {
             _root: root,
             global,
@@ -75,9 +75,10 @@ impl Fixture {
     }
 
     fn operator(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     fn task(&self, title: &str, crew: &str) -> String {
@@ -108,7 +109,7 @@ impl Fixture {
     fn raise(&self, filer: &str, input: Value) -> Result<Value, OrbitError> {
         let mut input = input;
         input["model"] = json!(filer);
-        self.runtime.run_tool("orbit.decision.raise", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.decision.raise", input)
     }
 }
 
@@ -135,7 +136,8 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
         let workspace = root.join("repo/.orbit");
-        let runtime = OrbitRuntime::from_roots(&root.join("global"), &workspace).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&root.join("global"), &workspace).unwrap();
         let denied = std::fs::write(workspace.join("unlisted-file"), b"denied")
             .expect_err("the shared Orbit root must remain read-only");
         assert!(matches!(
@@ -146,19 +148,19 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         let mut input = raise_input(&task, "Which price do we ship?");
         input["action"] = json!("raise");
         input["model"] = json!("claude");
-        let raised = runtime
-            .run_tool("orbit.decision", input)
-            .expect("a granted raise must create its request under the managed write policy");
+        let raised =
+            orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.decision", input)
+                .expect("a granted raise must create its request under the managed write policy");
         assert_eq!(raised["state"], "open");
-        let refused = runtime
-            .run_tool(
-                "orbit.decision",
-                json!({
-                    "action": "submit", "model": "claude", "id": raised["id"],
-                    "channel": "fixture", "answer": "1", "token": "fixture"
-                }),
-            )
-            .expect_err("agents cannot submit a decision");
+        let refused = orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.decision",
+            json!({
+                "action": "submit", "model": "claude", "id": raised["id"],
+                "channel": "fixture", "answer": "1", "token": "fixture"
+            }),
+        )
+        .expect_err("agents cannot submit a decision");
         assert!(
             matches!(&refused, OrbitError::InvalidInput(message)
                 if message.contains("unknown `orbit.decision` action `submit`")),
@@ -331,16 +333,20 @@ fn raised_decision_risk_and_category_are_stored_and_exposed() {
         fx.runtime.workspace_id().unwrap()
     );
     assert_eq!(raised["category"], category);
-    let shown = fx
-        .runtime
-        .run_tool("orbit.decision.show", json!({"id": raised["id"]}))
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.show",
+        json!({"id": raised["id"]}),
+    )
+    .unwrap();
     assert_eq!(shown["risk_tier"], "irreversible");
     assert_eq!(shown["category"], category);
-    let list = fx
-        .runtime
-        .run_tool("orbit.decision.list", json!({"task_id": task}))
-        .unwrap();
+    let list = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({"task_id": task}),
+    )
+    .unwrap();
     assert_eq!(list["requests"][0]["category"], category);
     let other = fx.task("Undeclared risk", "dk");
     let mut untopiced = raise_input(&other, "Another risk?");
@@ -485,21 +491,27 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
     assert!(second.to_string().contains("already holds"), "{second}");
 
     // The topic is an exact filter.
-    let by_topic = fx
-        .runtime
-        .run_tool("orbit.decision.list", json!({"topic": "pricing/sign-off"}))
-        .unwrap();
+    let by_topic = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({"topic": "pricing/sign-off"}),
+    )
+    .unwrap();
     assert_eq!(by_topic["count"], 1, "{by_topic}");
-    let other_topic = fx
-        .runtime
-        .run_tool("orbit.decision.list", json!({"topic": "pricing"}))
-        .unwrap();
+    let other_topic = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({"topic": "pricing"}),
+    )
+    .unwrap();
     assert_eq!(other_topic["count"], 0, "{other_topic}");
 
     // An agent cannot answer, as a tool or as a writer label.
-    let tool = fx
-        .runtime
-        .run_tool("orbit.decision.answer", json!({"id": id, "answer": "1"}));
+    let tool = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.answer",
+        json!({"id": id, "answer": "1"}),
+    );
     assert!(
         matches!(&tool, Err(OrbitError::PolicyDenied(message)) if message.contains("operator")),
         "answer is refused to agents as an operator-only verb: {tool:?}"
@@ -596,7 +608,13 @@ fn concurrent_raises_for_distinct_tasks_do_not_deadlock_on_bundle_locks() {
                 move || {
                     barrier.wait();
                 },
-                || runtime.run_tool("orbit.decision.raise", input),
+                || {
+                    orbit_core::adapter::tool_execution::run_tool(
+                        &runtime,
+                        "orbit.decision.raise",
+                        input,
+                    )
+                },
             )
         }));
     }
@@ -642,7 +660,13 @@ fn concurrent_same_question_raises_on_one_task_deduplicate() {
                 move || {
                     barrier.wait();
                 },
-                || runtime.run_tool("orbit.decision.raise", input),
+                || {
+                    orbit_core::adapter::tool_execution::run_tool(
+                        &runtime,
+                        "orbit.decision.raise",
+                        input,
+                    )
+                },
             )
         }));
     }
@@ -864,9 +888,10 @@ fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
         )
         .unwrap();
     let before = task::get_task_history(&fx.runtime, &task_id).unwrap();
-    let replica = fx
-        .operator()
-        .with_coordination_write_owner(Some("owner-machine".into()));
+    let replica = orbit_core::runtime::with_coordination_write_owner(
+        fx.operator(),
+        Some("owner-machine".into()),
+    );
     assert!(
         task::list_decision_requests(&replica, None, None, false)
             .unwrap()
@@ -1025,8 +1050,10 @@ fn pending_apply_reads_by_host_and_outcome() {
     let fx = Fixture::new();
     let writer = fx.operator();
     let other_host = || {
-        fx.operator()
-            .with_coordination_write_owner(Some("owner-machine".into()))
+        orbit_core::runtime::with_coordination_write_owner(
+            fx.operator(),
+            Some("owner-machine".into()),
+        )
     };
     let pid = dead_pid();
     let recent = chrono::Duration::seconds(1);

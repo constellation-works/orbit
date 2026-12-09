@@ -100,12 +100,11 @@ fn review_update_refused(f: &Fixture, edits: Value, case: &str) -> String {
         .as_object_mut()
         .unwrap()
         .extend(edits.as_object().unwrap().clone());
-    let error = f
-        .runtime
-        .run_tool("orbit.task.update", input)
-        .err()
-        .unwrap_or_else(|| panic!("{case}: unexpectedly admitted review return"))
-        .to_string();
+    let error =
+        orbit_core::adapter::tool_execution::run_tool(&f.runtime, "orbit.task.update", input)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: unexpectedly admitted review return"))
+            .to_string();
     assert_eq!(
         review_publication_snapshot(f),
         before,
@@ -159,15 +158,14 @@ fn review_returns_without_a_publication_remain_supported() {
         },
     )
     .unwrap();
-    let result = f
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id":task.id,"workspace":f.repo,"status":"backlog","model":"codex"
-            }),
-        )
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({
+            "id":task.id,"workspace":f.repo,"status":"backlog","model":"codex"
+        }),
+    )
+    .unwrap();
     assert_eq!(result["status"], "backlog");
     assert!(
         !task::get_task_history(&f.runtime, &task.id)
@@ -333,10 +331,12 @@ fn review_recovery_refuses_wrong_workspace_and_foreign_bindings() {
         let mut altered = binding.clone();
         altered[field] = json!(value);
         let before = review_publication_snapshot(&f);
-        let error = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.submit(altered))
-            .unwrap_err();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.submit(altered),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("refused"), "{field}: {error}");
         assert_eq!(
             review_publication_snapshot(&f),

@@ -22,7 +22,7 @@ use crate::Core;
 use crate::app::doctor::{
     Host, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
 };
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::unit::distributed::resolve_pull_destination;
 
 /// The report's rows, in order.

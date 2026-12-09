@@ -56,7 +56,7 @@ fn explicit_root_runtime() -> (tempfile::TempDir, OrbitRuntime) {
         .expect("bind stored checkout");
 
     let runtime =
-        OrbitRuntime::from_roots(&data_dir, &data_dir).expect("build explicit-root runtime");
+        crate::composition::from_roots(&data_dir, &data_dir).expect("build explicit-root runtime");
     (root, runtime)
 }
 

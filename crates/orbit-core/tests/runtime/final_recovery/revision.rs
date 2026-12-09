@@ -106,13 +106,12 @@ fn writes_the_recovery_may_cause_leave_its_requeue_standing() {
 
     // The agent records the root cause, repairs a path outside the task's
     // selectors, and the run records its own comment and summary.
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.friction.add",
-            json!({"body": "The sandbox helper was missing.", "during_task": task, "model": "codex"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.friction.add",
+        json!({"body": "The sandbox helper was missing.", "during_task": task, "model": "codex"}),
+    )
+    .unwrap();
     recovery_widens(&fixture, &task, &run, "src/repair.rs");
     RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
@@ -193,7 +192,8 @@ fn a_lifecycle_change_after_the_failure_still_refuses_the_decision() {
                 orbit_types::task::TaskStatus::InProgress,
             ] {
                 task::force_update_task_with_identity(
-                    &fixture.runtime.clone().with_actor(
+                    &orbit_core::runtime::with_actor(
+                        fixture.runtime.clone(),
                         orbit_core::runtime::context::ActorIdentity::human("human:operator"),
                     ),
                     task,

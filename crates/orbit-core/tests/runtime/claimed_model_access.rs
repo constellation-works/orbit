@@ -278,9 +278,11 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     assert_eq!(resolved(&fx.runtime, &legacy).unwrap(), "wonder-alias");
 
     // Another host's account was never refused here.
-    let other_host = OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_claimed_model_access_other".into()));
+    let other_host = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
+            .unwrap(),
+        Some("hm_claimed_model_access_other".into()),
+    );
     assert_eq!(resolved(&other_host, &hard).unwrap(), "wonder-alias");
     // Nor was the same model on another provider account.
     assert_eq!(

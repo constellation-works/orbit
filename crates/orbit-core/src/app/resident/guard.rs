@@ -191,8 +191,11 @@ pub(crate) fn resident_write_workspace(
             format!("workspace `{selector}` is outside the resident mandate's authority"),
         ));
     }
-    let runtime = OrbitRuntime::from_kernel(catalog.open(target)?);
-    Ok(runtime.with_workspace_catalog(catalog.clone()))
+    let runtime = crate::runtime::from_kernel(catalog.open(target)?);
+    Ok(crate::runtime::with_workspace_catalog(
+        runtime,
+        catalog.clone(),
+    ))
 }
 
 /// Locate the registered workspace holding `run_id` as a
@@ -303,7 +306,7 @@ pub(crate) fn live_cycle_home_grant(
         }) => {
             let catalog = rt.workspace_catalog()?;
             let target = resident_cycle_home_target(rt, run_id)?;
-            let foreign = OrbitRuntime::from_kernel(catalog.open_observational(&target).ok()?);
+            let foreign = crate::runtime::from_kernel(catalog.open_observational(&target).ok()?);
             let (mut home_ids, grant) = live_cycle_home_grant_local(&foreign, run_id)?;
             home_ids.insert(target.workspace_id);
             Some((home_ids, grant))
@@ -475,7 +478,7 @@ fn check_resident_cycle_grant(
                         )
                     })?
                     .open(&target)
-                    .map(OrbitRuntime::from_kernel)
+                    .map(crate::runtime::from_kernel)
                     .map_err(|error| {
                         refused(
                             "resident_lookup_refused",
@@ -485,7 +488,7 @@ fn check_resident_cycle_grant(
                 if home.workspace_catalog().is_none()
                     && let Some(catalog) = rt.workspace_catalog()
                 {
-                    home = home.with_workspace_catalog(catalog.clone());
+                    home = crate::runtime::with_workspace_catalog(home, catalog.clone());
                 }
                 return check_resident_cycle_grant_for(&home, rt, run_id, class, call, true);
             }

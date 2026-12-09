@@ -125,16 +125,15 @@ fn explicit_assessment_survives_selector_apply_promotion_and_administrative_edit
     .unwrap();
     let routine = pilot_routine();
     assert_pilot_routine_stays_fresh(&workspace, &routine, "fresh");
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id, "model": "codex", "comment": "Administrative observation.",
-                "priority": "high", "execution_summary": "Still awaiting ordinary dispatch.",
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id, "model": "codex", "comment": "Administrative observation.",
+            "priority": "high", "execution_summary": "Still awaiting ordinary dispatch.",
+        }),
+    )
+    .unwrap();
     workspace.commit_file(
         "unrelated.rs",
         "fn unrelated() {}\n",
@@ -162,15 +161,14 @@ fn explicit_assessment_survives_selector_apply_promotion_and_administrative_edit
     // An explicit deliberate audit still selects this task despite freshness.
     assert_eq!(workspace.prepare(&[&task.id])["task_ids"], json!([task.id]));
 
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id, "model": "codex", "title": "Changed administrative title.",
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id, "model": "codex", "title": "Changed administrative title.",
+        }),
+    )
+    .unwrap();
     assert_pilot_routine_stays_fresh(&workspace, &routine, "fresh");
 }
 
@@ -192,15 +190,14 @@ fn routine_reuse_ignores_metadata_source_policy_and_consumer_changes() {
         assert_pilot_routine_stays_fresh(&workspace, &routine, "fresh");
         match change {
             "material" => {
-                workspace
-                    .runtime
-                    .run_tool(
-                        "orbit.task.update",
-                        json!({
-                            "id": task.id, "model": "codex", "tags": ["changed"],
-                        }),
-                    )
-                    .unwrap();
+                orbit_core::adapter::tool_execution::run_tool(
+                    &workspace.runtime,
+                    "orbit.task.update",
+                    json!({
+                        "id": task.id, "model": "codex", "tags": ["changed"],
+                    }),
+                )
+                .unwrap();
             }
             "source" => workspace.commit_file("README.md", "changed\n", "selector source move"),
             "policy" | "consumer" => {
@@ -303,22 +300,26 @@ fn admission_reuses_an_explicit_assessment_off_the_scan_page() {
 
 fn bind_pr_ship_mode(workspace: &mut Workspace) {
     let workspace_id = workspace.runtime.workspace_id().unwrap();
-    workspace.runtime = OrbitRuntime::from_roots_with_binding(
-        &workspace.runtime.global_root(),
-        &workspace.repo.join(".orbit"),
-        orbit_core::runtime::WorkspaceRuntimeBinding {
-            logical_workspace_id: workspace_id.clone(),
-            task_partition_id: workspace_id,
-            owner_machine_id: None,
-            checkout_role: None,
-            repo_root: workspace.repo.clone(),
-            ship_mode: orbit_core::app::run::ShipMode::Pr,
-            base_branch: Some("main".into()),
-        },
-    )
-    .unwrap()
-    .with_host_resource_probe(super::super::dispatch_admission::PressureProbe::calm())
-    .with_automation_machine_identity(Some("fixture-machine".into()));
+    workspace.runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &workspace.runtime.global_root(),
+                &workspace.repo.join(".orbit"),
+                orbit_core::runtime::WorkspaceRuntimeBinding {
+                    logical_workspace_id: workspace_id.clone(),
+                    task_partition_id: workspace_id,
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: workspace.repo.clone(),
+                    ship_mode: orbit_core::app::run::ShipMode::Pr,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some("fixture-machine".into()),
+    );
 }
 
 fn discover(workspace: &Workspace) -> Value {
@@ -329,16 +330,15 @@ fn discover(workspace: &Workspace) -> Value {
 }
 
 fn edit_description_and_tags(workspace: &Workspace, task_id: &str, tags: &[&str]) {
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task_id, "model": "codex",
-                "description": "Changed requirements.", "tags": tags,
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task_id, "model": "codex",
+            "description": "Changed requirements.", "tags": tags,
+        }),
+    )
+    .unwrap();
 }
 
 fn stale_scoped_no_diff_task_is_excluded_while_eligible_stale_task_is_selected() {
@@ -405,15 +405,14 @@ fn automatic_discovery_repilots_previously_piloted_tasks_after_a_meaning_edit() 
     // Fresh: the applied assessment still certifies the task, so automatic
     // discovery leaves it alone.
     assert_eq!(discover()["task_ids"], json!([]));
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id, "model": "codex", "description": "Changed requirements."
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id, "model": "codex", "description": "Changed requirements."
+        }),
+    )
+    .unwrap();
     // The description edit makes the assessment stale: discovery queues a
     // fresh pilot without an operator repilot.
     assert_eq!(discover()["task_ids"], json!([task.id]));
@@ -428,27 +427,27 @@ fn meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends() {
     assert_eq!(discover(&workspace)["task_ids"], json!([]));
 
     let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
-    let human = orbit_core::test_support::with_runtime_env(
-        runtime_at(
-            &workspace.runtime.global_root(),
-            &workspace.repo.join(".orbit"),
+    let human = orbit_core::runtime::with_actor(
+        orbit_core::test_support::with_runtime_env(
+            runtime_at(
+                &workspace.runtime.global_root(),
+                &workspace.repo.join(".orbit"),
+            ),
+            orbit_common::Env::capture(),
         ),
-        orbit_common::Env::capture(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
+    orbit_core::adapter::tool_execution::run_tool(
+        &human,
+        "orbit.task.update",
+        json!({
+            "id": task.id,
+            "workspace": workspace.repo,
+            "repilot": true,
+            "description": "Requirements changed while the pilot was running.",
+        }),
     )
-    .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-        "human:operator",
-    ));
-    human
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id,
-                "workspace": workspace.repo,
-                "repilot": true,
-                "description": "Requirements changed while the pilot was running.",
-            }),
-        )
-        .expect("meaning edit should be saved while the current pilot holds the task");
+    .expect("meaning edit should be saved while the current pilot holds the task");
     assert_eq!(
         task::get_task(&human, &task.id).unwrap().description,
         "Requirements changed while the pilot was running."
@@ -482,27 +481,27 @@ fn selector_only_edit_during_a_pilot_is_refused_without_saving() {
     let _holder = workspace.hold(&[&task.id]);
 
     let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
-    let human = orbit_core::test_support::with_runtime_env(
-        runtime_at(
-            &workspace.runtime.global_root(),
-            &workspace.repo.join(".orbit"),
+    let human = orbit_core::runtime::with_actor(
+        orbit_core::test_support::with_runtime_env(
+            runtime_at(
+                &workspace.runtime.global_root(),
+                &workspace.repo.join(".orbit"),
+            ),
+            orbit_common::Env::capture(),
         ),
-        orbit_common::Env::capture(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
+    let error = orbit_core::adapter::tool_execution::run_tool(
+        &human,
+        "orbit.task.update",
+        json!({
+            "id": task.id,
+            "workspace": workspace.repo,
+            "repilot": true,
+            "context_files": ["file:.orbit/config.toml"],
+        }),
     )
-    .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-        "human:operator",
-    ));
-    let error = human
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id,
-                "workspace": workspace.repo,
-                "repilot": true,
-                "context_files": ["file:.orbit/config.toml"],
-            }),
-        )
-        .expect_err("a selector-only edit must keep the live-pilot refusal");
+    .expect_err("a selector-only edit must keep the live-pilot refusal");
     assert_eq!(error.wire_code(), "task_pilot_already_running");
     assert_eq!(
         task::get_task(&human, &task.id).unwrap().context_files,
@@ -567,19 +566,18 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
             )
             .unwrap();
         assert_eq!(discover(&workspace)["task_ids"], json!([]));
-        workspace
-            .runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": task.id, "model": "codex",
-                    "title": "Administrative rename", "tags": ["metadata"],
-                    "plan": "Administrative plan update.",
-                    "execution_summary": "Still held.", "comment": "Observation.",
-                    "priority": "high", "description": "Changed requirements.",
-                }),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.update",
+            json!({
+                "id": task.id, "model": "codex",
+                "title": "Administrative rename", "tags": ["metadata"],
+                "plan": "Administrative plan update.",
+                "execution_summary": "Still held.", "comment": "Observation.",
+                "priority": "high", "description": "Changed requirements.",
+            }),
+        )
+        .unwrap();
         assert_eq!(
             discover(&workspace)["task_ids"],
             json!([]),
@@ -592,10 +590,12 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
         } else {
             json!(["A new acceptance criterion after the failed repilot."])
         };
-        workspace
-            .runtime
-            .run_tool("orbit.task.update", edit)
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.update",
+            edit,
+        )
+        .unwrap();
         let retried = discover(&workspace);
         assert_eq!(
             retried["task_ids"],
@@ -649,7 +649,9 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
         if update {
             input["repilot"] = json!(true);
         }
-        let refused = workspace.runtime.run_tool(tool, input.clone()).unwrap_err();
+        let refused =
+            orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, tool, input.clone())
+                .unwrap_err();
         if update {
             let message = refused.to_string();
             assert!(message.contains("`operator` capability"), "{message}");
@@ -658,20 +660,22 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
         // The runtime resolves the caller from the Env it is built with, so
         // the operator grant must be in that Env.
         let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
-        let human = orbit_core::test_support::with_runtime_env(
-            runtime_at(
-                &workspace.runtime.global_root(),
-                &workspace.repo.join(".orbit"),
+        let human = orbit_core::runtime::with_actor(
+            orbit_core::test_support::with_runtime_env(
+                runtime_at(
+                    &workspace.runtime.global_root(),
+                    &workspace.repo.join(".orbit"),
+                ),
+                orbit_common::Env::capture(),
             ),
-            orbit_common::Env::capture(),
-        )
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ));
+            orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+        );
         if update {
             let mut unsupported = input.clone();
             unsupported["status"] = json!("someday");
-            let message = human.run_tool(tool, unsupported).unwrap_err().to_string();
+            let message = orbit_core::adapter::tool_execution::run_tool(&human, tool, unsupported)
+                .unwrap_err()
+                .to_string();
             assert!(message.contains("someday"), "{message}");
             assert!(message.contains("orbit task repilot"), "{message}");
             assert_eq!(
@@ -679,14 +683,17 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
                 TaskStatus::Proposed
             );
         }
-        let response = human.run_tool(tool, input.clone()).unwrap();
+        let response =
+            orbit_core::adapter::tool_execution::run_tool(&human, tool, input.clone()).unwrap();
         let runs = workspace.jobs.list_job_runs("task_pilot_pipeline").unwrap();
         assert_eq!(runs.len(), 1, "{response}");
         assert_eq!(
             runs[0].input.as_ref().unwrap()["task_ids"],
             json!([task.id])
         );
-        assert!(human.run_tool(tool, input.clone()).is_err());
+        assert!(
+            orbit_core::adapter::tool_execution::run_tool(&human, tool, input.clone()).is_err()
+        );
         assert_eq!(
             workspace
                 .jobs
@@ -915,13 +922,13 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     for job in ["task_pilot_pipeline", "escalation_triage_pipeline"] {
         assert!(workspace.jobs.list_job_runs(job).unwrap().is_empty());
     }
-    let human = runtime_at(
-        &workspace.runtime.global_root(),
-        &workspace.repo.join(".orbit"),
-    )
-    .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-        "human:operator",
-    ));
+    let human = orbit_core::runtime::with_actor(
+        runtime_at(
+            &workspace.runtime.global_root(),
+            &workspace.repo.join(".orbit"),
+        ),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     let answered = task::answer_decision_request_as_human(
         &human,
         &request.id,

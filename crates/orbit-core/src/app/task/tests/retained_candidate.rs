@@ -103,7 +103,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
 
 #[test]
 fn stopped_uncommitted_candidates_refuse_plain_requeue() {
-    use crate::application::contracts::EngineHostPort;
+    use crate::app::task::EngineHostPort;
     use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
     use orbit_store::TaskReservationReleaseReason;
     use orbit_types::workflow::{FailureActivityCheckpoint, JobRunState, PipelineState};

@@ -40,7 +40,7 @@ fn comment_as(runtime: &OrbitRuntime, task: &str, message: &str, actor: &str) {
 
 fn runtime_at(global: &std::path::Path, workspace: &std::path::Path) -> OrbitRuntime {
     crate::scenarios::require_isolated_mutable_fixture("task_context_comment_budget::runtime_at");
-    OrbitRuntime::from_roots(global, workspace).unwrap()
+    orbit_core::composition::from_roots(global, workspace).unwrap()
 }
 
 #[test]

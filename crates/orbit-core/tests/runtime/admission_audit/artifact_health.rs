@@ -15,7 +15,8 @@ fn workspace_runtime(root: &Path) -> (OrbitRuntime, PathBuf, PathBuf) {
     let workspace_root = root.join("repo/.orbit");
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("build runtime");
     let activities = workspace_root.join("resources/activities");
     std::fs::create_dir_all(&activities).expect("create workspace activities");
     (runtime, workspace_root, activities)

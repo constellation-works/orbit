@@ -28,8 +28,8 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimit;
 use crate::app::task::TaskRecords;
+use crate::app::task::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
-use crate::application::contracts::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::non_empty;
 
@@ -161,7 +161,7 @@ pub(crate) fn install_auto_crew_admission(
             "pipeline run input must be a JSON object".to_string(),
         ));
     }
-    let snapshot = rt.admission_policy_snapshot();
+    let snapshot = crate::runtime::admission_policy_snapshot(rt);
     let parent_input = parent_run_id
         .map(|run_id| snapshot.stores().jobs().get_job_run(run_id))
         .transpose()?
@@ -259,7 +259,7 @@ pub(crate) fn enforce_admitted_crew_allowlist(
     allowlist: &CrewAllowlist,
     origin: &str,
 ) -> Result<(), OrbitError> {
-    let snapshot = rt.admission_policy_snapshot();
+    let snapshot = crate::runtime::admission_policy_snapshot(rt);
     let pools = auto_crew_pools_for_input(&snapshot, input)?;
     let explicit = input
         .get("crew")

@@ -27,17 +27,17 @@ fn aggregator_session() -> ToolSessionContext {
 }
 
 fn call_with(runtime: &OrbitRuntime, input: Value, session: ToolSessionContext) -> Value {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.attention",
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session,
-        )
-        .map(|outcome| outcome.value)
-        .unwrap_or_else(|error| panic!("attention call failed: {error}"))
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.attention",
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|outcome| outcome.value)
+    .unwrap_or_else(|error| panic!("attention call failed: {error}"))
 }
 
 fn add_open_friction(runtime: &OrbitRuntime) -> String {
@@ -140,7 +140,7 @@ impl Fixture {
         }
         std::fs::write(state.join("calls"), "").unwrap();
         std::fs::write(state.join("runs.json"), "[]").unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         Self {
             _root: root,
             runtime,
@@ -540,7 +540,7 @@ fn friction_untriaged_lists_only_open() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), "").unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let store = orbit_core::runtime::stored::friction::store_for(&runtime).unwrap();
     use orbit_store::contract::FrictionAddParams;
     let open = store
@@ -582,10 +582,10 @@ fn replica_owner_only_candidate_reads_are_silent_and_make_no_provider_call() {
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let friction_id = add_open_friction(&fixture.runtime);
-    let replica = fixture
-        .runtime
-        .clone()
-        .with_coordination_write_owner(Some("hm_owner".into()));
+    let replica = orbit_core::runtime::with_coordination_write_owner(
+        fixture.runtime.clone(),
+        Some("hm_owner".into()),
+    );
     let candidate = call_with(
         &replica,
         json!({"kind": ["ci_red", "friction_untriaged"], "candidate_read": true}),
@@ -625,10 +625,10 @@ fn replica_direct_reads_identify_owner_only_sources_without_provider_call() {
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     add_open_friction(&fixture.runtime);
-    let replica = fixture
-        .runtime
-        .clone()
-        .with_coordination_write_owner(Some("hm_owner".into()));
+    let replica = orbit_core::runtime::with_coordination_write_owner(
+        fixture.runtime.clone(),
+        Some("hm_owner".into()),
+    );
     let direct = call(&replica, json!({"kind": ["ci_red", "friction_untriaged"]}));
     assert_eq!(direct["items"], json!([]), "{direct}");
     for kind in ["ci_red", "friction_untriaged"] {

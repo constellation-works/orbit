@@ -58,7 +58,7 @@ fn expired_instruction_experiment(
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,

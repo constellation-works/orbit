@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use super::drains::DRAIN_JOB_NAME;
 use crate::OrbitRuntime;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::runtime::host_resource::accuracy::{AccuracySelection, DrainLimiters, ForecastAccuracy};
 
 /// How the newest admission forecasts recorded on this host, whatever

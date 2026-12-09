@@ -670,7 +670,7 @@ pub(super) fn owed_evidence<'a>(
         rules,
         &changed,
         &tags,
-        EvidenceHostOs::of_host(runtime.host_os()),
+        EvidenceHostOs::of_host(crate::runtime::host_os(runtime)),
     ))
 }
 
@@ -683,7 +683,7 @@ pub(super) fn defers_linux_codeql(runtime: &OrbitRuntime, context: &GateContext)
             .admission
             .as_ref()
             .is_some_and(|admission| admission.gates_landing())
-        && runtime.host_os().is_some_and(|os| os != HostOs::Linux)
+        && crate::runtime::host_os(runtime).is_some_and(|os| os != HostOs::Linux)
 }
 
 /// Split `owed` into what holds the review and what the owner owes instead:

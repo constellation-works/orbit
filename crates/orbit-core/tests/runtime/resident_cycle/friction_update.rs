@@ -53,7 +53,9 @@ impl WorkspaceCatalog for HostWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes.get().unwrap()[index].clone().into_kernel())
+        Ok(orbit_core::runtime::into_kernel(
+            self.runtimes.get().unwrap()[index].clone(),
+        ))
     }
 }
 
@@ -63,7 +65,8 @@ pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, Tem
     let other_repo = root.path().join("other");
     std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
     std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other_raw = OrbitRuntime::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
     let home_id = fx.runtime.workspace_id().unwrap();
     let other_id = other_raw.workspace_id().unwrap();
     assert_ne!(home_id, other_id);
@@ -82,8 +85,8 @@ pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, Tem
         ],
         runtimes: OnceLock::new(),
     });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let other = other_raw.with_workspace_catalog(catalog.clone());
+    let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let other = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
     let _ = catalog.runtimes.set(vec![home.clone(), other.clone()]);
     fx.runtime = home;
     (other_id, other, root)
@@ -101,14 +104,12 @@ fn seed_friction(runtime: &OrbitRuntime, title: &str, body: &str) -> String {
 }
 
 fn show_friction(runtime: &OrbitRuntime, id: &str) -> Value {
-    runtime
-        .run_tool("orbit.friction.show", json!({"id": id}))
+    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.show", json!({"id": id}))
         .unwrap()
 }
 
 fn list_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
-    runtime
-        .run_tool("orbit.friction.list", json!({}))
+    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.list", json!({}))
         .unwrap()
         .as_array()
         .unwrap()
@@ -517,7 +518,8 @@ fn add_colliding_basename_workspaces(
         let repo_root = root.path().join(basename);
         std::fs::create_dir_all(repo_root.join(".orbit")).unwrap();
         std::fs::write(repo_root.join(".orbit/config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(&fx.global, &repo_root.join(".orbit")).unwrap();
         assert_eq!(runtime.workspace_label(), basename);
         let id = runtime.workspace_id().unwrap();
         (id, registered_name.to_string(), repo_root, runtime, root)
@@ -580,12 +582,14 @@ fn add_colliding_basename_workspaces(
         ],
         runtimes: OnceLock::new(),
     });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let covered_runtime = covered_raw.with_workspace_catalog(catalog.clone());
-    let label_runtime = label_raw.with_workspace_catalog(catalog.clone());
-    let distinct_runtime = distinct_raw.with_workspace_catalog(catalog.clone());
-    let cov_name_runtime = cov_name_raw.with_workspace_catalog(catalog.clone());
-    let id_base_runtime = id_base_raw.with_workspace_catalog(catalog.clone());
+    let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let covered_runtime = orbit_core::runtime::with_workspace_catalog(covered_raw, catalog.clone());
+    let label_runtime = orbit_core::runtime::with_workspace_catalog(label_raw, catalog.clone());
+    let distinct_runtime =
+        orbit_core::runtime::with_workspace_catalog(distinct_raw, catalog.clone());
+    let cov_name_runtime =
+        orbit_core::runtime::with_workspace_catalog(cov_name_raw, catalog.clone());
+    let id_base_runtime = orbit_core::runtime::with_workspace_catalog(id_base_raw, catalog.clone());
     let _ = catalog.runtimes.set(vec![
         home.clone(),
         covered_runtime.clone(),

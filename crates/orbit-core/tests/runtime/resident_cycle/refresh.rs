@@ -358,7 +358,7 @@ fn delivery_task(fx: &Fixture, status: TaskStatus, prs: &[u64]) -> String {
 }
 
 fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (String, String) {
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     if !rights.is_empty() {
@@ -371,25 +371,25 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (
 
 fn call_refresh(runtime: &OrbitRuntime, task: &str, workspace: &str) -> Result<Value, String> {
     let env = orbit_common::Env::capture();
-    runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: "orbit.workflow",
-                input: json!({
-                    "action": "refresh",
-                    "task_id": task,
-                    "workspace": workspace,
-                    "model": "codex"
-                }),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: session(McpCapability::Agent),
-            },
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: "orbit.workflow",
+            input: json!({
+                "action": "refresh",
+                "task_id": task,
+                "workspace": workspace,
+                "model": "codex"
+            }),
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: session(McpCapability::Agent),
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
@@ -441,7 +441,9 @@ impl WorkspaceCatalog for TwoWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .unwrap();
-        Ok(self.runtimes.get().unwrap()[index].clone().into_kernel())
+        Ok(orbit_core::runtime::into_kernel(
+            self.runtimes.get().unwrap()[index].clone(),
+        ))
     }
 }
 
@@ -674,14 +676,15 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
     // and attempt to refresh a task outside the covered workspaces.
     let mut fx2 = fixture();
     let forge2 = Arc::new(RefreshForge::default());
-    fx2.runtime = fx2.runtime.clone().with_task_pr_forge(forge2.clone());
+    fx2.runtime = orbit_core::runtime::with_task_pr_forge(fx2.runtime.clone(), forge2.clone());
     let other_root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let other_repo = other_root.path().join("other");
     std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
     std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other_raw = OrbitRuntime::from_roots(&fx2.global, &other_repo.join(".orbit"))
-        .unwrap()
-        .with_task_pr_forge(forge2.clone());
+    let other_raw = orbit_core::runtime::with_task_pr_forge(
+        orbit_core::composition::from_roots(&fx2.global, &other_repo.join(".orbit")).unwrap(),
+        forge2.clone(),
+    );
     let home_id = fx2.runtime.workspace_id().unwrap();
     let other_id = other_raw.workspace_id().unwrap();
     let catalog = Arc::new(TwoWorkspaces {
@@ -699,8 +702,8 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
         ],
         runtimes: OnceLock::new(),
     });
-    let home_rt = fx2.runtime.clone().with_workspace_catalog(catalog.clone());
-    let other_rt = other_raw.with_workspace_catalog(catalog.clone());
+    let home_rt = orbit_core::runtime::with_workspace_catalog(fx2.runtime.clone(), catalog.clone());
+    let other_rt = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
     let _ = catalog
         .runtimes
         .set(vec![home_rt.clone(), other_rt.clone()]);
@@ -914,9 +917,10 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     )
     .unwrap();
     let forge = Arc::new(RefreshForge::default());
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(
+        orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+        forge.clone(),
+    );
 
     let base0 = git_out(&fx.repo, &["rev-parse", "main"]);
 

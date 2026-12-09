@@ -239,7 +239,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         ],
     );
     let head = git(&repo, &["rev-parse", "HEAD"]);
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     assert_eq!(
         runtime.paths().repo_root.canonicalize().unwrap(),
         repo.canonicalize().unwrap()
@@ -474,7 +474,7 @@ fn scheduler_report(
 /// the `ac_specificity` findings. Going through `lint_task` keeps the check on
 /// the public surface the operator sees.
 fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
-    let runtime = OrbitRuntime::in_memory()
+    let runtime = orbit_core::composition::in_memory()
         .unwrap_or_else(|error| panic!("build in-memory runtime: {error}"));
     let task = task::add_task(
         &runtime,

@@ -236,7 +236,7 @@ impl AttentionQueryExec<'_> {
                 };
                 match catalog.open_observational(&target) {
                     Ok(kernel) => {
-                        opened.push(OrbitRuntime::from_kernel(kernel));
+                        opened.push(crate::runtime::from_kernel(kernel));
                         &opened[opened.len() - 1]
                     }
                     Err(error) => {

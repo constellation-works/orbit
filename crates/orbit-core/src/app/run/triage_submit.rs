@@ -25,9 +25,9 @@ use std::fmt;
 use crate::OrbitRuntime;
 use crate::app::run::PipelineInvokeResult;
 use crate::app::task;
+use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::{PilotWarningCandidacy, pilot_warning_candidacy};
 use crate::app::task::{TaskAutomationPort, TaskRow};
-use crate::application::contracts::ESCALATION_TRIAGE_JOB;
 
 /// Bound on the live triage runs scanned for one task; non-terminal runs are
 /// always among the newest rows.

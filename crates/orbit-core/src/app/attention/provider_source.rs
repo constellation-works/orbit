@@ -20,7 +20,7 @@ use super::source::{
 };
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 
 const CI_BRANCH_RUN_LIMIT: usize = 100;
 

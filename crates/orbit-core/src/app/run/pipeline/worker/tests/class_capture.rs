@@ -60,7 +60,7 @@ fn runtime() -> (TempDir, OrbitRuntime) {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("runtime");
     (root, runtime)
 }
 
@@ -97,7 +97,7 @@ fn admitted(
 /// that delivery's later runs; a new delivery sees the new tags.
 #[test]
 fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &class_is_captured_once_per_delivery_and_survives_tag_edits,
     )) {
         return;
@@ -241,7 +241,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
 #[cfg(target_os = "linux")]
 #[test]
 fn worker_without_a_scope_records_nothing_and_logs_nothing() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &worker_without_a_scope_records_nothing_and_logs_nothing,
     )) {
         return;

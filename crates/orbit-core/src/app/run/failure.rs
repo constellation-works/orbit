@@ -194,8 +194,9 @@ fn cancellation_value(
 }
 
 fn cancellation_from_audit(runtime: &OrbitRuntime, run: &JobRun) -> Option<Value> {
-    let rows = runtime
-        .list_v2_audit_events(V2AuditEventFilter {
+    let rows = crate::runtime::list_v2_audit_events(
+        runtime,
+        V2AuditEventFilter {
             workspace_id: String::new(),
             run_id: Some(run.run_id.clone()),
             event_type: Some("run.cancelled".to_string()),
@@ -203,15 +204,16 @@ fn cancellation_from_audit(runtime: &OrbitRuntime, run: &JobRun) -> Option<Value
             limit: Some(1),
             oldest_first: false,
             ..V2AuditEventFilter::default()
-        })
-        .map_err(|error| {
-            tracing::warn!(
-                run_id = %run.run_id,
-                %error,
-                "run detail omitted the cancellation audit"
-            );
-        })
-        .ok()?;
+        },
+    )
+    .map_err(|error| {
+        tracing::warn!(
+            run_id = %run.run_id,
+            %error,
+            "run detail omitted the cancellation audit"
+        );
+    })
+    .ok()?;
     let row = rows.into_iter().next()?;
     let payload = serde_json::from_str::<Value>(&row.payload_json).unwrap_or_else(|error| {
         tracing::warn!(

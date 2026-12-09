@@ -22,15 +22,14 @@ pub(super) fn attach(fixture: &Fixture, path: &str, content: &Value) {
     let source = fixture.repo.join(".orbit/tmp").join(path);
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, content.to_string()).unwrap();
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({
-                "id": fixture.task_id, "model": "codex", "path": path, "source_path": source,
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.artifact.put",
+        json!({
+            "id": fixture.task_id, "model": "codex", "path": path, "source_path": source,
+        }),
+    )
+    .unwrap();
 }
 
 /// Attach `content` as an operator does from the bare CLI: a human actor with
@@ -38,12 +37,10 @@ pub(super) fn attach(fixture: &Fixture, path: &str, content: &Value) {
 /// is an agent's put, which never counts as evidence.
 pub(super) fn attach_as_operator(fixture: &Fixture, path: &str, content: &Value) {
     task::update_task_with_identity(
-        &fixture
-            .runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            )),
+        &orbit_core::runtime::with_actor(
+            fixture.runtime.clone(),
+            orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+        ),
         &fixture.task_id,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact {
@@ -1207,12 +1204,10 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
 fn a_late_review_handoff_cannot_overwrite_an_operator_block() {
     let fixture = Fixture::new();
     task::force_update_task_with_identity(
-        &fixture
-            .runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            )),
+        &orbit_core::runtime::with_actor(
+            fixture.runtime.clone(),
+            orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+        ),
         &fixture.task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Blocked),

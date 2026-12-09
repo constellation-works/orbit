@@ -28,7 +28,7 @@ use crate::OrbitRuntime;
 use crate::app::run::task_ids_from_input;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
 /// How long after a lineage's first hold the clock keeps resuming it.

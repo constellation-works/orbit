@@ -1,7 +1,7 @@
 // Admitted unit test: deterministic interleaving of expiry and single-flight
 // refresh through the production entry point, without exposing memo internals.
 
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use orbit_core::test_support::fixture_core;
 use serde_json::json;
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -21,7 +21,7 @@ async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {
 async fn expired_entry_keeps_in_flight_refresh_single_flight() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let runtime = Arc::new(fixture_core(
-            &FixtureRuntime::in_memory().expect("build runtime"),
+            &orbit_core::composition::in_memory().expect("build runtime"),
         ));
         let memo = RuntimeMemo::new("single-flight regression");
         let refreshes = Arc::new(AtomicUsize::new(0));
@@ -62,7 +62,7 @@ async fn expired_entry_keeps_in_flight_refresh_single_flight() {
 
         // While this refresh holds its gate, another workspace runtime and
         // another window must compute independently instead of waiting on it.
-        let other_runtime = Arc::new(fixture_core(&FixtureRuntime::in_memory().unwrap()));
+        let other_runtime = Arc::new(fixture_core(&orbit_core::composition::in_memory().unwrap()));
         let other_workspace = memo
             .get_or_compute(&other_runtime, "key", ttl, || {
                 Ok(json!({"generation": "other workspace"}))
@@ -119,7 +119,7 @@ async fn expired_entry_keeps_in_flight_refresh_single_flight() {
 async fn stale_entry_is_served_while_one_refresh_replaces_it() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let runtime = Arc::new(fixture_core(
-            &FixtureRuntime::in_memory().expect("build runtime"),
+            &orbit_core::composition::in_memory().expect("build runtime"),
         ));
         let memo = RuntimeMemo::new("stale-while-revalidate regression");
         let stale_for = Duration::from_secs(3600);

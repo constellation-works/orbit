@@ -423,9 +423,11 @@ impl Fixture {
         std::fs::write(repo_root.join("shared.txt"), "fixture\n").expect("write shared file");
         std::fs::write(workspace_root.join("config.toml"), config).expect("write config");
         let forge = FakeForge::default();
-        let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root)
-            .expect("build test runtime")
-            .with_task_pr_forge(Arc::new(forge.clone()));
+        let runtime = orbit_core::runtime::with_task_pr_forge(
+            orbit_core::composition::from_roots(&global_root, &workspace_root)
+                .expect("build test runtime"),
+            Arc::new(forge.clone()),
+        );
         let base = runtime.workspace_base_branch().to_string();
         Self {
             _root: root,

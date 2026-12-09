@@ -32,10 +32,12 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         )
         .is_err()
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     assert_eq!(
@@ -220,10 +222,12 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
                 ("inspect", f.request("inspect")),
                 ("submit", f.submit(binding.clone())),
             ] {
-                let error = f
-                    .runtime
-                    .run_tool_as_human("orbit.workflow.run.resume", input)
-                    .expect_err(&format!("landing={landing}, {case}, action={action}"));
+                let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                    &f.runtime,
+                    "orbit.workflow.run.resume",
+                    input,
+                )
+                .expect_err(&format!("landing={landing}, {case}, action={action}"));
                 assert!(
                     error.to_string().contains("source repair refused"),
                     "landing={landing}, {case}, action={action}: {error}"

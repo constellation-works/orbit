@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use super::AgentRole;
 use super::fact::TaskFacts;
-use crate::application::statistics::{SplitMix64, percentile};
+use crate::unit::statistics::{SplitMix64, percentile};
 
 /// Units of fleet-average evidence a row's score is blended with:
 /// `score = min(raw, (units × raw + K × fleet_average) ÷ (units + K))`.

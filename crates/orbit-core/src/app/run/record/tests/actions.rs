@@ -7,7 +7,7 @@ use serde_json::json;
 use super::run::test_runtime;
 use crate::OrbitRuntime;
 use crate::app::run::record::state_write::set_run_state_write_hook;
-use crate::application::run_isolated_test;
+use crate::runtime::run_isolated_test;
 
 fn detached_child(id: &str) -> ChildDispatch {
     ChildDispatch::submitted(

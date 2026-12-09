@@ -543,10 +543,10 @@ fn a_native_os_finding_tags_the_task_so_a_follower_of_another_os_does_not_claim_
         "{:?}",
         task.tags
     );
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(orbit_types::task::HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(
+        pair.follower.clone(),
+        Some(orbit_types::task::HostOs::Linux),
+    );
     let drain = pair.start_drain();
     let first = pair.pass(&drain);
     assert!(first["error"].is_null(), "{first}");
@@ -557,10 +557,10 @@ fn a_native_os_finding_tags_the_task_so_a_follower_of_another_os_does_not_claim_
     assert!(detail.contains("os:macos"), "{detail}");
 
     // A follower that can produce the evidence is handed the task.
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(orbit_types::task::HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(
+        pair.follower.clone(),
+        Some(orbit_types::task::HostOs::Macos),
+    );
     let mac_drain = pair.start_drain();
     pair.pass(&mac_drain);
     assert!(pair.owner_has_claim_for_task(&pair.tasks[0]));

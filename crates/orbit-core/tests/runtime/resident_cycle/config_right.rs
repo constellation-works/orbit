@@ -204,10 +204,8 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
     );
 
     // The target workspace is unregistered after the request is raised.
-    fx.runtime = fx
-        .runtime
-        .clone()
-        .with_workspace_catalog(Arc::new(Unregistered));
+    fx.runtime =
+        orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), Arc::new(Unregistered));
 
     // The listing lapses the request with a reason instead of failing.
     let listed =

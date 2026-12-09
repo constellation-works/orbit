@@ -342,9 +342,7 @@ fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
 }
 
 fn tool_update(workspace: &Workspace, value: serde_json::Value) {
-    workspace
-        .runtime
-        .run_tool("orbit.task.update", value)
+    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", value)
         .unwrap();
 }
 
@@ -976,12 +974,10 @@ fn human_approved_validation_task_with_tools(
 fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decision() {
     for decision in ["evaluated", "approve-anyway", "clear"] {
         let mut workspace = Workspace::new();
-        workspace.runtime =
-            workspace
-                .runtime
-                .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                    "human:fixture",
-                ));
+        workspace.runtime = orbit_core::runtime::with_actor(
+            workspace.runtime,
+            orbit_core::runtime::context::ActorIdentity::human("human:fixture"),
+        );
         let task = human_approved_validation_task_with_tools(
             &workspace,
             "Run the live evaluation with `orbit.pipeline.invoke`.",
@@ -1021,13 +1017,12 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
         // when a caller omits provenance on a human-owned runtime.
         // The call is accepted as ordinary discussion, so an unrelated input
         // error cannot stand in for the missing operator provenance below.
-        workspace
-            .runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task.id, "comment": comment}),
-            )
-            .expect("the agent tool records the comment without operator authority");
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.update",
+            json!({"id": task.id, "comment": comment}),
+        )
+        .expect("the agent tool records the comment without operator authority");
         assert_admission(&workspace, &task, Some("operator_validation_handoff"));
         assert_no_event(&workspace, &task, "operator_validation_resolved");
         human_comment_err(
@@ -2156,14 +2151,13 @@ fn no_pilot_keeps_a_host_operational_hold_until_an_operator_decision() {
 fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
     let workspace = Workspace::new();
     let task = stale_backlog_task(&workspace);
-    let refused = workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task.id, "model": "codex", "tags": ["no-pilot"], "priority": "high"}),
-        )
-        .unwrap_err()
-        .to_string();
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({"id": task.id, "model": "codex", "tags": ["no-pilot"], "priority": "high"}),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         refused.contains("only an operator can add `no-pilot`"),
         "{refused}"

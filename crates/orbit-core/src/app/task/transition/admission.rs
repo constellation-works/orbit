@@ -68,9 +68,11 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
             Some(crate::app::task::pilot::PilotAdmissionHold::NativeOs(hold))
                 if task.status == TaskStatus::Backlog =>
             {
-                if let Some(wait) =
-                    hold.wait_on(&task, rt.host_os(), rt.automation_machine_identity())
-                {
+                if let Some(wait) = hold.wait_on(
+                    &task,
+                    crate::runtime::host_os(rt),
+                    rt.automation_machine_identity(),
+                ) {
                     return Err(OrbitError::InvalidInput(wait));
                 }
             }

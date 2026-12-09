@@ -25,8 +25,8 @@ use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
 use crate::OrbitRuntime;
 use crate::app::run::granted_tool_refusal;
 use crate::app::task;
-use crate::application::tag_instructions::{LazyRevision, TagInstructionFailure, read_blob_at};
 use crate::runtime::run_input::singular_task_id_from_input;
+use crate::unit::tag_instruction::{LazyRevision, TagInstructionFailure, read_blob_at};
 
 /// The experiment mode whose overlays apply.
 pub(crate) const LIVE: &str = "live";
@@ -222,7 +222,8 @@ pub(super) fn capture_claimed_task_experiments(
     ship: &AdmissionShipContract,
 ) -> Result<CapturedExperiments, OrbitError> {
     let mut capture = super::capture::capture_task_experiments(rt, task)?;
-    let mut revision = LazyRevision::new(|| rt.claim_base_revision(ship));
+    let mut revision =
+        LazyRevision::new(|| crate::unit::tag_instruction::claim_base_revision(rt, ship));
     for entry in &mut capture.assignments {
         let overlay = ExperimentOverlay::parse(
             &entry.arm,

@@ -136,9 +136,10 @@ pub(super) fn fixture_in(
         std::fs::write(global.join("config.toml"), global_config).unwrap();
     }
     std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(machine.map(ToOwned::to_owned));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        machine.map(ToOwned::to_owned),
+    );
     let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -876,9 +877,8 @@ impl_test_host! {
             &self,
             observation: &ProviderLimitObservation,
         ) -> Result<(), OrbitError> {
-            self.fixture
-                .runtime
-                .record_provider_limit(observation)
+            orbit_core::runtime::record_provider_limit(&self.fixture
+                .runtime, observation)
                 .map(|_| ())
         }
     }

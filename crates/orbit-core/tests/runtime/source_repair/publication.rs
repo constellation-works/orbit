@@ -21,10 +21,12 @@ fn same_pr_publication_retains_each_refused_observation() {
     let binding = f.inspect();
     let admitted: SourceRepairBinding = serde_json::from_value(binding.clone()).unwrap();
     let admission_hash = sha256_hex(serde_json::to_vec(&admitted).unwrap());
-    let submitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding.clone()))
-        .unwrap();
+    let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding.clone()),
+    )
+    .unwrap();
     let id = submitted["run_id"].as_str().unwrap();
     f.wait(id);
     f.start_actions(id);
@@ -328,10 +330,12 @@ impl Publication {
     fn with_worker(worker: impl FnOnce(&Fixture, &str, &std::path::Path)) -> Self {
         let f = Fixture::publication();
         let binding = f.inspect();
-        let submitted = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-            .unwrap();
+        let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.submit(binding),
+        )
+        .unwrap();
         let id = submitted["run_id"].as_str().unwrap().to_string();
         f.wait(&id);
         f.start_actions(&id);

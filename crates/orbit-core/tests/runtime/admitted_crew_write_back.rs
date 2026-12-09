@@ -217,7 +217,7 @@ fn readout_with_config(
 ) -> orbit_core::app::experiment::ExperimentReadout {
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
     let global = fx.repo.parent().unwrap().join("global");
-    let runtime = OrbitRuntime::from_roots(&global, &fx.repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &fx.repo.join(".orbit")).unwrap();
     experiment::experiment_readout(&runtime, experiment, None).unwrap()
 }
 

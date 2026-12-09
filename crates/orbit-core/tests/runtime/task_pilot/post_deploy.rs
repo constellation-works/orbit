@@ -130,10 +130,12 @@ fn complete(workspace: &Workspace, task: &Task) -> Value {
 }
 
 fn show(workspace: &Workspace, task: &Task) -> Value {
-    workspace
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": task.id}))
-        .unwrap()
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.show",
+        json!({"id": task.id}),
+    )
+    .unwrap()
 }
 
 fn record(workspace: &Workspace, task: &Task, comment: &str) -> Result<(), OrbitError> {
@@ -573,10 +575,12 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
     .unwrap();
     for result in [
         attempt_completion(&workspace, &task, CompletionBoundary::Automation),
-        workspace
-            .runtime
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .map(|_| ()),
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .map(|_| ()),
         record(&workspace, &task, "post-deploy: met 1\nMeasured."),
     ] {
         let error = result
@@ -729,17 +733,17 @@ fn attempt_completion(
 ) -> Result<(), OrbitError> {
     let runtime = &workspace.runtime;
     match boundary {
-        CompletionBoundary::AgentTool => runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": task.id, "status": "done", "model": "gpt-6.1-sol",
-                    "execution_summary": "Candidate delivered and reviewed.",
-                    // Agent prose cannot replace the operator's measurement.
-                    "comment": "post-deploy: met 2\nAn agent claims the target was met.",
-                }),
-            )
-            .map(|_| ()),
+        CompletionBoundary::AgentTool => orbit_core::adapter::tool_execution::run_tool(
+            runtime,
+            "orbit.task.update",
+            json!({
+                "id": task.id, "status": "done", "model": "gpt-6.1-sol",
+                "execution_summary": "Candidate delivered and reviewed.",
+                // Agent prose cannot replace the operator's measurement.
+                "comment": "post-deploy: met 2\nAn agent claims the target was met.",
+            }),
+        )
+        .map(|_| ()),
         CompletionBoundary::Approval => {
             task::approve_task(runtime, &task.id, None, None).map(|_| ())
         }
@@ -903,15 +907,14 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     let workspace = Workspace::new();
     let task = stopped_delivery_owing_measurement(&workspace);
     assert!(
-        workspace
-            .runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": task.id, "status": "done", "model": "gpt-6.1-sol", "force": true,
-                })
-            )
-            .is_err(),
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.update",
+            json!({
+                "id": task.id, "status": "done", "model": "gpt-6.1-sol", "force": true,
+            })
+        )
+        .is_err(),
         "agents cannot request the human force override"
     );
     assert!(

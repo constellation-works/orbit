@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use super::definition::ExperimentOverlay;
 use crate::OrbitRuntime;
-use crate::application::contracts::ExperimentCrewPool;
 use crate::unit::crew_pool;
+use crate::unit::crew_pool::ExperimentCrewPool;
 
 /// Freeze a claimed leaf's treatment once on the executing host. Its
 /// pipeline state retains both the draw and any availability deviation.

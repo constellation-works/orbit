@@ -774,13 +774,12 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
 
             // A request another caller raised is answered from the view's
             // decision action, which an agent session may not use.
-            let raised = fixture
-                .runtime
-                .run_tool(
-                    "orbit.resident.grant",
-                    json!({"task_id": id, "add": ["merge"], "quote": "Merge reviewed PRs."}),
-                )
-                .unwrap();
+            let raised = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.resident.grant",
+                json!({"task_id": id, "add": ["merge"], "quote": "Merge reviewed PRs."}),
+            )
+            .unwrap();
             assert_eq!(raised["outcome"], "requested", "{raised}");
             let request = raised["request"]["id"].as_str().unwrap().to_string();
             let shown = json_ok(server.get(&format!("/api/residents/{id}{WS}")));

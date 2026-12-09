@@ -79,10 +79,12 @@ fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     // directory has to be on `PATH` when the runtime opens.
     let path = gh_path(fixture);
     let _gh = orbit_common::test_env::scoped([("PATH", Some(path.as_str()))]);
-    orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap()
-        .with_actor(ActorIdentity::human("fixture"))
+    orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .map(orbit_core::composition::Opening::into_runtime)
+            .unwrap(),
+        ActorIdentity::human("fixture"),
+    )
 }
 
 fn git_at(dir: &Path, home: &Path, args: &[&str]) -> String {

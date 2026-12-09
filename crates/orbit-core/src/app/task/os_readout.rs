@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
-use crate::application::host_labels::{FleetLabelHost, label_placement_wait};
+use crate::unit::host_label::{FleetLabelHost, label_placement_wait};
 
 #[derive(Serialize)]
 pub(crate) struct TaskOsRequirementSource {
@@ -121,7 +121,7 @@ impl TaskOsReadout {
             crews,
             human_crews,
             limits: runtime.executor_host_os_limits()?,
-            fleet: runtime.fleet_label_hosts(),
+            fleet: crate::unit::host_label::fleet_label_hosts(runtime),
             tag_label_requirements: runtime.tag_label_requirements().clone(),
         })
     }

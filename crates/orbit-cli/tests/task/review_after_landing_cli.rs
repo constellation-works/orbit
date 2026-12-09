@@ -106,10 +106,12 @@ pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRunti
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
         .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
-    orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap()
-        .with_actor(ActorIdentity::human("fixture"))
+    orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .map(orbit_core::composition::Opening::into_runtime)
+            .unwrap(),
+        ActorIdentity::human("fixture"),
+    )
 }
 
 pub(super) fn set_policy(fixture: &Fixture, key: &str, value: &str) {
@@ -459,9 +461,12 @@ fn after_landing_review_mints_exactly_when_the_auto_task_is_enabled() {
 
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
-    let listed = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let listed_consumer = listed
         .as_array()
         .unwrap()
@@ -1257,7 +1262,7 @@ fn historical_timing_spellings_keep_task_commands_and_config_writes_usable() {
 #[test]
 fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
     use orbit_core::app::doctor::remove_retired_config_keys;
-    use orbit_core::runtime::OrbitRuntime;
+
     const TEST: &str = "review_after_landing_cli::doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability";
     if !in_isolated_child(TEST) {
         return;
@@ -1283,7 +1288,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
             format!("[review]\ntiming = {alias:?}\n[operation]\nreview_minutes = 30\n"),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let before = runtime.operation_policy().clone();
         let repaired = remove_retired_config_keys(&runtime).unwrap();
         assert!(
@@ -1295,7 +1300,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         let document: toml::Value =
             toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(document["review"]["timing"].as_str(), Some(canonical));
-        let reloaded = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let reloaded = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         assert_eq!(reloaded.operation_policy(), &before, "{alias}");
         let saved = std::fs::read(&path).unwrap();
         assert!(

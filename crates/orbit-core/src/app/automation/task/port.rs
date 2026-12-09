@@ -12,9 +12,9 @@ use crate::OrbitRuntime;
 use crate::app::automation::members;
 use crate::app::automation::preparation;
 use crate::app::automation::source::Source;
+use crate::app::task::PilotFingerprints;
+use crate::app::task::PilotTaskReservation;
 use crate::app::task::{SourceGit, TaskAutomationPort};
-use crate::application::contracts::PilotFingerprints;
-use crate::application::contracts::PilotTaskReservation;
 
 impl SourceGit for Source<'_> {
     fn git(&self, args: &[&str]) -> Result<String, AutomationError> {

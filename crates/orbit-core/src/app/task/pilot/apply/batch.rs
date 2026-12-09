@@ -109,7 +109,7 @@ pub(crate) fn apply(
     let pilot_notes = source
         .as_ref()
         .map(|source| {
-            crate::application::pilot_note::admitted_pilot_notes_at(
+            crate::app::task::admitted_pilot_notes_at(
                 &runtime.paths().repo_root,
                 runtime.pilot_note_settings(),
                 &source.source_revision,

@@ -531,11 +531,14 @@ where
             state,
         ),
     );
-    rt.record_event(OrbitEvent::JobRunCompleted {
-        job_id: current.job_id.clone(),
-        run_id: current.run_id.clone(),
-        state: state.to_string(),
-    })?;
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunCompleted {
+            job_id: current.job_id.clone(),
+            run_id: current.run_id.clone(),
+            state: state.to_string(),
+        },
+    )?;
     Ok(true)
 }
 

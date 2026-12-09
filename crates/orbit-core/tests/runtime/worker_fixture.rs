@@ -391,9 +391,10 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
             "schemaVersion: 2\nkind: Job\nmetadata:\n  name: delayed_reap\nspec:\n  state: enabled\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
         )
         .unwrap();
-        let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         let marker = root.path().join("worker-release");
         let mut owned = install_owned_workers(&marker, repo.clone());
         // Control the marker separately so the second case can stay live
@@ -479,7 +480,6 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
 #[cfg(unix)]
 #[test]
 fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind() {
-    use orbit_core::runtime::OrbitRuntime;
     use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     use std::sync::Arc;
 
@@ -513,9 +513,10 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
     gate.set_nonblocking(true).unwrap();
     let gate_addr = gate.local_addr().unwrap().to_string();
     let marker = root_path.join("worker-release");
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        crate::dispatch_admission::PressureProbe::calm(),
+    );
 
     let mut held = None;
     let mut launched = None;
@@ -585,7 +586,6 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
 #[cfg(unix)]
 #[test]
 fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
-    use orbit_core::runtime::OrbitRuntime;
     use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     use std::sync::Arc;
 
@@ -621,9 +621,10 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
     // A directory at the marker path makes the marker write fail with EISDIR.
     let marker = root_path.join("worker-release");
     std::fs::create_dir(&marker).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        crate::dispatch_admission::PressureProbe::calm(),
+    );
 
     let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
     owned.retain_workspace(root.clone());
@@ -713,9 +714,10 @@ impl CallerWorkspace {
             ),
         )
         .unwrap();
-        let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         Self {
             root,
             repo,

@@ -3,7 +3,6 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
 use std::process::Command;
@@ -138,7 +137,7 @@ fn process_actor_is_used_for_task_attribution() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {

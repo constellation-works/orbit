@@ -47,7 +47,7 @@ impl GitRuntimeFixture {
         git(&unrelated, &["add", "other.txt"]);
         git(&unrelated, &["commit", "-m", "unrelated"]);
 
-        let runtime = OrbitRuntime::from_roots(&global_root, &repo_root.join(".orbit"))
+        let runtime = crate::composition::from_roots(&global_root, &repo_root.join(".orbit"))
             .expect("build runtime");
         Self {
             _root: root,
@@ -111,7 +111,7 @@ fn root_resolution_uses_owned_inspection_slot_and_rejects_planted_checkouts() {
 #[cfg(unix)]
 #[test]
 fn failed_first_checkout_probe_recovers_to_inspection_slot_in_same_process() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &failed_first_checkout_probe_recovers_to_inspection_slot_in_same_process,
     )) {
         return;

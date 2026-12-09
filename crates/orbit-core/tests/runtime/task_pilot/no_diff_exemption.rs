@@ -81,13 +81,12 @@ fn editing_an_exempt_task_starts_no_pilot() {
         }
         let now = Utc::now();
         evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
-        workspace
-            .runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task.id, "model": "codex", "description": "Changed requirements."}),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.update",
+            json!({"id": task.id, "model": "codex", "description": "Changed requirements."}),
+        )
+        .unwrap();
         evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
         let due = evaluate_routine(
             &workspace.runtime,

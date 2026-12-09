@@ -30,7 +30,7 @@ fn runtime_at(root: &Path) -> OrbitRuntime {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
 fn operator() -> ToolSessionContext {
@@ -54,17 +54,17 @@ fn call(
     input: Value,
     session: &ToolSessionContext,
 ) -> Result<Value, String> {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session.clone(),
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session.clone(),
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 /// A tagged assignment with a mandate covering this workspace.
@@ -1107,7 +1107,7 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
             ("CODEX_THREAD_ID", None::<&str>),
             ("GEMINI_CLI", None::<&str>),
         ]);
-        OrbitRuntime::from_roots(&global, &orbit).unwrap()
+        orbit_core::composition::from_roots(&global, &orbit).unwrap()
     };
     let operator_core = orbit_core::composition::core_for_command(operator_runtime.clone());
 

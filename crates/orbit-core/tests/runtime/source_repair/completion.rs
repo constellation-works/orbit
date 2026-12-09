@@ -95,12 +95,13 @@ fn fixture_with_timing(
     .unwrap();
     std::fs::write(global.join("resources/activities/completion_refused.yaml"),
         "schemaVersion: 2\nkind: Activity\nmetadata:\n  name: completion_refused\nspec:\n  type: deterministic\n  description: A refused fast path must stop this fixture\n  action: candidate_validate\n  config: {}\n").unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &f.repo.join(".orbit"))
-        .unwrap()
-        .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&global, &f.repo.join(".orbit")).unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
             machine_id: "hm_fixture".into(),
             machine_name: None,
-        }));
+        }),
+    );
     use std::os::unix::fs::PermissionsExt;
     let hook = f._root.path().join("origin.git/hooks/post-receive");
     std::fs::write(
@@ -568,15 +569,14 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
         "required_validation_commands = [\"false\"]",
     );
     std::fs::write(path, config).unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
@@ -765,15 +765,14 @@ pub(super) fn empty_requirements_still_bind_completion_policy() {
         format!("{config}[crews.added]\nprovider = \"codex\"\nmodel = \"other-model\"\nbackend = \"cli\"\n"),
     )
     .unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
         .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
         .unwrap_err();
@@ -886,17 +885,17 @@ pub(super) fn completion_reuse_refuses_drift() {
                     "required_validation_commands = [\"false\"]",
                 );
                 std::fs::write(path, config).unwrap();
-                f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-                    &f._root.path().join("global"),
-                    &f.repo.join(".orbit"),
-                )
-                .unwrap()
-                .with_automation_execution_location(Some(
-                    orbit_types::task::ExecutionLocation {
+                f.runtime = orbit_core::runtime::with_automation_execution_location(
+                    orbit_core::composition::from_roots(
+                        &f._root.path().join("global"),
+                        &f.repo.join(".orbit"),
+                    )
+                    .unwrap(),
+                    Some(orbit_types::task::ExecutionLocation {
                         machine_id: "hm_fixture".into(),
                         machine_name: None,
-                    },
-                ));
+                    }),
+                );
             }
             "head" => {
                 std::fs::write(checkout.join("source.txt"), "changed").unwrap();
@@ -1313,13 +1312,12 @@ pub(super) fn configured_review_requires_unchanged_host_certificate() {
     );
     // A caller's replacement artifact cannot stand in for the host certificate.
     std::fs::write(&source, "{}").unwrap();
-    let refused = f
-        .runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({"id":f.task,"model":"codex","path":REVIEW_GATE_ARTIFACT,"source_path":source}),
-        )
-        .unwrap_err();
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.artifact.put",
+        json!({"id":f.task,"model":"codex","path":REVIEW_GATE_ARTIFACT,"source_path":source}),
+    )
+    .unwrap_err();
     assert!(refused.to_string().contains("reserved"));
     let mut changed = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
         .unwrap()
@@ -1382,15 +1380,14 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
             .replace("before_pr = false", "before_pr = true"),
     )
     .unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     let policy = f.runtime.operation_policy();
     let admission = ReviewAdmission {
         contract_version: REVIEW_CONTRACT_VERSION,
@@ -1404,7 +1401,7 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
         required_validation_commands: Some(
             f.runtime.workflow_required_validation_commands().to_vec(),
         ),
-        baseline_commands: f.runtime.review_baseline_commands().to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(&f.runtime).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
         selective_before_landing: None,
         captured_at: Utc::now(),
@@ -1420,12 +1417,12 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
     let source = f.repo.join(".orbit/tmp/completion-review.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, report.to_string()).unwrap();
-    f.runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":source}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.artifact.put",
+        json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":source}),
+    )
+    .unwrap();
     let mut settle_input = input;
     settle_input["admission"] = review;
     let settled = f.action("review_gate_settle", settle_input);
@@ -1459,17 +1456,17 @@ pub(super) fn timing_alias_rewrites_preserve_published_completion_authentication
                 store.validate().unwrap();
                 store.save().unwrap();
             }
-            f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-                &f._root.path().join("global"),
-                &f.repo.join(".orbit"),
-            )
-            .unwrap()
-            .with_automation_execution_location(Some(
-                orbit_types::task::ExecutionLocation {
+            f.runtime = orbit_core::runtime::with_automation_execution_location(
+                orbit_core::composition::from_roots(
+                    &f._root.path().join("global"),
+                    &f.repo.join(".orbit"),
+                )
+                .unwrap(),
+                Some(orbit_types::task::ExecutionLocation {
                     machine_id: "hm_fixture".into(),
                     machine_name: None,
-                },
-            ));
+                }),
+            );
             assert_eq!(
                 f.runtime.operation_policy(),
                 &original,

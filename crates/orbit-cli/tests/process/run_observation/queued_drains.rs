@@ -68,9 +68,11 @@ fn readiness_lists_queued_drains_with_their_window_and_credential_gap() {
     }
     let fixture = Fixture::terminal();
     configure_claude_crew_and_pass_list(&fixture);
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = chrono::Utc::now();
     let deadline =
         (now + chrono::Duration::hours(3)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -219,9 +221,11 @@ fn readiness_distinguishes_unknown_and_stopped_launchers() {
         return;
     }
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     insert_drain(
         &fixture,
         &runtime,
@@ -278,9 +282,11 @@ fn readiness_reports_a_free_job_slot_and_a_pending_queue_blocker() {
         return;
     }
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = chrono::Utc::now();
     let claim = |run_id: &str| {
         fixture
@@ -392,9 +398,11 @@ fn readiness_keeps_a_finished_drains_window_off_a_pending_blocker() {
         return;
     }
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = chrono::Utc::now();
     let claim = |run_id: &str| {
         fixture
@@ -483,9 +491,11 @@ fn readiness_keeps_an_unrelated_active_drains_window_off_a_pending_blocker() {
         return;
     }
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = chrono::Utc::now();
     let claim = |run_id: &str| {
         fixture
@@ -584,9 +594,11 @@ fn queued_worker_starts_after_predecessor_exits() {
             "        type: deterministic\n        action: sleep\n        config: {}\n",
         ),
     );
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     insert_drain(
         &fixture,
         &runtime,

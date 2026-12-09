@@ -152,14 +152,15 @@ pub(super) fn project_readiness_tasks(
                 {
                     object.insert("host_scope".to_string(), json!("local"));
                     object.insert("host_os_wait".to_string(), json!(format!(
-                        "On this {} host: {wait}", runtime.host_os().map_or("unknown", |os| os.as_str())
+                        "On this {} host: {wait}",
+                        crate::runtime::host_os(runtime).map_or("unknown", |os| os.as_str())
                     )));
                     object.insert("executor_evidence".to_string(), json!(follower_evidence.task_follower_evidence(task)));
                     if let Some(fleet) = task::task_host_fleet_note(runtime, task) {
                         object.insert("host_fleet".to_string(), json!(fleet));
                     }
                 }
-                if let Some(wait) = runtime.task_host_labels_wait(task) {
+                if let Some(wait) = crate::unit::host_label::task_host_labels_wait(runtime, task) {
                     object.insert("host_labels_wait".to_string(), json!(wait));
                 }
                 return Value::Object(object.clone());
@@ -251,10 +252,12 @@ pub(super) fn project_readiness_tasks(
                         // detail names which.
                         object.insert("reason".to_string(), json!(excluded.reason));
                         object.insert("detail".to_string(), json!(excluded.detail));
-                        object.insert("host_os".to_string(), json!(runtime.host_os()));
+                        let host_os = crate::runtime::host_os(runtime);
+                        object.insert("host_os".to_string(), json!(host_os));
                         object.insert("host_scope".to_string(), json!("local"));
                         object.insert("host_os_wait".to_string(), json!(format!(
-                            "On this {} host: {}", runtime.host_os().map_or("unknown", |os| os.as_str()),
+                            "On this {} host: {}",
+                            host_os.map_or("unknown", |os| os.as_str()),
                             excluded.detail.as_deref().unwrap_or("OS requirement is not satisfied")
                         )));
                         let evidence = follower_evidence.task_follower_evidence(task);
@@ -307,7 +310,9 @@ pub(super) fn project_readiness_tasks(
                         if let Some(wait) = snapshot
                             .task_lookup
                             .get(&excluded.id)
-                            .and_then(|task| runtime.task_placement_wait(task))
+                            .and_then(|task| {
+                                crate::unit::host_label::task_placement_wait(runtime, task)
+                            })
                         {
                             object.insert("placement_wait".to_string(), json!(wait));
                         }

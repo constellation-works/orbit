@@ -16,17 +16,17 @@ fn session(capability: McpCapability) -> ToolSessionContext {
 }
 
 fn call(runtime: &OrbitRuntime, input: Value, session: &ToolSessionContext) -> Value {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.attention",
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session.clone(),
-        )
-        .unwrap()
-        .value
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.attention",
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session.clone(),
+    )
+    .unwrap()
+    .value
 }
 
 #[test]
@@ -108,10 +108,9 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let owner = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-    let replica = owner
-        .clone()
-        .with_coordination_write_owner(Some("hm_owner".into()));
+    let owner = orbit_core::composition::from_roots(&global, &orbit).unwrap();
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(owner.clone(), Some("hm_owner".into()));
     let operator = session(McpCapability::Operator);
     let mut aggregator = operator.clone();
     aggregator.mcp_client_name = Some("orbit-federated-mux".into());
@@ -168,8 +167,9 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
     // Retained friction on the replica checkout: the replica candidate stays
     // silent, a direct replica read names the owner, and the owner+replica
     // merge carries the owner's single item with no stale duplicate.
-    let friction = owner
-        .execute_tool_command_dispatch_with_session_context(
+    let friction =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &owner,
             "orbit.friction",
             json!({"action": "add", "body": "Retained friction body", "model": "codex"}),
             None,
@@ -326,10 +326,9 @@ fn replica_delivery_stale_base_stays_silent_on_candidate_read() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let owner = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-    let replica = owner
-        .clone()
-        .with_coordination_write_owner(Some("hm_owner".into()));
+    let owner = orbit_core::composition::from_roots(&global, &orbit).unwrap();
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(owner.clone(), Some("hm_owner".into()));
     let operator = session(McpCapability::Operator);
     let mut aggregator = operator.clone();
     aggregator.mcp_client_name = Some("orbit-federated-mux".into());

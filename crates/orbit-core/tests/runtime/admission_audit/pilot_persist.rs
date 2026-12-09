@@ -647,10 +647,12 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
         "the assessment artifact must now be missing"
     );
 
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({"status": "proposed"}))
-        .expect("list must survive one unreadable pilot audit");
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({"status": "proposed"}),
+    )
+    .expect("list must survive one unreadable pilot audit");
     let rows = listed["tasks"].as_array().expect("task rows");
     let row = |id: &str| {
         rows.iter()
@@ -664,10 +666,12 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
         "{listed}"
     );
 
-    let shown = workspace
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": broken.id}))
-        .expect("show must survive one unreadable pilot audit");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.show",
+        json!({"id": broken.id}),
+    )
+    .expect("show must survive one unreadable pilot audit");
     assert_eq!(
         shown["pilot_warnings"][0]["kind"], "pilot_assessment_unavailable",
         "{shown}"
@@ -765,10 +769,12 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
                 "{error:?}"
             );
         }
-        let shown = workspace
-            .runtime
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .expect("show must survive unreadable pilot evidence");
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .expect("show must survive unreadable pilot evidence");
         let warnings = shown["pilot_warnings"].as_array().expect("warnings");
         assert_eq!(warnings.len(), 1, "{shown}");
         assert_eq!(
@@ -826,12 +832,14 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         );
         orbit_core::app::task::has_resolvable_pilot_admission_hold(&workspace.runtime, &task.id)
             .expect_err("variant: admission must refuse damaged evidence");
-        let shown = workspace
-            .runtime
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .unwrap_or_else(|error| {
-                panic!("variant {variant}: show must degrade damaged pilot evidence: {error}")
-            });
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .unwrap_or_else(|error| {
+            panic!("variant {variant}: show must degrade damaged pilot evidence: {error}")
+        });
         let warnings = shown["pilot_warnings"].as_array().expect("warnings");
         assert_eq!(warnings.len(), 1, "variant {variant}: {shown}");
         assert_eq!(
@@ -872,10 +880,12 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         .expect("bundle dir");
     std::fs::write(bundle_dir.join("task.yaml"), ": [invalid envelope\n")
         .expect("corrupt envelope");
-    workspace
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": task.id}))
-        .expect_err("structural corruption must remain an explicit show error");
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.show",
+        json!({"id": task.id}),
+    )
+    .expect_err("structural corruption must remain an explicit show error");
 }
 
 // Related boundary scenarios share the isolated table fixture.

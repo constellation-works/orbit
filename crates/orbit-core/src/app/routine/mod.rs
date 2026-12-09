@@ -49,7 +49,7 @@ use serde_json::{Value, json};
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 
-pub use crate::application::store_opener::StoreOpener;
+pub use crate::unit::store_opener::StoreOpener;
 pub use edit_contract::{
     RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
 };
@@ -57,7 +57,7 @@ pub use loader::{
     DiscoveredWorkspaces, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,
     RoutineWorkspaceProvider, declares_any_routine_name,
 };
-pub(crate) use materialize::reconcile_default_routines_for_policy;
+pub(crate) use materialize::{reconcile_default_routines_for_policy, seeded_defaults};
 pub(crate) use orbit_automation::routines::due::{minimum_cron_interval, parse_cron};
 pub(crate) use orbit_clock::doctor_clock_not_running_issue;
 pub use orbit_clock::{

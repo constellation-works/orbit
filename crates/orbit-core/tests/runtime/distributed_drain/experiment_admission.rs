@@ -149,22 +149,20 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         let capture = receipt.experiments.clone().unwrap();
         assert!(capture.assignments[0].live);
         let claim = receipt.claim.as_ref().unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: admission.destination.owner_workspace_id.clone(),
-                    owner_destination: admission.destination.selector.clone(),
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id.clone(),
-                    execution: claim.executed_on.clone(),
-                    bound_run_id: first.clone(),
-                },
-                Arc::new(ToOwner(owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: admission.destination.owner_workspace_id.clone(),
+                owner_destination: admission.destination.selector.clone(),
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id.clone(),
+                execution: claim.executed_on.clone(),
+                bound_run_id: first.clone(),
+            },
+            Arc::new(ToOwner(owner.clone())),
+        )
+        .unwrap();
         experiment::change_experiment(owner, &experiment.id, end, actor).unwrap();
         let second = pair.running_leaf(&drain, 2);
         let second_admission = pair.admission(&second);
@@ -176,22 +174,20 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "fresh claim eligibility and admitted crew use normal routing"
         );
         let second_claim = receipt.claim.as_ref().unwrap();
-        let second_bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: second_admission.destination.owner_workspace_id.clone(),
-                    owner_destination: second_admission.destination.selector.clone(),
-                    task_id: second_claim.task_id.clone(),
-                    claim_id: second_claim.claim_id.clone(),
-                    execution: second_claim.executed_on.clone(),
-                    bound_run_id: second.clone(),
-                },
-                Arc::new(ToOwner(owner.clone())),
-            )
-            .unwrap();
+        let second_bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: second_admission.destination.owner_workspace_id.clone(),
+                owner_destination: second_admission.destination.selector.clone(),
+                task_id: second_claim.task_id.clone(),
+                claim_id: second_claim.claim_id.clone(),
+                execution: second_claim.executed_on.clone(),
+                bound_run_id: second.clone(),
+            },
+            Arc::new(ToOwner(owner.clone())),
+        )
+        .unwrap();
         execute_empty_claim_worker(&pair, &bound, &first);
         let selection = orbit_core::app::run::read_run_state(&bound, &first)
             .unwrap()

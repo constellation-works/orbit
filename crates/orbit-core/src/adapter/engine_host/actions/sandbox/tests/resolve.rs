@@ -14,7 +14,7 @@ use crate::adapter::engine_host::actions::sandbox::resolve::{
     deny_registered_checkout_host_stores, resolve_fs_profile_absolute,
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::application::test_support::{
+use crate::composition::tests::fixture::{
     runtime_with_workspace_config, runtime_with_workspace_layout, seed_executor,
 };
 
@@ -213,7 +213,7 @@ fn macos_child_profile_denies_registered_auto_task_definitions() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries,
     )) {
         return;
@@ -338,7 +338,7 @@ fn linux_worktree_sandbox_preparation_revalidates_disappearing_git_entries() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cannot_start() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cannot_start,
     )) {
         return;
@@ -379,7 +379,7 @@ fn linux_worktree_sandbox_preparation_refuses_git_aliases_when_scan_workers_cann
 /// Seed Orbit's shipped executors as `orbit init` would on `target_os`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn seed_shipped_executors(runtime: &crate::OrbitRuntime, target_os: &str) {
-    crate::application::executor::seed_default_executors_for_platform(
+    crate::unit::executor::seed_default_executors_for_platform(
         runtime.stores().executors(),
         false,
         target_os,

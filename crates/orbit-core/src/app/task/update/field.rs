@@ -12,11 +12,11 @@ use super::artifacts::validate_pr_status;
 use super::entry::{TaskFieldWriter, ValidatedTaskFieldEdits};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::CreationCrewAssignment;
 use crate::app::task::{
     TaskCrewPoolPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
-use crate::application::contracts::CreationCrewAssignment;
 
 /// Re-check, under the task lock, the creation intent an operator
 /// surface's screening derived before the write: every newly authorized
@@ -213,7 +213,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         .as_deref()
         .is_some_and(|tags| tags != task.tags.as_slice());
     if tags_changed || params.requires_labels.is_some() {
-        rt.refuse_unservable_labels(
+        crate::unit::host_label::refuse_unservable_labels(
+            rt,
             params.tags.as_deref().unwrap_or(&task.tags),
             params
                 .requires_labels

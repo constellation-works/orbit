@@ -18,7 +18,7 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 
 use super::model::CellRow;
 use super::review_modes::ReviewMode;
-use crate::application::statistics::SplitMix64;
+use crate::unit::statistics::SplitMix64;
 
 /// Returns are observed, and drawn, for at most 90 days after a setback.
 pub(super) const RETURN_HORIZON_HOURS: f64 = super::schedule::HORIZON_HOURS;

@@ -14,7 +14,7 @@ use orbit_types::workflow::{Provider, PullAuthExclusion, PullAuthRecovery};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 const INITIAL_DELAY: Duration = Duration::minutes(10);
 
@@ -27,7 +27,7 @@ pub fn active_pull_auth_exclusions(
 ) -> Result<Vec<PullAuthExclusion>, OrbitError> {
     let mut exclusions = Vec::new();
     for run in rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.into()),
+        job_id: Some(crate::app::run::PULL_DRAIN_JOB.into()),
         active_only: true,
         include_steps: false,
         ..Default::default()

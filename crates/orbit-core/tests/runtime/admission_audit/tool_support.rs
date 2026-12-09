@@ -45,8 +45,8 @@ pub(crate) fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
     let workspace_root = repo_root.join(".orbit");
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     (root, runtime, repo_root)
 }
 

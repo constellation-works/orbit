@@ -60,7 +60,7 @@ impl Fixture {
                 .unwrap();
             assert!(status.success(), "git {args:?}");
         }
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         Self {
             _root: root,
             global,
@@ -70,9 +70,10 @@ impl Fixture {
     }
 
     fn operator(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     fn task(&self, title: &str) -> String {
@@ -102,7 +103,7 @@ impl Fixture {
     fn raise_as(&self, model: &str, input: Value) -> Result<Value, OrbitError> {
         let mut input = input;
         input["model"] = json!(model);
-        self.runtime.run_tool("orbit.decision.raise", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.decision.raise", input)
     }
 
     fn raise(&self, input: Value) -> Result<Value, OrbitError> {
@@ -226,7 +227,8 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         precedent_set.to_string().contains("operator"),
         "{precedent_set}"
     );
-    let tool_set = fx.runtime.run_tool(
+    let tool_set = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
         "orbit.decision.rule_auto",
         json!({"rule": "pricing/sign-off", "auto": true}),
     );
@@ -348,9 +350,11 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         agent_reverse.to_string().contains("operator"),
         "{agent_reverse}"
     );
-    let tool_reverse = fx
-        .runtime
-        .run_tool("orbit.decision.reverse", json!({"id": request_id}));
+    let tool_reverse = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.reverse",
+        json!({"id": request_id}),
+    );
     assert!(
         matches!(&tool_reverse, Err(OrbitError::PolicyDenied(message)) if message.contains("operator")),
         "reverse is refused to agents as an operator-only verb: {tool_reverse:?}"

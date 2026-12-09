@@ -11,7 +11,7 @@ use orbit_types::workflow::handoff::{HandoffValidationLog, TaskHandoff};
 use super::{refusal, settlement};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// The code leading the reason a claim ends with when the owner's own base
 /// run contradicts its leaf's known-red report [ORB-15566].
@@ -135,7 +135,7 @@ pub(super) fn observe_known_red(
     // handoff or its pull request names.
     let receipt = super::identity::claim_receipt(rt, &handoff.claim_id)?;
     let follower_os = receipt.request.os;
-    let owner_os = rt.host_os();
+    let owner_os = crate::runtime::host_os(rt);
     // Both sides known and different: the owner's run is another
     // validation environment. An unrecorded OS stays comparable, which is
     // how a same-host admission that predates the field is still judged.

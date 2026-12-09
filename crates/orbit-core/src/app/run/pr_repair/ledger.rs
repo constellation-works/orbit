@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::admission::{pr_auto_fix_budget, pr_auto_fix_spent};
 use super::adoption::Verdict;
 use crate::OrbitRuntime;
+use crate::app::task::EngineHostPort;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
-use crate::application::contracts::EngineHostPort;
 
 /// Task history event recording one out-of-run auto-fix a drain or the
 /// dashboard started.

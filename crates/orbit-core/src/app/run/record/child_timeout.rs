@@ -21,7 +21,7 @@ use super::action::{CancellationRequest, cancellation_note};
 use super::owner::signal_run_owner_confirmed;
 use super::types::JobRunCancelResult;
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// `source` recorded on the cancellation of a child its parent stopped
 /// waiting for.

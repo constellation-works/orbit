@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::super::drain::{PullDrain, PullLauncher, PullPeer, RefusedDelivery, no_claimed_review};
 use crate::app::run::WorkerLaunchError;
-use crate::application::test_support::runtime_with_workspace_layout;
+use crate::composition::tests::fixture::runtime_with_workspace_layout;
 use crate::unit::pull_drain::settle::record_claimed_leaf_settlement;
 
 #[derive(Default)]

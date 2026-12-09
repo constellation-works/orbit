@@ -84,21 +84,23 @@ pub fn activity_invocation_evidence(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Vec<ActivityInvocationEvidence>, OrbitError> {
-    Ok(rt
-        .invocation_records(InvocationQuery {
+    Ok(crate::runtime::invocation_records(
+        rt,
+        InvocationQuery {
             job_run_id: Some(run_id.to_string()),
             limit: 100_000,
             skip_tool_calls: true,
             ..InvocationQuery::default()
-        })?
-        .into_iter()
-        .map(|record| ActivityInvocationEvidence {
-            execution: record.execution,
-            activity_id: record.activity_id,
-            provider: record.provider.unwrap_or(record.agent),
-            model: record.model,
-        })
-        .collect())
+        },
+    )?
+    .into_iter()
+    .map(|record| ActivityInvocationEvidence {
+        execution: record.execution,
+        activity_id: record.activity_id,
+        provider: record.provider.unwrap_or(record.agent),
+        model: record.model,
+    })
+    .collect())
 }
 
 /// [`list_job_runs`] without its stale-run reconciliation: the

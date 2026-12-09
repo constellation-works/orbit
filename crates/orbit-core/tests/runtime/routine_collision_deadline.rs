@@ -77,7 +77,7 @@ fn a_peer_collision_scan_past_the_deadline_defers_the_workspace() {
         "schemaVersion: 1\nname: every-minute\nenabled: true\ntrigger:\n  cron: '* * * * *'\n  missed_run: skip\ntarget: job:fixture_pipeline\npolicy:\n  overlap: allow\n  timeout_minutes: 30\n",
     )
     .expect("write routine");
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).expect("build test runtime");
     let provider = SlowPeerScan {
         runtime,
         seen_deadline: Cell::new(None),

@@ -6,7 +6,7 @@ use serde::de::Deserializer;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::workflow::MAX_DRAIN_WINDOW_SECONDS;
+use crate::app::run::MAX_DRAIN_WINDOW_SECONDS;
 
 /// Decoded drain-window input. Callers past `decode_drain_window_request`
 /// see only this value: an echoed stamp, or a duration still to be stamped.

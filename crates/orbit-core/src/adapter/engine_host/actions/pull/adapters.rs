@@ -265,9 +265,7 @@ impl LeafPullLauncher<'_> {
             bound_run_id,
         };
         let coordinator = self.coordinator(&admission.destination)?;
-        self.runtime
-            .clone()
-            .with_worker_invocation(invocation, coordinator)
+        crate::runtime::with_worker_invocation(self.runtime.clone(), invocation, coordinator)
     }
 
     /// Where the bound worker's coordination goes: this process when it is
@@ -281,7 +279,7 @@ impl LeafPullLauncher<'_> {
         if self.runtime.automation_machine_identity() == Some(destination.owner_machine_id.as_str())
         {
             return Ok(Arc::new(LocalOwnerCoordinator {
-                runtime: self.runtime.without_worker_routing(),
+                runtime: crate::runtime::without_worker_routing(self.runtime),
             }));
         }
         self.runtime
@@ -377,8 +375,12 @@ impl orbit_tools::OwnerCoordinator for LocalOwnerCoordinator {
             );
         }
         session.workspace = Some(binding.owner_workspace_id.clone());
-        self.runtime
-            .execute_owner_coordination(name, input, session)
+        crate::adapter::tool_execution::execute_owner_coordination(
+            &self.runtime,
+            name,
+            input,
+            session,
+        )
     }
 }
 

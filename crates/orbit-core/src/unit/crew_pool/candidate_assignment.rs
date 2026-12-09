@@ -17,7 +17,7 @@ use super::purpose::task_crew_purpose;
 use super::task_type::{task_type_pool_route, type_pool_candidates};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::{CreationCrewAssignment, CrewCandidate};
+use crate::app::task::{CreationCrewAssignment, CrewCandidate};
 use crate::runtime::run_input::non_empty;
 
 /// Recover legacy assignment provenance only from the latest assignment
@@ -192,7 +192,7 @@ pub(crate) fn creation_crew_assignment(
             source,
         }));
     }
-    let required = rt.effective_task_host_labels(tags, requires_labels);
+    let required = crate::unit::host_label::effective_task_host_labels(rt, tags, requires_labels);
     let task_os = label_narrowed_os(rt, TaskOsRequirement::from_tags(tags), &required);
     if let Some(route) = task_type_pool_route(rt, complexity, tags, context_files)
         && let Some((candidates, _)) =
@@ -266,7 +266,7 @@ fn label_narrowed_os(
     task_os: TaskOsRequirement,
     requires_labels: &[String],
 ) -> TaskOsRequirement {
-    let Some(carriers) = rt.label_carrier_oses(requires_labels) else {
+    let Some(carriers) = crate::unit::host_label::label_carrier_oses(rt, requires_labels) else {
         return task_os;
     };
     if !task_os.invalid.is_empty() {

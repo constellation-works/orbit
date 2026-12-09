@@ -18,9 +18,10 @@ use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, so
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::{CrewCandidate, HostProviderHold};
+use crate::app::task::CrewCandidate;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
+use crate::unit::crew_pool::HostProviderHold;
 
 /// The crew a `final_recovery` activity runs as: one draw from
 /// `workflow.purpose_crews.final_recovery`, frozen in the executing run's

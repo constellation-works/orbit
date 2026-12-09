@@ -248,11 +248,14 @@ fn interrupt_worker_run(rt: &OrbitRuntime, run_id: &str, message: &str) -> Resul
         message,
         JobRunState::Interrupted,
     )?;
-    rt.record_event(OrbitEvent::JobRunCompleted {
-        job_id: run.job_id.clone(),
-        run_id: run.run_id.clone(),
-        state: JobRunState::Interrupted.to_string(),
-    })
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunCompleted {
+            job_id: run.job_id.clone(),
+            run_id: run.run_id.clone(),
+            state: JobRunState::Interrupted.to_string(),
+        },
+    )
 }
 
 /// Resume current-upgrade interruptions once, up to the per-tick cap;

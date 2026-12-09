@@ -35,12 +35,12 @@ pub enum ShipModeResolutionProfile {
 /// offer with `..ShipRunRequest::default()`.
 #[derive(Debug, Clone)]
 pub struct ShipRunRequest<'a> {
-    pub mode: crate::application::workflow::ShipMode,
+    pub mode: crate::app::run::ShipMode,
     /// Base branch override; `None` uses the workspace's `[workflow] base_branch`.
     pub base_branch: Option<&'a str>,
     /// Explicit task selection; empty selects auto (backlog-discovery) mode.
     pub task_ids: &'a [String],
-    pub completion: crate::application::workflow::CompletionPolicy,
+    pub completion: crate::app::run::CompletionPolicy,
     /// Run-scoped crew restriction; empty means unrestricted.
     pub allowed_crews: &'a [String],
     pub actor: Option<&'a str>,
@@ -68,10 +68,10 @@ pub struct ShipRunRequest<'a> {
 impl Default for ShipRunRequest<'_> {
     fn default() -> Self {
         Self {
-            mode: crate::application::workflow::ShipMode::Pr,
+            mode: crate::app::run::ShipMode::Pr,
             base_branch: None,
             task_ids: &[],
-            completion: crate::application::workflow::CompletionPolicy::Review,
+            completion: crate::app::run::CompletionPolicy::Review,
             allowed_crews: &[],
             actor: None,
             claim_token: None,
@@ -92,9 +92,9 @@ impl Default for ShipRunRequest<'_> {
 /// policies this preserves.
 pub fn resolve_ship_mode(
     rt: &OrbitRuntime,
-    explicit: Option<crate::application::workflow::ShipMode>,
+    explicit: Option<crate::app::run::ShipMode>,
     profile: ShipModeResolutionProfile,
-) -> Result<crate::application::workflow::ShipMode, OrbitError> {
+) -> Result<crate::app::run::ShipMode, OrbitError> {
     if let Some(mode) = explicit {
         return Ok(mode);
     }
@@ -102,9 +102,7 @@ pub fn resolve_ship_mode(
         return Ok(binding.ship_mode);
     }
     match profile {
-        ShipModeResolutionProfile::BoundRuntimeOnly => {
-            Ok(crate::application::workflow::ShipMode::Pr)
-        }
+        ShipModeResolutionProfile::BoundRuntimeOnly => Ok(crate::app::run::ShipMode::Pr),
         ShipModeResolutionProfile::NativeCliLegacyRoot => {
             let registry_path =
                 orbit_registry::workspace_registry::registry_path_for(&rt.global_root());
@@ -122,7 +120,7 @@ pub fn resolve_ship_mode(
                         .iter()
                         .find(|workspace| workspace.id == checkout.workspace_id)
                 })
-                .map(crate::application::workflow::resolved_ship_mode);
+                .map(crate::app::run::resolved_ship_mode);
             let Some(mode) = mode else {
                 tracing::warn!(
                     registry_path = %registry_path.display(),
@@ -130,7 +128,7 @@ pub fn resolve_ship_mode(
                     fallback = "pr",
                     "workspace was not found in registry; falling back to PR ship mode"
                 );
-                return Ok(crate::application::workflow::ShipMode::Pr);
+                return Ok(crate::app::run::ShipMode::Pr);
             };
             Ok(mode)
         }
@@ -164,7 +162,7 @@ pub fn resolve_ship_mode(
 /// [ORB-11187] `completion` is the caller's explicit authorization for this
 /// run to finish delivery and perform the guarded `review -> done`
 /// transition. It defaults to
-/// [`CompletionPolicy::Review`](crate::application::workflow::CompletionPolicy::Review)
+/// [`CompletionPolicy::Review`](crate::app::run::CompletionPolicy::Review)
 /// at every surface and is only ever raised by a per-invocation operator
 /// flag; nothing derives it from workspace configuration or the environment.
 ///
@@ -227,21 +225,14 @@ pub fn submit_ship_run(
     // already executing is settled or recovered, never shipped beside
     // itself. Saturation does not stand an operator's explicit invocation
     // down — the leaf definition's own `max_active_runs` bounds it.
-    crate::app::port::JobDrain(rt).admit_explicit_drain_entry(
-        crate::application::contracts::DrainEntryPoint::ExplicitShip,
-        task_ids,
-    )?;
+    crate::app::port::JobDrain(rt)
+        .admit_explicit_drain_entry(crate::app::run::DrainEntryPoint::ExplicitShip, task_ids)?;
     let workflow_job_id = orbit_types::workflow::TASK_AUTO_PIPELINE_JOB;
     let base = base_branch.unwrap_or_else(|| rt.workspace_base_branch());
     let allowed_crews = canonical_allowed_crews(rt, allowed_crews)?;
     let allowlist = rt.crew_allowlist(&allowed_crews)?;
-    let mut input = crate::application::workflow::build_ship_input(
-        mode,
-        base,
-        task_ids,
-        completion,
-        &allowed_crews,
-    )?;
+    let mut input =
+        crate::app::run::build_ship_input(mode, base, task_ids, completion, &allowed_crews)?;
     if strict_containment {
         input["__worker_containment_strict"] = json!(true);
     }
@@ -254,7 +245,7 @@ pub fn submit_ship_run(
     crate::app::port::JobReview(rt).admit_review_request(
         &mut input,
         review,
-        mode == crate::application::workflow::ShipMode::Local,
+        mode == crate::app::run::ShipMode::Local,
     )?;
     // Validate explicit selections before inspecting runs or creating a
     // pipeline record. Auto mode intentionally carries no task ids: the
@@ -271,7 +262,7 @@ pub fn submit_ship_run(
         let task = task::ensure_task_can_enter_workflow_honouring_schedule(
             rt,
             task_id,
-            crate::application::workflow::SHIP_WORKFLOW_ALIAS,
+            crate::app::run::SHIP_WORKFLOW_ALIAS,
             !operator_override,
         )?;
         if operator_override {
@@ -294,12 +285,12 @@ pub fn submit_ship_run(
                 "explicit ship task '{task_id}' {wait}, and this host runs {}; ship it on \
                  a host of that OS (a pull-drain follower on one claims it from the \
                  backlog) or change its `os:` tags",
-                rt.host_os()
+                crate::runtime::host_os(rt)
                     .map_or(std::env::consts::OS, orbit_types::task::HostOs::as_str)
             )));
         }
         // Nor a task requiring a capability label this host lacks.
-        if let Some(wait) = rt.task_host_labels_wait(&task) {
+        if let Some(wait) = crate::unit::host_label::task_host_labels_wait(rt, &task) {
             return Err(OrbitError::PolicyDenied(format!(
                 "explicit ship task '{task_id}' {wait}; ship it on a host whose \
                  `machine.labels` carry them (a pull-drain follower that does claims it \
@@ -419,15 +410,13 @@ pub fn submit_workspace_auto_run(
     rt: &OrbitRuntime,
     request: AutoDrainRequest<'_>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    crate::application::workflow::validate_drain_window(request.for_seconds)?;
+    crate::app::run::validate_drain_window(request.for_seconds)?;
     validate_strict_worker_containment(rt, request.strict_containment)?;
     rt.require_workspace_claim("orbit.workflow.auto", request.claim_token)?;
     // [ORB-12500] An explicit owner drain is owner coordination work; a
     // replica executes through pull instead of running one locally.
-    crate::app::port::JobDrain(rt).admit_explicit_drain_entry(
-        crate::application::contracts::DrainEntryPoint::OwnerDrain,
-        &[],
-    )?;
+    crate::app::port::JobDrain(rt)
+        .admit_explicit_drain_entry(crate::app::run::DrainEntryPoint::OwnerDrain, &[])?;
     crate::app::port::JobDrain(rt).drain_git_protection_preflight()?;
     let crews = crate::app::run::pipeline::claude_credential::drain_crews_runnable_here(
         rt,
@@ -445,7 +434,7 @@ pub fn submit_workspace_auto_run(
     crate::app::port::JobReview(rt).admit_review_request(
         &mut input,
         request.review,
-        rt.automatic_delivery_ship_mode() == crate::application::workflow::ShipMode::Local,
+        rt.automatic_delivery_ship_mode() == crate::app::run::ShipMode::Local,
     )?;
     let trigger = request.trigger.kind;
     let submitted = super::pipeline_run::submit_pipeline_run_with_trigger(

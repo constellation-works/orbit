@@ -11,7 +11,7 @@ use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 fn runtime() -> OrbitRuntime {
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+    crate::composition::in_memory().expect("build in-memory runtime")
 }
 
 fn precondition(tags: &[&str], legacy_tags: &[&str]) -> SkipIfUnchanged {

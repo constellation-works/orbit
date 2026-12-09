@@ -100,11 +100,12 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
             assert_ne!(processes[0].liveness, ProcessLiveness::Exited);
         }
         let claim_before = pair.owner_claim_for_leaf(&leaf);
-        let locks_before = pair
-            .wire
-            .owner
-            .run_tool("orbit.task.locks", json!({}))
-            .unwrap();
+        let locks_before = orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.locks",
+            json!({}),
+        )
+        .unwrap();
         assert!(
             locks_before["by_reservation"]
                 .as_array()
@@ -142,10 +143,12 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
             );
         }
         assert_eq!(
-            pair.wire
-                .owner
-                .run_tool("orbit.task.locks", json!({}))
-                .unwrap(),
+            orbit_core::adapter::tool_execution::run_tool(
+                &pair.wire.owner,
+                "orbit.task.locks",
+                json!({})
+            )
+            .unwrap(),
             locks_before,
             "reservation must remain active"
         );
@@ -173,11 +176,12 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
         assert_eq!(pair.admission(&leaf).phase, LocalPullPhase::Settled);
         assert!(!pair.wire.calls("orbit.drain.claim.settle").is_empty());
-        let locks_after = pair
-            .wire
-            .owner
-            .run_tool("orbit.task.locks", json!({}))
-            .unwrap();
+        let locks_after = orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.locks",
+            json!({}),
+        )
+        .unwrap();
         assert!(
             locks_after["by_reservation"]
                 .as_array()

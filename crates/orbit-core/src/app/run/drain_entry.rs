@@ -7,7 +7,7 @@
 /// Every one of these existed before the distributed drain and keeps its own
 /// surface, schedule and enablement. What they no longer keep is a private
 /// idea of what the host is already doing: they all ask
-/// [`drain_entry_admission`](crate::unit::distributed::drain_entry_admission)
+/// `unit::distributed::drain_entry_admission`
 /// to apply destination authority, live task claims, shutdown warnings and
 /// resource-pressure rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

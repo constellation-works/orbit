@@ -36,7 +36,7 @@ use crate::app::agent::score::{
 };
 use crate::app::agent::{AgentFacts, ExecutionScope, WindowBounds};
 use crate::app::codebase::{Anchor, Contest, HeldWait, PilotEvidence, PilotRun};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 pub(super) const ROLE: RoleSpec = RoleSpec {
     unit: "assessed tasks",

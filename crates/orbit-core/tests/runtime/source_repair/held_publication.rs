@@ -80,10 +80,12 @@ fn published_completion_hold_starts_repair_at_published_head() {
         )
         .unwrap();
     assert_eq!(f.inspect(), binding);
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     let id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(admitted["completion"], "review");
@@ -122,10 +124,12 @@ fn unpublished_held_run_cannot_authorize_repair() {
     f.replace_refs(Vec::new());
     let task = task::get_task(&f.runtime, &f.task).unwrap();
     let history = task::get_task_history(&f.runtime, &f.task).unwrap();
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap_err();
     assert!(
         error.to_string().contains("source lacks push evidence"),
         "{error}"
@@ -288,10 +292,12 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     let binding = f.inspect();
     let mut submit = f.submit(binding);
     submit["source_repair"]["diagnosis"] = json!(diagnosis);
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit)
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit,
+    )
+    .unwrap();
     let repair_run_id = admitted["run_id"].as_str().unwrap();
     f.wait(repair_run_id);
 
@@ -519,10 +525,12 @@ fn held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_hea
         "id": retry.run_id,
         "source_repair": {"action": "inspect", "task_id": f.task}
     });
-    let inspected = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", inspect_req)
-        .unwrap();
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        inspect_req,
+    )
+    .unwrap();
     assert_eq!(inspected["binding"]["source_run_id"], retry.run_id);
     assert_eq!(inspected["binding"]["head_sha"], advanced_head);
 
@@ -538,10 +546,12 @@ fn held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_hea
             "diagnosis": diagnosis
         }
     });
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit_req)
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit_req,
+    )
+    .unwrap();
     let repair_run_id = admitted["run_id"].as_str().unwrap();
     f.wait(repair_run_id);
 
@@ -578,11 +588,13 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
             .unwrap()
             .len();
 
-        let error = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding.clone()))
-            .unwrap_err()
-            .to_string();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.submit(binding.clone()),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("execution plan") && error.contains("orbit.task.update"),
             "refusal must name missing plan and one-call fix: {error}"
@@ -603,16 +615,18 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
         );
 
         // Apply the named one-call fix and confirm the submission now succeeds.
-        f.runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": f.task, "plan": "Apply operator diagnosis and revalidate PR #17"}),
-            )
-            .unwrap();
-        let admitted = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.submit(f.inspect()))
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &f.runtime,
+            "orbit.task.update",
+            json!({"id": f.task, "plan": "Apply operator diagnosis and revalidate PR #17"}),
+        )
+        .unwrap();
+        let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.submit(f.inspect()),
+        )
+        .unwrap();
         f.wait(admitted["run_id"].as_str().unwrap());
         assert_eq!(
             source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap())
@@ -700,23 +714,24 @@ fn spend_pr_auto_fix_budget(f: &Fixture) {
 
 fn held_owner_and_held_auto_fix_handback_admit_repair_on_the_handback() {
     let (f, handback) = owner_held_with_handback_held();
-    let inspected = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.workflow.run.resume",
-            handback_request(&f, &handback.run_id, "inspect"),
-        )
-        .unwrap();
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        handback_request(&f, &handback.run_id, "inspect"),
+    )
+    .unwrap();
     assert_eq!(inspected["binding"]["source_run_id"], handback.run_id);
     assert_eq!(inspected["binding"]["head_sha"], f.head);
     let mut submit = handback_request(&f, &handback.run_id, "submit");
     submit["source_repair"]["binding"] = inspected["binding"].clone();
     submit["source_repair"]["request_key"] = json!("handback-1");
     submit["source_repair"]["diagnosis"] = json!("Repair the held hand-back's published head.");
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit)
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit,
+    )
+    .unwrap();
     assert_eq!(admitted["retry_source_run_id"], handback.run_id);
 }
 
@@ -750,10 +765,12 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
     );
     assert_eq!(task::get_task_history(&f.runtime, &f.task).unwrap(), before);
 
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.task.resume_delivery", input.clone())
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        input.clone(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(admitted["retry_source_run_id"], handback.run_id);
     assert_eq!(admitted["completion"], "review");
     assert_eq!(
@@ -773,10 +790,12 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
     assert_eq!(reservation.binding.source_run_id, handback.run_id);
 
     // The same call replays its recorded run and starts nothing new.
-    let replayed = f
-        .runtime
-        .run_tool_as_human("orbit.task.resume_delivery", input)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    let replayed = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        input,
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(replayed["run_id"], admitted["run_id"]);
     assert_eq!(replayed["replayed"], true);
     f.wait(admitted["run_id"].as_str().unwrap());
@@ -785,22 +804,23 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
 fn held_auto_fix_handback_with_spent_budget_refuses_as_budget_exhausted() {
     let (f, handback) = owner_held_with_handback_held();
     spend_pr_auto_fix_budget(&f);
-    let inspected = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.workflow.run.resume",
-            handback_request(&f, &handback.run_id, "inspect"),
-        )
-        .unwrap();
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        handback_request(&f, &handback.run_id, "inspect"),
+    )
+    .unwrap();
     let mut submit = handback_request(&f, &handback.run_id, "submit");
     submit["source_repair"]["binding"] = inspected["binding"].clone();
     submit["source_repair"]["request_key"] = json!("handback-spent");
     submit["source_repair"]["diagnosis"] = json!("Repair the held hand-back's published head.");
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit)
-        .unwrap_err()
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("pull request repair budget exhausted"),
         "{error}"
@@ -809,14 +829,13 @@ fn held_auto_fix_handback_with_spent_budget_refuses_as_budget_exhausted() {
 
 fn held_owner_refused_while_its_handback_is_newer_names_the_handback() {
     let (f, handback) = owner_held_with_handback_held();
-    let error = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.workflow.run.resume",
-            handback_request(&f, &f.source.run_id, "inspect"),
-        )
-        .unwrap_err()
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        handback_request(&f, &f.source.run_id, "inspect"),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("newer execution makes publication association ambiguous")
             && error.contains(&handback.run_id)
@@ -846,14 +865,13 @@ fn held_run_outside_the_task_lineage_is_still_refused_as_unbound() {
                 .put(&f.runtime.workspace_id().unwrap(), &stray, None)
         })
         .unwrap();
-    let error = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.workflow.run.resume",
-            handback_request(&f, &stray.run_id, "inspect"),
-        )
-        .unwrap_err()
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        handback_request(&f, &stray.run_id, "inspect"),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("held publication is no longer the task's bound run"),
         "{error}"
@@ -1211,10 +1229,12 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         // 2. Subsequent operator source-repair inspection (`observe_source_repair`) on the resident leaf.
         let inspect_req =
             json!({"id": id, "source_repair": {"action": "inspect", "task_id": f.task}});
-        let inspected = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", inspect_req.clone())
-            .unwrap_or_else(|error| panic!("resident leaf inspect must succeed: {error}"));
+        let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            inspect_req.clone(),
+        )
+        .unwrap_or_else(|error| panic!("resident leaf inspect must succeed: {error}"));
         assert_eq!(inspected["binding"]["source_run_id"], id);
         assert_eq!(inspected["binding"]["head_sha"], new_head);
 
@@ -1229,11 +1249,13 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
                 .step_outputs
                 .insert(6, mutated.pipeline["resume_candidate"].clone());
             orbit_core::app::run::write_run_state(&f.runtime, &id, &mutated).unwrap();
-            let err = f
-                .runtime
-                .run_tool_as_human("orbit.workflow.run.resume", inspect_req.clone())
-                .unwrap_err()
-                .to_string();
+            let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+                &f.runtime,
+                "orbit.workflow.run.resume",
+                inspect_req.clone(),
+            )
+            .unwrap_err()
+            .to_string();
             assert!(
                 err.contains("successful branch adoption disagrees with prior repair admission"),
                 "resident leaf must reject {bad_step}: {err}"
@@ -1246,18 +1268,22 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
     //    and rejects `resident_source_repair`.
     {
         let op_f = Fixture::with_policy("before-landing");
-        let op_admitted = op_f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", op_f.submit(op_f.inspect()))
-            .unwrap();
+        let op_admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &op_f.runtime,
+            "orbit.workflow.run.resume",
+            op_f.submit(op_f.inspect()),
+        )
+        .unwrap();
         let op_id = op_admitted["run_id"].as_str().unwrap().to_string();
         let op_head = super::generations::publish_and_cancel(&op_f, &op_id, 1);
         let op_inspect_req =
             json!({"id": op_id, "source_repair": {"action": "inspect", "task_id": op_f.task}});
-        let op_inspected = op_f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", op_inspect_req.clone())
-            .unwrap();
+        let op_inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &op_f.runtime,
+            "orbit.workflow.run.resume",
+            op_inspect_req.clone(),
+        )
+        .unwrap();
         assert_eq!(op_inspected["binding"]["head_sha"], op_head);
 
         let original_op_state = orbit_core::app::run::read_run_state(&op_f.runtime, &op_id)
@@ -1270,11 +1296,13 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
                 .step_outputs
                 .insert(6, mutated.pipeline["resume_candidate"].clone());
             orbit_core::app::run::write_run_state(&op_f.runtime, &op_id, &mutated).unwrap();
-            let err = op_f
-                .runtime
-                .run_tool_as_human("orbit.workflow.run.resume", op_inspect_req.clone())
-                .unwrap_err()
-                .to_string();
+            let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+                &op_f.runtime,
+                "orbit.workflow.run.resume",
+                op_inspect_req.clone(),
+            )
+            .unwrap_err()
+            .to_string();
             assert!(
                 err.contains("successful branch adoption disagrees with prior repair admission"),
                 "operator repair must reject {bad_step}: {err}"

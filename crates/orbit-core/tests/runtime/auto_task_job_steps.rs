@@ -76,7 +76,7 @@ spec:
 ";
 
 fn runtime_with_job(name: &str, yaml: &str) -> OrbitRuntime {
-    let runtime = OrbitRuntime::in_memory().unwrap();
+    let runtime = orbit_core::composition::in_memory().unwrap();
     let jobs_dir = runtime.paths().jobs_dir.clone();
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(jobs_dir.join(format!("{name}.yaml")), yaml).unwrap();
@@ -122,12 +122,12 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
         3
     );
 
-    let report = runtime
-        .run_tool(
-            "orbit.automation.explain",
-            json!({"definition": "job:release-readiness"}),
-        )
-        .unwrap();
+    let report = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.automation.explain",
+        json!({"definition": "job:release-readiness"}),
+    )
+    .unwrap();
     assert_eq!(report["definition"]["kind"], "job");
     assert_eq!(report["state"], "disabled");
     assert_eq!(report["schema_version"], 3);
@@ -248,12 +248,12 @@ fn ill_typed_auto_task_jobs_do_not_load() {
                 .all(|(entry, _)| entry.job_id != "release-readiness"),
             "{case}: a refused job must not be listed"
         );
-        let explained = runtime
-            .run_tool(
-                "orbit.automation.explain",
-                json!({"definition": "job:release-readiness"}),
-            )
-            .map(|value: Value| value.to_string());
+        let explained = orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.automation.explain",
+            json!({"definition": "job:release-readiness"}),
+        )
+        .map(|value: Value| value.to_string());
         assert!(explained.is_err(), "{case}: explained a refused job");
     }
 }
@@ -370,7 +370,7 @@ fn receipts_respect_step_expiry_after_downtime() {
         ),
         ("board.empty", 10, 3, AutoTaskStepStatus::Timeout),
     ] {
-        let runtime = OrbitRuntime::in_memory().unwrap();
+        let runtime = orbit_core::composition::in_memory().unwrap();
         let child = task::add_task(
             &runtime,
             TaskAddParams {
@@ -477,7 +477,7 @@ fn nested_parallel_branch_waits_observe_durable_outcomes() {
         branch_output: Value,
         checks_completed: bool,
     ) -> AutoTaskReadiness {
-        let runtime = OrbitRuntime::in_memory().unwrap();
+        let runtime = orbit_core::composition::in_memory().unwrap();
         add_auto_task(&runtime, "full-qa-sweep");
         let started = Utc::now() - Duration::hours(1);
         let yaml = format!(
@@ -613,21 +613,23 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             },
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots_with_binding(
-            &global,
-            &repo.join(".orbit"),
-            orbit_core::runtime::WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_continuation".into(),
-                task_partition_id: "ws_continuation".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: orbit_core::app::run::ShipMode::Pr,
-                base_branch: Some("main".into()),
-            },
-        )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &global,
+                &repo.join(".orbit"),
+                orbit_core::runtime::WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_continuation".into(),
+                    task_partition_id: "ws_continuation".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: orbit_core::app::run::ShipMode::Pr,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        );
         std::fs::create_dir_all(&runtime.paths().jobs_dir).unwrap();
         std::fs::write(runtime.paths().jobs_dir.join("continuation.yaml"), yaml).unwrap();
         add_auto_task(&runtime, "full-qa-sweep");

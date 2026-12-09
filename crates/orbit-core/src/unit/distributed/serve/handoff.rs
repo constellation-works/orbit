@@ -8,7 +8,7 @@ use super::refusal;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// The owner's own reading of the candidate a claim is settling.
 ///

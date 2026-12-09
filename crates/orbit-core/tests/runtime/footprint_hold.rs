@@ -642,21 +642,22 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             "{recovery_activity}: expected footprint_unavailable_requeued in {history:?}"
         );
 
-        let events: Vec<V2AuditEventKind> = fx
-            .runtime
-            .list_v2_audit_events(orbit_store::V2AuditEventFilter {
+        let events: Vec<V2AuditEventKind> = orbit_core::runtime::list_v2_audit_events(
+            &fx.runtime,
+            orbit_store::V2AuditEventFilter {
                 workspace_id: fx.runtime.workspace_id().unwrap(),
                 run_id: Some(run.run_id.clone()),
                 ..Default::default()
-            })
-            .unwrap()
-            .into_iter()
-            .map(|row| {
-                serde_json::from_str::<V2AuditEvent>(&row.payload_json)
-                    .unwrap()
-                    .kind
-            })
-            .collect();
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+                .unwrap()
+                .kind
+        })
+        .collect();
         assert!(
             events.iter().any(|kind| matches!(
                 kind,

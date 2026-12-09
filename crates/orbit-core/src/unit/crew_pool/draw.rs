@@ -13,7 +13,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::UsagePressure;
 use crate::app::task::UsagePressureRead;
-use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
+use crate::app::task::{CrewCandidate, CrewPoolDraw};
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -117,10 +117,7 @@ pub(crate) fn can_inspect(rt: &OrbitRuntime, crew: &Crew) -> Result<bool, OrbitE
         return Ok(false);
     }
     let installed = rt.get_executor_def(provider)?;
-    Ok(
-        crate::application::executor::declared_inspection_args(installed.as_ref(), provider)
-            .is_some(),
-    )
+    Ok(crate::unit::executor::declared_inspection_args(installed.as_ref(), provider).is_some())
 }
 
 /// `candidates` split into the crews that can inspect and the rest.

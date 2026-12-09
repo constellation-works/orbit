@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 enum CompletionAdmission<'a> {

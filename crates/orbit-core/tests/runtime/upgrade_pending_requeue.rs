@@ -181,9 +181,9 @@ fn the_third_upgrade_refusal_blocks_the_task_before_a_fourth_start() {
     assert_eq!(events(&fx, &task, UPGRADE_PENDING_REQUEUED_EVENT), 2);
     assert_eq!(events(&fx, &task, UPGRADE_READMISSION_EXHAUSTED_EVENT), 1);
 
-    let attention = fx
-        .runtime
-        .execute_tool_command_dispatch_with_session_context(
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &fx.runtime,
             "orbit.attention",
             json!({"kind": "blocked"}),
             None,

@@ -46,7 +46,7 @@ fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
     let workspace_root = root.path().join("repo").join(".orbit");
     std::fs::create_dir_all(&global_root).expect("global root");
     std::fs::create_dir_all(&workspace_root).expect("workspace root");
-    let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime");
+    let runtime = crate::composition::from_roots(&global_root, &workspace_root).expect("runtime");
     (root, runtime)
 }
 
@@ -97,7 +97,7 @@ fn list_all(store: &Store, workspace_id: &str, files_root: &std::path::Path) -> 
 
 #[test]
 fn concurrent_reporters_for_one_divergence_persist_one_friction() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &concurrent_reporters_for_one_divergence_persist_one_friction,
     )) {
         return;
@@ -106,7 +106,7 @@ fn concurrent_reporters_for_one_divergence_persist_one_friction() {
     let (_root, runtime) = runtime();
     let store = runtime.sqlite_store().expect("store");
     let workspace_id = runtime.workspace_id().expect("workspace");
-    let files_root = runtime.data_root().join("frictions");
+    let files_root = crate::runtime::data_root(&runtime).join("frictions");
     let saw_empty = Arc::new(AtomicBool::new(false));
     let gate = Arc::new((
         Mutex::new(Gate {
@@ -211,7 +211,7 @@ fn concurrent_reporters_for_one_divergence_persist_one_friction() {
 
 #[test]
 fn retries_and_sibling_consumers_reuse_one_divergence_record() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &retries_and_sibling_consumers_reuse_one_divergence_record,
     )) {
         return;
@@ -220,7 +220,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
     let (root, runtime) = runtime();
     let store = runtime.sqlite_store().expect("store");
     let workspace_id = runtime.workspace_id().expect("workspace");
-    let files_root = runtime.data_root().join("frictions");
+    let files_root = crate::runtime::data_root(&runtime).join("frictions");
     let frictions =
         FrictionStore::open(store.clone(), &workspace_id, &files_root).expect("open friction");
     let at = Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap();

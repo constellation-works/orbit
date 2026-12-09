@@ -208,9 +208,10 @@ fn an_empty_unlocked_list_restores_the_markdown_lock() {
         "[workflow]\nunlocked_context_paths = []\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+        PressureProbe::calm(),
+    );
     write_files(
         &repo,
         &["docs/guide.md", "src/a.rs", "src/b.rs", "src/held.rs"],

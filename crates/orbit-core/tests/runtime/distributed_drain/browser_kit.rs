@@ -22,20 +22,18 @@ fn ui_claims_go_only_to_a_follower_that_reports_a_verified_kit() {
         pair.tasks[2].clone(),
     );
     for (task, tags) in [(&ui, json!(["UI"])), (&mac_ui, json!(["os:macos", "ui"]))] {
-        pair.wire
-            .owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task, "tags": tags, "model": "codex"}),
-            )
-            .expect("tag owner task");
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.update",
+            json!({"id": task, "tags": tags, "model": "codex"}),
+        )
+        .expect("tag owner task");
     }
     let kit_home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(HostOs::Linux))
-        .with_browser_kit_home(kit_home.path());
+    pair.follower = orbit_core::runtime::with_browser_kit_home(
+        orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux)),
+        kit_home.path(),
+    );
 
     let drain = pair.start_drain();
     let leaf = pair.running_leaf(&drain, 1);

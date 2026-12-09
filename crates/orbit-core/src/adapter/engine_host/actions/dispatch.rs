@@ -20,8 +20,8 @@ use crate::unit::{sweep_filing, workspace_auto};
 /// mode and base branch. Completion authority is deliberately not among them:
 /// it is granted per invocation by an operator and reaches the pipelines through
 /// run input, so no workspace configuration can silently turn it on.
-const COMPLETION_IS_NEVER_WORKSPACE_RESOLVED: crate::application::workflow::CompletionPolicy =
-    crate::application::workflow::CompletionPolicy::Review;
+const COMPLETION_IS_NEVER_WORKSPACE_RESOLVED: crate::app::run::CompletionPolicy =
+    crate::app::run::CompletionPolicy::Review;
 
 /// Whether `action` is dispatchable by this runtime — the capability probe
 /// behind `RuntimeHost::has_deterministic_action` [ORB-10385].
@@ -102,9 +102,13 @@ pub(crate) fn run_deterministic(
                 .cloned()
                 .unwrap_or(Value::Null);
 
-            runtime
-                .run_tool_with_context(tool_name, args, tool_context)
-                .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                tool_name,
+                args,
+                tool_context,
+            )
+            .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
         }
         // Retired Phase 4 stubs. These used to return structured skipped
         // success, which made unavailable git/API behavior look like a
@@ -162,8 +166,7 @@ pub(crate) fn run_deterministic(
             }))
         }
         // Publish only this workspace, with an explicit successful skip when unbound.
-        CoreDeterministicAction::TaskPublication => runtime
-            .run_task_publication()
+        CoreDeterministicAction::TaskPublication => crate::app::task::run_task_publication(runtime)
             .map_err(|error| DispatchError::action_failed(action, error.to_string())),
         // The opt-in daily retention sweep: audit rows and blobs, then old
         // terminal runs' pipeline state, settled applied journal rows, and
@@ -378,9 +381,13 @@ pub(crate) fn run_deterministic(
                     object.remove(field);
                 }
             }
-            runtime
-                .run_tool_with_context("orbit.task.locks.release", args, tool_context)
-                .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                "orbit.task.locks.release",
+                args,
+                tool_context,
+            )
+            .map_err(|err| DispatchError::action_failed(action, format!("{err}")))
         }
         // Submit a child v2 Job and block on its terminal state.
         // Chains `orbit.pipeline.invoke` + `orbit.pipeline.wait` so
@@ -499,16 +506,23 @@ fn plugin_tool_call(
         step.witnessed = Some(WitnessedProgramGrant { plugin, programs });
     }
 
-    runtime
-        .execute_in_process_tool_dispatch(
-            &tool_name,
-            args,
-            crate::adapter::command::ToolEntryPoint::Cli,
-            tool_context.session_context.clone(),
-            |args| runtime.run_tool_with_context(&tool_name, args, tool_context),
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| DispatchError::action_failed(action, error.to_string()))
+    crate::adapter::command::execute_in_process_tool_dispatch(
+        runtime,
+        &tool_name,
+        args,
+        crate::adapter::command::ToolEntryPoint::Cli,
+        tool_context.session_context.clone(),
+        |args| {
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                &tool_name,
+                args,
+                tool_context,
+            )
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| DispatchError::action_failed(action, error.to_string()))
 }
 
 fn resolve_workspace_ship_input(
@@ -516,7 +530,7 @@ fn resolve_workspace_ship_input(
     action: &str,
 ) -> Result<Value, DispatchError> {
     let mode = workspace_ship_mode(runtime);
-    let mut input = crate::application::workflow::build_ship_input(
+    let mut input = crate::app::run::build_ship_input(
         mode,
         runtime.workspace_base_branch(),
         &[],
@@ -529,7 +543,7 @@ fn resolve_workspace_ship_input(
     // build_ship_input deliberately omits base_sync for PR submissions. The
     // drain renders this output into each child, so make that default explicit
     // here without changing the public ship input contract.
-    if mode == crate::application::workflow::ShipMode::Pr {
+    if mode == crate::app::run::ShipMode::Pr {
         input["base_sync"] = Value::String("remote".to_string());
     }
     Ok(input)

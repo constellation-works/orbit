@@ -346,14 +346,17 @@ pub(super) fn observe_successor_member(
     };
     // A crash can precede checkpointing. Host step-start audit rows are
     // therefore evidence of a possible write even when no output exists.
-    let rows = rt.list_v2_audit_events(orbit_store::contract::V2AuditEventFilter {
-        workspace_id: rt.workspace_id()?,
-        run_id: Some(id.into()),
-        source: Some("v2_envelope".into()),
-        body_kinds: vec!["step_started".into()],
-        limit: Some(257),
-        ..Default::default()
-    })?;
+    let rows = crate::runtime::list_v2_audit_events(
+        rt,
+        orbit_store::contract::V2AuditEventFilter {
+            workspace_id: rt.workspace_id()?,
+            run_id: Some(id.into()),
+            source: Some("v2_envelope".into()),
+            body_kinds: vec!["step_started".into()],
+            limit: Some(257),
+            ..Default::default()
+        },
+    )?;
     if rows.len() > 256 {
         return Err(refuse(
             "newer execution audit exceeds the bounded inspection window",

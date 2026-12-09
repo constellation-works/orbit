@@ -36,7 +36,7 @@ use crate::app::run::resume::plan::ResumePlan;
 use crate::app::run::resume::resume_lineage_run_ids;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
-use crate::application::contracts::{ConflictSourceRepairRoute, EngineHostPort};
+use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
 use crate::runtime::run_input::carried_task_ids;
 
 #[derive(Deserialize)]

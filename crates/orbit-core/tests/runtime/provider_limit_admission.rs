@@ -57,21 +57,23 @@ impl Fixture {
     /// The runtime over the current configuration.
     fn runtime(&self) -> OrbitRuntime {
         let repo = self.root.path().join("repo");
-        OrbitRuntime::from_roots_with_binding(
-            &self.root.path().join("global"),
-            &repo.join(".orbit"),
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_provider_limit".into(),
-                task_partition_id: "ws_provider_limit".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: ShipMode::Local,
-                base_branch: Some("main".into()),
-            },
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &self.root.path().join("global"),
+                &repo.join(".orbit"),
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_provider_limit".into(),
+                    task_partition_id: "ws_provider_limit".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: ShipMode::Local,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
         )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
     }
 
     /// An admissible hard backlog task, on `crew` when one is named.
@@ -122,8 +124,9 @@ impl Fixture {
         exhausted: bool,
         resets_at: DateTime<Utc>,
     ) {
-        self.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            &self.runtime(),
+            &ProviderLimitObservation {
                 provider: provider.into(),
                 account: None,
                 model: None,
@@ -139,8 +142,9 @@ impl Fixture {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
 
     /// Every live reading in `orbit run readiness --json`.
@@ -162,8 +166,9 @@ impl Fixture {
     /// (exit 0 or not): exhausted, no window, from an error, resetting at
     /// `resets_at`.
     fn read_antigravity_quota(&self, resets_at: DateTime<Utc>) {
-        self.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            &self.runtime(),
+            &ProviderLimitObservation {
                 provider: "antigravity".into(),
                 account: None,
                 model: None,
@@ -179,8 +184,9 @@ impl Fixture {
                 run_id: Some("jrun-quota".into()),
                 crew: Some("flash".into()),
                 detail: "Individual quota reached. Resets in 20h52m17s.".into(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
 
     /// `task`'s entry in `orbit run readiness --json`.
@@ -333,8 +339,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
     let task = fx.task(None);
     let reset = (Utc::now() + Duration::days(4)).trunc_subsecs(6);
     let record = |used: f64, exhausted: bool, age: Duration| {
-        fx.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            &fx.runtime(),
+            &ProviderLimitObservation {
                 provider: "claude".into(),
                 account: None,
                 model: None,
@@ -350,8 +357,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     };
 
     // The store keeps a window's newest reading, so each one below is newer
@@ -405,8 +413,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
         .with_timezone(&Utc);
     let same_day_reset = same_day + Duration::days(4);
     let record_at = |used: f64, exhausted: bool, observed_at: DateTime<Utc>| {
-        fx.runtime()
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            &fx.runtime(),
+            &ProviderLimitObservation {
                 provider: "claude".into(),
                 account: None,
                 model: None,
@@ -422,8 +431,9 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     };
     let seven_day = || {
         task::provider_limits_view(&fx.runtime(), same_day)
@@ -1640,7 +1650,7 @@ fn creation_pool_draws_skip_provider_limited_crews() {
                 ),
             )
             .expect("write pool configuration");
-            OrbitRuntime::from_roots(&root.path().join("global"), &workspace)
+            orbit_core::composition::from_roots(&root.path().join("global"), &workspace)
                 .expect("reload runtime")
         };
         let runtime = configure("[\"implementer\"]");
@@ -1661,9 +1671,7 @@ fn creation_pool_draws_skip_provider_limited_crews() {
             crew: Some("implementer".into()),
             detail: "Individual quota reached".into(),
         };
-        runtime
-            .record_provider_limit(&reading)
-            .expect("record quota");
+        orbit_core::runtime::record_provider_limit(&runtime, &reading).expect("record quota");
         let add = |runtime: &OrbitRuntime, crew| {
             task::add_task(
                 runtime,
@@ -1704,9 +1712,7 @@ fn creation_pool_draws_skip_provider_limited_crews() {
         );
 
         reading.resets_at = Some(Utc::now() - Duration::minutes(1));
-        runtime
-            .record_provider_limit(&reading)
-            .expect("reset quota");
+        orbit_core::runtime::record_provider_limit(&runtime, &reading).expect("reset quota");
         let runtime = configure("[\"implementer\"]");
         let reset = add(&runtime, None);
         assert_eq!(reset.crew.as_deref(), Some("implementer"));

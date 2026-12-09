@@ -131,12 +131,14 @@ fn an_operator_comment_lands_under_an_execution_claim_and_nothing_else_does() {
     }
     let fixture = Fixture::new();
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
-    let runtime = OrbitRuntime::from_roots(
-        &fixture.root,
-        Path::new(shown["orbit_root"].as_str().unwrap()),
-    )
-    .unwrap()
-    .with_actor(ActorIdentity::human("claim-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(
+            &fixture.root,
+            Path::new(shown["orbit_root"].as_str().unwrap()),
+        )
+        .unwrap(),
+        ActorIdentity::human("claim-fixture"),
+    );
     let id = fixture.json(&["task", "list", "--json"])[0]["id"]
         .as_str()
         .unwrap()

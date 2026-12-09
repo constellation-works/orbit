@@ -589,19 +589,22 @@ fn run_audit(
     let mut seen = BTreeSet::new();
     let mut offset = 0;
     loop {
-        let page = rt.list_v2_audit_events(V2AuditEventFilter {
-            since: Some(since),
-            source: Some("v2_envelope".to_string()),
-            body_kinds: vec![
-                "step_recovery_attempted".to_string(),
-                "final_recovery_attempted".to_string(),
-                "experiment_overlay_applied".to_string(),
-            ],
-            limit: Some(AUDIT_PAGE),
-            offset: Some(offset),
-            oldest_first: true,
-            ..Default::default()
-        })?;
+        let page = crate::runtime::list_v2_audit_events(
+            rt,
+            V2AuditEventFilter {
+                since: Some(since),
+                source: Some("v2_envelope".to_string()),
+                body_kinds: vec![
+                    "step_recovery_attempted".to_string(),
+                    "final_recovery_attempted".to_string(),
+                    "experiment_overlay_applied".to_string(),
+                ],
+                limit: Some(AUDIT_PAGE),
+                offset: Some(offset),
+                oldest_first: true,
+                ..Default::default()
+            },
+        )?;
         let fetched = page.len();
         offset += fetched;
         for row in page {
@@ -697,15 +700,18 @@ fn step_outcomes(rt: &OrbitRuntime, run: &str) -> Result<BTreeMap<String, String
     let mut outcomes = BTreeMap::new();
     let mut offset = 0;
     loop {
-        let page = rt.list_v2_audit_events(V2AuditEventFilter {
-            run_id: Some(run.to_string()),
-            source: Some("v2_envelope".to_string()),
-            body_kinds: vec!["step_finished".to_string()],
-            limit: Some(AUDIT_PAGE),
-            offset: Some(offset),
-            oldest_first: true,
-            ..Default::default()
-        })?;
+        let page = crate::runtime::list_v2_audit_events(
+            rt,
+            V2AuditEventFilter {
+                run_id: Some(run.to_string()),
+                source: Some("v2_envelope".to_string()),
+                body_kinds: vec!["step_finished".to_string()],
+                limit: Some(AUDIT_PAGE),
+                offset: Some(offset),
+                oldest_first: true,
+                ..Default::default()
+            },
+        )?;
         let fetched = page.len();
         offset += fetched;
         for row in page {

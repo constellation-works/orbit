@@ -14,6 +14,7 @@ use super::candidacy::pilot_warning_candidacy_of;
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::batch_prepare::{
     BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
 };
@@ -24,7 +25,6 @@ use crate::app::task::{
     TaskAutomationPort, TaskCrewPoolPort, TaskDistributedPort, TaskRunReadPort,
 };
 use crate::app::task::{TaskListFilter, crew_named_by};
-use crate::application::contracts::ESCALATION_TRIAGE_JOB;
 
 /// Refuting a pilot finding takes the strongest reading of the source, so a
 /// triager with no purpose pool to draw from comes from this tier.

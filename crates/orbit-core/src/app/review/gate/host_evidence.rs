@@ -56,7 +56,7 @@ use crate::app::review::evidence::{
     canonical_requirements, covers_deferral, satisfied_external_evidence,
 };
 use crate::app::review::fulfilment_artifact_paths;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 impl Judgement {
     /// Run each `host_sandbox_test` requirement this settlement's host can
@@ -106,7 +106,7 @@ impl Judgement {
             return Ok(satisfied);
         }
         let arrived = satisfied_external_evidence(runtime, task_id, candidate)?;
-        let host_os = EvidenceHostOs::of_host(runtime.host_os());
+        let host_os = EvidenceHostOs::of_host(crate::runtime::host_os(runtime));
         let owner_required = self
             .required_validation_commands
             .clone()
@@ -144,8 +144,7 @@ impl Judgement {
                     detail: format!(
                         "the requirement needs {}; this host is {}",
                         os.as_str(),
-                        runtime
-                            .host_os()
+                        crate::runtime::host_os(runtime)
                             .map_or("an unknown OS", orbit_types::task::HostOs::as_str)
                     ),
                 })

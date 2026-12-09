@@ -8,16 +8,16 @@ use crate::app::task;
 /// shared deterministic writer against false human intervention [ORB-13916].
 #[test]
 fn system_writes_cannot_borrow_the_operator_for_history() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &system_writes_cannot_borrow_the_operator_for_history,
     )) {
         return;
     }
     let mut gated = gated_fixture("");
-    gated.fixture.runtime = gated
-        .fixture
-        .runtime
-        .with_actor(crate::ActorIdentity::human("human:daniel"));
+    gated.fixture.runtime = crate::runtime::with_actor(
+        gated.fixture.runtime,
+        crate::ActorIdentity::human("human:daniel"),
+    );
     let runtime = &gated.fixture.runtime;
     let before = task::get_task_history(runtime, &gated.task_id).expect("history");
     task::update_task_as_system(

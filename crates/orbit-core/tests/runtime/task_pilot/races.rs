@@ -570,13 +570,12 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
         .unwrap()
     };
     let mixed = request(&[held.id.clone(), eligible.id.clone()]);
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.pipeline.wait",
-            json!({"run_ids": [mixed.run_id], "timeout_seconds": 60}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.pipeline.wait",
+        json!({"run_ids": [mixed.run_id], "timeout_seconds": 60}),
+    )
+    .unwrap();
     let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &mixed.run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed, "{audit:?}");
     assert!(
@@ -594,13 +593,12 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
         .finalize_job_run(&holder, JobRunState::Success, Utc::now(), None)
         .unwrap();
     let retry = request(std::slice::from_ref(&held.id));
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.pipeline.wait",
-            json!({"run_ids": [retry.run_id], "timeout_seconds": 60}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.pipeline.wait",
+        json!({"run_ids": [retry.run_id], "timeout_seconds": 60}),
+    )
+    .unwrap();
     let children = workspace.jobs.list_job_runs("task_gate_pipeline").unwrap();
     assert_eq!(children.len(), 2, "{children:?}");
     assert_eq!(

@@ -60,7 +60,7 @@ fn fixture(global_config: &str) -> Fixture {
          entry: export.sh\n  interpreter: [sh]\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     Fixture {
         _root: root,
         runtime,

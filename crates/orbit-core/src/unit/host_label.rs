@@ -63,151 +63,148 @@ impl FleetLabelHost {
     }
 }
 
-impl OrbitRuntime {
-    /// Explicit task labels combined with every matching workspace tag rule.
-    pub(crate) fn effective_task_host_labels(
-        &self,
-        tags: &[String],
-        explicit: &[String],
-    ) -> Vec<String> {
-        self.tag_label_requirements()
-            .required_labels(tags, explicit)
-    }
+/// Explicit task labels combined with every matching workspace tag rule.
+pub(crate) fn effective_task_host_labels(
+    rt: &OrbitRuntime,
+    tags: &[String],
+    explicit: &[String],
+) -> Vec<String> {
+    rt.tag_label_requirements().required_labels(tags, explicit)
+}
 
-    /// This host, then every other executor whose census row in this
-    /// workspace was declared within the last seven days, each with its
-    /// effective labels. A census that cannot be read leaves this host
-    /// alone, so placement never admits more than this host can show.
-    pub(crate) fn fleet_label_hosts(&self) -> Vec<FleetLabelHost> {
-        let own = self.automation_machine_identity().map(str::to_string);
-        let mut hosts = vec![FleetLabelHost {
-            machine: own.clone().unwrap_or_else(|| LOCAL_HOST.to_string()),
-            local: true,
-            os: self.host_os(),
-            labels: self.host_labels(),
-            live: true,
-            seen_at: None,
-        }];
-        let now = Utc::now();
-        let recorded = match self.stores().tasks().recorded_executor_census() {
-            Ok(recorded) => recorded,
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.core.placement",
-                    %error,
-                    "could not read the executor census; label placement sees only this host"
-                );
-                return hosts;
-            }
-        };
-        let live = self
-            .stores()
-            .tasks()
-            .live_executor_census(now)
-            .map(|live| {
-                live.into_iter()
-                    .map(|entry| entry.machine_id)
-                    .collect::<BTreeSet<_>>()
-            })
-            .unwrap_or_default();
-        let cutoff = now - Duration::days(SERVING_LABEL_EVIDENCE_DAYS);
-        for entry in recorded {
-            if own.as_deref() == Some(entry.machine_id.as_str()) || entry.seen_at < cutoff {
-                continue;
-            }
-            let live = live.contains(&entry.machine_id);
-            hosts.push(FleetLabelHost {
-                machine: entry.machine_id,
-                local: false,
-                os: entry.capability.os,
-                labels: effective_host_labels(&entry.capability.labels, entry.capability.os),
-                live,
-                seen_at: Some(entry.seen_at),
-            });
+/// This host, then every other executor whose census row in this
+/// workspace was declared within the last seven days, each with its
+/// effective labels. A census that cannot be read leaves this host
+/// alone, so placement never admits more than this host can show.
+pub(crate) fn fleet_label_hosts(rt: &OrbitRuntime) -> Vec<FleetLabelHost> {
+    let own = rt.automation_machine_identity().map(str::to_string);
+    let mut hosts = vec![FleetLabelHost {
+        machine: own.clone().unwrap_or_else(|| LOCAL_HOST.to_string()),
+        local: true,
+        os: crate::runtime::host_os(rt),
+        labels: rt.host_labels(),
+        live: true,
+        seen_at: None,
+    }];
+    let now = Utc::now();
+    let recorded = match rt.stores().tasks().recorded_executor_census() {
+        Ok(recorded) => recorded,
+        Err(error) => {
+            tracing::warn!(
+                target: "orbit.core.placement",
+                %error,
+                "could not read the executor census; label placement sees only this host"
+            );
+            return hosts;
         }
-        hosts
+    };
+    let live = rt
+        .stores()
+        .tasks()
+        .live_executor_census(now)
+        .map(|live| {
+            live.into_iter()
+                .map(|entry| entry.machine_id)
+                .collect::<BTreeSet<_>>()
+        })
+        .unwrap_or_default();
+    let cutoff = now - Duration::days(SERVING_LABEL_EVIDENCE_DAYS);
+    for entry in recorded {
+        if own.as_deref() == Some(entry.machine_id.as_str()) || entry.seen_at < cutoff {
+            continue;
+        }
+        let live = live.contains(&entry.machine_id);
+        hosts.push(FleetLabelHost {
+            machine: entry.machine_id,
+            local: false,
+            os: entry.capability.os,
+            labels: effective_host_labels(&entry.capability.labels, entry.capability.os),
+            live,
+            seen_at: Some(entry.seen_at),
+        });
     }
+    hosts
+}
 
-    /// Refuse a `requires_labels` no registered serving host carries
-    /// together with the task's `os:` tags, naming the labels no host
-    /// carries and every known label set. The task is not written.
-    pub(crate) fn refuse_unservable_labels(
-        &self,
-        tags: &[String],
-        requires_labels: &[String],
-    ) -> Result<(), OrbitError> {
-        let required = self.effective_task_host_labels(tags, requires_labels);
-        let requires_labels = required.as_slice();
-        if requires_labels.is_empty() {
-            return Ok(());
-        }
-        let hosts = self.fleet_label_hosts();
-        if hosts.iter().any(|host| host.runs(tags, requires_labels)) {
-            return Ok(());
-        }
-        let carried = hosts
-            .iter()
-            .flat_map(|host| host.labels.iter().cloned())
-            .collect::<BTreeSet<_>>();
-        let missing = missing_host_labels(requires_labels, &carried);
-        let gap = if missing.is_empty() {
-            "no single host carries all of them together with the task's `os:` tags".to_string()
-        } else {
-            format!("no host carries {}", quoted_labels(&missing))
-        };
-        let known = hosts
-            .iter()
-            .map(FleetLabelHost::describe)
-            .collect::<Vec<_>>()
-            .join("; ");
-        Err(OrbitError::InvalidInput(format!(
-            "{REQUIRES_LABELS_FIELD} {} cannot be satisfied by any registered serving host: \
+/// Refuse a `requires_labels` no registered serving host carries
+/// together with the task's `os:` tags, naming the labels no host
+/// carries and every known label set. The task is not written.
+pub(crate) fn refuse_unservable_labels(
+    rt: &OrbitRuntime,
+    tags: &[String],
+    requires_labels: &[String],
+) -> Result<(), OrbitError> {
+    let required = effective_task_host_labels(rt, tags, requires_labels);
+    let requires_labels = required.as_slice();
+    if requires_labels.is_empty() {
+        return Ok(());
+    }
+    let hosts = fleet_label_hosts(rt);
+    if hosts.iter().any(|host| host.runs(tags, requires_labels)) {
+        return Ok(());
+    }
+    let carried = hosts
+        .iter()
+        .flat_map(|host| host.labels.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    let missing = missing_host_labels(requires_labels, &carried);
+    let gap = if missing.is_empty() {
+        "no single host carries all of them together with the task's `os:` tags".to_string()
+    } else {
+        format!("no host carries {}", quoted_labels(&missing))
+    };
+    let known = hosts
+        .iter()
+        .map(FleetLabelHost::describe)
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(OrbitError::InvalidInput(format!(
+        "{REQUIRES_LABELS_FIELD} {} cannot be satisfied by any registered serving host: \
              {gap}. Known label sets: {known}. Declare the labels in `machine.labels` on the \
              host that has the capability; a follower is known here once it has pulled from \
              this workspace",
-            quoted_labels(requires_labels)
-        )))
-    }
+        quoted_labels(requires_labels)
+    )))
+}
 
-    /// Why this host may not start `task` for its labels, or `None` when it
-    /// carries every one. When a grant pins the task here, the wait names
-    /// both the grant and the missing labels.
-    pub fn task_host_labels_wait(&self, task: &Task) -> Option<String> {
-        let required = self.effective_task_host_labels(&task.tags, &task.requires_labels);
-        if required.is_empty() {
-            return None;
-        }
-        required_labels_host_wait(task, &required, &self.host_labels())
+/// Why this host may not start `task` for its labels, or `None` when it
+/// carries every one. When a grant pins the task here, the wait names
+/// both the grant and the missing labels.
+pub fn task_host_labels_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+    let required = effective_task_host_labels(rt, &task.tags, &task.requires_labels);
+    if required.is_empty() {
+        return None;
     }
+    required_labels_host_wait(task, &required, &rt.host_labels())
+}
 
-    /// The named wait for `task` while no live host can run it for its
-    /// labels, reading the fleet once.
-    pub fn task_placement_wait(&self, task: &Task) -> Option<String> {
-        let required = self.effective_task_host_labels(&task.tags, &task.requires_labels);
-        if required.is_empty() {
-            return None;
-        }
-        label_placement_wait(task, &required, &self.fleet_label_hosts())
+/// The named wait for `task` while no live host can run it for its
+/// labels, reading the fleet once.
+pub fn task_placement_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+    let required = effective_task_host_labels(rt, &task.tags, &task.requires_labels);
+    if required.is_empty() {
+        return None;
     }
+    label_placement_wait(task, &required, &fleet_label_hosts(rt))
+}
 
-    /// The OS set of the known hosts that carry `requires_labels`, which a
-    /// creation-time crew draw narrows a task's `os:` requirement to.
-    /// `None` when the task requires no label.
-    pub(crate) fn label_carrier_oses(
-        &self,
-        requires_labels: &[String],
-    ) -> Option<BTreeSet<HostOs>> {
-        if requires_labels.is_empty() {
-            return None;
-        }
-        Some(
-            self.fleet_label_hosts()
-                .into_iter()
-                .filter(|host| missing_host_labels(requires_labels, &host.labels).is_empty())
-                .filter_map(|host| host.os)
-                .collect(),
-        )
+/// The OS set of the known hosts that carry `requires_labels`, which a
+/// creation-time crew draw narrows a task's `os:` requirement to.
+/// `None` when the task requires no label.
+pub(crate) fn label_carrier_oses(
+    rt: &OrbitRuntime,
+    requires_labels: &[String],
+) -> Option<BTreeSet<HostOs>> {
+    if requires_labels.is_empty() {
+        return None;
     }
+    Some(
+        fleet_label_hosts(rt)
+            .into_iter()
+            .filter(|host| missing_host_labels(requires_labels, &host.labels).is_empty())
+            .filter_map(|host| host.os)
+            .collect(),
+    )
 }
 
 /// Why any grant keeps a task off followers, regardless of the tool's kind.

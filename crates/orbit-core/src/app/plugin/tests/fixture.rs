@@ -56,7 +56,7 @@ impl PluginFixture {
             std::fs::create_dir_all(dir).expect("create fixture dir");
         }
         let runtime =
-            OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+            crate::composition::from_roots(&global_root, &workspace_root).expect("build runtime");
         Self {
             _home_env: home_env,
             _root: root,

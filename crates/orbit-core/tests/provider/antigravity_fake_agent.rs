@@ -45,7 +45,7 @@ impl Harness {
         let body = body.replace("{EDIT_PATH}", &edit_path.display().to_string());
         let program = fake_agy(dir.path(), &body, &argv_path, &stdin_path);
 
-        let runtime = OrbitRuntime::in_memory().expect("build runtime");
+        let runtime = orbit_core::composition::in_memory().expect("build runtime");
         seed_antigravity_executor(&runtime, &program, false);
         Self {
             _dir: dir,

@@ -18,7 +18,7 @@ use orbit_types::{
 
 use super::validation::invalid;
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// A linked run another machine executed, with the owner's evidence for it.
 pub(crate) struct ForeignExecution {

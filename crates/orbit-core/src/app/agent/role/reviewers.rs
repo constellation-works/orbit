@@ -32,7 +32,7 @@ use crate::app::agent::fact::{
 use crate::app::agent::score::{Occurrence, RowInput, Stat, Tally, Term, number, sample_units};
 use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, Problem, WindowBounds};
 use crate::app::task::FindingVerdict;
-use crate::application::statistics;
+use crate::unit::statistics;
 
 pub(super) const ROLE: RoleSpec = RoleSpec {
     unit: "settled reviews",

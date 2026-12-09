@@ -38,8 +38,14 @@ impl NoticeOwner {
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
         input["workspace"] = json!(self.runtime.workspace_id()?);
-        self.runtime
-            .execute_tool_command_with_session_context(tool, input, None, None, session)
+        crate::adapter::command::execute_tool_command_with_session_context(
+            &self.runtime,
+            tool,
+            input,
+            None,
+            None,
+            session,
+        )
     }
 
     fn calls(&self) -> usize {
@@ -75,10 +81,10 @@ struct NoticeFixture {
 impl NoticeFixture {
     fn new() -> Self {
         let mut fixture = Fixture::new();
-        let owner_runtime =
-            OrbitRuntime::from_roots(&fixture.global_root, &fixture.worktree.join(".orbit"))
-                .unwrap()
-                .without_worker_routing();
+        let owner_runtime = crate::runtime::without_worker_routing(
+            &crate::composition::from_roots(&fixture.global_root, &fixture.worktree.join(".orbit"))
+                .unwrap(),
+        );
         let owner = Arc::new(NoticeOwner {
             runtime: owner_runtime,
             calls: AtomicUsize::new(0),
@@ -100,11 +106,12 @@ impl NoticeFixture {
         fixture.binding.task_id = ids[0].clone();
         fixture.binding.owner_workspace_id = workspace_id.clone();
         fixture.binding.owner_destination = format!("{OWNER}/{workspace_id}");
-        fixture.runtime = fixture
-            .runtime
-            .without_worker_routing()
-            .with_worker_invocation(fixture.binding.clone(), owner.clone())
-            .unwrap();
+        fixture.runtime = crate::runtime::with_worker_invocation(
+            crate::runtime::without_worker_routing(&fixture.runtime),
+            fixture.binding.clone(),
+            owner.clone(),
+        )
+        .unwrap();
         Self {
             fixture,
             owner,
@@ -141,7 +148,7 @@ impl NoticeFixture {
 
 #[test]
 fn claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_broker() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &claimed_follower_posts_shows_and_closes_its_notice_on_the_owner_through_the_broker,
     )) {
         return;

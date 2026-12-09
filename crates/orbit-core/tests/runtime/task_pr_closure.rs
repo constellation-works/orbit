@@ -175,9 +175,11 @@ impl Fixture {
             std::fs::write(workspace_root.join("config.toml"), config).expect("write config");
         }
         let forge = FakeForge::default();
-        let runtime = OrbitRuntime::from_roots(&global_root, &workspace_root)
-            .expect("build test runtime")
-            .with_task_pr_forge(Arc::new(forge.clone()));
+        let runtime = orbit_core::runtime::with_task_pr_forge(
+            orbit_core::composition::from_roots(&global_root, &workspace_root)
+                .expect("build test runtime"),
+            Arc::new(forge.clone()),
+        );
         Self {
             _root: root,
             runtime,
@@ -188,21 +190,20 @@ impl Fixture {
 
     /// A backlog task with a plan, so it can enter every status.
     fn add_task(&self, title: &str) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": title,
-                    "description": "Fixture task whose PRs the forge holds.",
-                    "acceptance_criteria": ["Its PRs are handled on terminal decisions."],
-                    "complexity": "low",
-                    "workspace": self.repo_root.to_string_lossy(),
-                    "type": "feature",
-                    "model": "codex"
-                }),
-            )
-            .expect("add task");
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": title,
+                "description": "Fixture task whose PRs the forge holds.",
+                "acceptance_criteria": ["Its PRs are handled on terminal decisions."],
+                "complexity": "low",
+                "workspace": self.repo_root.to_string_lossy(),
+                "type": "feature",
+                "model": "codex"
+            }),
+        )
+        .expect("add task");
         let id = task["id"].as_str().expect("task id").to_string();
         self.update(json!({ "id": id, "plan": "1. Deliver it.", "model": "codex" }));
         self.update(json!({ "id": id, "status": "backlog", "model": "codex" }));
@@ -210,8 +211,7 @@ impl Fixture {
     }
 
     fn update(&self, input: Value) -> Value {
-        self.runtime
-            .run_tool("orbit.task.update", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
             .expect("update task")
     }
 
@@ -774,12 +774,10 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
 
     // Force does not authenticate an unbound publication. Refuse atomically,
     // then exercise the live-PR closure guard through the explicit discard.
-    let operator =
-        fx.runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            ));
+    let operator = orbit_core::runtime::with_actor(
+        fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     let before = task::get_task(&fx.runtime, &task_id).unwrap();
     let history = task::get_task_history(&fx.runtime, &task_id).unwrap();
     task::force_update_task_with_identity(
@@ -888,12 +886,10 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
 
     // Force does not authenticate an unbound publication. Refuse atomically,
     // then exercise the live-PR closure guard through the explicit discard.
-    let operator =
-        fx.runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            ));
+    let operator = orbit_core::runtime::with_actor(
+        fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     let before = task::get_task(&fx.runtime, &task_id).unwrap();
     let history = task::get_task_history(&fx.runtime, &task_id).unwrap();
     task::force_update_task_with_identity(

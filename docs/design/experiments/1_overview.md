@@ -24,7 +24,7 @@ Skill replacement and crew pools are live overlays. Allowlisted config values re
 Bearing: Orbit already has most of the parts an experiment needs, scattered across
 mechanisms that were each built for one purpose. **Tag instructions**
 (`[workflow.tag_instructions.<tag>]`,
-`crates/orbit-core/src/application/tag_instructions.rs`) give an activity extra instructions
+`crates/orbit-core/src/unit/tag_instruction.rs`) give an activity extra instructions
 read from a repository file at the run's base revision; `captured_tag_instructions` resolves
 them at the claim base into `AdmissionReceipt::tag_instructions` so a follower applies the same
 text. **Crew pool draws** (`crates/orbit-core/src/unit/crew_pool/draw.rs`) pick a
@@ -178,7 +178,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Assignment by reproducible draw | [2_design.md](./2_design.md#assignment) | — |
 | Outcomes, metrics and analysis | [2_design.md](./2_design.md#outcomes-and-analysis) | [ORB-20646], [ORB-18364], [ORB-18383] |
 | Conclusion and promotion | [2_design.md](./2_design.md#decision-and-promotion) | — |
-| Tag instructions and crew pool draws the experiment layers on | [tag_instructions.rs](../../../crates/orbit-core/src/application/tag_instructions.rs) | [ORB-18032] |
+| Tag instructions and crew pool draws the experiment layers on | [tag_instructions.rs](../../../crates/orbit-core/src/unit/tag_instruction.rs) | [ORB-18032] |
 | Dashboard and CLI surfaces | [2_design.md](./2_design.md#surfaces) | — |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 

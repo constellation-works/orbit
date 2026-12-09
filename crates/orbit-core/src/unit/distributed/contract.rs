@@ -14,8 +14,8 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use crate::OrbitRuntime;
+use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::crew::pre_landing_review_crew_unset;
-use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::unit::crew_pool::random_crew_ticket;
 
 /// The authorization reference an owner-policy completion carries: the config
@@ -119,7 +119,7 @@ pub(crate) fn distributed_owner_machine_id(rt: &OrbitRuntime) -> Option<String> 
 pub(crate) fn owner_validation_gates(rt: &OrbitRuntime) -> orbit_types::workflow::ValidationGates {
     orbit_types::workflow::ValidationGates {
         required_validation_commands: rt.workflow_required_validation_commands().to_vec(),
-        baseline_commands: rt.review_baseline_commands().to_vec(),
+        baseline_commands: crate::runtime::review_baseline_commands(rt).to_vec(),
         // [ORB-16855] The leaf judges light-delivery tags against the
         // owner's allow-list, which acceptance judges again.
         light_delivery_paths: Some(rt.workflow_light_delivery_paths().to_vec()),
@@ -170,7 +170,7 @@ pub(super) fn owner_ship_contract_for(
             crew: claim_review_crew(rt),
             budget: policy.review_budget(),
             required_validation_commands: Some(rt.workflow_required_validation_commands().to_vec()),
-            baseline_commands: rt.review_baseline_commands().to_vec(),
+            baseline_commands: crate::runtime::review_baseline_commands(rt).to_vec(),
             host_evidence: policy.review_host_evidence.value.clone(),
             selective_before_landing: None,
         }),

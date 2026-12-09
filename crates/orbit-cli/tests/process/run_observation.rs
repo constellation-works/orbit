@@ -355,7 +355,8 @@ VALUES (?1, ?2, 'fixture_job', 1, 'failed', '2026-09-20T03:00:00+00:00', \
     }
 
     fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit")).unwrap()
+        orbit_core::composition::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
+            .unwrap()
     }
 
     fn registered_runtime(&self) -> OrbitRuntime {
@@ -1506,9 +1507,8 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
 }
 
 fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: &Fixture) {
-    let rt = fx
-        .runtime()
-        .with_host_resource_probe(std::sync::Arc::new(CalmHost));
+    let rt =
+        orbit_core::runtime::with_host_resource_probe(fx.runtime(), std::sync::Arc::new(CalmHost));
     let tasks: Vec<_> = (0..7)
         .map(|idx| {
             let file = format!("task-{idx}.rs");

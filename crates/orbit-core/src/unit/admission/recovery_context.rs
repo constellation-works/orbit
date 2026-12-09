@@ -23,8 +23,8 @@ use std::path::Path;
 use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
-use crate::application::contracts::EngineHostPort;
 
 const RECONCILED: &str = "recovery_context_reconciled";
 const RUN_WINDOW: usize = 128;

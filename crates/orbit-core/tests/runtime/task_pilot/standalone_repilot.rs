@@ -31,15 +31,14 @@ fn stale_task(workspace: &Workspace, status: TaskStatus) -> Task {
         )
         .unwrap();
     }
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id, "model": "codex", "description": "Changed requirements."
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id, "model": "codex", "description": "Changed requirements."
+        }),
+    )
+    .unwrap();
     task
 }
 
@@ -98,26 +97,24 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 json!([task.id]),
                 "an explicit operator request can retry unchanged requirements"
             );
-            workspace
-                .runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": task.id, "model": "codex", "plan": "Administrative update."
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task.id, "model": "codex", "plan": "Administrative update."
+                }),
+            )
+            .unwrap();
             assert_eq!(discover(&workspace)["task_ids"], json!([]));
             // An envelope-only update writes empty typed documents and does not release the hold.
-            workspace
-                .runtime
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": task.id, "model": "codex", "priority": "low"
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task.id, "model": "codex", "priority": "low"
+                }),
+            )
+            .unwrap();
             assert_eq!(discover(&workspace)["task_ids"], json!([]));
             let mut edit = json!({"id": task.id, "model": "codex"});
             let expected_spec_doc = if malformed_partition {
@@ -127,10 +124,12 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 edit["description"] = json!("Requirements changed again.");
                 TaskDocumentKind::Description
             };
-            workspace
-                .runtime
-                .run_tool("orbit.task.update", edit)
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &workspace.runtime,
+                "orbit.task.update",
+                edit,
+            )
+            .unwrap();
             let updated_entries: Vec<_> = task::get_task_history(&workspace.runtime, &task.id)
                 .unwrap()
                 .into_iter()

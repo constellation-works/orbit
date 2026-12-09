@@ -12,9 +12,11 @@ fn ship_admission_wrapper(work: &Path) {
 
 /// Inserts one running local and one running pull drain, each resized to `ceiling`.
 fn seed_running_drains(fixture: &Fixture, ceiling: u32) {
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = chrono::Utc::now().to_rfc3339();
     for (run, job) in [
         ("jrun-budget-local", "workspace_auto_pipeline"),

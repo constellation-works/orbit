@@ -517,10 +517,12 @@ fn a_failed_landing_source_repair_admits_and_applies_preserved_fix() {
         git(&checkout, &["checkout", "--quiet", "--detach"]);
         force_branch(&f.repo, &f.branch, &published, false);
 
-        let inspection = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-            .unwrap();
+        let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.request("inspect"),
+        )
+        .unwrap();
         assert_eq!(inspection["binding"]["head_sha"], published, "{failed}");
         assert_eq!(
             inspection["binding"]["candidate_head_sha"], reviewed,
@@ -535,10 +537,12 @@ fn a_failed_landing_source_repair_admits_and_applies_preserved_fix() {
         submit["source_repair"]["policy_digest"] = inspection["policy_digest"].clone();
         submit["source_repair"]["unmet_acceptance"] =
             json!("the settled before-landing repair did not land; carry the preserved repair.");
-        let submitted = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", submit)
-            .unwrap();
+        let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            submit,
+        )
+        .unwrap();
         let id = submitted["run_id"].as_str().unwrap();
         f.wait(id);
         f.start_actions(id);
@@ -636,11 +640,13 @@ fn failed_landing_refusals(failed: &str) {
     let assert_both_refuse = |f: &Fixture, case: &str| {
         let case = format!("{failed}/{case}");
         let requeue_err = refused(f, false, &case);
-        let repair_err = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-            .expect_err(&format!("{case}: inspect unexpectedly succeeded"))
-            .to_string();
+        let repair_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.request("inspect"),
+        )
+        .expect_err(&format!("{case}: inspect unexpectedly succeeded"))
+        .to_string();
         assert!(
             requeue_err.contains("source repair") || requeue_err.contains("Nothing was changed"),
             "{case}: requeue={requeue_err}"
@@ -754,10 +760,12 @@ fn failed_landing_refusals(failed: &str) {
     }
 
     // Confirm the uncorrupted fixture still admits after all refusal checks.
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     assert_eq!(inspection["binding"]["head_sha"], published, "{failed}");
     assert_eq!(
         inspection["binding"]["candidate_head_sha"], reviewed,
@@ -854,10 +862,12 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
 
     // 1. Compacted review-less run (`skipped_steps` empty, `landing_push` checkpointed
     //    as `Success` with `Value::Null`) admits `inspect`.
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .expect("review-less success through watch_checks must admit inspect");
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .expect("review-less success through watch_checks must admit inspect");
     assert_eq!(inspection["binding"]["head_sha"], f.head);
     assert_eq!(inspection["binding"]["pull_request"], "17");
     assert_eq!(inspection["binding"]["branch"], f.branch);
@@ -870,10 +880,12 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     uncompacted_null.record_step(12, JobRunState::Success, Some(Value::Null), None);
     uncompacted_null.record_pipeline_output(LANDING_PUSH, Value::Null);
     orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &uncompacted_null).unwrap();
-    let uncompacted_inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .expect("uncompacted null landing_push without skipped_steps must admit inspect");
+    let uncompacted_inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .expect("uncompacted null landing_push without skipped_steps must admit inspect");
     assert_eq!(uncompacted_inspection["binding"]["head_sha"], f.head);
 
     let mut not_run = f.state.clone();
@@ -886,10 +898,12 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
         .unwrap()
         .remove(LANDING_PUSH);
     orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &not_run).unwrap();
-    let not_run_inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .expect("unreached landing_push must admit inspect");
+    let not_run_inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .expect("unreached landing_push must admit inspect");
     assert_eq!(not_run_inspection["binding"]["head_sha"], f.head);
 
     // 3. A real later publication (non-null output, or `Success` with missing
@@ -907,11 +921,13 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     real_push.record_step(12, JobRunState::Success, Some(push_output.clone()), None);
     real_push.record_pipeline_output(LANDING_PUSH, push_output);
     orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &real_push).unwrap();
-    let real_push_err = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .expect_err("real later publication without settled correction must be refused")
-        .to_string();
+    let real_push_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .expect_err("real later publication without settled correction must be refused")
+    .to_string();
     assert!(
         real_push_err.contains("later publication lacks an authenticated reviewer correction"),
         "{real_push_err}"
@@ -926,11 +942,13 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
         .unwrap()
         .remove(LANDING_PUSH);
     orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &missing_output).unwrap();
-    let missing_output_err = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .expect_err("Success landing_push with missing output must be refused")
-        .to_string();
+    let missing_output_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .expect_err("Success landing_push with missing output must be refused")
+    .to_string();
     assert!(
         missing_output_err.contains("later publication lacks an authenticated reviewer correction"),
         "{missing_output_err}"

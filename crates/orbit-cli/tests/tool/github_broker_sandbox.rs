@@ -8,7 +8,6 @@
 #![cfg(target_os = "linux")]
 #![allow(missing_docs, clippy::expect_used, clippy::unwrap_used)]
 
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_core::test_support::fixture_engine::PluginBrokerRun;
@@ -159,7 +158,8 @@ fn sandbox_fixture() {
     assert_eq!(host["count"], 1, "{host}");
 
     let global = home.join(".orbit");
-    let runtime = OrbitRuntime::from_roots(&global, &work.join(".orbit")).expect("host runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &work.join(".orbit")).expect("host runtime");
     let profile = ResolvedFsProfile {
         name: "github_probe".to_string(),
         read: vec!["/**".to_string()],

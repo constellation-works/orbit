@@ -12,9 +12,11 @@ fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe()
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let drain = "jrun-auth-drain";
     let leaf = "jrun-auth-leaf";
     let at = chrono::Utc::now();

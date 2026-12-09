@@ -23,7 +23,7 @@ fn runtime() -> (OrbitRuntime, tempfile::TempDir) {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     (runtime, root)
 }
 
@@ -84,9 +84,9 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
         None,
     )
     .unwrap();
-    let before = runtime
-        .run_tool("orbit.friction.stats", json!({}))
-        .expect("settled stats");
+    let before =
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.friction.stats", json!({}))
+            .expect("settled stats");
     assert_eq!(
         tasks_done(&before, "grok"),
         0,
@@ -151,9 +151,9 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
     ready_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("writer publishes the decided envelope");
-    let during = runtime
-        .run_tool("orbit.friction.stats", json!({}))
-        .expect("stats during apply");
+    let during =
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.friction.stats", json!({}))
+            .expect("stats during apply");
     let released = release_tx.send(());
     writer
         .join()
@@ -257,17 +257,20 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
     )
     .unwrap();
 
-    runtime
-        .run_tool(
-            "orbit.friction.add",
-            json!({"body": "Period filter parity", "model": "grok"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.add",
+        json!({"body": "Period filter parity", "model": "grok"}),
+    )
+    .unwrap();
 
     let month = chrono::Utc::now().format("%Y-%m").to_string();
-    let in_period = runtime
-        .run_tool("orbit.friction.stats", json!({"month": month}))
-        .expect("in-period stats");
+    let in_period = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.stats",
+        json!({"month": month}),
+    )
+    .expect("in-period stats");
     assert!(in_period.get("notes").is_none(), "{in_period}");
     assert_eq!(
         in_period["by_family"]["grok"],
@@ -277,9 +280,12 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
 
     let future_from = (chrono::Utc::now() + chrono::Duration::hours(1))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let after_period = runtime
-        .run_tool("orbit.friction.stats", json!({"from": future_from}))
-        .expect("after-period stats");
+    let after_period = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.stats",
+        json!({"from": future_from}),
+    )
+    .expect("after-period stats");
     assert!(after_period.get("notes").is_none(), "{after_period}");
     assert_eq!(
         after_period["by_family"]["grok"],
@@ -338,12 +344,12 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
         None,
     )
     .unwrap();
-    runtime
-        .run_tool(
-            "orbit.friction.add",
-            json!({"body": "Pending commit report", "model": "grok"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.add",
+        json!({"body": "Pending commit report", "model": "grok"}),
+    )
+    .unwrap();
 
     let bundle = bundle_dir(&runtime, &done_task.id);
     let events_before = std::fs::read(bundle.join("events.jsonl")).unwrap();
@@ -388,9 +394,12 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     });
 
     let pending_stats = tracing::subscriber::with_default(subscriber, || {
-        runtime
-            .run_tool("orbit.friction.stats", json!({"month": month}))
-            .expect("date-filtered stats must surface incomplete coverage rather than fail")
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.friction.stats",
+            json!({"month": month}),
+        )
+        .expect("date-filtered stats must surface incomplete coverage rather than fail")
     });
     assert!(lease.exists(), "dead commit lease must remain untouched");
     assert_eq!(
@@ -437,9 +446,12 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&database, std::fs::Permissions::from_mode(0o400)).unwrap();
-        let ro_stats = runtime
-            .run_tool("orbit.friction.stats", json!({"month": month}))
-            .expect("read-only date-filtered stats must succeed with incomplete coverage");
+        let ro_stats = orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.friction.stats",
+            json!({"month": month}),
+        )
+        .expect("read-only date-filtered stats must succeed with incomplete coverage");
         std::fs::set_permissions(&database, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(
             ro_stats["by_family"]["grok"],
@@ -461,9 +473,12 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     task::get_task_history(&runtime, &done_task.id).unwrap();
     assert_eq!(journal_state().as_deref(), Some("aborted"));
     assert!(!lease.exists());
-    let settled_stats = runtime
-        .run_tool("orbit.friction.stats", json!({"month": month}))
-        .expect("settled stats after ordinary recovery");
+    let settled_stats = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.stats",
+        json!({"month": month}),
+    )
+    .expect("settled stats after ordinary recovery");
     assert!(settled_stats.get("notes").is_none(), "{settled_stats}");
     assert_eq!(
         settled_stats["by_family"]["grok"],

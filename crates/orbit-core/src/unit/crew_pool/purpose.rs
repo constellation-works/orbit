@@ -19,9 +19,9 @@ use super::pool::PoolHost;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::BASELINE_RED_REPAIR_TAG;
-use crate::application::contracts::{
-    CI_FAILURE_TAG, CODE_SCANNING_TAG, CrewCandidate, DEPENDABOT_TAG,
-    RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
+use crate::app::task::CrewCandidate;
+use crate::unit::crew_pool::{
+    CI_FAILURE_TAG, CODE_SCANNING_TAG, DEPENDABOT_TAG, RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
 };
 
 /// The enabled members of `purpose`'s `workflow.purpose_crews` pool, with

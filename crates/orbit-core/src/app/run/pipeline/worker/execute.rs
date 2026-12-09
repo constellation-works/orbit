@@ -216,11 +216,14 @@ pub(super) fn execute_started_pipeline_run(
         crew_pool::record_run_crew_for_job(rt, &run.run_id, &input, yaml_path, bundle)?;
 
         if announce_start {
-            rt.record_event(OrbitEvent::JobRunStarted {
-                job_id: run.job_id.clone(),
-                run_id: run.run_id.clone(),
-                attempt: run.attempt,
-            })?;
+            crate::runtime::record_event(
+                rt,
+                OrbitEvent::JobRunStarted {
+                    job_id: run.job_id.clone(),
+                    run_id: run.run_id.clone(),
+                    attempt: run.attempt,
+                },
+            )?;
         }
 
         // [ORB-10470] The run's own persisted checkpoints are the resume

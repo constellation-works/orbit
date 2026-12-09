@@ -186,24 +186,33 @@ fn a_forge_outage_holds_the_claim_and_the_same_head_reaches_pr_open() {
 
     let record = pair.admission(&leaf);
     let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
-    let bound = OrbitRuntime::from_roots(&pair.follower.global_root(), &follower.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(Some(FOLLOWER.into()))
-        .with_coordination_write_owner(Some(OWNER.into()))
-        .with_drain_owner_transport(pair.wire.clone())
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: task.clone(),
-                claim_id: claim.claim_id.clone(),
-                execution: claim.executed_on.clone(),
-                bound_run_id: leaf.clone(),
-            },
-            Arc::new(ToOwner(pair.wire.owner.clone())),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(
+                orbit_core::runtime::with_automation_machine_identity(
+                    orbit_core::composition::from_roots(
+                        &pair.follower.global_root(),
+                        &follower.join(".orbit"),
+                    )
+                    .unwrap(),
+                    Some(FOLLOWER.into()),
+                ),
+                Some(OWNER.into()),
+            ),
+            pair.wire.clone(),
+        ),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: task.clone(),
+            claim_id: claim.claim_id.clone(),
+            execution: claim.executed_on.clone(),
+            bound_run_id: leaf.clone(),
+        },
+        Arc::new(ToOwner(pair.wire.owner.clone())),
+    )
+    .unwrap();
 
     // The leaf's checkpoints through `validate`, as its pipeline state holds
     // them after review and validation passed on `head`.

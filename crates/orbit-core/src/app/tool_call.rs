@@ -9,7 +9,7 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Map, Value};
 
 use super::exec;
-use crate::application::contracts::ToolInvocationPort;
+use crate::runtime::tool_exec::CapabilityEnforcement;
 use crate::{Core, OrbitRuntime};
 
 /// One command's fields, named as its verb's registry spec declares them,
@@ -63,6 +63,51 @@ pub(crate) struct Caller {
     pub(crate) activity: Option<ActivityBinding>,
     pub(crate) agent: Option<String>,
     pub(crate) model: Option<String>,
+}
+
+/// Tool invocation an app reaches through a port the adapter implements
+/// [ORB-22004]. Every call still runs the adapter's tool chokepoint, which
+/// holds the audit trail, entry-point attribution and capability check, so a
+/// caller gets the same record it always did.
+pub(crate) trait ToolInvocationPort {
+    /// A CLI-entry call under the caller's session, as
+    /// `execute_tool_command_with_session_context` runs it.
+    fn run_tool_command_with_session(
+        &self,
+        name: &str,
+        input: Value,
+        agent_override: Option<String>,
+        model_override: Option<String>,
+        session_context: ToolSessionContext,
+    ) -> Result<Value, OrbitError>;
+
+    /// A registered tool run with `tool_context`, under the default
+    /// capability enforcement.
+    fn run_tool_with_context(
+        &self,
+        name: &str,
+        input: Value,
+        tool_context: ToolContext,
+    ) -> Result<Value, OrbitError>;
+
+    /// [`Self::run_tool_with_context`] with the caller's capability enforcement.
+    fn run_tool_with_enforcement(
+        &self,
+        name: &str,
+        input: Value,
+        tool_context: ToolContext,
+        enforcement: CapabilityEnforcement,
+    ) -> Result<Value, OrbitError>;
+
+    /// The admission a dispatch of `name` would pass, without running the
+    /// tool: enabled, active and the capability floors.
+    fn authorize_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        tool_context: &ToolContext,
+        enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError>;
 }
 
 /// The session the dashboard calls a registry tool with.

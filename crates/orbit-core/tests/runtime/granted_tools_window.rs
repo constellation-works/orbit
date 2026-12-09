@@ -39,7 +39,7 @@ fn fixture(status: TaskStatus) -> (tempfile::TempDir, OrbitRuntime, PathBuf, Tas
             "base",
         ],
     );
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {

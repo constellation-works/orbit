@@ -79,7 +79,7 @@ pub(super) fn owed_codeql_requirement() -> ReviewEvidenceRequirement {
 /// rule covers `paths`, on a follower running `os`; its review admitted.
 fn leaf_on(os: HostOs, paths: &str) -> (ReviewedLeaf, Value) {
     let mut leaf = ReviewedLeaf::admit_with_configs(&codeql_rule(paths), "");
-    leaf.bound = leaf.bound.clone().with_host_os(Some(os));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(os));
     let admitted = leaf.admit_review();
     (leaf, admitted)
 }
@@ -280,7 +280,7 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
             .unwrap();
             pair.launched_leaf(drain, 1, std::process::id())
         });
-        leaf.bound = leaf.bound.clone().with_host_os(Some(os));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(os));
         let admitted = leaf.admit_review();
         let expected = if owed {
             json!([owed_codeql_requirement()])
@@ -337,7 +337,7 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
 /// rule's evidence: the rename's source name is a changed path too.
 fn a_rename_out_of_a_rule_still_owes_its_evidence() {
     let mut leaf = ReviewedLeaf::admit_with_configs(&codeql_rule("src/**"), "");
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     let repo = leaf.pair.follower_repo.clone();
     // Replace the implementation commit with a pure rename of the unchanged
     // file, so Git records it as a rename rather than a delete and an add.
@@ -467,7 +467,7 @@ fn a_mac_reviewers_named_linux_only_evidence_holds_instead_of_blocking() {
 /// hosted job instead of becoming the owner's.
 fn a_mac_before_landing_review_holds_named_codeql_without_a_declared_hosted_check() {
     let mut leaf = ReviewedLeaf::admit_before_landing();
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let admitted = leaf.admit_review();
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
@@ -526,7 +526,7 @@ fn a_mac_before_landing_review_holds_named_codeql_without_a_declared_hosted_chec
 /// synthesizing their required records rather than blocking as incomplete.
 fn a_mac_before_landing_review_owes_named_linux_tests_with_separated_filters() {
     let mut leaf = ReviewedLeaf::admit_before_landing();
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let admitted = leaf.admit_review();
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
@@ -623,7 +623,7 @@ fn a_mac_reviewers_failed_linux_only_check_still_blocks() {
         },
     ] {
         let mut leaf = ReviewedLeaf::admit_before_landing();
-        leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
         leaf.gate_input["before_landing"] = json!(true);
         let admitted = leaf.admit_review();
         let mut reviewer_report = claimed_review_report(
@@ -669,7 +669,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
     use std::os::unix::fs::PermissionsExt;
 
     let mut leaf = ReviewedLeaf::admit_with_configs(&codeql_rule("**/*.rs"), "");
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     let (root, origin) = publish_origin(&leaf);
     let follower_repo = leaf.pair.follower_repo.clone();
     let script = follower_repo.join("scripts/codeql-rust-local.sh");
@@ -1006,11 +1006,10 @@ fn attach_passed_command(
         created_by: None,
     };
     task::update_task_with_identity(
-        &owner
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            )),
+        &orbit_core::runtime::with_actor(
+            owner.clone(),
+            orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+        ),
         &leaf.task,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![
@@ -1053,7 +1052,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         ),
         "",
     );
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let (_root, origin) = publish_origin(&leaf);
 
@@ -1239,7 +1238,7 @@ fn a_failed_check_matching_a_workspace_rule_still_blocks() {
              command = \"{SANDBOX}\"\nartifact = \"{SANDBOX_ARTIFACT}\"\n"
         );
         let mut leaf = ReviewedLeaf::admit_with_configs(&rule, "");
-        leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Linux));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Linux));
         let admitted = leaf.admit_review();
         leaf.put_report(&claimed_review_report(
             &admitted,

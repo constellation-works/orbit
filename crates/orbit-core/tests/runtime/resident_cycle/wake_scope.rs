@@ -298,19 +298,18 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
     let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert_eq!(shown["stalled"], false, "{shown}");
     fx.stop_run(&skip, JobRunState::Success);
-    let request = fx
-        .runtime
-        .run_tool(
-            "orbit.decision.raise",
-            json!({
-                "task_id": acted, "model": "codex", "question": "Which next step?",
-                "options": [
-                    {"label": "Proceed", "consequence": "Proceed now.", "recommended": true},
-                    {"label": "Wait", "consequence": "Wait for later."}
-                ]
-            }),
-        )
-        .unwrap();
+    let request = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({
+            "task_id": acted, "model": "codex", "question": "Which next step?",
+            "options": [
+                {"label": "Proceed", "consequence": "Proceed now.", "recommended": true},
+                {"label": "Wait", "consequence": "Wait for later."}
+            ]
+        }),
+    )
+    .unwrap();
     fx.update_task(
         &watched,
         TaskUpdateParams {

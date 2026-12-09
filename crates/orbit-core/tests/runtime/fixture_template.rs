@@ -126,7 +126,7 @@ fn open(root: &Path, seeded: bool) -> OrbitRuntime {
     if seeded {
         seed_store(&global);
     }
-    OrbitRuntime::from_roots(&global, &workspace).unwrap()
+    orbit_core::composition::from_roots(&global, &workspace).unwrap()
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {

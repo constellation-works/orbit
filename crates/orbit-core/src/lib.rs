@@ -1,9 +1,9 @@
-//! Directional application operations, adapters, bootstrap, and composition
-//! over the `orbit-runtime` kernel.
+//! Directional apps, units, adapters, bootstrap, and composition over the
+//! `orbit-runtime` kernel.
 //!
 //! This crate assembles all subsystems into the `OrbitRuntime` and owns the
-//! use cases. Composition loads resolved config and joins bootstrap,
-//! application operations, adapters, and the runtime kernel.
+//! use cases. Composition loads resolved config and joins bootstrap, apps,
+//! adapters, and the runtime kernel.
 //!
 //! # Public face
 //! The crate exports three things: [`app`], one module per subject; [`Core`],
@@ -13,12 +13,13 @@
 //! audits it, and renders the `Outcome`. A type or function a surface or
 //! `orbit-cmd` names is re-exported from the app that owns its subject.
 //!
-//! Shared use cases live in `unit` and `application`, protocol translation in
-//! `adapter`, and the runtime kernel is the `orbit-runtime` crate, which
-//! `runtime` re-exports inside this crate beside the `OrbitRuntime` that owns
-//! it. The kernel never calls an application method: a mechanism that needs
-//! a use case's answer takes it as an argument, and a flow that needs both
-//! lives here. These modules are crate-private in a shipped build.
+//! Shared use cases live in `unit`, one-shot data migrations in `migrate`,
+//! protocol translation in `adapter`, and the runtime kernel is the
+//! `orbit-runtime` crate, which `runtime` re-exports inside this crate beside
+//! the `OrbitRuntime` that owns it. The kernel never calls a use case: a
+//! mechanism that needs a use case's answer takes it as an argument, and a
+//! flow that needs both lives here. These modules are crate-private in a
+//! shipped build.
 //!
 //! # Dependency direction
 //! orbit-common, orbit-store, orbit-policy, orbit-tools, orbit-search, orbit-engine
@@ -38,7 +39,7 @@
 #[cfg(test)]
 orbit_common::isolate_test_process!();
 
-// `adapter`, `application`, `bootstrap`, `composition` and `runtime` are
+// `adapter`, `bootstrap`, `composition`, `migrate`, `runtime` and `unit` are
 // crate-private in a shipped build and public under the dev-only
 // `test-support` feature, so integration fixtures can seed and inspect them.
 // A shipped build has no such consumer, so an item only a fixture reaches is
@@ -57,14 +58,6 @@ mod fan_out;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub mod application;
-
-#[cfg(not(feature = "test-support"))]
-#[allow(dead_code, unused_imports)]
-pub(crate) mod application;
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub mod bootstrap;
 
 #[cfg(not(feature = "test-support"))]
@@ -78,6 +71,14 @@ pub mod composition;
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod composition;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod migrate;
+
+#[cfg(not(feature = "test-support"))]
+#[allow(dead_code, unused_imports)]
+pub(crate) mod migrate;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -149,14 +150,11 @@ pub mod test_support {
         with_decision_raise_checkpoint, with_handoff_landing_lock_probe,
         with_handoff_landing_merge_checkpoint,
     };
-    /// Fail this thread's next plugin-manifest digest record as a store error.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
-    /// Fail this thread's next rollback after a plugin digest record fails.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_manifest_restore;
-    /// Run a competing plugin migration before this thread publishes a manifest.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::with_plugin_manifest_publish_hook;
     /// Fail this thread's next managed auto-task manifest digest write.
-    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::{
+    use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;
+    /// Fail this thread's next plugin-manifest digest record as a store error.
+    pub use crate::migrate::tool_name::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
+    pub use crate::migrate::tool_name::plugin_manifest_publish_hook::{
         fail_next_auto_task_manifest_restore, fail_next_auto_task_manifest_write,
         with_auto_task_publish_hook,
     };
@@ -211,6 +209,10 @@ pub mod test_support {
     /// Shorten the task-commit lock deadline of the boundary sections entered
     /// on this thread, for tests of what follows a lock timeout.
     pub use orbit_store::test_support::with_task_commit_lock_timeout;
+    /// Fail this thread's next rollback after a plugin digest record fails.
+    pub use publish_hook::fail_next_plugin_manifest_restore;
+    /// Run a competing plugin migration before this thread publishes a manifest.
+    pub use publish_hook::with_plugin_manifest_publish_hook;
 
     use crate::app::routine::{
         RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
@@ -242,7 +244,7 @@ pub mod test_support {
         global_root: &std::path::Path,
         workspace_root: &std::path::Path,
     ) -> Result<crate::OrbitRuntime, crate::OrbitError> {
-        crate::OrbitRuntime::from_roots(global_root, workspace_root)
+        crate::composition::from_roots(global_root, workspace_root)
     }
 
     /// Supply a different caller snapshot while keeping the fixture's runtime state.
@@ -250,7 +252,7 @@ pub mod test_support {
         runtime: crate::OrbitRuntime,
         env: orbit_common::Env,
     ) -> crate::OrbitRuntime {
-        crate::OrbitRuntime::from_kernel(runtime.into_kernel().with_test_env(env))
+        crate::runtime::from_kernel(crate::runtime::into_kernel(runtime).with_test_env(env))
     }
 
     /// Serve the production broker dispatch in an isolated test whose peer is the test process.
@@ -319,11 +321,10 @@ pub(crate) use app::run::{
     PipelineWaitStatus, ShipModeResolutionProfile, ShipRunRequest,
 };
 pub(crate) use app::run::{
-    DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
+    CompletionPolicy, DrainEntryPoint, ShipMode, find_workflow, resolved_ship_mode,
 };
-pub(crate) use application::contracts::DrainEntryPoint;
-pub(crate) use application::workflow::{
-    CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,
+pub(crate) use app::run::{
+    DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
 pub(crate) use orbit_common::security::redaction::redact_sensitive_env_text;
 pub(crate) use orbit_common::{NotFoundKind, OrbitError};

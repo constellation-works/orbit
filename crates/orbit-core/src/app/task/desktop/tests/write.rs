@@ -122,11 +122,11 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     let _gh = provider_reports_pr_17();
     let (_root, runtime) = test_runtime();
     let forge = Arc::new(ReplayForge::default());
-    let runtime = runtime.with_task_pr_forge(forge.clone());
+    let runtime = crate::runtime::with_task_pr_forge(runtime, forge.clone());
     let frictions = FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        crate::runtime::data_root(&runtime).join("frictions"),
     )
     .expect("friction store");
     let friction = frictions
@@ -284,12 +284,12 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
 
     // A human reopens the target and the forge lists #12 again; neither
     // successful effect is repeated on another replay.
-    runtime
-        .run_tool(
-            "orbit.friction.update",
-            json!({"id": friction, "status": "open"}),
-        )
-        .expect("human reopens target");
+    crate::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.friction.update",
+        json!({"id": friction, "status": "open"}),
+    )
+    .expect("human reopens target");
     *forge.open.lock().unwrap() = open_prs.to_vec();
     rewrite_receipt_notes(&runtime, &task.id, false);
     let history = task::get_task_history(&runtime, &task.id).unwrap();

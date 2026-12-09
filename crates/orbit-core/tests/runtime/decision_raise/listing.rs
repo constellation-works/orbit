@@ -1,7 +1,6 @@
 //! Regression for the reproduced per-process decision bundle scan cost.
 
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
@@ -157,7 +156,8 @@ fn fresh_processes_reuse_decision_proofs() {
         let spec: Value =
             serde_json::from_slice(&std::fs::read(root.join("listing.json")).unwrap()).unwrap();
         let runtime =
-            OrbitRuntime::from_roots(&root.join("global"), &root.join("repo/.orbit")).unwrap();
+            orbit_core::composition::from_roots(&root.join("global"), &root.join("repo/.orbit"))
+                .unwrap();
         let expected = match phase.as_str() {
             "cold" => 5,
             "warm" => 1,
@@ -166,7 +166,12 @@ fn fresh_processes_reuse_decision_proofs() {
             _ => panic!("unknown phase"),
         };
         let listed = counted(expected, &phase, || {
-            runtime.run_tool("orbit.decision.list", json!({})).unwrap()
+            orbit_core::adapter::tool_execution::run_tool(
+                &runtime,
+                "orbit.decision.list",
+                json!({}),
+            )
+            .unwrap()
         });
         let expected_open = if phase == "changed" || phase == "corrupt" {
             2
@@ -184,9 +189,12 @@ fn fresh_processes_reuse_decision_proofs() {
                 "fresh-process cache preserves the exact tool envelope"
             );
             let closed = counted(1, "include closed", || {
-                runtime
-                    .run_tool("orbit.decision.list", json!({"include_closed": true}))
-                    .unwrap()
+                orbit_core::adapter::tool_execution::run_tool(
+                    &runtime,
+                    "orbit.decision.list",
+                    json!({"include_closed": true}),
+                )
+                .unwrap()
             });
             assert_eq!(closed["count"], 2, "{closed}");
             assert!(
@@ -200,12 +208,12 @@ fn fresh_processes_reuse_decision_proofs() {
             // The history listing is served from the closed projection: only
             // the task with an open request is read again.
             let history = counted(1, "closed history summary", || {
-                runtime
-                    .run_tool(
-                        "orbit.decision.list",
-                        json!({"state": "answered", "projection": "summary", "q": "closed option"}),
-                    )
-                    .unwrap()
+                orbit_core::adapter::tool_execution::run_tool(
+                    &runtime,
+                    "orbit.decision.list",
+                    json!({"state": "answered", "projection": "summary", "q": "closed option"}),
+                )
+                .unwrap()
             });
             assert_eq!(history["total"], 1, "{history}");
             assert_eq!(

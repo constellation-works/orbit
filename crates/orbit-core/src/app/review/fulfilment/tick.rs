@@ -20,9 +20,9 @@ use crate::OrbitRuntime;
 use crate::app::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::app::task;
+use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
-use crate::application::contracts::RetryKey;
 
 /// What one fulfilment tick did.
 #[derive(Debug, Default)]

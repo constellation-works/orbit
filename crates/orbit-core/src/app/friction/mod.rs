@@ -36,7 +36,7 @@ use serde_json::{Map, Value, json};
 use super::exec::{self, App, Operation};
 use crate::Core;
 use crate::app::exec::Caller;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::unit::friction as scope;
 
 // What the worker's owner-routed friction write shares with `add`.

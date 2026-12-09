@@ -19,12 +19,12 @@ fn assert_owner_artifact(fixture: &CleanLeaf, path: &str, content: &[u8], media:
     use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 
     let owner = &fixture.pair.wire.owner;
-    let public = owner
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({"id": fixture.task, "path": path}),
-        )
-        .expect("the artifact is readable through the owner's public tool");
+    let public = orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.artifact.get",
+        json!({"id": fixture.task, "path": path}),
+    )
+    .expect("the artifact is readable through the owner's public tool");
     assert_eq!(public["media_type"], media);
     if let Ok(expected_text) = std::str::from_utf8(content) {
         assert_eq!(public["encoding"], "utf8");

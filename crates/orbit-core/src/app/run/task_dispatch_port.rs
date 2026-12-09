@@ -14,9 +14,9 @@ use super::pilot_submit::{
 };
 use super::{DeliveryRecoveryAuthority, submit_delivery_recovery};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
+use crate::app::task::RetryKey;
 use crate::app::task::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::{TaskDispatchPort, ToolCaller};
-use crate::application::contracts::RetryKey;
 
 /// Why a managed run cannot resume a delivery, and what can.
 const RESUME_DELIVERY_REFUSAL: &str = concat!(

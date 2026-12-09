@@ -9,8 +9,8 @@ use super::super::prepare::hydration_test_hook;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
     task::add_task(

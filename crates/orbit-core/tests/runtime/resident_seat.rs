@@ -84,7 +84,7 @@ fn runtime_at(root: &Path, workspace_name: &str) -> OrbitRuntime {
         ("CODEX_THREAD_ID", None::<&str>),
         ("GEMINI_CLI", None::<&str>),
     ]);
-    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
 /// The seat, start time and default rights every keeper scenario starts from.
@@ -164,17 +164,17 @@ fn call(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, Strin
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
     };
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session,
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 fn show(runtime: &OrbitRuntime, target: &str) -> Value {
@@ -716,7 +716,8 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
     )
     .unwrap();
     let beta_runtime =
-        OrbitRuntime::from_roots(&runtime.global_root(), &beta_root.join(".orbit")).unwrap();
+        orbit_core::composition::from_roots(&runtime.global_root(), &beta_root.join(".orbit"))
+            .unwrap();
     let beta_core = core_of(&beta_runtime);
     set_keeper_enabled(&beta_runtime, true);
     // At 07:30, `beta` (index 1 after `alpha`) has not reached its 08:00 staggered start.

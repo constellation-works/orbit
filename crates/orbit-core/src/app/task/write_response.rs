@@ -266,7 +266,7 @@ pub(crate) fn task_write_response_from_row(
         }
     };
     if !matches!(policy, TaskWriteResponsePolicy::Projected(_))
-        && let Some(url) = runtime.task_permalink_url(&task.id)
+        && let Some(url) = crate::runtime::task_permalink_url(runtime, &task.id)
         && let Some(object) = response.as_object_mut()
     {
         object.insert("url".to_string(), Value::String(url));
@@ -550,7 +550,7 @@ pub fn active_task_triage_map(
                     if let Some(id) = input.get("task_id").and_then(Value::as_str) {
                         bind(id, None);
                     }
-                } else if run.job_id == crate::application::contracts::ESCALATION_TRIAGE_JOB
+                } else if run.job_id == crate::app::task::ESCALATION_TRIAGE_JOB
                     && let Some(ids) = input.get("task_ids").and_then(Value::as_array)
                 {
                     for id in ids.iter().filter_map(Value::as_str) {
@@ -589,7 +589,7 @@ pub fn active_task_triage_map(
             {
                 bind(task_id, recovery_crew);
             }
-        } else if run.job_id == crate::application::contracts::ESCALATION_TRIAGE_JOB {
+        } else if run.job_id == crate::app::task::ESCALATION_TRIAGE_JOB {
             let prepared = state.step_outputs.iter().find_map(|(index, output)| {
                 (state.step_states.get(index) == Some(&JobRunState::Success)
                     && output.get("partitions").is_some()

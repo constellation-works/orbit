@@ -9,23 +9,24 @@ tags: [architecture, orbit-core]
 
 ## What it owns
 
-Composes the runtime. `OrbitRuntime` owns a `RuntimeKernel` and derefs to it. Internal graph `runtime ← application ← adapter`, `composition` joins config/bootstrap/runtime/adapters. The crate exports `app`, `Core` and `Error` and nothing else (see [Public face](#public-face)): a surface holds a `Core` and calls an app's `exec` (see [Core, apps and the chokepoint](#core-apps-and-the-chokepoint)).
+Composes the runtime. `OrbitRuntime` owns a `RuntimeKernel` and derefs to it. Internal graph `runtime ← unit and app ← adapter`, `composition` joins config/bootstrap/runtime/adapters. The crate exports `app`, `Core` and `Error` and nothing else (see [Public face](#public-face)): a surface holds a `Core` and calls an app's `exec` (see [Core, apps and the chokepoint](#core-apps-and-the-chokepoint)).
 
 ## Layering
 
-- `bootstrap` depends on `application` and never the reverse; application and adapter never name `bootstrap` or `composition`. Runtime names no higher layer.
-- Application modules are ordered `contracts < task < unit::crew_pool < app::run < app::automation < app::review < unit::distributed < unit::pull_drain < unit::admission < unit::workspace_auto < unit::backlog_forecast < unit::sweep_filing`. A lower module reaches a higher one only through a port trait the lower module owns. Moved apps and units implement those traits on runtime-backed adapters bound in `app::port`, including the admission adapters for `run::JobAdmissionPort` and `distributed::DistributedAdmissionPort`, and the adapters for `task::TaskCrewPoolPort`, `task::TaskDispatchPort`, `task::TaskPublicationPort`, `task::TaskRunReadPort`, `task::TaskAgentPort`, `task::TaskAutomationPort`, `task::TaskDistributedPort`, `task::TaskNoticePort`, `task::TaskResidentPort`, `task::TaskReviewPort`, `task::TaskSweepFilingPort`, `task::TaskWorkspaceAutoPort`, `crew_pool::CrewPoolDrainPort`, `crew_pool::CrewPoolExperimentPort`, `run::JobAutoConcurrencyPort`, `run::JobAutomationPort`, `run::JobDrainLeafPort`, `run::JobDrainPort`, `run::JobExperimentPort`, `run::JobGcPort`, `run::JobPullSettlementPort`, `run::ReviewAdmissionHook`, `automation::AutomationAutoTaskPort`, `automation::AutomationBoardPort`, `automation::AutomationNoticePort`, `automation::AutomationResidentPort`, `automation::AutomationReviewPort`, `review::ReviewDistributedPort` and `review::ReviewLandingDispatchPort`.
+- `bootstrap` names apps and units, and the adapter never names `bootstrap` or `composition`. Runtime names no higher layer. `migrate` holds the one-shot data migrations (pre-family tool names, task bundle export, import and reindex) and is called from apps, bootstrap and composition.
+- Every operation is a function in its owner's module that takes the runtime (`rt: &OrbitRuntime`). `OrbitRuntime` has no inherent method, so a call into another module always carries a path the guard reads.
+- The chain is ordered `task < unit::crew_pool < app::run < app::automation < app::review < unit::distributed < unit::pull_drain < unit::admission < unit::workspace_auto < unit::backlog_forecast < unit::sweep_filing`. A lower module reaches a higher one only through a port trait the lower module owns. Moved apps and units implement those traits on runtime-backed adapters bound in `app::port`, including the admission adapters for `run::JobAdmissionPort` and `distributed::DistributedAdmissionPort`, and the adapters for `task::TaskCrewPoolPort`, `task::TaskDispatchPort`, `task::TaskPublicationPort`, `task::TaskRunReadPort`, `task::TaskAgentPort`, `task::TaskAutomationPort`, `task::TaskDistributedPort`, `task::TaskNoticePort`, `task::TaskResidentPort`, `task::TaskReviewPort`, `task::TaskSweepFilingPort`, `task::TaskWorkspaceAutoPort`, `crew_pool::CrewPoolDrainPort`, `crew_pool::CrewPoolExperimentPort`, `run::JobAutoConcurrencyPort`, `run::JobAutomationPort`, `run::JobDrainLeafPort`, `run::JobDrainPort`, `run::JobExperimentPort`, `run::JobGcPort`, `run::JobPullSettlementPort`, `run::ReviewAdmissionHook`, `automation::AutomationAutoTaskPort`, `automation::AutomationBoardPort`, `automation::AutomationNoticePort`, `automation::AutomationResidentPort`, `automation::AutomationReviewPort`, `review::ReviewDistributedPort` and `review::ReviewLandingDispatchPort`.
 - `unit::crew_pool` owns crew selection, admission and write-back. Its flow modules are private, and callers use the exports in `unit/crew_pool/mod.rs`. Task reaches crew selection through `TaskCrewPoolPort`.
-- Modules outside that chain (`app::routine`, `app::codebase`, `app::auto_task`, `app::experiment`, `unit::landing`, `app::resident`, `notice`, `app::agent`, `tag_instructions`) call downward, and the chain reaches them through such ports, except the one authorized forecast call in the next bullet. [App order](#app-order) records each app edge. None points up; the ratchet counts the core apps' edges to units above them.
+- Modules outside that chain (`app::routine`, `app::codebase`, `app::auto_task`, `app::experiment`, `unit::landing`, `app::resident`, `notice`, `app::agent`, `unit::tag_instruction`) call downward, and the chain reaches them through such ports, except the one authorized forecast call in the next bullet. [App order](#app-order) records each app edge. None points up, and no app, frame module or unit names an app or unit above its row.
 - `unit::backlog_forecast` has one authorized direct call into `app::codebase`: `crate::app::codebase::task_riskiness_model(runtime)` in `unit/backlog_forecast/assembly.rs`, the codebase risk model whose result answers `forecast_regression_prior`. The guard admits exactly `let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;` in that file. It refuses every other forecast-to-codebase path, grouped import, alias or `super::` chain, and every `app::codebase` path back into `unit::backlog_forecast`. Its path checks cover production code, not `tests/`.
-- The adapter sits above application and the units, which reach it only through ports they own (`contracts::EngineHostPort`, `contracts::ToolInvocationPort`, `unit::pull_drain::PullTransportPort`). `adapter::engine_host::EngineHost` is the sole production implementor of `orbit-engine`'s host traits.
-- `scripts/architecture/check-dependency-direction.sh` refuses paths, grouped trees, `super::` chains and calls to higher-module inherent methods that break these rules. Core never depends on `orbit-agent`, `orbit-cmd` or transport crates.
+- The adapter sits above the apps and the units, which reach it only through ports they own (`task::EngineHostPort`, `tool_call::ToolInvocationPort`, `unit::pull_drain::PullTransportPort`). `app::tool` and `app::plugin` are the tool and plugin surfaces of the adapter's registry and name it directly. `adapter::engine_host::EngineHost` is the sole production implementor of `orbit-engine`'s host traits.
+- `scripts/architecture/check-dependency-direction.sh` refuses paths, grouped trees and `super::` chains that break these rules. It is a plain import rule: it derives no method names. Core never depends on `orbit-agent`, `orbit-cmd` or transport crates.
 
 ## App order
 
-Every app and subsystem unit in one declared order, lowest first ([design §5, App tiers](../design/architecture-restructure/2_design.md#app-tiers)). The frame (`exec`, `invocation`, `tool_call`, `tool_fields`) is what every app runs against. `port` is the binder, the one file that names both sides of a port, and is exempt. The tier rules that follow are the target. They become a hard refusal once the ratchet's `app_wrong_direction_places` count is zero: the frame names no app; a leaf app names no app; a core app (`task < run < automation < review`) names leaf apps and the core apps before it; a composing app names leaf and core apps and the composing apps before it. Until then, each app edge that breaks them stays in the table as a current exception, and the ratchet counts the edges to units. The units keep the places the chain in [Layering](#layering) gives them; `unit::managed_asset`, outside that chain and naming no app or unit, sits lowest, and `unit::landing` above the chain. A unit's row only places it: the chain rules govern what it names.
+Every app and subsystem unit in one declared order, lowest first ([design §5, App tiers](../design/architecture-restructure/2_design.md#app-tiers)). The frame (`exec`, `invocation`, `tool_call`, `tool_fields`) is what every app runs against. `port` is the binder, the one file that names both sides of a port, and is exempt. The tier rules are a hard refusal: the frame names no app; a leaf app names no app; a core app (`task < run < automation < review`) names leaf apps and the core apps before it; a composing app names leaf and core apps and the composing apps before it; and no app, frame module or unit names an app or unit declared after it. A unit sits where what it names and what names it allow: `unit::managed_asset` and the other units that name no app or unit sit lowest, the chain in [Layering](#layering) places the drain units, and `unit::landing` sits above the chain. A unit's row only places it, so its Names cell is `—`.
 
-Names lists, in declared order, every app an app or frame module names today in production code, including those that point the wrong way. It lists apps only: edges to units are counted by the ratchet and not listed. Each app's `mod.rs` module documentation carries the same tier and names as a `Tier: <tier>. Names: <app>, ….` line (`none` when it names no app; a long line wraps onto the next `//!` lines). A new or removed edge changes the row and that line in the same change. `scripts/architecture/check-architecture-map.py` checks for each app's row and a matching `Tier`/`Names` line; it does not check whether an app defines `Command`, `Outcome`, `Error` or `exec`. `scripts/architecture/check-dependency-direction.sh` refuses an app or frame module that names an app its row does not list, or lists one it no longer names; and `scripts/architecture/check-architecture-ratchet.py` counts, as `app_wrong_direction_places`, every place where an app or frame module names an app or unit above it, or a leaf app names any app. `scripts/architecture/app_order.py names` prints what each one names today.
+Names lists, in declared order, every app an app or frame module names in production code. It lists apps only: an edge to a unit is held to the order and not listed. Each app's `mod.rs` module documentation carries the same tier and names as a `Tier: <tier>. Names: <app>, ….` line (`none` when it names no app; a long line wraps onto the next `//!` lines). A new or removed edge changes the row and that line in the same change. `scripts/architecture/check-architecture-map.py` checks for each app's row and a matching `Tier`/`Names` line, and that each app's `mod.rs` exposes `Command`, `Outcome` and a public `exec`. Four apps are exempt, named in the script with the reason: `drain` (its commands are run commands, run through `app::run::exec`), `host` (host-registry commands start before a workspace is selected), `inventory` (opens no workspace and only reads) and `update` (runs without an opened workspace). It does not check `Error`, which is the shared `orbit_core::Error`. `scripts/architecture/check-dependency-direction.sh` runs `scripts/architecture/app_order.py check-order`, which refuses an app, frame module or unit that names an app or unit declared after it, or a leaf app that names any app, and `check-names`, which refuses an app or frame module that names an app its row does not list, or lists one it no longer names. `scripts/architecture/check-architecture-ratchet.py` counts the same wrong-direction places as `app_wrong_direction_places`, which stays zero. `scripts/architecture/app_order.py names` prints what each one names today.
 
 | App | Tier | Names |
 |---|---|---|
@@ -34,33 +35,39 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `tool_call` | frame | — |
 | `tool_fields` | frame | — |
 | `port` | binder | exempt |
-| `unit::managed_asset` | unit | chain rules |
-| `unit::friction` | unit | chain rules |
-| `unit::routine_sweep_lock` | unit | chain rules |
+| `unit::managed_asset` | unit | — |
+| `unit::friction` | unit | — |
+| `unit::routine_sweep_lock` | unit | — |
+| `unit::change_watch` | unit | — |
+| `unit::executor` | unit | — |
+| `unit::host_label` | unit | — |
+| `unit::statistics` | unit | — |
+| `unit::store_opener` | unit | — |
 | `remote_command` | leaf | — |
 | `skill` | leaf | — |
 | `tool` | leaf | — |
 | `update` | leaf | — |
 | `inventory` | leaf | — |
 | `task` | core | — |
-| `unit::crew_pool` | unit | chain rules |
+| `unit::crew_pool` | unit | — |
 | `run` | core | `task` |
 | `automation` | core | `task`, `run` |
 | `review` | core | `task`, `run`, `automation` |
-| `unit::distributed` | unit | chain rules |
-| `unit::pull_drain` | unit | chain rules |
-| `unit::admission` | unit | chain rules |
-| `unit::workspace_auto` | unit | chain rules |
-| `unit::backlog_forecast` | unit | chain rules |
-| `unit::sweep_filing` | unit | chain rules |
-| `unit::landing` | unit | chain rules |
+| `gc` | composing | `task`, `run` |
+| `unit::tag_instruction` | unit | — |
+| `unit::distributed` | unit | — |
+| `unit::pull_drain` | unit | — |
+| `unit::admission` | unit | — |
+| `unit::workspace_auto` | unit | — |
+| `codebase` | composing | `task`, `run`, `review` |
+| `unit::backlog_forecast` | unit | — |
+| `unit::sweep_filing` | unit | — |
+| `unit::landing` | unit | — |
 | `drain` | composing | `run` |
 | `notice` | composing | `task`, `automation` |
-| `codebase` | composing | `task`, `run`, `review` |
 | `resident` | composing | `task`, `run`, `automation`, `notice` |
 | `consensus_policy` | composing | `resident` |
-| `gc` | composing | `run` |
-| `agent` | composing | `task`, `codebase` |
+| `agent` | composing | `task`, `run`, `codebase` |
 | `search` | composing | `task` |
 | `friction` | composing | `task`, `search` |
 | `experiment` | composing | `task`, `run`, `codebase`, `agent` |
@@ -69,6 +76,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `config` | composing | `task`, `review`, `auto_task`, `resident` |
 | `lease` | composing | `run` |
 | `routine` | composing | `task`, `run`, `automation`, `review`, `notice`, `resident`, `plugin`, `auto_task` |
+| `unit::seeding_policy` | unit | — |
 | `attention` | composing | `task`, `run`, `notice`, `resident`, `routine` |
 | `doctor` | composing | `skill`, `task`, `run`, `automation`, `review`, `gc`, `search`, `plugin`, `auto_task`, `routine` |
 | `host` | composing | `run`, `doctor` |
@@ -77,11 +85,11 @@ Names lists, in declared order, every app an app or frame module names today in 
 
 ## Main modules and types
 
-`application` (`contracts`, `task_bundle`, `tag_instructions` and other modules awaiting their move), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, routine_sweep_lock, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `consensus_policy`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
+`unit` (admission, backlog_forecast, change_watch, crew_pool, distributed, executor, friction, host_label, landing, managed_asset, pull_drain, routine_sweep_lock, seeding_policy, statistics, store_opener, sweep_filing, tag_instruction, workspace_auto), `migrate` (`task_bundle`, `tool_name`), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `consensus_policy`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
 
 ## Public face
 
-- `lib.rs` declares `app` public and re-exports `Core` and `Error`. `adapter`, `application`, `bootstrap`, `composition` and `runtime` are crate-private in a shipped build, so a surface that names the runtime, the store or an application module does not compile; `orbit-cli` and `orbit-web` also have no edge to `orbit-runtime`, `orbit-store` or `orbit-engine`.
+- `lib.rs` declares `app` public and re-exports `Core` and `Error`. `adapter`, `bootstrap`, `composition`, `migrate`, `runtime` and `unit` are crate-private in a shipped build, so a surface that names the runtime, the store or a unit does not compile; `orbit-cli` and `orbit-web` also have no edge to `orbit-runtime`, `orbit-store` or `orbit-engine`.
 - A type or function a surface or `orbit-cmd` names is re-exported from the app that owns its subject, in the block headed "Surface re-exports" in `app/<subject>/mod.rs`. Composition's opening (`Opening`, `store_opener`, `core_for_request`) is re-exported from `app::workspace`, and the captured process environment from `app::host`. `orbit-cmd` names kernel items (the workspace catalog, root resolution) from `orbit-runtime` directly.
 - The dev-only `test-support` feature makes the internal modules public, hidden from the docs, for integration fixtures, and `test_support` re-exports `orbit-store` and `orbit-engine` as `fixture_store` and `fixture_engine` for the CLI and dashboard fixtures. A shipped build has no such consumer, so it does not report an item only a fixture reaches as unused; a `test-support` build still reports a dead crate-private item.
 
@@ -136,64 +144,11 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 ## Ownership by module
 
-- `app`: The apps, one per subject, each with `Command`, `Outcome` and one `exec`, and the chokepoint that authorizes and audits every command; imports `application`, `unit`, `runtime`, `composition` (for `Core` only) and lower workspace crates.
-- `adapter`: Protocol adapters translating tool-host, command, and engine-host requests into Core operations; imports `app`, `application`, `unit`, `runtime`, and lower workspace crates (never `bootstrap` or `composition`).
-- `application`: Directional domain operations exposed on `OrbitRuntime` over one workspace and host; imports `runtime` and lower workspace crates (never `adapter`, `bootstrap`, or `composition`).
-- `bootstrap`: Workspace initialization, managed asset seeding, and forward-only startup migrations; imports `application`, `unit`, `runtime`, and lower workspace crates (never `composition`).
+- `app`: The apps, one per subject, each with `Command`, `Outcome` and one `exec`, and the chokepoint that authorizes and audits every command; imports `unit`, `migrate`, `runtime`, `composition` (for `Core` only) and lower workspace crates.
+- `adapter`: Protocol adapters translating tool-host, command, and engine-host requests into Core operations; imports `app`, `unit`, `migrate`, `runtime`, and lower workspace crates (never `bootstrap` or `composition`).
+- `bootstrap`: Workspace initialization, managed asset seeding, and forward-only startup migrations; imports `app`, `unit`, `migrate`, `runtime`, and lower workspace crates (never `composition`).
 - `fan_out`: Bounded ordered index work shared by workspace aggregation and search.
-- `composition`: Composition root joining resolved configuration, bootstrap, `RuntimeKernel`, and adapters; imports `application`, `bootstrap`, `runtime`, and lower workspace crates.
-- `runtime`: Crate-private re-export of `orbit-runtime` and the `OrbitRuntime` wrapper over `RuntimeKernel` in shipped builds (public only under `test-support`); imports lower workspace crates only (never `application`, `adapter`, `bootstrap`, or `composition`).
-- `unit`: Shared subsystems with private flows and entry points re-exported from each subsystem's `mod.rs`. `unit::admission` owns backlog admission policy, dispatch ordering and deferred footprints for resumed published deliveries. `unit::backlog_forecast` forecasts the backlog's drain time and cost, stores canonical forecasts and scores earlier ones. `unit::friction` shares origin authorization and record projection between Friction and search. `unit::distributed` serves the owner side of the distributed drain (pull admission, claim binding and settlement, the drain entry decision) and submits a follower's pull drain. `unit::landing` consumes the owner handoff outbox. `unit::managed_asset` is the leaf that reconciles managed catalogs and their provenance. `unit::pull_drain` refills follower drains and delivers claim settlements. `unit::routine_sweep_lock` owns the host-wide advisory lock shared by routine sweeps and automation pin cleanup. `unit::sweep_filing` files CI-failure and repository security sweep evidence as tasks and owns CI-sweep admission policy. `unit::workspace_auto` runs the auto-drain's deterministic actions, readiness projection, concurrency mode, limiter accuracy and idle-with-work measurement.
-
-## Application module destinations
-
-Where each entry of `crates/orbit-core/src/application/` goes in the [architecture restructure](../design/architecture-restructure/2_design.md) (§3, §5). These are targets: the sections above still describe the current layout. This table is deleted with `application/` (ORB-28450). `scripts/architecture/check-architecture-map.py` fails when an entry has no row.
-
-Completed moves include `gc` to `app::gc` (above task), `landing` to `unit::landing` (above distributed), `managed_assets` to `unit::managed_asset` (leaf), `sweep_filing` to `unit::sweep_filing` (10), `backlog_forecast` to `unit::backlog_forecast` (9), `workspace_auto` to `unit::workspace_auto` (8), `admission` to `unit::admission` (7), `pull_drain` to `unit::pull_drain` (6), `distributed` to `unit::distributed` (5), `review` to `app::review` (4), with the before-PR gate in `app/review/gate/`, `automation` to `app::automation` (3), and `job` to `app::run` (2), with crew selection in `unit::crew_pool`. `task` is in `app::task` (1): the task pilot, decision operations, decision channels, the recovery flows (blocked recovery, final recovery, requeue, provider limits and escalation triage steps), external-merge settlement and landing, and desktop authoring and review are in `app/task/{pilot,decision,decision_channel,blocked_recovery,final_recovery,requeue,provider_limit,escalation_triage_step,external_merge,desktop}/`, lifecycle rules in `app/task/transition/` and locked field writes in `app/task/update/`. Task creation, screened writes, mutation audit and proposals, write responses, the task queries, listing rows (`app/task/row.rs`), records and the remaining task flows are functions in `app/task/`, reached through `app/task/mod.rs`.
-
-`app::<subject>` is the module `app/<subject>` and `unit::<name>` is the module `unit/<name>`, both under `crates/orbit-core/src/`. `migrate` is the module of that name under the same root. Order: the declared chain `task < run < automation < review < distributed < pull_drain < admission < workspace_auto < backlog_forecast < sweep_filing` is numbered 1 to 10. `above task` means outside the chain, above `task` as today; [App order](#app-order) places each such app by its tier. `leaf` means the unit imports no `application/` entry. `between task and run` is `crew_pool`: it imports `task` and `run` calls it.
-
-| Entry | Destination | Order |
-|---|---|---|
-| `change_watch.rs` | `unit::change_watch` | leaf |
-| `contracts` | dissolved: each shape goes to the app that owns it | — |
-| `executor.rs` | `unit::executor` | leaf |
-| `host_labels.rs` | `unit::host_labels` | leaf |
-| `operator_input.rs` | `app::review` | 4 |
-| `pilot_note.rs` | `unit::tag_instructions` | above task |
-| `seeding_policy.rs` | `unit::seeding_policy` | above task |
-| `statistics.rs` | `unit::statistics` | leaf |
-| `store_opener.rs` | `unit::store_opener` | leaf |
-| `tag_instructions.rs` | `unit::tag_instructions` | above task |
-| `task_bundle` | `app::task` (bundle export, import, publication, reindex); its `migration.rs` → `migrate` | 1 |
-| `test_support.rs` | dissolved: test-only fixtures move with their users | — |
-| `tests` | dissolved: test-only; each module moves with what it tests | — |
-| `tool_name_migration` | `migrate` | — |
-| `vision_probe.rs` | `app::agent` | above task |
-| `workflow.rs` | `app::run` | 2 |
-
-New apps with no `application/` entry: `friction` (built, `app/friction/`), `host` (built, `app/host/`), `update` (built, `app/update/`), `remote_command` (built, `app/remote_command/`, moved out of `app::run` in ORB-28971; [design §3](../design/architecture-restructure/2_design.md#the-remote-command-gets-its-own-app)), and `lease` (built, `app/lease/`, moved out of `app::run` in ORB-28986; [design §3](../design/architecture-restructure/2_design.md#leases-get-their-own-app-and-lock-contention-goes-to-the-task-app)). They have no row, since there is no entry.
-
-The former crate-private module `metric`, beside `application/`, dissolved into `app::run` (order 2) in two steps ([design §3](../design/architecture-restructure/2_design.md#metrics-dissolves-into-the-run-app)). ORB-28962 added surface exports on `app::run` and the `GET /api/metrics/knowledge` run command; ORB-28963 moved the reliability reads to `app/run/reliability/` (pure rules in its `rule` module) and the knowledge aggregation to `app/run/summary.rs`, and deleted its source directory. It has no row, since it was not an `application/` entry.
-
-### Decided by callers
-
-Callers were checked at base `2f18287`, by module path and by inherent-method name across `crates/`. Method names are matched by name, so counts can include port calls.
-
-- `task_bundle`: corrected from `migrate`. Only its `migration.rs` is legacy. The rest is the `orbit task` bundle group (export, import, publication, reindex), called from `orbit-cli`.
-- Single files, decided because the starting table left them open:
-  - `change_watch.rs` → `unit::change_watch`: reads task and run stamps, so it spans two apps; the dashboard is its only caller.
-  - `executor.rs` → `unit::executor`: used by `job`, `vision_probe` (agents) and bootstrap seeding.
-  - `host_labels.rs` → `unit::host_labels`: used by `task` and `job`.
-  - `operator_input.rs` → `app::review`: its only app user is `review`; the dashboard and the `landing` unit also use it.
-  - `seeding_policy.rs` → `unit::seeding_policy`: used by `health`, `app::auto_task`, `workspace` and `app::routine`.
-  - `statistics.rs` → `unit::statistics`: used by `agents`, `experiment`, `resident` and `backlog_forecast`.
-  - `store_opener.rs` → `unit::store_opener`: composition supplies the opener used by both `app::routine` and `workspace`.
-  - `tag_instructions.rs` → `unit::tag_instructions`: used by `experiment` and `distributed`.
-  - `vision_probe.rs` → `app::agent`: backs `orbit agents vision-probe`.
-  - `workflow.rs` → `app::run`: the ship and auto workflow and drain-window rules; `job` is the only app user, and `distributed` and `workspace_auto` are units above `run` that reach it downward.
-- Kept as units without a command surface of their own: `distributed`, `pull_drain`, `admission`, `workspace_auto`, `sweep_filing` and `backlog_forecast`. Their callers include apps, units and the engine action dispatcher. `workspace_auto` stays above `admission` and `pull_drain`, which it calls.
-- The former module `metric` → `app::run` (moved in ORB-28963), checked at `84f63223cd`: the only production caller of its reliability reads is `app::run::Command::fleet_reliability`; `orbit-web` names it in four files, one of which calls `aggregate`; its `cost` is an alias for the runtime's module.
-- CLI-only command placements decided by callers:
-  - `orbit log` (`orbit log tail`) → `app::audit`: reads the host's unified JSONL log feed beside the audit log, opens a runtime, and routes through `app::audit::exec` with its `log`/`tail` invocation row.
-  - `orbit clock` (and its `orbit sweep` alias) → `app::routine`: calls `app::routine` for clock status/enable/pause/cadence/repair and `orbit_cmd::registry_routines` for sweep ticks; all subcommands run with `RuntimeNeed::Forbidden` and resolve explicit `--root`/`ORBIT_ROOT` overrides through `orbit-cmd`.
+- `composition`: Composition root joining resolved configuration, bootstrap, `RuntimeKernel`, and adapters, and the functions that open an `OrbitRuntime` (`from_roots`, `initialize`, `in_memory` and their variants); imports `app`, `adapter`, `bootstrap`, `migrate`, `runtime`, and lower workspace crates.
+- `migrate`: One-shot data migrations: the pre-family tool-name rewrite of stored tasks, plugin manifests and auto-task catalogs (`tool_name`), and task bundle export, import and reindex (`task_bundle`); imports `app`, `unit`, `runtime` and lower workspace crates (never `adapter`, `bootstrap` or `composition`).
+- `runtime`: Crate-private re-export of `orbit-runtime` and the `OrbitRuntime` wrapper over `RuntimeKernel` in shipped builds (public only under `test-support`); imports lower workspace crates only (never `app`, `unit`, `migrate`, `adapter`, `bootstrap`, or `composition`). The wrapper's builders (`with_actor`, …), `from_kernel` and the forwarders to kernel methods a trait shadows are functions in this module.
+- `unit`: Shared subsystems with private flows and entry points re-exported from each subsystem's `mod.rs`. `unit::admission` owns backlog admission policy, dispatch ordering and deferred footprints for resumed published deliveries. `unit::backlog_forecast` forecasts the backlog's drain time and cost, stores canonical forecasts and scores earlier ones. `unit::change_watch` reads the task and run stamps the dashboard watches for change. `unit::executor` resolves executor definitions and their declared inputs. `unit::host_label` answers which hosts can serve a task's labels. `unit::seeding_policy` reads a workspace's seeding policies and what they leave out. `unit::statistics` holds the shared interval and rate arithmetic. `unit::store_opener` is the port composition's store opener implements. `unit::tag_instruction` resolves tag instructions and pilot notes for an activity. `unit::friction` shares origin authorization and record projection between Friction and search. `unit::distributed` serves the owner side of the distributed drain (pull admission, claim binding and settlement, the drain entry decision) and submits a follower's pull drain. `unit::landing` consumes the owner handoff outbox. `unit::managed_asset` is the leaf that reconciles managed catalogs and their provenance. `unit::pull_drain` refills follower drains and delivers claim settlements. `unit::routine_sweep_lock` owns the host-wide advisory lock shared by routine sweeps and automation pin cleanup. `unit::sweep_filing` files CI-failure and repository security sweep evidence as tasks and owns CI-sweep admission policy. `unit::workspace_auto` runs the auto-drain's deterministic actions, readiness projection, concurrency mode, limiter accuracy and idle-with-work measurement.

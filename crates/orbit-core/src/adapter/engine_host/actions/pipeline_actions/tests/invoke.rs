@@ -25,7 +25,7 @@ use crate::app::run::PipelineWaitClock;
 use crate::app::run::pipeline_success_guard;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
 
 /// A finished four-pilot `ci_failure_sweep_pipeline` run in the encoding
 /// before compaction: each pilot's wait entry carries the child's whole

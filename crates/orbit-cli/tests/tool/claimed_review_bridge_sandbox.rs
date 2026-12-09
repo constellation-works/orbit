@@ -448,7 +448,8 @@ impl Node {
     }
 
     fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global(), &self.work.join(".orbit")).expect("runtime")
+        orbit_core::composition::from_roots(&self.global(), &self.work.join(".orbit"))
+            .expect("runtime")
     }
 
     fn machine_id(&self) -> String {
@@ -984,8 +985,9 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
         owner_store_locked_now(&db) && holder_still_running(pid)
     };
     let open_started = Instant::now();
-    let next_open = OrbitRuntime::from_roots(&owner.global(), &owner.work.join(".orbit"))
-        .and_then(|runtime| runtime.sqlite_store()?.check_writable());
+    let next_open =
+        orbit_core::composition::from_roots(&owner.global(), &owner.work.join(".orbit"))
+            .and_then(|runtime| runtime.sqlite_store()?.check_writable());
     let open_elapsed = open_started.elapsed();
     if release_on_parent_death {
         if let Err(error) = next_open {
@@ -1364,11 +1366,15 @@ fn sandbox_fixture() {
     // for each call (`FederatedWorkerRoute`), so no routed session stays
     // parked between calls; one long-lived route here would keep the owner
     // runtime alive for the pool's idle window after every brokered call.
-    let runner = follower
-        .runtime()
-        .with_automation_machine_identity(Some(follower_machine.clone()))
-        .with_worker_invocation(binding, Arc::new(PerCallOwnerRoute(route.clone())))
-        .expect("bind the leaf");
+    let runner = orbit_core::runtime::with_worker_invocation(
+        orbit_core::runtime::with_automation_machine_identity(
+            follower.runtime(),
+            Some(follower_machine.clone()),
+        ),
+        binding,
+        Arc::new(PerCallOwnerRoute(route.clone())),
+    )
+    .expect("bind the leaf");
     let workspace = runner.workspace_id().expect("follower workspace");
 
     // The admitted attempt, its reviewer running in the leaf.

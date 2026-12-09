@@ -82,9 +82,9 @@ use serde_json::{Value, json};
 use super::judgement::{Judgement, SettlementInputs, extend_note, write_artifact};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
-use crate::application::contracts::EngineHostPort;
 
 impl Judgement {
     /// Check every baseline claim in the report and return the holds the

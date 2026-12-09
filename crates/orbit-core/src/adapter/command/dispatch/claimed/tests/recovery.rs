@@ -39,7 +39,7 @@ use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
-use crate::application::test_support::{admission_receipt, admission_request};
+use crate::composition::tests::fixture::{admission_receipt, admission_request};
 use crate::runtime::plugin::broker::{
     BrokerDispatch, BrokerRequest, EntryPoint, PeerAnchor, PluginBroker,
 };
@@ -94,9 +94,10 @@ impl Leaf {
         std::fs::create_dir_all(&global_root).unwrap();
         std::fs::create_dir_all(worktree.join(".orbit/tmp")).unwrap();
         let worktree = worktree.canonicalize().unwrap();
-        let host = OrbitRuntime::from_roots(&global_root, &worktree.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some(FOLLOWER.into()));
+        let host = crate::runtime::with_automation_machine_identity(
+            crate::composition::from_roots(&global_root, &worktree.join(".orbit")).unwrap(),
+            Some(FOLLOWER.into()),
+        );
         let jobs = host.stores().jobs();
         let drain = jobs
             .insert_job_run(
@@ -221,10 +222,9 @@ impl Leaf {
         for (path, bytes) in REVIEW_EVIDENCE {
             owner.hold(path, bytes.as_bytes());
         }
-        let runtime = host
-            .clone()
-            .with_worker_invocation(binding.clone(), owner.clone())
-            .unwrap();
+        let runtime =
+            crate::runtime::with_worker_invocation(host.clone(), binding.clone(), owner.clone())
+                .unwrap();
         let fixture = Self {
             _root: root,
             global_root,
@@ -659,11 +659,12 @@ fn final_recovery_reads_nothing_of_another_task_or_workspace() {
         owner_destination: format!("{OWNER}/ws_other"),
         ..fixture.binding.clone()
     };
-    let runtime = fixture
-        .host
-        .clone()
-        .with_worker_invocation(foreign.clone(), fixture.owner.clone())
-        .unwrap();
+    let runtime = crate::runtime::with_worker_invocation(
+        fixture.host.clone(),
+        foreign.clone(),
+        fixture.owner.clone(),
+    )
+    .unwrap();
     let broker = fixture.serve_run(&runtime, fixture.run(FINAL_RECOVERY_ACTIVITY));
     for (name, input) in [
         (GET, json!({"id": TASK, "path": REVIEW_REPORT_ARTIFACT})),

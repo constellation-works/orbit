@@ -69,9 +69,10 @@ impl Fixture {
             "[machine.auto_concurrency]\nmin_profile_deliveries = 1\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace_root)
-            .unwrap()
-            .with_host_load_proc_root(proc_root.clone());
+        let runtime = orbit_core::runtime::with_host_load_proc_root(
+            orbit_core::composition::from_roots(&global, &workspace_root).unwrap(),
+            proc_root.clone(),
+        );
         let store = runtime.sqlite_store().unwrap();
         let workspace = runtime.workspace_id().unwrap();
         Self {
@@ -1007,9 +1008,10 @@ fn second_admitter(rendezvous: &Path) {
     let roots: Value =
         serde_json::from_slice(&std::fs::read(rendezvous.join("roots.json")).unwrap()).unwrap();
     let path = |key: &str| PathBuf::from(roots[key].as_str().unwrap());
-    let runtime = OrbitRuntime::from_roots(&path("global"), &path("workspace"))
-        .unwrap()
-        .with_host_load_proc_root(path("proc"));
+    let runtime = orbit_core::runtime::with_host_load_proc_root(
+        orbit_core::composition::from_roots(&path("global"), &path("workspace")).unwrap(),
+        path("proc"),
+    );
     let workspace = runtime.workspace_id().unwrap();
     std::fs::write(rendezvous.join("ready"), "").unwrap();
     wait_for(&rendezvous.join("holding"));

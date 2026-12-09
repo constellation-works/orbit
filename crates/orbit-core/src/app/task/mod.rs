@@ -120,6 +120,16 @@ mod upgrade_readmission;
 mod validation_tool;
 mod workspace_auto_port;
 
+mod bundle_publication;
+mod conflict_repair;
+mod crew_draw;
+mod engine_host_port;
+mod job_name;
+mod owner_source_identity;
+mod pilot_note;
+mod pilot_reservation;
+mod retry_key;
+
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -138,8 +148,8 @@ use std::sync::Arc;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation, Session, SessionAudit};
 use crate::Core;
-use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
-use crate::application::task_bundle::publication::PublicationRestoreOutcome;
+use crate::migrate::task_bundle::{ExportOutcome, ImportOutcome, ReindexOutcome};
+use bundle_publication::PublicationRestoreOutcome;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
@@ -174,6 +184,7 @@ pub(crate) use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
     blocked_next_step, blocked_recovery_views,
 };
+pub(crate) use conflict_repair::ConflictSourceRepairRoute;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use contention::task_lock_contention;
 #[cfg(not(feature = "test-support"))]
@@ -182,6 +193,11 @@ pub(crate) use context_repair::{
 };
 pub(crate) use context_widening::widen_context_files_for_paths;
 pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
+pub(crate) use crew_draw::{
+    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw,
+    INSPECTION_CREW_UNAVAILABLE, InspectionPool, PROVIDER_LIMIT_REASSIGNMENT_PREFIX,
+    auto_effort_note, auto_task_minted,
+};
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
@@ -220,6 +236,7 @@ pub(crate) use desktop::{
 pub(crate) use desktop::{desktop_task_snapshot, desktop_task_write};
 pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;
+pub(crate) use engine_host_port::EngineHostPort;
 pub(crate) use escalation_triage_step::prepare as prepare_escalation_triage_step;
 pub(crate) use escalation_triage_step::{
     PILOT_WARNING_TRIAGED_EVENT, PilotWarningCandidacy, TriageInspectionProof,
@@ -282,6 +299,7 @@ pub(crate) use human_format::human_task_format_warnings;
 pub(crate) use input::parse_artifacts;
 pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
 pub(crate) use job_dispatch_port::TaskDispatchPort;
+pub use job_name::{ESCALATION_TRIAGE_JOB, FINDING_VERIFICATION_JOB};
 pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
 pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};
 pub(crate) use json::serialize_task;
@@ -306,6 +324,7 @@ pub(crate) use notice_port::TaskNoticePort;
 pub(crate) use operation::parse_task_status;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use os_readout::TaskOsReadout;
+pub(crate) use owner_source_identity::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 pub(crate) use params::TaskRecordUpdateParams;
 pub(crate) use paths::ContextCreationAuthorization;
 pub(crate) use paths::context_workspace_root;
@@ -319,6 +338,8 @@ pub(crate) use paths::{
     canonicalize_context_files_for_read, compute_task_add_warnings,
     normalize_context_files_for_write,
 };
+pub(crate) use pilot_note::{admitted_pilot_notes_at, resolve_pilot_note_at};
+pub(crate) use pilot_reservation::{PilotFingerprints, PilotTaskReservation, SUPERSEDED_BY_SOURCE};
 pub(crate) use plugin_apply_port::TaskPluginApplyPort;
 pub(crate) use post_deploy::owed_criteria_json;
 #[cfg(not(feature = "test-support"))]
@@ -410,6 +431,7 @@ pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
 pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
+pub(crate) use retry_key::RetryKey;
 pub(crate) use review_port::{HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort};
 pub(crate) use riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
 pub(crate) use row::task_bundle_scan_result;
@@ -500,15 +522,21 @@ pub(crate) use write_response::{
     TaskFieldProjection, task_fields_response_json_projected_hydrated, task_reference_status_index,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::application::task_bundle::migration::{
-    ExportSelection, ImportAction, ImportConflictPolicy,
-};
-pub use crate::application::task_bundle::publication::{
+pub use crate::migrate::task_bundle::{ExportSelection, ImportAction, ImportConflictPolicy};
+pub use artifact_export::TaskArtifactRead;
+pub(crate) use bundle_publication::run_task_publication;
+pub use bundle_publication::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationFreshness, PublicationInspection,
     PublicationPublishOutcome, PublicationPublishStatus, PublicationRecoveryCompleteness,
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
-pub use artifact_export::TaskArtifactRead;
+pub(crate) use bundle_publication::{
+    PublicationInspectRequest, PublicationRestoreMode, PublicationRestoreRequest,
+};
+pub use bundle_publication::{
+    inspect_task_publication, publish_bound_task_publication, publish_task_publication,
+    rebind_task_publication_source, record_task_publication_source, restore_task_publication,
+};
 pub use contention::LockContentionReport;
 pub use create::TaskCreateInput;
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
@@ -1451,19 +1479,28 @@ impl<'a> App for TaskApp<'a> {
                 task_workspace,
                 selection,
                 output,
-            } => runtime
-                .export_tasks(task_workspace.as_deref(), selection, &output)
-                .map(Outcome::Exported),
+            } => crate::migrate::task_bundle::export_tasks(
+                runtime,
+                task_workspace.as_deref(),
+                selection,
+                &output,
+            )
+            .map(Outcome::Exported),
             Command::Import {
                 archive,
                 task_workspace,
                 on_conflict,
-            } => runtime
-                .import_tasks(&archive, task_workspace.as_deref(), on_conflict)
-                .map(Outcome::Imported),
-            Command::Reindex { task_workspace } => runtime
-                .reindex_tasks(task_workspace.as_deref())
-                .map(Outcome::Reindexed),
+            } => crate::migrate::task_bundle::import_tasks(
+                runtime,
+                &archive,
+                task_workspace.as_deref(),
+                on_conflict,
+            )
+            .map(Outcome::Imported),
+            Command::Reindex { task_workspace } => {
+                crate::migrate::task_bundle::reindex_tasks(runtime, task_workspace.as_deref())
+                    .map(Outcome::Reindexed)
+            }
             Command::Publication(command) => publication::run(runtime, command),
             Command::Record(write) => web::write(runtime, write),
             Command::Read(read) => web::read(runtime, read),

@@ -16,7 +16,8 @@ fn raise(fx: &Fixture, filer: &str, task: &str, question: &str, topic: &str) -> 
 }
 
 fn list(fx: &Fixture, input: Value) -> Value {
-    fx.runtime.run_tool("orbit.decision.list", input).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(&fx.runtime, "orbit.decision.list", input)
+        .unwrap()
 }
 
 fn ids(listed: &Value) -> Vec<String> {
@@ -201,10 +202,12 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
         json!({"limit": 201}),
         json!({"limit": -1}),
     ] {
-        let error = fx
-            .runtime
-            .run_tool("orbit.decision.list", refused.clone())
-            .unwrap_err();
+        let error = orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime,
+            "orbit.decision.list",
+            refused.clone(),
+        )
+        .unwrap_err();
         assert!(
             matches!(error, OrbitError::InvalidInput(_)),
             "{refused}: {error:?}"
@@ -217,9 +220,12 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     assert_eq!(shown["resolution"]["answer_id"], "2", "{shown}");
     assert_eq!(
         shown,
-        fx.runtime
-            .run_tool("orbit.decision.show", json!({"id": cache_id}))
-            .unwrap()
+        orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime,
+            "orbit.decision.show",
+            json!({"id": cache_id})
+        )
+        .unwrap()
     );
     assert!(matches!(
         task::decision_request_shown(&fx.runtime, "dr-missing", None),

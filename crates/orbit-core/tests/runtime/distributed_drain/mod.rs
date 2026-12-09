@@ -497,7 +497,7 @@ impl DrainOwnerTransport for Wire {
                 payload: json!({"code": code, "message": message}),
             });
         }
-        self.owner.run_tool("orbit.task.show", input)
+        orbit_core::adapter::tool_execution::run_tool(&self.owner, "orbit.task.show", input)
     }
 
     fn task_prefix_host(&self, prefix: &str) -> Result<Option<String>, OrbitError> {
@@ -518,7 +518,9 @@ impl DrainOwnerTransport for Wire {
         let prefix = orbit_types::task::task_id_prefix(&id).unwrap_or_default();
         let host = self.prefix_hosts.lock().unwrap().get(prefix).cloned();
         match host {
-            Some((_, runtime)) => runtime.run_tool("orbit.task.show", input),
+            Some((_, runtime)) => {
+                orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.show", input)
+            }
             None => Err(OrbitError::UnreachableDestination(format!(
                 "no host answers for prefix {prefix}"
             ))),
@@ -560,9 +562,10 @@ fn open_runtime(root: &Path, machine: &str) -> (OrbitRuntime, PathBuf) {
     git_boundary().write(&repo.join(".git"));
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     crate::fixture_template::seed_store(&global);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .expect("runtime")
-        .with_automation_machine_identity(Some(machine.to_string()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).expect("runtime"),
+        Some(machine.to_string()),
+    );
     (calm_host(runtime), repo)
 }
 
@@ -593,7 +596,10 @@ fn git_boundary() -> &'static crate::fixture_template::TreeTemplate {
 /// roots, goes through here; a test of throttling installs its own probe and
 /// drives the pressure.
 fn calm_host(runtime: OrbitRuntime) -> OrbitRuntime {
-    runtime.with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
+    orbit_core::runtime::with_host_resource_probe(
+        runtime,
+        crate::dispatch_admission::PressureProbe::calm(),
+    )
 }
 
 /// An approved owner task scoped to `file`, ready for admission, on `crew`
@@ -629,14 +635,15 @@ fn backlog_task_with_input(
     for (key, value) in extra.as_object().expect("extra task fields") {
         input[key] = value.clone();
     }
-    let task = owner.run_tool("orbit.task.add", input).expect("add task");
+    let task = orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.add", input)
+        .expect("add task");
     let id = task["id"].as_str().unwrap().to_string();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
-        )
-        .expect("plan");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
+    )
+    .expect("plan");
     task::update_task_as_human(
         owner,
         &id,
@@ -795,9 +802,10 @@ impl Pair {
             before_pull: Mutex::default(),
         });
         let (follower, follower_repo) = open_runtime(root.path(), machine);
-        let follower = follower
-            .with_coordination_write_owner(Some(OWNER.into()))
-            .with_drain_owner_transport(wire.clone());
+        let follower = orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(follower, Some(OWNER.into())),
+            wire.clone(),
+        );
         let follower_jobs = orbit_core::runtime::JobRuns::shared(
             follower.sqlite_store().unwrap(),
             follower.workspace_id().unwrap(),
@@ -1112,10 +1120,12 @@ impl Pair {
     }
 
     fn owner_task(&self, id: &str) -> Value {
-        self.wire
-            .owner
-            .run_tool("orbit.task.show", json!({"id": id}))
-            .expect("owner task")
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.wire.owner,
+            "orbit.task.show",
+            json!({"id": id}),
+        )
+        .expect("owner task")
     }
 
     fn owner_status(&self, id: &str) -> String {

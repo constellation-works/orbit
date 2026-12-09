@@ -36,9 +36,12 @@ impl Workspace {
     }
 
     fn show(&self, task: &Task) -> Value {
-        self.runtime
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .unwrap()
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .unwrap()
     }
 }
 
@@ -88,13 +91,12 @@ fn a_note_under_a_mapped_label_is_stored_and_read_without_a_comment() {
     let task = workspace.notes_task("noted");
     assert!(workspace.show(&task).get("pilot_notes").is_none());
     assert!(
-        workspace
-            .runtime
-            .run_tool(
-                "orbit.task.show",
-                json!({"id": task.id, "fields": ["pilot_notes"]})
-            )
-            .unwrap()["pilot_notes"]
+        orbit_core::adapter::tool_execution::run_tool(
+            &workspace.runtime,
+            "orbit.task.show",
+            json!({"id": task.id, "fields": ["pilot_notes"]})
+        )
+        .unwrap()["pilot_notes"]
             .is_null()
     );
 
@@ -141,23 +143,29 @@ fn a_note_under_a_mapped_label_is_stored_and_read_without_a_comment() {
     assert_eq!(shown["comments"].as_array().unwrap().len(), 1, "{shown}");
 
     // The list returns the field only when `fields` asks for it.
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({"fields": ["id", "pilot_notes"]}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({"fields": ["id", "pilot_notes"]}),
+    )
+    .unwrap();
     assert_eq!(
         listed["tasks"][0]["pilot_notes"][0]["text"], FOCUS,
         "{listed}"
     );
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({"fields": ["id", "status"]}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({"fields": ["id", "status"]}),
+    )
+    .unwrap();
     assert!(listed["tasks"][0].get("pilot_notes").is_none(), "{listed}");
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({}),
+    )
+    .unwrap();
     assert!(!listed.to_string().contains(FOCUS), "{listed}");
 }
 
@@ -352,10 +360,12 @@ fn the_latest_assessment_is_the_truth_for_a_tasks_notes() {
     // A later pilot that returns none leaves none.
     workspace.pilot_with_notes(&task, None);
     assert_eq!(workspace.show(&task)["pilot_notes"], json!([]));
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({"fields": ["id", "pilot_notes"]}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({"fields": ["id", "pilot_notes"]}),
+    )
+    .unwrap();
     assert_eq!(listed["tasks"][0]["pilot_notes"], json!([]), "{listed}");
 }
 
@@ -378,10 +388,12 @@ fn an_unreadable_assessment_shows_no_notes_and_leaves_other_tasks_readable() {
         shown["pilot_warnings"][0]["kind"], "pilot_assessment_unavailable",
         "{shown}"
     );
-    let listed = workspace
-        .runtime
-        .run_tool("orbit.task.list", json!({"fields": ["id", "pilot_notes"]}))
-        .unwrap();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.list",
+        json!({"fields": ["id", "pilot_notes"]}),
+    )
+    .unwrap();
     assert!(!listed.to_string().contains("lost"), "{listed}");
     assert_eq!(workspace.show(&sound)["pilot_notes"][0]["text"], "kept");
 }
@@ -423,9 +435,9 @@ fn decisions(notes: Option<Value>) -> Value {
         "human:fixture".into(),
     )
     .unwrap();
-    let attention = workspace
-        .runtime
-        .execute_tool_command_dispatch_with_session_context(
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &workspace.runtime,
             "orbit.attention",
             json!({"kind": ["pilot_warning", "pilot_hold"]}),
             None,

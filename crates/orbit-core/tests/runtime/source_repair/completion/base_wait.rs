@@ -192,10 +192,8 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     assert!(action.contains("required check"), "{action}");
     assert!(action.contains("--discard-candidate"), "{action}");
 
-    let human = f
-        .runtime
-        .clone()
-        .with_actor(ActorIdentity::human("human:operator"));
+    let human =
+        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
     let answer = |id: &str| {
         task::answer_decision_request_as_human(
             &human,
@@ -290,10 +288,8 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
         "{action}"
     );
 
-    let human = f
-        .runtime
-        .clone()
-        .with_actor(ActorIdentity::human("human:operator"));
+    let human =
+        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
     let answered = task::answer_decision_request_as_human(
         &human,
         &raised.id,
@@ -397,10 +393,8 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
         "{action}"
     );
 
-    let human = f
-        .runtime
-        .clone()
-        .with_actor(ActorIdentity::human("human:operator"));
+    let human =
+        orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:operator"));
     let answered = task::answer_decision_request_as_human(
         &human,
         &raised.id,

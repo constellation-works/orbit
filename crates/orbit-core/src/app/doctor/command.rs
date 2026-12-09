@@ -116,7 +116,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         let short_rev = revision.get(..12).unwrap_or(&revision);
         let mut findings = Vec::new();
         for (label, path) in settings.entries() {
-            if let Err(reason) = crate::application::pilot_note::resolve_pilot_note_at(
+            if let Err(reason) = crate::app::task::resolve_pilot_note_at(
                 &runtime.paths().repo_root,
                 &revision,
                 label,
@@ -428,7 +428,7 @@ pub fn kernel_workspace_doctor(
     deep: bool,
     host: &dyn Host,
 ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
-    let runtime = OrbitRuntime::from_kernel(kernel.clone());
+    let runtime = crate::runtime::from_kernel(kernel.clone());
     Ok(WORKSPACE_PROBES
         .iter()
         .flat_map(|probe| probe.run(&runtime, env, deep, host))

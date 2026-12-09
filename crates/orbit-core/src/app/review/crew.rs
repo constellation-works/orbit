@@ -45,8 +45,8 @@ use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::CrewCandidate;
-use crate::application::contracts::CrewPoolDraw;
+use crate::app::task::CrewCandidate;
+use crate::app::task::CrewPoolDraw;
 use crate::unit::crew_pool::{self, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
 
 /// How each review picks from a pool, as `orbit config show` and `orbit

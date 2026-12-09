@@ -81,7 +81,7 @@ pub fn create_proposed_task(
     {
         return Ok(id);
     }
-    let human = rt.clone().with_actor(ActorIdentity::human("human"));
+    let human = crate::runtime::with_actor(rt.clone(), ActorIdentity::human("human"));
     match task::add_task_screened_guarded(
         &human,
         TaskAddParams {

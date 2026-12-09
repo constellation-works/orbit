@@ -59,7 +59,7 @@ fn fixture_with_command(command: &str) -> Fixture {
         "default_crew = \"reviewers\"\nfinal_recovery_crews = [\"reviewers\"]",
     );
     std::fs::write(path, config).unwrap();
-    fixture.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    fixture.runtime = orbit_core::composition::from_roots(
         &fixture.runtime.paths().global_dir,
         &fixture.repo.join(".orbit"),
     )
@@ -67,16 +67,15 @@ fn fixture_with_command(command: &str) -> Fixture {
     // Leave the implementation dirty so the first commit is the normal
     // pipeline commit. Recovery will append a repair to that candidate.
     git(&fixture, &["reset", "main"]);
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": fixture.task_id, "model": "codex",
-                "execution_summary": "Outcome: success\nChanges: repaired candidate behavior.",
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.update",
+        json!({
+            "id": fixture.task_id, "model": "codex",
+            "execution_summary": "Outcome: success\nChanges: repaired candidate behavior.",
+        }),
+    )
+    .unwrap();
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let record = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(run)

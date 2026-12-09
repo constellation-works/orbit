@@ -23,8 +23,8 @@ use super::entry::ToolEntryPoint;
 use super::entry::{broker_entry_point, mark_tool_audit_recorded};
 use crate::adapter::command::dispatch::audit::managed_run_context;
 use crate::app::plugin::{FileIdentity, FileStamp};
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::tool_exec::{check_activity_tool_policy, check_tool_active};
+use crate::unit::store_opener::StoreOpener;
 
 /// One writable audit store shared across global dispatches on a long-lived
 /// host. Reopened when the `config.toml` stamp or the database file identity

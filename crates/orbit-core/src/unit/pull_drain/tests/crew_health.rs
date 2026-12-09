@@ -9,7 +9,7 @@ use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, CrewPoolExclusio
 use serde_json::json;
 
 use super::super::crew_health::{file_hook, record_pool_crew_health};
-use crate::application::test_support::runtime_with_workspace_layout;
+use crate::composition::tests::fixture::runtime_with_workspace_layout;
 
 const CREW: &str = "test-crew";
 const CAUSE: &str =
@@ -74,7 +74,7 @@ fn open_pool_crew_frictions(
 
 #[test]
 fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &same_crew_same_cause_across_drains_keeps_one_open_friction,
     )) {
         return;
@@ -165,7 +165,7 @@ fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
 
 #[test]
 fn concurrent_drains_with_same_crew_and_cause_file_one_friction() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &concurrent_drains_with_same_crew_and_cause_file_one_friction,
     )) {
         return;

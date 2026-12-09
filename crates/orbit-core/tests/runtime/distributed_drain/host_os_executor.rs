@@ -31,7 +31,7 @@ fn a_linux_follower_leaves_a_muse_crew_and_a_macos_follower_claims_it() {
     // shipped muse asset; the follower's launch stand-in must not be what the
     // owner reads.
     declare_muse_macos(&pair.wire.owner);
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     let (muse, sol) = (pair.tasks[0].clone(), pair.tasks[1].clone());
     assert_eq!(pair.owner_task(&muse)["crew"], "muse-wonder");
 
@@ -85,7 +85,7 @@ fn a_linux_follower_leaves_a_muse_crew_and_a_macos_follower_claims_it() {
         "{receipt:#?}"
     );
 
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let mac_drain = pair.start_drain();
     let mac_leaf = pair.running_leaf(&mac_drain, 1);
     assert_eq!(pair.claimed_task(&mac_leaf), muse);
@@ -137,15 +137,13 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
     declare_muse_macos(&pair.wire.owner);
     // The owner as task creation on Linux composes it: this host is Linux,
     // and the host registry records the follower and an unrelated Mac.
-    let linux_owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_host_os(Some(HostOs::Linux))
-        .with_registered_host_oses([
+    let linux_owner = orbit_core::runtime::with_registered_host_oses(
+        orbit_core::runtime::with_host_os(pair.wire.owner.clone(), Some(HostOs::Linux)),
+        [
             (FOLLOWER.to_string(), HostOs::Macos),
             ("hm_unrelated".to_string(), HostOs::Macos),
-        ]);
+        ],
+    );
     let medium = |pair: &Pair, owner: &OrbitRuntime, file: &str| {
         backlog_task_with_input(
             owner,
@@ -163,7 +161,7 @@ fn a_recent_follower_claim_lets_a_linux_owner_draw_the_macos_only_crew() {
         "registered Macs with no claim in this workspace change nothing"
     );
 
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let drain = pair.start_drain();
     let _leaf = pair.running_leaf(&drain, 1);
     assert!(

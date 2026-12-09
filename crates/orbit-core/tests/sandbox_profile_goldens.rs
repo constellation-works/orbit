@@ -91,7 +91,8 @@ impl Fixture {
         }
         // Present, so the Linux mask binds `/dev/null` over it.
         std::fs::write(global.join("clock.env"), "").expect("clock credentials");
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).expect("runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).expect("runtime");
         for provider in ["claude", "codex"] {
             seed_linux_executor(&runtime, provider);
         }

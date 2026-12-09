@@ -71,11 +71,10 @@ fn a_local_claim_whose_bound_run_is_gone_is_abandoned_after_expiry() {
         .unwrap()
         .to_string();
     // The owner's view as the claiming host: its job store holds no such run.
-    let owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_automation_machine_identity(Some(executor));
+    let owner = orbit_core::runtime::with_automation_machine_identity(
+        pair.wire.owner.clone(),
+        Some(executor),
+    );
 
     assert_eq!(
         evidence(&owner, &claim, after_reservation()).unwrap(),

@@ -15,13 +15,13 @@ use std::path::Path;
 use super::V2RunFinalizationOptions;
 use crate::OrbitRuntime;
 use crate::app::run::ResumePlan;
+use crate::app::run::SYSTEM_AUDIT_IDENTITY;
 use crate::app::run::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission};
 use crate::app::run::{delivery, log_best_effort};
-use crate::application::SYSTEM_AUDIT_IDENTITY;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::unit::crew_pool;
 
 #[derive(Debug, Clone)]
@@ -140,10 +140,8 @@ fn admit_job_run_replay(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    crate::app::port::JobDrain(rt).admit_explicit_drain_entry(
-        crate::application::contracts::DrainEntryPoint::Replay,
-        &task_ids,
-    )?;
+    crate::app::port::JobDrain(rt)
+        .admit_explicit_drain_entry(crate::app::run::DrainEntryPoint::Replay, &task_ids)?;
     // Historical authority never travels into a new invocation. Trusted
     // host execution fails closed; review is captured from current policy.
     strip_trusted_host_admission(&mut input);
@@ -259,11 +257,14 @@ fn run_job_v2_from_yaml_with_retry_source(
     let outcome = (|| {
         let bundle = crate::app::port::JobAutomation(rt).run_bundle_crews(&run, &input);
         crew_pool::record_run_crew_for_job(rt, &run.run_id, &input, yaml_path, bundle)?;
-        rt.record_event(OrbitEvent::JobRunStarted {
-            job_id: run.job_id.clone(),
-            run_id: run.run_id.clone(),
-            attempt: run.attempt,
-        })?;
+        crate::runtime::record_event(
+            rt,
+            OrbitEvent::JobRunStarted {
+                job_id: run.job_id.clone(),
+                run_id: run.run_id.clone(),
+                attempt: run.attempt,
+            },
+        )?;
 
         run_job_v2_from_yaml_with_run_context(
             rt,
@@ -361,9 +362,12 @@ fn run_job_v2_from_yaml_with_run_context(
         Some(workspace_path.as_path()),
     )
     .map_err(|err| OrbitError::Execution(format!("audit sinks: {err}")))?;
-    rt.record_event(OrbitEvent::ActivityRunStarted {
-        id: asset.name.clone(),
-    })?;
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::ActivityRunStarted {
+            id: asset.name.clone(),
+        },
+    )?;
     let audit_job_name = crate::app::run::read_run_state(rt, &run_id)
         .ok()
         .flatten()
@@ -409,10 +413,13 @@ fn run_job_v2_from_yaml_with_run_context(
             error_message,
             error_diagnostic,
         });
-        rt.record_event(OrbitEvent::ActivityRunCompleted {
-            id: asset.name.clone(),
-            state: outcome_str.to_string(),
-        })?;
+        crate::runtime::record_event(
+            rt,
+            OrbitEvent::ActivityRunCompleted {
+                id: asset.name.clone(),
+                state: outcome_str.to_string(),
+            },
+        )?;
     }
 
     let events_count = writer.emitted_event_count();

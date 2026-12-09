@@ -32,7 +32,7 @@ impl Fixture {
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         std::fs::write(global.join("config.toml"), config).unwrap();
         write_job(&jobs_dir);
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),

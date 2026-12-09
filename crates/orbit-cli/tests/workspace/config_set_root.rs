@@ -593,8 +593,7 @@ fn config_set_refusals_match_shared_admission_without_writes() {
     )
     .unwrap();
     let runtime =
-        orbit_core::runtime::OrbitRuntime::from_roots(&fixture.root, workspace.parent().unwrap())
-            .unwrap();
+        orbit_core::composition::from_roots(&fixture.root, workspace.parent().unwrap()).unwrap();
     for (key, value, flags, typed) in [
         (
             "workflow.base_brunch",

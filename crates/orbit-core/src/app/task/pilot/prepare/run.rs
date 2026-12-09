@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
 use crate::OrbitRuntime;
+use crate::app::task::PilotTaskReservation;
 use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, string_array};
 use crate::app::task::pilot::persist::source_superseded;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS, RecheckRequest};
@@ -21,7 +22,6 @@ use crate::app::task::pilot::{
     requested_base_branch,
 };
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort};
-use crate::application::contracts::PilotTaskReservation;
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
 const HARD_MAX_PARTITION_SIZE: usize = 5;

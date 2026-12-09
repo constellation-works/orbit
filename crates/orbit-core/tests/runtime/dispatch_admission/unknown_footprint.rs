@@ -123,7 +123,8 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
 /// only alone.
 fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     let (_root, runtime, repo) = runtime();
-    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
     write_pilot(&repo, MACHINE, true);
     let first = empty(&runtime, "restyle cards");
     let second = empty(&runtime, "restyle code");
@@ -254,7 +255,8 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
 /// `no-diff-expected` neither waits nor is held.
 fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
     let (_root, runtime, repo) = runtime();
-    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
     write_pilot(&repo, "other-machine", true);
     let first = empty(&runtime, "restyle cards");
     let second = empty(&runtime, "restyle code");
@@ -482,12 +484,12 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     );
 
     // Neither an agent nor a filing sets the waiver.
-    let refused = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": empty_task, "model": "codex", "tags": ["readiness-waived"]}),
-        )
-        .unwrap_err();
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": empty_task, "model": "codex", "tags": ["readiness-waived"]}),
+    )
+    .unwrap_err();
     assert!(
         matches!(refused, orbit_common::OrbitError::CapabilityDenied(_)),
         "{refused}"
@@ -599,7 +601,8 @@ backend = "cli"
 "#,
         &["first.rs", "second.rs"],
     );
-    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(MACHINE.into()));
     let repo = &runtime.paths().repo_root;
     write_pilot(repo, MACHINE, false);
     let add = |title: &str, context_files: Vec<String>, crew: Option<String>| {

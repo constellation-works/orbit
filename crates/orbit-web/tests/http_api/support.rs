@@ -911,9 +911,10 @@ pub(super) fn serve_fixture() {
                 }
             }
         }
-        let runtime = FixtureRuntime::in_memory()
-            .unwrap()
-            .with_host_resource_probe(Arc::new(Probe(AtomicUsize::new(0))));
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::in_memory().unwrap(),
+            Arc::new(Probe(AtomicUsize::new(0))),
+        );
         orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else if std::env::var("ORBIT_HTTP_EMBEDDED").as_deref() == Ok("1") {
         let global = root.join("global");

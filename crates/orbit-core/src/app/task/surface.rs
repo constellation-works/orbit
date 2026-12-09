@@ -28,7 +28,7 @@ use crate::app::task::{
     TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
     task_write_response_json, with_task_write_provenance,
 };
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::{Core, OrbitRuntime};
 
 /// The operation `command` performs: the names its governance rows and its

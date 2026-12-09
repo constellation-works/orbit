@@ -20,13 +20,13 @@ use tempfile::TempDir;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::pilot::source::{
     fetch_origin_branch, install_fetch_deadline_override,
     install_fetch_deadline_override_with_retry,
 };
-use crate::application::contracts::EngineHostPort;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
 use crate::git_test_support::run as run_git;
 
 const FETCH_COUNT_FILE: &str = "fetch.count";

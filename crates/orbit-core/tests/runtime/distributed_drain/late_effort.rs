@@ -125,11 +125,12 @@ fn record_follower_launch_on(pair: &Pair, leaf: &str, effort: ReasoningEffort, m
 
 /// The owner's implementer scorecard model and effort of each row.
 fn owner_models_and_efforts(pair: &Pair) -> Vec<(Value, Value)> {
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     card["rows"]
         .as_array()
         .unwrap()
@@ -172,11 +173,12 @@ fn forget_owner_settlement(pair: &Pair, claim: &str, field: Option<&str>) {
 
 /// The owner's implementer scorecard effort of each row.
 fn owner_efforts(pair: &Pair) -> Vec<Value> {
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     card["rows"]
         .as_array()
         .unwrap()
@@ -645,11 +647,12 @@ fn set_follower_run_crew(pair: &Pair, leaf: &str, crew: &str) {
 
 /// The owner's implementer scorecard rows as `(crew, model, effort)`.
 fn owner_crew_models_and_efforts(pair: &Pair) -> Vec<(Value, Value, Value)> {
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     card["rows"]
         .as_array()
         .unwrap()
@@ -795,11 +798,12 @@ fn a_crewless_late_report_is_not_keyed_to_a_history_crew_of_another_model() {
     assert_eq!(pair.claimed_task(&leaf), pair.tasks[1]);
     late_report(&pair, &claim, &leaf, Some("sol"), "model-sol");
 
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     let mut rows: Vec<(Value, Value)> = card["rows"]
         .as_array()
         .unwrap()

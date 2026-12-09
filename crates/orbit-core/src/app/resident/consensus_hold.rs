@@ -566,7 +566,7 @@ impl ConsensusHold<'_> {
                 "setting binding workspace `{workspace}` could not be resolved uniquely"
             )));
         };
-        Ok(OrbitRuntime::from_kernel(catalog.open(target)?))
+        Ok(crate::runtime::from_kernel(catalog.open(target)?))
     }
 }
 

@@ -5,7 +5,7 @@ use orbit_engine::Dispatch;
 use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, PullCrewPreflight};
 
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::unit::distributed::PullCrewWindow;
 
 /// The drain's crew window, taking and persisting its preflight on the first

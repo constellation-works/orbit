@@ -102,7 +102,8 @@ fn admission(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitError> {
 }
 
 fn attention(rt: &OrbitRuntime, id: &str) -> Value {
-    rt.execute_tool_command_dispatch_with_session_context(
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        rt,
         "orbit.attention",
         json!({"kind": ["final_recovery_wait", "decision_open"], "task": id}),
         None,
@@ -239,23 +240,26 @@ pub(super) fn provider_wait_holds_on_a_live_host_usage_limit_until_it_clears() {
                    used: f64,
                    resets_at: DateTime<Utc>,
                    observed_at: DateTime<Utc>| {
-        rt.record_provider_limit(&ProviderLimitObservation {
-            provider: provider.into(),
-            account: None,
-            model: None,
-            window: Some("five_hour".into()),
-            exhausted,
-            source: ProviderLimitSource::Event,
-            resets_at: Some(resets_at),
-            used_percent: Some(used),
-            window_minutes: Some(300),
-            gating: true,
-            partial: false,
-            observed_at,
-            run_id: None,
-            crew: None,
-            detail: String::new(),
-        })
+        orbit_core::runtime::record_provider_limit(
+            &rt,
+            &ProviderLimitObservation {
+                provider: provider.into(),
+                account: None,
+                model: None,
+                window: Some("five_hour".into()),
+                exhausted,
+                source: ProviderLimitSource::Event,
+                resets_at: Some(resets_at),
+                used_percent: Some(used),
+                window_minutes: Some(300),
+                gating: true,
+                partial: false,
+                observed_at,
+                run_id: None,
+                crew: None,
+                detail: String::new(),
+            },
+        )
         .unwrap();
     };
     let now = Utc::now();
@@ -321,23 +325,26 @@ pub(super) fn provider_wait_releases_once_the_usage_limit_reset_has_passed() {
     let (_root, rt) = test_runtime();
     let task = failed_task(&rt, "Usage limit reset delivery");
     let reading = |resets_at: DateTime<Utc>, observed_at: DateTime<Utc>| {
-        rt.record_provider_limit(&ProviderLimitObservation {
-            provider: "codex".into(),
-            account: None,
-            model: None,
-            window: Some("five_hour".into()),
-            exhausted: true,
-            source: ProviderLimitSource::Event,
-            resets_at: Some(resets_at),
-            used_percent: Some(100.0),
-            window_minutes: Some(300),
-            gating: true,
-            partial: false,
-            observed_at,
-            run_id: None,
-            crew: None,
-            detail: String::new(),
-        })
+        orbit_core::runtime::record_provider_limit(
+            &rt,
+            &ProviderLimitObservation {
+                provider: "codex".into(),
+                account: None,
+                model: None,
+                window: Some("five_hour".into()),
+                exhausted: true,
+                source: ProviderLimitSource::Event,
+                resets_at: Some(resets_at),
+                used_percent: Some(100.0),
+                window_minutes: Some(300),
+                gating: true,
+                partial: false,
+                observed_at,
+                run_id: None,
+                crew: None,
+                detail: String::new(),
+            },
+        )
         .unwrap();
     };
     let now = Utc::now();
@@ -370,7 +377,7 @@ pub(super) fn provider_wait_releases_once_the_usage_limit_reset_has_passed() {
 pub(super) fn base_wait_uses_only_cached_checks_for_admission() {
     let (_root, rt) = test_runtime();
     let forge = Arc::new(BaseForge::default());
-    let rt = rt.with_task_pr_forge(forge.clone());
+    let rt = orbit_core::runtime::with_task_pr_forge(rt, forge.clone());
     let task = failed_task(&rt, "Wait on base checks");
     assert_eq!(
         requeue_after(&rt, &task, "base_green"),

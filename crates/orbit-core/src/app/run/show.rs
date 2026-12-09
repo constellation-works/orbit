@@ -216,7 +216,7 @@ fn inspect_run(
         WaitingTasks::default()
     };
     let worker_limit = crate::app::run::worker_resource_limit_evidence(runtime, &run.run_id)?;
-    let url = runtime.run_permalink_url(&run);
+    let url = crate::runtime::run_permalink_url(runtime, &run);
     Ok(ShownRun::Full(Box::new(RunDetail {
         run,
         state,

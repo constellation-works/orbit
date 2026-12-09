@@ -45,7 +45,9 @@ impl WorkspaceCatalog for FreshWorkspaces {
         &self,
         target: &FederatedWorkspaceTarget,
     ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
-        Ok(OrbitRuntime::from_roots(&self.global, &target.repo_root.join(".orbit"))?.into_kernel())
+        Ok(orbit_core::runtime::into_kernel(
+            orbit_core::composition::from_roots(&self.global, &target.repo_root.join(".orbit"))?,
+        ))
     }
 }
 
@@ -83,7 +85,9 @@ impl WorkspaceCatalog for TwoWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes[index].clone().into_kernel())
+        Ok(orbit_core::runtime::into_kernel(
+            self.runtimes[index].clone(),
+        ))
     }
 }
 
@@ -299,7 +303,8 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
     std::fs::create_dir_all(&other_global).unwrap();
     std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
     std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other_raw = OrbitRuntime::from_roots(&other_global, &other_repo.join(".orbit")).unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&other_global, &other_repo.join(".orbit")).unwrap();
     let home_id = fx.runtime.workspace_id().unwrap();
     let other_id = other_raw.workspace_id().unwrap();
     assert_ne!(home_id, other_id);
@@ -319,8 +324,8 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
         targets,
         runtimes: vec![fx.runtime.clone(), other_raw.clone()],
     });
-    fx.runtime = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let other_runtime = other_raw.with_workspace_catalog(catalog);
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog);
 
     // Seed a block_triage decision + blocked task in home, a non-triage
     // agent_request decision in home, and a blocked task in `other`.
@@ -351,20 +356,20 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
             ..Default::default()
         },
     );
-    fx.runtime
-        .run_tool(
-            "orbit.decision.raise",
-            json!({
-                "task_id": home_agent_req,
-                "model": "codex",
-                "question": "Non-triage decision?",
-                "options": [
-                    {"label": "Yes", "consequence": "Proceed", "recommended": true},
-                    {"label": "No", "consequence": "Wait"}
-                ]
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({
+            "task_id": home_agent_req,
+            "model": "codex",
+            "question": "Non-triage decision?",
+            "options": [
+                {"label": "Yes", "consequence": "Proceed", "recommended": true},
+                {"label": "No", "consequence": "Wait"}
+            ]
+        }),
+    )
+    .unwrap();
 
     let other_blocked_id = task::add_task(
         &other_runtime,
@@ -438,10 +443,10 @@ fn would_wake_right_to_kind_mapping_and_covered_workspace_scope() {
     }
 
     let check_at = now + Duration::minutes(15);
-    let auto_rt = fx
-        .runtime
-        .clone()
-        .with_automation_machine_identity(Some("fixture-machine".into()));
+    let auto_rt = orbit_core::runtime::with_automation_machine_identity(
+        fx.runtime.clone(),
+        Some("fixture-machine".into()),
+    );
     evaluate_routine(&auto_rt, &routine(), false, check_at).unwrap();
 
     // Triage mandate recorded only `home_triage` (folded `block_triage` inside
@@ -825,7 +830,8 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
         &other_repo,
         &["remote", "add", "origin", "git@github.com:acme/orbit.git"],
     );
-    let other = OrbitRuntime::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
+    let other =
+        orbit_core::composition::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
     let other_id = other.workspace_id().unwrap();
     task::add_task(
         &other,
@@ -847,7 +853,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
         }],
         global: fx.global.clone(),
     });
-    let scoped = fx.runtime.clone().with_workspace_catalog(catalog.clone());
+    let scoped = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
     let populated_other = call(
         &scoped,
         "orbit.attention",
@@ -861,7 +867,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
         "{populated_other}"
     );
     std::fs::write(&calls, "").unwrap();
-    let separate = fx.automation_runtime().with_workspace_catalog(catalog);
+    let separate = orbit_core::runtime::with_workspace_catalog(fx.automation_runtime(), catalog);
     let cached_other = orbit_core::app::attention::ResidentDueAttention(&separate)
         .query(
             json!({"kind": ["review_delivery_stalled"]}),

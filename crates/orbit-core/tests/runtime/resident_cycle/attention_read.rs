@@ -51,7 +51,9 @@ impl WorkspaceCatalog for TwoWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes[index].clone().into_kernel())
+        Ok(orbit_core::runtime::into_kernel(
+            self.runtimes[index].clone(),
+        ))
     }
 }
 
@@ -64,7 +66,7 @@ fn register_other_workspace(fx: &mut Fixture) -> (String, TempDir) {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let other = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let home = fx.runtime.clone();
     let targets = vec![
         FederatedWorkspaceTarget {
@@ -80,13 +82,13 @@ fn register_other_workspace(fx: &mut Fixture) -> (String, TempDir) {
     ];
     let other_id = targets[1].workspace_id.clone();
     assert_ne!(targets[0].workspace_id, other_id);
-    fx.runtime = fx
-        .runtime
-        .clone()
-        .with_workspace_catalog(Arc::new(TwoWorkspaces {
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(
+        fx.runtime.clone(),
+        Arc::new(TwoWorkspaces {
             targets,
             runtimes: vec![home, other],
-        }));
+        }),
+    );
     (other_id, root)
 }
 

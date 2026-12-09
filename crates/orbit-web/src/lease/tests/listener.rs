@@ -14,7 +14,7 @@ use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
 use orbit_auth::store::LeaseTokenStore;
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use orbit_core::test_support::fixture_core;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::net::SocketAddr;
@@ -197,8 +197,9 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     std::fs::write(repo_root.join("src/y.rs"), "pub fn y() {}\n").unwrap();
     std::fs::write(repo_root.join("src/z.rs"), "pub fn z() {}\n").unwrap();
     super::lease::enable_leases(&workspace_root);
-    let runtime =
-        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+    let runtime = Arc::new(
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("runtime"),
+    );
 
     let home = tmp.path().join("orbit-lease");
     let mut store = provisioned_store(&home);
@@ -603,8 +604,9 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
         std::fs::write(repo_root.join(format!("src/{name}.rs")), "pub fn f() {}\n").unwrap();
     }
     super::lease::enable_leases(&workspace_root);
-    let runtime =
-        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+    let runtime = Arc::new(
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("runtime"),
+    );
 
     let home = tmp.path().join("orbit-lease");
     let mut store = provisioned_store(&home);

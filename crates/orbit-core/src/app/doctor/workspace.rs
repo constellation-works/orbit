@@ -211,7 +211,7 @@ pub(super) fn doctor_check_config(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctor
     };
     match orbit_config::ResolvedConfig::load(
         &crate::composition::composition_env(),
-        &orbit_config::ConfigRoots::new(runtime.global_root(), runtime.data_root()),
+        &orbit_config::ConfigRoots::new(runtime.global_root(), crate::runtime::data_root(runtime)),
     ) {
         Ok(config) => {
             let ignored = config.ignored_crew_properties.iter().map(|ignored| {

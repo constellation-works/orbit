@@ -31,8 +31,9 @@ pub(super) fn delivery_execution_records(
     {
         return Ok(executed);
     }
-    let rows = rt
-        .list_v2_audit_events(V2AuditEventFilter {
+    let rows = crate::runtime::list_v2_audit_events(
+        rt,
+        V2AuditEventFilter {
             workspace_id: rt
                 .workspace_id()
                 .map_err(|_| DeliveryEvidenceGap::OwnershipMismatch)?,
@@ -48,8 +49,9 @@ pub(super) fn delivery_execution_records(
             .to_vec(),
             limit: Some(MAX_STEP_AUDIT_EVENTS + 1),
             ..Default::default()
-        })
-        .map_err(|_| DeliveryEvidenceGap::StateMissing)?;
+        },
+    )
+    .map_err(|_| DeliveryEvidenceGap::StateMissing)?;
     if rows.len() > MAX_STEP_AUDIT_EVENTS {
         return Err(DeliveryEvidenceGap::CheckpointInconsistent);
     }
@@ -63,7 +65,7 @@ pub(super) fn delivery_execution_records(
         {
             return Err(DeliveryEvidenceGap::CheckpointInconsistent);
         }
-        if row.agent_identity != crate::application::SYSTEM_AUDIT_IDENTITY
+        if row.agent_identity != crate::app::run::SYSTEM_AUDIT_IDENTITY
             || envelope.agent_identity != row.agent_identity
             || envelope.run_id != run.run_id.as_str()
             || envelope.run_id != row.run_id

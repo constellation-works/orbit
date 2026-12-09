@@ -5,10 +5,10 @@ use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::SourceRepairBinding;
 
 use super::TaskPort;
-use crate::app::task::{NativePublicationIdentity, TaskPublicationPort};
-use crate::application::contracts::{
+use crate::app::task::{
     ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
 };
+use crate::app::task::{NativePublicationIdentity, TaskPublicationPort};
 
 impl TaskPublicationPort for TaskPort<'_> {
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {

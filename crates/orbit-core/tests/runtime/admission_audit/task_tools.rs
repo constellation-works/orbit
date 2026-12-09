@@ -157,7 +157,10 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
     use std::collections::BTreeSet;
 
     let (_root, runtime, repo_root) = test_runtime();
-    let runtime = runtime.with_automation_machine_identity(Some("local-runtime-box".into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        runtime,
+        Some("local-runtime-box".into()),
+    );
     let task = create_task(
         &runtime,
         &repo_root,
@@ -521,7 +524,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
 
     let (_root, runtime, repo_root) = test_runtime();
     let machine_id = "local-machine";
-    let runtime = runtime.with_automation_machine_identity(Some(machine_id.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(machine_id.into()));
     let task = create_task(
         &runtime,
         &repo_root,
@@ -670,7 +674,8 @@ fn moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns() {
 
     let (_root, runtime, repo_root) = test_runtime();
     let machine_id = "local-machine";
-    let runtime = runtime.with_automation_machine_identity(Some(machine_id.into()));
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(machine_id.into()));
     let review_task = create_task(
         &runtime,
         &repo_root,

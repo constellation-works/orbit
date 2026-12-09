@@ -162,13 +162,12 @@ fn untrusted_legacy_outcomes_do_not_suppress_a_fresh_decision() {
 
 /// The `final_recovery` projection `orbit.task.show` and `orbit.task.list` answer.
 fn shown_final_recovery(fixture: &Fixture, task: &str) -> Value {
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": task, "fields": ["id", "final_recovery"]}),
-        )
-        .unwrap()["final_recovery"]
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({"id": task, "fields": ["id", "final_recovery"]}),
+    )
+    .unwrap()["final_recovery"]
         .clone()
 }
 

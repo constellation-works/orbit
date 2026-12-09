@@ -11,7 +11,7 @@ use crate::app::resident::control::{
 };
 use crate::app::resident::due::started_cycles;
 use crate::app::resident::resident_mandate_ended;
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// The reversal window of design §9: a human undo within 7 days of the
 /// resident decision or action it undoes.

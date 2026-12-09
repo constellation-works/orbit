@@ -35,8 +35,12 @@ impl Opening {
         binding: Option<WorkspaceRuntimeBinding>,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::initialize_from_resolved_roots_with_task_prefix(roots, binding, task_prefix)
-            .map(Self::of)
+        crate::composition::initialize_from_resolved_roots_with_task_prefix(
+            roots,
+            binding,
+            task_prefix,
+        )
+        .map(Self::of)
     }
 
     /// Open `roots` for an observation command, without stale-run
@@ -45,7 +49,7 @@ impl Opening {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::initialize_from_resolved_roots_read_only(roots, binding).map(Self::of)
+        crate::composition::initialize_from_resolved_roots_read_only(roots, binding).map(Self::of)
     }
 
     /// Open `roots` for an inspection report that creates, migrates and
@@ -54,7 +58,8 @@ impl Opening {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::initialize_from_resolved_roots_observational(roots, binding).map(Self::of)
+        crate::composition::initialize_from_resolved_roots_observational(roots, binding)
+            .map(Self::of)
     }
 
     /// Open resolved roots with no registered binding.
@@ -62,7 +67,7 @@ impl Opening {
         roots: &OrbitRuntimeRoots,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::from_resolved_roots_with_task_prefix(
+        crate::composition::from_resolved_roots_with_task_prefix(
             &roots.global_root,
             &roots.shared_root,
             &roots.local_root,
@@ -77,7 +82,7 @@ impl Opening {
         binding: WorkspaceRuntimeBinding,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::from_resolved_roots_with_binding_for_task_prefix(
+        crate::composition::from_resolved_roots_with_binding_for_task_prefix(
             &roots.global_root,
             &roots.shared_root,
             &roots.local_root,
@@ -93,7 +98,7 @@ impl Opening {
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::from_resolved_roots_read_only_with_binding(
+        crate::composition::from_resolved_roots_read_only_with_binding(
             &roots.global_root,
             &roots.shared_root,
             &roots.local_root,
@@ -108,7 +113,7 @@ impl Opening {
         shared_root: &Path,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<Self, OrbitError> {
-        OrbitRuntime::from_resolved_roots_observational_with_binding(
+        crate::composition::from_resolved_roots_observational_with_binding(
             global_root,
             shared_root,
             binding,
@@ -126,7 +131,7 @@ impl Opening {
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        OrbitRuntime::resolve_roots_for_cwd_with_hint(cwd, root_override, hint)
+        crate::composition::resolve_roots_for_cwd_with_hint(cwd, root_override, hint)
     }
 
     /// The roots a bootstrap command (`init`, `migrate`) opens from `cwd`,
@@ -136,7 +141,7 @@ impl Opening {
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        OrbitRuntime::resolve_bootstrap_roots_for_cwd_with_hint(cwd, root_override, hint)
+        crate::composition::resolve_bootstrap_roots_for_cwd_with_hint(cwd, root_override, hint)
     }
 
     /// The worker binding recorded under `global_root`, read before any
@@ -145,60 +150,60 @@ impl Opening {
         env: &Env,
         global_root: &Path,
     ) -> Result<Option<WorkerInvocation>, OrbitError> {
-        OrbitRuntime::current_worker_invocation(env, global_root)
+        crate::runtime::RuntimeKernel::current_worker_invocation(env, global_root)
     }
 
     pub fn with_actor(self, actor: ActorIdentity) -> Self {
-        self.map(|runtime| runtime.with_actor(actor))
+        self.map(|runtime| crate::runtime::with_actor(runtime, actor))
     }
 
     pub fn with_coordination_write_owner(self, owner_machine_id: Option<String>) -> Self {
-        self.map(|runtime| runtime.with_coordination_write_owner(owner_machine_id))
+        self.map(|runtime| crate::runtime::with_coordination_write_owner(runtime, owner_machine_id))
     }
 
     pub fn with_workspace_explicitly_selected(self, selected: bool) -> Self {
-        self.map(|runtime| runtime.with_workspace_explicitly_selected(selected))
+        self.map(|runtime| crate::runtime::with_workspace_explicitly_selected(runtime, selected))
     }
 
     pub fn with_automation_execution_location(self, location: Option<ExecutionLocation>) -> Self {
-        self.map(|runtime| runtime.with_automation_execution_location(location))
+        self.map(|runtime| crate::runtime::with_automation_execution_location(runtime, location))
     }
 
     pub fn with_opened_registered_workspace(self, identity: Option<(String, String)>) -> Self {
-        self.map(|runtime| runtime.with_opened_registered_workspace(identity))
+        self.map(|runtime| crate::runtime::with_opened_registered_workspace(runtime, identity))
     }
 
     pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {
-        self.map(|runtime| runtime.with_workspace_forward_warning(warning))
+        self.map(|runtime| crate::runtime::with_workspace_forward_warning(runtime, warning))
     }
 
     pub fn with_composition_snapshot(self, snapshot: Arc<dyn std::any::Any + Send + Sync>) -> Self {
-        self.map(|runtime| runtime.with_composition_snapshot(snapshot))
+        self.map(|runtime| crate::runtime::with_composition_snapshot(runtime, snapshot))
     }
 
     pub fn with_workspace_catalog(self, catalog: Arc<dyn WorkspaceCatalog>) -> Self {
-        self.map(|runtime| runtime.with_workspace_catalog(catalog))
+        self.map(|runtime| crate::runtime::with_workspace_catalog(runtime, catalog))
     }
 
     pub fn with_registered_host_oses(
         self,
         hosts: impl IntoIterator<Item = (String, HostOs)>,
     ) -> Self {
-        self.map(|runtime| runtime.with_registered_host_oses(hosts))
+        self.map(|runtime| crate::runtime::with_registered_host_oses(runtime, hosts))
     }
 
     pub fn with_owner_coordinator(
         self,
         coordinator: Arc<dyn orbit_tools::OwnerCoordinator>,
     ) -> Self {
-        self.map(|runtime| runtime.with_owner_coordinator(coordinator))
+        self.map(|runtime| crate::runtime::with_owner_coordinator(runtime, coordinator))
     }
 
     pub fn with_drain_owner_transport(
         self,
         transport: Arc<dyn orbit_tools::DrainOwnerTransport>,
     ) -> Self {
-        self.map(|runtime| runtime.with_drain_owner_transport(transport))
+        self.map(|runtime| crate::runtime::with_drain_owner_transport(runtime, transport))
     }
 
     /// The opened checkout's repository root.
@@ -228,13 +233,17 @@ impl Opening {
         input: Value,
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        self.runtime
-            .execute_owner_coordination(name, input, session)
+        crate::adapter::tool_execution::execute_owner_coordination(
+            &self.runtime,
+            name,
+            input,
+            session,
+        )
     }
 
     /// Clear any worker-process binding when opening an in-process owner route.
     pub fn without_worker_routing(self) -> Self {
-        self.map(|runtime| runtime.without_worker_routing())
+        self.map(|runtime| crate::runtime::without_worker_routing(&runtime))
     }
 
     /// The `Core` of a process that runs one command and exits.
@@ -249,7 +258,7 @@ impl Opening {
 
     /// The kernel, for a kernel interface that returns one.
     pub fn into_kernel(self) -> RuntimeKernel {
-        self.runtime.into_kernel()
+        crate::runtime::into_kernel(self.runtime)
     }
 
     /// The runtime, for a downstream crate's tests.

@@ -59,7 +59,7 @@ impl RoutineWorkspaceProvider for OneWorkspace {
 
 #[test]
 fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces,
     )) {
         return;
@@ -71,7 +71,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
         let orbit = root.path().join(name).join(".orbit");
         std::fs::create_dir_all(&orbit).unwrap();
         std::fs::create_dir_all(&global).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+        let runtime = crate::composition::from_roots(&global, &orbit).unwrap();
         let workspace = Workspace {
             id: runtime.workspace_id().unwrap(),
             name: name.into(),
@@ -128,7 +128,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
 /// minute fires.
 #[test]
 fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires,
     )) {
         return;
@@ -146,9 +146,10 @@ fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() 
         .status()
         .unwrap();
     assert!(init.success(), "git init");
-    let runtime = OrbitRuntime::from_roots(&global, &orbit)
-        .unwrap()
-        .with_automation_machine_identity(Some("horizon-host".into()));
+    let runtime = crate::runtime::with_automation_machine_identity(
+        crate::composition::from_roots(&global, &orbit).unwrap(),
+        Some("horizon-host".into()),
+    );
     let resources = runtime.paths().global_dir.join("resources/jobs");
     std::fs::create_dir_all(&resources).unwrap();
     std::fs::write(

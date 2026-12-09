@@ -85,7 +85,7 @@ use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::runtime::run::task_coupling::provider_hold::{
     held_by_run, provider_failure_hold_update,
 };

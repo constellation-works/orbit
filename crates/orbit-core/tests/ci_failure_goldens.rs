@@ -73,13 +73,13 @@ fn orbit_dirs() -> (TempDir, PathBuf, PathBuf) {
 
 fn bare_runtime() -> (TempDir, OrbitRuntime) {
     let (root, g, ws) = orbit_dirs();
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap())
+    (root, orbit_core::composition::from_roots(&g, &ws).unwrap())
 }
 
 fn configured_runtime(cfg: &str) -> (TempDir, OrbitRuntime) {
     let (root, g, ws) = orbit_dirs();
     std::fs::write(ws.join("config.toml"), cfg).unwrap();
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap())
+    (root, orbit_core::composition::from_roots(&g, &ws).unwrap())
 }
 
 /// One migrated `orbit.db`, captured after its connection closed.
@@ -112,7 +112,7 @@ fn seed_migrated_store(global: &Path) {
 fn seeded_golden_runtime() -> (TempDir, OrbitRuntime) {
     let (root, g, ws) = orbit_dirs();
     seed_migrated_store(&g);
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap())
+    (root, orbit_core::composition::from_roots(&g, &ws).unwrap())
 }
 
 fn operator_commits(config: &str, count: usize) -> (TempDir, OrbitRuntime, Vec<String>) {
@@ -123,7 +123,11 @@ fn operator_commits(config: &str, count: usize) -> (TempDir, OrbitRuntime, Vec<S
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("config.toml"), config).unwrap();
     let commits = commit_chain(&repo, count);
-    (root, OrbitRuntime::from_roots(&g, &ws).unwrap(), commits)
+    (
+        root,
+        orbit_core::composition::from_roots(&g, &ws).unwrap(),
+        commits,
+    )
 }
 
 fn operator_fixture(config: &str) -> (TempDir, OrbitRuntime, Vec<String>) {
@@ -406,7 +410,7 @@ fn description_only_owner(rt: &OrbitRuntime, owner: &str) -> String {
         .collect();
     let legacy = add_task(rt, &t.title, &keep.join("\n"), &t.plan, t.tags, true);
     set_status(rt, owner, TaskStatus::Done);
-    let re = OrbitRuntime::from_roots(&rt.global_root(), &rt.shared_root()).unwrap();
+    let re = orbit_core::composition::from_roots(&rt.global_root(), &rt.shared_root()).unwrap();
     assert_eq!(task_desc(&re, &legacy.id), legacy.description);
     // Creation records its crew assignment [ORB-24023]; the legacy shape has no CI-failure decision.
     let no_ci =
@@ -487,9 +491,10 @@ fn assert_archive_suppresses(
             .find(|e| e.to_status == Some(status))
             .unwrap()
             .at;
-        let before = rt
-            .clone()
-            .with_ci_failure_time(at + Duration::hours(6) - Duration::nanoseconds(1));
+        let before = orbit_core::runtime::with_ci_failure_time(
+            rt.clone(),
+            at + Duration::hours(6) - Duration::nanoseconds(1),
+        );
         let withheld = file_one(&before, later, 1, &c[idx]);
         assert_filed(&withheld, 0, &format!("{label} ({status:?})"));
         assert_eq!(withheld["pilot_candidate_count"], 0, "{label}");
@@ -509,7 +514,7 @@ fn assert_archive_suppresses(
                 "{label}"
             );
         }
-        let after = rt.with_ci_failure_time(at + Duration::hours(6));
+        let after = orbit_core::runtime::with_ci_failure_time(rt, at + Duration::hours(6));
         let released = file_one(&after, later, 2, &c[2]);
         assert_filed(&released, 1, &format!("{label} ({status:?})"));
         assert_empty(&released, "withheld", label);
@@ -1683,7 +1688,7 @@ fn ci_failure_branch_routing_retains_evidence_for_configurable_task_prefixes() {
     for prefix in ["DE", "ORBA", "ORBX", "ABCDE"] {
         let (_root, g, ws) = orbit_dirs();
         seed_task_id_start(&g, Some(prefix), 1).unwrap();
-        let rt = OrbitRuntime::from_roots(&g, &ws).unwrap();
+        let rt = orbit_core::composition::from_roots(&g, &ws).unwrap();
         let owner = add_titled(&rt, "Task branch owner");
         assert_eq!(task_id_prefix(&owner.id), Some(prefix));
         let pr = pr_for(&owner.id, "error: task branch regression", 0, '3');
@@ -2024,7 +2029,7 @@ fn ci_failure_sweep_tags_repairs_with_the_failing_runner_os() {
     std::fs::create_dir_all(&workflows).unwrap();
     let yml = "name: macOS CI\non: push\njobs:\n  sandbox:\n    name: Sandbox\n    runs-on: macos-14\n    steps:\n      - run: make test\n";
     std::fs::write(workflows.join("ci-macos.yml"), yml).unwrap();
-    let rt = OrbitRuntime::from_roots(&g, &ws).unwrap();
+    let rt = orbit_core::composition::from_roots(&g, &ws).unwrap();
     let checkout = sha('3');
     let cases = json!([ {"name": "macos", "labels": ["macos-latest"], "tag": "os:macos", "source": "job_labels"}, {"name": "ubuntu", "labels": ["ubuntu-24.04"], "tag": "os:linux", "source": "job_labels"}, {"name": "windows", "labels": ["windows-latest"], "source": "job_labels"}, {"name": "self-hosted", "labels": ["self-hosted", "gpu"], "source": "job_labels"}, {"name": "runs-on", "workflow": "macOS CI", "tag": "os:macos", "source": "workflow_runs_on"}, {"name": "unknown", "source": "unknown"} ]);
     let cases = cases.as_array().unwrap();

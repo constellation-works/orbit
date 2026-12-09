@@ -283,7 +283,7 @@ fn seeded_run(
     state: &str,
     input: Value,
 ) -> orbit_core::runtime::OrbitRuntime {
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
@@ -869,7 +869,7 @@ fn review_reset_requires_an_operator_and_audits_cli_and_mcp_decisions() {
     let task = client.call_tool_ok("orbit_task_add", json!({"title":"Review reset proof","description":"Disposable review lineage","complexity":"low","model":"codex"}));
     let id = task["id"].as_str().unwrap();
     drop(client);
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )

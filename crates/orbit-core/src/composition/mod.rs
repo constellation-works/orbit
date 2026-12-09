@@ -11,6 +11,15 @@ pub use self::core::{
     Core, core_for_command, core_for_request, core_for_service, core_for_session,
 };
 pub use self::opening::Opening;
+pub use self::runtime::{
+    from_resolved_roots, from_resolved_roots_observational_with_binding,
+    from_resolved_roots_read_only_with_binding, from_resolved_roots_with_binding_for_task_prefix,
+    from_resolved_roots_with_task_prefix, from_roots, from_roots_with_binding, in_memory,
+    initialize, initialize_from_resolved_roots, initialize_from_resolved_roots_observational,
+    initialize_from_resolved_roots_read_only, initialize_from_resolved_roots_with_task_prefix,
+    resolve_bootstrap_roots_for_cwd_with_hint, resolve_roots_for_cwd,
+    resolve_roots_for_cwd_with_hint,
+};
 pub use self::runtime::{pin_executable_generation, pin_executable_generation_as};
 pub use self::services::host_resource_monitor;
 pub use self::store::store_opener;
@@ -36,3 +45,6 @@ pub(crate) fn process_env() -> orbit_common::Env {
 pub fn composition_env() -> orbit_common::Env {
     process_env()
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -240,40 +240,40 @@ fn setup_registered_host(
 }
 
 fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
-    let added = owner
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "workspace": owner.paths().repo_root,
-                "title": title,
-                "description": "Owner repair routing regression fixture.",
-                "complexity": "low",
-                "model": "codex",
-                "context_files": [format!("file:{file}")],
-            }),
-        )
-        .expect("add task");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.add",
+        json!({
+            "workspace": owner.paths().repo_root,
+            "title": title,
+            "description": "Owner repair routing regression fixture.",
+            "complexity": "low",
+            "model": "codex",
+            "context_files": [format!("file:{file}")],
+        }),
+    )
+    .expect("add task");
     let id = added["id"].as_str().expect("task id").to_string();
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": id,
-                "plan": format!("Update {file} and validate."),
-                "model": "codex",
-            }),
-        )
-        .expect("set task plan");
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": id,
-                "status": "backlog",
-                "model": "codex",
-            }),
-        )
-        .expect("promote task to backlog");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": id,
+            "plan": format!("Update {file} and validate."),
+            "model": "codex",
+        }),
+    )
+    .expect("set task plan");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({
+            "id": id,
+            "status": "backlog",
+            "model": "codex",
+        }),
+    )
+    .expect("promote task to backlog");
     id
 }
 
@@ -657,26 +657,24 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
         // observing the published PR candidate in the owner repo, including when
         // the calling process holds an active claimed-leaf worker binding
         // (`ORBIT_WORKER_CONTEXT_REQUIRED=1`, matching leaf self-settlement).
-        let bound_leaf = owner
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER_MACHINE.to_string(),
-                    owner_workspace_id: owner.workspace_id().unwrap(),
-                    owner_destination: owner_selector.clone(),
-                    task_id: repaired_task.clone(),
-                    claim_id: repair_claim_id.clone(),
-                    execution: orbit_types::task::ExecutionLocation {
-                        machine_id: OWNER_MACHINE.to_string(),
-                        machine_name: Some(OWNER_NAME.to_string()),
-                    },
-                    bound_run_id: "jrun-owner-repair-leaf".to_string(),
+        let bound_leaf = orbit_core::runtime::with_worker_invocation(
+            owner.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER_MACHINE.to_string(),
+                owner_workspace_id: owner.workspace_id().unwrap(),
+                owner_destination: owner_selector.clone(),
+                task_id: repaired_task.clone(),
+                claim_id: repair_claim_id.clone(),
+                execution: orbit_types::task::ExecutionLocation {
+                    machine_id: OWNER_MACHINE.to_string(),
+                    machine_name: Some(OWNER_NAME.to_string()),
                 },
-                transport.worker_coordinator(),
-            )
-            .expect("bind repair leaf worker");
-        bound_leaf
-            .into_kernel()
+                bound_run_id: "jrun-owner-repair-leaf".to_string(),
+            },
+            transport.worker_coordinator(),
+        )
+        .expect("bind repair leaf worker");
+        orbit_core::runtime::into_kernel(bound_leaf)
             .register_worker_process(std::process::id())
             .expect("register worker process binding");
         path_guard.take();

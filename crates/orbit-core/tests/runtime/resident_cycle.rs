@@ -131,7 +131,7 @@ fn fixture_at(repo_dir: &str) -> Fixture {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "seed"]);
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -179,20 +179,20 @@ pub(super) fn call(
     // MCP names a family action through its family.
     let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     let env = orbit_common::Env::capture();
-    orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: &tool,
-                input,
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: session(capability),
-            },
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone()),
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: &tool,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: session(capability),
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 /// The local `orbit tool run` route a resident shell uses: no session
@@ -201,23 +201,23 @@ pub(super) fn call(
 pub(super) fn call_cli(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
     let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     let env = orbit_common::Env::capture();
-    orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: &tool,
-                input,
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Cli,
-                session_context: ToolSessionContext {
-                    transport: Some(McpTransport::Local),
-                    ..Default::default()
-                },
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone()),
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: &tool,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Cli,
+            session_context: ToolSessionContext {
+                transport: Some(McpTransport::Local),
+                ..Default::default()
             },
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(unix)]
@@ -339,9 +339,10 @@ impl Fixture {
     }
 
     fn automation_runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            Some("fixture-machine".into()),
+        )
     }
 
     fn task(&self, title: &str) -> String {
@@ -1600,18 +1601,17 @@ fn a_mandate_fires_only_on_change_after_its_floor_and_never_beside_a_live_cycle(
         ..Default::default()
     });
     let asking = fx.mandate(&asked);
-    let request = fx
-        .runtime
-        .run_tool(
-            "orbit.decision.raise",
-            json!({"task_id": asked, "model": "codex",
-            "question": "Which export format ships first?",
-            "options": [
-                {"label": "CSV", "consequence": "The export writes CSV.", "recommended": true},
-                {"label": "JSON", "consequence": "The export writes JSON."},
-            ]}),
-        )
-        .unwrap();
+    let request = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({"task_id": asked, "model": "codex",
+        "question": "Which export format ships first?",
+        "options": [
+            {"label": "CSV", "consequence": "The export writes CSV.", "recommended": true},
+            {"label": "JSON", "consequence": "The export writes JSON."},
+        ]}),
+    )
+    .unwrap();
     let request_id = request["id"]
         .as_str()
         .unwrap_or_else(|| panic!("raised request id: {request}"))
@@ -1932,9 +1932,15 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     // The native `orbit task lint` command uses this public registry API.
     // Lint is intentionally inactive on MCP / `orbit tool run`.
     let lint = |input| {
-        orbit_core::test_support::with_runtime_env(fx.runtime.clone(), orbit_common::Env::capture())
-            .run_tool("orbit.task.lint", input)
-            .map_err(|error| error.to_string())
+        orbit_core::adapter::tool_execution::run_tool(
+            &orbit_core::test_support::with_runtime_env(
+                fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            "orbit.task.lint",
+            input,
+        )
+        .map_err(|error| error.to_string())
     };
 
     for (state, expected) in [
@@ -2661,21 +2667,20 @@ fn brief_reconstructs_mandate_authority_checkpoints_requests_wake_and_notices_wi
     }
 
     // Raise two decision requests (one answered by the human, one still open) and post an in-scope notice.
-    let answered_req = fx
-        .runtime
-        .run_tool(
-            "orbit.decision.raise",
-            json!({
-                "task_id": watched,
-                "model": "codex",
-                "question": "Which serialization format should slice 5 use?",
-                "options": [
-                    {"label": "JSON", "consequence": "Use JSON payloads.", "recommended": true},
-                    {"label": "YAML", "consequence": "Use YAML payloads."}
-                ]
-            }),
-        )
-        .unwrap();
+    let answered_req = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({
+            "task_id": watched,
+            "model": "codex",
+            "question": "Which serialization format should slice 5 use?",
+            "options": [
+                {"label": "JSON", "consequence": "Use JSON payloads.", "recommended": true},
+                {"label": "YAML", "consequence": "Use YAML payloads."}
+            ]
+        }),
+    )
+    .unwrap();
     let answered_id = answered_req["id"].as_str().unwrap().to_string();
     task::answer_decision_request_as_human(
         &fx.runtime,
@@ -2695,9 +2700,8 @@ fn brief_reconstructs_mandate_authority_checkpoints_requests_wake_and_notices_wi
         crew: Some("dk".into()),
         ..Default::default()
     });
-    let open_req = fx
-        .runtime
-        .run_tool(
+    let open_req = orbit_core::adapter::tool_execution::run_tool(&fx
+        .runtime,
             "orbit.decision.raise",
             json!({
                 "task_id": watched_open,

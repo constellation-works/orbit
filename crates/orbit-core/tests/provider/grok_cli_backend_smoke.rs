@@ -41,7 +41,7 @@ fn installed_grok_cli_backend_smoke_captures_stdout_artifact() {
         String::from_utf8_lossy(&version.stderr)
     );
 
-    let runtime = OrbitRuntime::in_memory().expect("build runtime");
+    let runtime = orbit_core::composition::in_memory().expect("build runtime");
     seed_grok_executor(&runtime);
 
     let audit_dir = tempfile::tempdir().expect("audit tempdir");

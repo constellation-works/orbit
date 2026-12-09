@@ -23,7 +23,7 @@ fn runtime_at(root: &Path) -> OrbitRuntime {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
 fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
@@ -81,17 +81,17 @@ fn operator() -> ToolSessionContext {
 }
 
 fn call(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            operator(),
-        )
-        .map(|outcome| outcome.value)
-        .unwrap()
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        operator(),
+    )
+    .map(|outcome| outcome.value)
+    .unwrap()
 }
 
 fn set_task_creation_time(

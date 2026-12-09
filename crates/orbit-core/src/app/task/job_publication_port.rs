@@ -12,7 +12,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::SourceRepairBinding;
 
-use crate::application::contracts::{
+use crate::app::task::{
     ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
 };
 

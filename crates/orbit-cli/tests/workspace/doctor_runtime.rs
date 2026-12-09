@@ -21,7 +21,7 @@ fn workspace_runtime(temp: &tempfile::TempDir) -> OrbitRuntime {
     let workspace_root = temp.path().join("repo").join(".orbit");
     fs::create_dir_all(&global_root).expect("create global root");
     fs::create_dir_all(&workspace_root).expect("create workspace root");
-    OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime")
+    orbit_core::composition::from_roots(&global_root, &workspace_root).expect("build runtime")
 }
 
 fn relation(relation_type: TaskRelationType, target: &str) -> TaskRelation {
@@ -56,8 +56,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -
 }
 
 fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, String, bool)> {
-    runtime
-        .audit_dangling_relations(Some(workspace_id))
+    orbit_core::migrate::task_bundle::audit_dangling_relations(runtime, Some(workspace_id))
         .expect("audit relations")
         .dangling
         .into_iter()
@@ -287,8 +286,9 @@ fn retired_graph_cleanup_unlinks_boundaries_without_following_them() {
     for root in [&global_root, &shared_root, &local_root] {
         fs::create_dir_all(root).expect("create runtime root");
     }
-    let runtime = OrbitRuntime::from_resolved_roots(&global_root, &shared_root, &local_root)
-        .expect("build split-root runtime");
+    let runtime =
+        orbit_core::composition::from_resolved_roots(&global_root, &shared_root, &local_root)
+            .expect("build split-root runtime");
     let outside = temp.path().join("outside");
     fs::create_dir_all(&outside).expect("create outside");
     let outside_marker = outside.join("keep.db");
@@ -361,7 +361,7 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
     let temp = tempfile::tempdir().expect("tempdir");
     let kit_home = temp.path().join("kit-home");
     fs::create_dir_all(&kit_home).expect("create kit home");
-    let runtime = workspace_runtime(&temp).with_browser_kit_home(&kit_home);
+    let runtime = orbit_core::runtime::with_browser_kit_home(workspace_runtime(&temp), &kit_home);
     let backlog = |title: &str, tag: &str| {
         let file = format!("{title}.txt");
         fs::write(runtime.paths().repo_root.join(&file), "fixture\n").expect("context file");

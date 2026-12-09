@@ -174,9 +174,10 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
         &[],
         &format!("[workflow.review_skip_tags.mapped]\npaths = [\"**\"]\n{guard_config}"),
     );
-    fixture.runtime = fixture
-        .runtime
-        .with_automation_machine_identity(Some("hm_preview".into()));
+    fixture.runtime = orbit_core::runtime::with_automation_machine_identity(
+        fixture.runtime,
+        Some("hm_preview".into()),
+    );
     task::update_task_with_identity(
         &fixture.runtime,
         &fixture.task_id,
@@ -200,20 +201,19 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
         git(&fixture, &["add", "guard.sh"]);
         git(&fixture, &["commit", "--quiet", "-m", "base guard"]);
     }
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": "preview-review",
-                "schedule": {"deliveries_landed": {
-                    "branch": "main", "owner_machine": "hm_preview", "threshold": 2,
-                    "max_wait_minutes": 60, "coverage": "landed_code_review_v1",
-                }},
-                "template": {"title": "Review landed deliveries"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": "preview-review",
+            "schedule": {"deliveries_landed": {
+                "branch": "main", "owner_machine": "hm_preview", "threshold": 2,
+                "max_wait_minutes": 60, "coverage": "landed_code_review_v1",
+            }},
+            "template": {"title": "Review landed deliveries"},
+        }),
+    )
+    .unwrap();
     orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "preview-review", true).unwrap();
     let definition = orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "preview-review")
         .unwrap()

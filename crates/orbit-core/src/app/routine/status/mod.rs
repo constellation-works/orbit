@@ -31,8 +31,8 @@ use super::loader::{
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
 };
 use crate::OrbitRuntime;
-use crate::application::contracts::ScheduleDisplayState;
-use crate::application::store_opener::StoreOpener;
+use crate::app::auto_task::ScheduleDisplayState;
+use crate::unit::store_opener::StoreOpener;
 use display::RoutineFailureStreak;
 use report::routine_statuses_from_store;
 

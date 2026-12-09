@@ -39,7 +39,7 @@ enabled = true
         )
         .unwrap();
         let job = capture_job(root.path());
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let experiment = experiment::create_experiment(
             &runtime,
             "admission-authority",

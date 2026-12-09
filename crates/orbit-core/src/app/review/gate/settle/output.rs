@@ -15,7 +15,7 @@ use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// The settlement of a gate that did not apply, for `reason`.
 pub(super) fn not_required(reason: Option<String>) -> Value {

@@ -529,7 +529,9 @@ fn diagnostics_errors_join_steps_deduplicate_and_keep_windows_separate() {
                     json!({"body_kind":"step_finished", "step_id":"fulfil", "outcome":"error", "error_message":message}),
                 );
             }
-            let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+            let blobs = BlobStore::new(
+                orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+            );
             for (id, ts) in [("agent-recent", recent), ("agent-old", old)] {
                 let ts_text = ts.to_rfc3339();
                 let stderr = format!(
@@ -876,7 +878,9 @@ fn diagnostics_errors_report_the_stderr_blob_cap_as_the_coverage_start() {
             const INVOCATIONS: i64 = 257;
             let fixture = Fixture::new();
             let now = Utc::now();
-            let blobs = BlobStore::new(fixture.runtime.data_root().join("state/audit/blobs"));
+            let blobs = BlobStore::new(
+                orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+            );
             let invoked_at = |index: i64| now - Duration::minutes(index + 1);
             for index in 0..INVOCATIONS {
                 let ts = invoked_at(index);

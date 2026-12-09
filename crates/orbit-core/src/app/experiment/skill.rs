@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::definition::{ExperimentOverlay, OverlayRole, SkillsOverlay};
 use crate::OrbitRuntime;
-use crate::application::tag_instructions::LazyRevision;
+use crate::unit::tag_instruction::LazyRevision;
 
 pub(super) fn resolve_experiment_skills(
     rt: &OrbitRuntime,

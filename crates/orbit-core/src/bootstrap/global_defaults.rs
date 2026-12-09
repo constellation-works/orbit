@@ -30,9 +30,9 @@ use std::sync::OnceLock;
 
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::DEFAULT_SKILL_FILES;
-use crate::application::executor::DEFAULT_EXECUTOR_FILES;
 use crate::bootstrap::policy::DEFAULT_POLICY_FILES;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
+use crate::unit::executor::DEFAULT_EXECUTOR_FILES;
 
 const GLOBAL_DEFAULTS_STAMP_SCHEMA_VERSION: u32 = 1;
 

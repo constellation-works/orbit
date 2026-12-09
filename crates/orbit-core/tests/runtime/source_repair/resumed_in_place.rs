@@ -147,10 +147,12 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
         .unwrap()
         .unwrap();
     let ledger = task::get_task_history(&f.runtime, &f.task).unwrap();
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     // The binding is the PR's current head, proven through the host-recorded
     // auto-fix chain, never the head the source originally pushed.
     assert_eq!(inspection["binding"]["source_run_id"], f.source.run_id);
@@ -170,10 +172,12 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     assert!(error.contains("unmet_acceptance"), "{error}");
 
     let input = rework(&f);
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap();
     assert_eq!(result["completion"], "review");
     assert_eq!(result["replayed"], false);
@@ -227,10 +231,12 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
 
     // Idempotent: replaying the same submission returns the same run and
     // starts no second worker.
-    let replay = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     assert_eq!(replay["run_id"], id);
     assert_eq!(history_events(&f, "source_repair_reserved"), 1);
     let calls = std::fs::read_to_string(f._root.path().join("gh-calls")).unwrap_or_default();

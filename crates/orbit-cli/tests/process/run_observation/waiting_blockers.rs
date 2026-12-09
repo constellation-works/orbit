@@ -27,9 +27,11 @@ fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {
         ])
         .assert()
         .success();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     for file in [
         "first.rs",
         "second.rs",

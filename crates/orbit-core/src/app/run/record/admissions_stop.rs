@@ -119,7 +119,7 @@ pub struct DrainAdmissionsStopResult {
     /// every owner this replica pulls from: recorded settlements delivered,
     /// and the unlaunched admissions of drains that are no longer running
     /// ended. Empty on a workspace that never pulled.
-    pub pull_settlements: Vec<crate::application::contracts::PullSettlementEntry>,
+    pub pull_settlements: Vec<crate::app::run::PullSettlementEntry>,
     /// The owner machine when this checkout is a replica, so a report can say
     /// "no pull drain" rather than "no auto coordinator" there.
     pub replica_owner_machine_id: Option<String>,
@@ -177,7 +177,7 @@ pub fn stop_workspace_auto_admissions(
     coordinators.extend(
         rt.stores()
             .jobs()
-            .list_pending_or_running_job_runs(crate::application::contracts::PULL_DRAIN_JOB)?,
+            .list_pending_or_running_job_runs(crate::app::run::PULL_DRAIN_JOB)?,
     );
 
     record_stop_request(rt, &request_id, request, drain_job_id, coordinators.len())?;

@@ -31,7 +31,7 @@ description = "Operator work"
 "#,
     )
     .expect("config");
-    let runtime = crate::OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime");
+    let runtime = crate::composition::from_roots(&global_root, &workspace_root).expect("runtime");
     (root, runtime)
 }
 

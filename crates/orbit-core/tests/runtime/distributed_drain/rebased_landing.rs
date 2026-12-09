@@ -1095,11 +1095,11 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
             .count(),
         1
     );
-    let reopened = calm_host(
-        OrbitRuntime::from_roots(&owner.paths().global_dir, &owner.paths().orbit_dir)
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.to_string())),
-    );
+    let reopened = calm_host(orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&owner.paths().global_dir, &owner.paths().orbit_dir)
+            .unwrap(),
+        Some(OWNER.to_string()),
+    ));
     assert!(
         matches!(
             ReviewGate::admit_ci_rerun(

@@ -1565,7 +1565,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     }
     let leaf = fx.stopped_leaf(112, "review", Shelf::Review);
     fx.blocked(&leaf, "newly-eligible-head", BOT, true, &[]);
-    let other = OrbitRuntime::from_roots(
+    let other = orbit_core::composition::from_roots(
         &fx._root.path().join("home/.orbit"),
         &fx._root.path().join("repo/.orbit"),
     )

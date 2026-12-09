@@ -86,7 +86,8 @@ impl FamilyDispatch for OrbitRuntime {
     ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError> {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
         let env = orbit_common::Env::capture();
-        self.execute_tool_command_dispatch_with_session_context_and_env(
+        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+            self,
             &env,
             crate::adapter::command::ToolCommandCall {
                 name: &tool,
@@ -181,7 +182,7 @@ impl Fixture {
     }
 
     fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global_root, &self.workspace_root).expect("runtime")
+        crate::composition::from_roots(&self.global_root, &self.workspace_root).expect("runtime")
     }
 
     /// Install and enable a one-tool exec plugin `<name>.hello`.
@@ -370,7 +371,7 @@ fn request(tool: &str, input: Value, cwd: &Path) -> Value {
 
 #[test]
 fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_request_outside_the_run_is_refused_before_the_backend_runs,
     )) {
         return;
@@ -442,7 +443,7 @@ fn bound_runtime(fixture: &Fixture) -> (OrbitRuntime, String) {
     workspace_registry::save_registry_to(&registry, &registry_path).expect("save registry");
     let partition = fixture.runtime().workspace_id().expect("partition id");
     assert_ne!(partition, "ws_run_own");
-    let runtime = OrbitRuntime::from_roots_with_binding(
+    let runtime = crate::composition::from_roots_with_binding(
         &fixture.global_root,
         &fixture.workspace_root,
         crate::runtime::WorkspaceRuntimeBinding {
@@ -465,7 +466,7 @@ fn bound_runtime(fixture: &Fixture) -> (OrbitRuntime, String) {
 /// refuse anything else.
 #[test]
 fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else,
     )) {
         return;
@@ -558,7 +559,7 @@ fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else()
 
 #[test]
 fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned,
     )) {
         return;
@@ -623,7 +624,7 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
 /// built-in is still answered only by the nested `orbit`.
 #[test]
 fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &the_broker_runs_the_github_reads_and_refuses_every_other_builtin,
     )) {
         return;
@@ -684,7 +685,7 @@ fn the_broker_runs_the_github_reads_and_refuses_every_other_builtin() {
 /// keeps the broker's row as its only one.
 #[test]
 fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker,
     )) {
         return;
@@ -701,10 +702,15 @@ fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
     // lock until it drops, and restores this variable when it does.
     unsafe { std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path()) };
 
-    let error = fixture
-        .runtime()
-        .execute_tool_command_dispatch("demo.hello", json!({}), None, None, ToolEntryPoint::Cli)
-        .expect_err("the backend failed");
+    let error = crate::adapter::command::execute_tool_command_dispatch(
+        &fixture.runtime(),
+        "demo.hello",
+        json!({}),
+        None,
+        None,
+        ToolEntryPoint::Cli,
+    )
+    .expect_err("the backend failed");
 
     let rows = serving.rows("demo.hello");
     assert_eq!(rows.len(), 1, "one audit row for the call: {rows:?}");
@@ -762,19 +768,19 @@ fn resident_cycle_run(
         "human:daniel".into(),
     )
     .expect("mandate");
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.resident.grant",
-            json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            ToolSessionContext {
-                effective_capabilities: [McpCapability::Operator].into(),
-                ..Default::default()
-            },
-        )
-        .expect("grant");
+    crate::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .expect("grant");
     let jobs = orbit_runtime::JobRuns::shared(runtime.sqlite_store().expect("store"), workspace);
     let orbit_store::contract::KeyedJobRunAdmission::Admitted(job_run) = jobs
         .insert_automation_job_run(
@@ -804,7 +810,7 @@ fn resident_cycle_run(
 /// guard still decides the right there.
 #[test]
 fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host,
     )) {
         return;
@@ -882,7 +888,7 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
 /// guard decides them, and only those task updates are forwarded.
 #[test]
 fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sandboxed_resident_landing_and_completion_are_decided_on_the_host,
     )) {
         return;
@@ -1000,8 +1006,9 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .to_string();
     assert!(error.contains("task_landing_refused"), "{error}");
     let env = orbit_common::Env::capture();
-    let completed = runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
+    let completed =
+        crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+            &runtime,
             &env,
             crate::adapter::command::ToolCommandCall {
                 name: UPDATE,
@@ -1028,7 +1035,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
 /// still judges the target, and files the request under the run's own identity.
 #[test]
 fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_sandboxed_resident_raise_creates_the_request_through_its_broker,
     )) {
         return;
@@ -1174,7 +1181,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
 /// a successful reply carry none.
 #[test]
 fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &brokered_resident_failed_and_refused_replies_carry_their_action_key,
     )) {
         return;

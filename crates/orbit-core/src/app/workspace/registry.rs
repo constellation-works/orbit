@@ -18,10 +18,10 @@ use std::path::Path;
 use super::preset::applied_workspace_preset;
 use super::{Registered, RoleAssignment, Seeding, Shown};
 use super::{WorkspaceListRow, WorkspaceListSelection};
-use crate::application::seeding_policy::{SeedingPolicyExclusions, workspace_seeding_policies};
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
+use crate::unit::seeding_policy::{SeedingPolicyExclusions, workspace_seeding_policies};
 use crate::{Core, ShipMode};
 
 pub(super) fn list(
@@ -35,7 +35,7 @@ pub(super) fn list(
 
 pub(super) fn show(core: &Core) -> Result<Shown, OrbitError> {
     let runtime = core.runtime();
-    let data_root = runtime.data_root();
+    let data_root = crate::runtime::data_root(runtime);
     let global_root = runtime.global_root();
     let registered = match bound_registration(core)? {
         Some((workspace, checkout)) => {
@@ -136,9 +136,12 @@ pub(super) fn rebind_source_remote(
         // pairing write is recovered by repeating the same audited command,
         // even when the source registration itself is already unchanged.
         if !outcome.dry_run {
-            runtime
-                .rebind_task_publication_source(&task_workspace_id, &outcome.new_remote)
-                .map_err(|error| {
+            crate::app::task::rebind_task_publication_source(
+                runtime,
+                &task_workspace_id,
+                &outcome.new_remote,
+            )
+            .map_err(|error| {
                     OrbitError::WorkspaceError(format!(
                         "source remote is registered but its task-registry pairing could not be reconciled: {error}; repeat `orbit workspace source-remote rebind --remote <URL>` with the registered source URL"
                     ))
@@ -264,7 +267,8 @@ pub(super) fn bind_publication(
                 Some(&machine_id),
             )?
         };
-        runtime.record_task_publication_source(
+        crate::app::task::record_task_publication_source(
+            runtime,
             &task_workspace_id,
             &binding.source_repository_fingerprint,
         )?;

@@ -39,384 +39,362 @@ pub struct DoctorResult {
     pub message: String,
 }
 
-impl OrbitRuntime {
-    /// Return runtime-enabled MCP definitions with their workspace scope.
-    pub fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
-        let stored_tools = self
+/// Return runtime-enabled MCP definitions with their workspace scope.
+pub fn list_mcp_tool_definitions(rt: &OrbitRuntime) -> Result<Vec<McpToolDefinition>, OrbitError> {
+    let stored_tools = rt
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.tool().list())?;
+    let mut definitions = rt
+        .tool_registry()
+        .mcp_tool_definitions()
+        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+    definitions.retain(|definition| {
+        stored_tools
+            .iter()
+            .find(|stored| stored.name == definition.schema.name)
+            .is_none_or(|stored| stored.enabled)
+    });
+    Ok(definitions)
+}
+
+pub fn list_tools(rt: &OrbitRuntime) -> Result<Vec<ToolInfo>, OrbitError> {
+    list_tools_with_inactive(rt, false)
+}
+
+pub fn list_all_tools(rt: &OrbitRuntime) -> Result<Vec<ToolInfo>, OrbitError> {
+    list_tools_with_inactive(rt, true)
+}
+
+pub fn add_tool(
+    rt: &OrbitRuntime,
+    name: &str,
+    path: &str,
+    description: &str,
+    parameters: Vec<ToolParam>,
+) -> Result<(), OrbitError> {
+    let p = Path::new(path);
+    if !p.exists() {
+        return Err(OrbitError::InvalidInput(format!(
+            "path does not exist: {path}"
+        )));
+    }
+
+    if let Some(schema) = rt.tool_registry().get_schema(name)
+        && schema.builtin
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot overwrite built-in tool '{name}'"
+        )));
+    }
+
+    let tool = StoredTool {
+        name: name.to_string(),
+        path: path.to_string(),
+        description: description.to_string(),
+        enabled: true,
+        builtin: false,
+        parameters,
+    };
+
+    rt.with_mutation(|| {
+        rt.stores().host_store().write(|tx| tx.tool().put(&tool))?;
+        Ok((
+            (),
+            OrbitEvent::ToolAdded {
+                name: name.to_string(),
+            },
+        ))
+    })
+}
+
+pub fn remove_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+    if let Some(schema) = rt.tool_registry().get_schema(name)
+        && schema.builtin
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot remove built-in tool '{name}'; use 'orbit tool disable {name}' instead"
+        )));
+    }
+
+    rt.with_mutation(|| {
+        let deleted = rt
             .stores()
             .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().list())?;
-        let mut definitions = self
-            .tool_registry()
-            .mcp_tool_definitions()
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-        definitions.retain(|definition| {
-            stored_tools
-                .iter()
-                .find(|stored| stored.name == definition.schema.name)
-                .is_none_or(|stored| stored.enabled)
-        });
-        Ok(definitions)
-    }
-
-    pub fn list_tools(&self) -> Result<Vec<ToolInfo>, OrbitError> {
-        self.list_tools_with_inactive(false)
-    }
-
-    pub fn list_all_tools(&self) -> Result<Vec<ToolInfo>, OrbitError> {
-        self.list_tools_with_inactive(true)
-    }
-
-    pub fn add_tool(
-        &self,
-        name: &str,
-        path: &str,
-        description: &str,
-        parameters: Vec<ToolParam>,
-    ) -> Result<(), OrbitError> {
-        let p = Path::new(path);
-        if !p.exists() {
-            return Err(OrbitError::InvalidInput(format!(
-                "path does not exist: {path}"
-            )));
+            .write(|tx| tx.tool().delete(name))?;
+        if !deleted {
+            return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
         }
+        Ok((
+            (),
+            OrbitEvent::ToolRemoved {
+                name: name.to_string(),
+            },
+        ))
+    })
+}
 
-        if let Some(schema) = self.tool_registry().get_schema(name)
-            && schema.builtin
-        {
-            return Err(OrbitError::InvalidInput(format!(
-                "cannot overwrite built-in tool '{name}'"
-            )));
-        }
+pub fn doctor(rt: &OrbitRuntime) -> Result<Vec<DoctorResult>, OrbitError> {
+    let tools = list_tools(rt)?;
+    let mut results = Vec::new();
 
-        let tool = StoredTool {
-            name: name.to_string(),
-            path: path.to_string(),
-            description: description.to_string(),
-            enabled: true,
-            builtin: false,
-            parameters,
-        };
-
-        self.with_mutation(|| {
-            self.stores()
-                .host_store()
-                .write(|tx| tx.tool().put(&tool))?;
-            Ok((
-                (),
-                OrbitEvent::ToolAdded {
-                    name: name.to_string(),
-                },
-            ))
-        })
-    }
-
-    pub fn remove_tool(&self, name: &str) -> Result<(), OrbitError> {
-        if let Some(schema) = self.tool_registry().get_schema(name)
-            && schema.builtin
-        {
-            return Err(OrbitError::InvalidInput(format!(
-                "cannot remove built-in tool '{name}'; use 'orbit tool disable {name}' instead"
-            )));
-        }
-
-        self.with_mutation(|| {
-            let deleted = self
-                .stores()
-                .host_store()
-                .write(|tx| tx.tool().delete(name))?;
-            if !deleted {
-                return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
-            }
-            Ok((
-                (),
-                OrbitEvent::ToolRemoved {
-                    name: name.to_string(),
-                },
-            ))
-        })
-    }
-
-    pub fn doctor(&self) -> Result<Vec<DoctorResult>, OrbitError> {
-        let tools = self.list_tools()?;
-        let mut results = Vec::new();
-
-        for tool in &tools {
-            if !tool.enabled {
-                results.push(DoctorResult {
-                    tool_name: tool.name.clone(),
-                    status: DoctorStatus::Warning,
-                    message: "tool is disabled".to_string(),
-                });
-                continue;
-            }
-
-            if tool.description.is_empty() {
-                results.push(DoctorResult {
-                    tool_name: tool.name.clone(),
-                    status: DoctorStatus::Warning,
-                    message: "missing description".to_string(),
-                });
-                continue;
-            }
-
-            if !tool.builtin
-                && let Some(stored) = self
-                    .stores()
-                    .host_store()
-                    .read()
-                    .and_then(|snapshot| snapshot.tool().get(&tool.name))?
-                && !stored.path.is_empty()
-            {
-                let path = std::path::Path::new(&stored.path);
-                if !path.exists() {
-                    results.push(DoctorResult {
-                        tool_name: tool.name.clone(),
-                        status: DoctorStatus::Error,
-                        message: format!("executable not found: {}", stored.path),
-                    });
-                    continue;
-                }
-            }
-
+    for tool in &tools {
+        if !tool.enabled {
             results.push(DoctorResult {
                 tool_name: tool.name.clone(),
-                status: DoctorStatus::Ok,
-                message: String::new(),
+                status: DoctorStatus::Warning,
+                message: "tool is disabled".to_string(),
             });
+            continue;
         }
 
-        Ok(results)
-    }
+        if tool.description.is_empty() {
+            results.push(DoctorResult {
+                tool_name: tool.name.clone(),
+                status: DoctorStatus::Warning,
+                message: "missing description".to_string(),
+            });
+            continue;
+        }
 
-    pub fn enable_tool(&self, name: &str) -> Result<(), OrbitError> {
-        self.set_tool_enabled_state(name, true)
-    }
-
-    pub fn disable_tool(&self, name: &str) -> Result<(), OrbitError> {
-        self.set_tool_enabled_state(name, false)
-    }
-
-    pub(crate) fn show_tool(&self, name: &str) -> Result<ToolInfo, OrbitError> {
-        self.tool_registry().refuse_family_operation_name(name)?;
-        let schema = self
-            .tool_registry()
-            .get_schema(name)
-            .filter(|_| !self.tool_registry().is_run_bound(name));
-        let Some(schema) = schema else {
-            // Disabled external tools are deliberately absent from the executable
-            // registry. Their persisted catalog entry remains inspectable, using
-            // the same active/enabled distinction as list_all_tools.
-            if let Some(stored) = self
+        if !tool.builtin
+            && let Some(stored) = rt
                 .stores()
                 .host_store()
                 .read()
-                .and_then(|snapshot| snapshot.tool().get(name))?
-                && !stored.builtin
-                && !stored.enabled
-                && !stored.path.is_empty()
-            {
-                return Ok(stored_external_tool_info(&stored));
-            }
-            return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
-        };
-
-        let stored = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().get(name))?;
-        let enabled = stored.is_none_or(|s| s.enabled);
-        let active = self.tool_registry().is_active(&schema.name);
-        let input_schema = self.tool_registry().get_input_schema(&schema.name);
-        let mcp_toolset = self.tool_registry().mcp_toolset(&schema.name);
-
-        Ok(ToolInfo {
-            name: schema.name,
-            description: schema.description,
-            enabled,
-            active,
-            builtin: schema.builtin,
-            parameters: schema.parameters,
-            input_schema,
-            mcp_toolset,
-        })
-    }
-
-    pub(crate) fn ensure_tool_agent_facing(&self, name: &str) -> Result<(), OrbitError> {
-        self.ensure_tool_agent_facing_with_context(name, &ToolContext::default())
-    }
-
-    pub(crate) fn ensure_tool_agent_facing_with_context(
-        &self,
-        name: &str,
-        context: &ToolContext,
-    ) -> Result<(), OrbitError> {
-        if self.tool_registry().is_active(name) {
-            return Ok(());
-        }
-        if self.tool_registry().has(name) {
-            // A plugin-backed entry is inactive for a reason the loader
-            // recorded — a grant the host has not given, a `requires` this
-            // host does not satisfy. Report that instead of the built-in
-            // surface's answer, which would be wrong for it.
-            if let Some(diagnostic) = self.tool_registry().inactive_diagnostic(name) {
-                return Err(OrbitError::PolicyDenied(diagnostic));
-            }
-            return Err(OrbitError::PolicyDenied(inactive_agent_refusal(name)));
-        }
-        // A plugin this workspace switched off registers nothing, so its
-        // tools would otherwise read as unknown. Name the toggle instead.
-        if let Some(owner) = self.plugin_load().workspace_disabled_owner(name) {
-            return Err(self.plugin_disabled_in_workspace(&owner.name));
-        }
-        // Catalog/read failures suppress guidance rather than changing the refusal.
-        let definitions = self.list_mcp_tool_definitions().unwrap_or_default();
-        Err(tool_suggestions::unknown_tool_error(
-            name,
-            definitions
-                .iter()
-                .filter(|definition| definition.schema.builtin)
-                .map(|definition| definition.schema.name.as_str()),
-            context,
-        ))
-    }
-
-    /// Refuse an `orbit <ns>` verb, before dispatch, when this workspace has
-    /// switched the plugin off.
-    pub(crate) fn ensure_plugin_enabled_in_workspace(
-        &self,
-        namespace: &str,
-    ) -> Result<(), OrbitError> {
-        if self.plugin_load().is_disabled_in_workspace(namespace) {
-            return Err(self.plugin_disabled_in_workspace(namespace));
-        }
-        Ok(())
-    }
-
-    fn list_tools_with_inactive(
-        &self,
-        include_inactive: bool,
-    ) -> Result<Vec<ToolInfo>, OrbitError> {
-        let registry_schemas = if include_inactive {
-            self.tool_registry().all_schemas()
-        } else {
-            self.tool_registry().schemas()
-        };
-        let stored_tools = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().list())?;
-
-        let mut tools: Vec<ToolInfo> = registry_schemas
-            .into_iter()
-            // A run-bound tool is served only to the managed runs that may
-            // call it; no operator listing shows it.
-            .filter(|schema| !self.tool_registry().is_run_bound(&schema.name))
-            .map(|schema| {
-                let stored = stored_tools.iter().find(|s| s.name == schema.name);
-                let enabled = stored.is_none_or(|s| s.enabled);
-                let active = self.tool_registry().is_active(&schema.name);
-                let input_schema = self.tool_registry().get_input_schema(&schema.name);
-                let mcp_toolset = self.tool_registry().mcp_toolset(&schema.name);
-                ToolInfo {
-                    name: schema.name.clone(),
-                    description: schema.description.clone(),
-                    enabled,
-                    active,
-                    builtin: schema.builtin,
-                    parameters: schema.parameters,
-                    input_schema,
-                    mcp_toolset,
-                }
-            })
-            .collect();
-
-        // Add external tools that are in the store but not yet in the registry
-        for stored in &stored_tools {
-            if !stored.builtin && !tools.iter().any(|t| t.name == stored.name) {
-                tools.push(stored_external_tool_info(stored));
-            }
-        }
-
-        tools.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(tools)
-    }
-
-    fn plugin_disabled_in_workspace(&self, plugin: &str) -> OrbitError {
-        OrbitError::PluginDisabledInWorkspace {
-            plugin: plugin.to_string(),
-            workspace: self.workspace_label(),
-        }
-    }
-
-    fn set_tool_enabled_state(&self, name: &str, enabled: bool) -> Result<(), OrbitError> {
-        self.tool_registry().refuse_family_operation_name(name)?;
-        let existing = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().get(name))?;
-        let registered = self.tool_registry().has(name);
-        let disabled_external = existing
-            .as_ref()
-            .is_some_and(|stored| !stored.builtin && !stored.enabled && !stored.path.is_empty());
-        if !registered
-            && (!disabled_external || self.plugin_load().workspace_disabled_owner(name).is_some())
+                .and_then(|snapshot| snapshot.tool().get(&tool.name))?
+            && !stored.path.is_empty()
         {
-            return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
-        }
-
-        if registered && !self.tool_registry().is_active(name) {
-            let changes_stored_state = existing
-                .as_ref()
-                .map_or(!enabled, |stored| stored.enabled != enabled);
-            if !changes_stored_state {
-                let state = if enabled { "enabled" } else { "disabled" };
-                let verb = if enabled { "enable" } else { "disable" };
-                return Err(OrbitError::PolicyDenied(format!(
-                    "tool '{name}' is inactive on the agent tool surface and is already {state}; \
-                     `orbit tool {verb}` would be a no-op"
-                )));
+            let path = std::path::Path::new(&stored.path);
+            if !path.exists() {
+                results.push(DoctorResult {
+                    tool_name: tool.name.clone(),
+                    status: DoctorStatus::Error,
+                    message: format!("executable not found: {}", stored.path),
+                });
+                continue;
             }
         }
 
-        if existing.is_none() {
-            let schema = self
-                .tool_registry()
-                .get_schema(name)
-                .ok_or_else(|| OrbitError::not_found(NotFoundKind::Tool, name.to_string()))?;
-            let tool = StoredTool {
-                name: name.to_string(),
-                path: String::new(),
+        results.push(DoctorResult {
+            tool_name: tool.name.clone(),
+            status: DoctorStatus::Ok,
+            message: String::new(),
+        });
+    }
+
+    Ok(results)
+}
+
+pub fn enable_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+    set_tool_enabled_state(rt, name, true)
+}
+
+pub fn disable_tool(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+    set_tool_enabled_state(rt, name, false)
+}
+
+pub(crate) fn show_tool(rt: &OrbitRuntime, name: &str) -> Result<ToolInfo, OrbitError> {
+    rt.tool_registry().refuse_family_operation_name(name)?;
+    let schema = rt
+        .tool_registry()
+        .get_schema(name)
+        .filter(|_| !rt.tool_registry().is_run_bound(name));
+    let Some(schema) = schema else {
+        // Disabled external tools are deliberately absent from the executable
+        // registry. Their persisted catalog entry remains inspectable, using
+        // the same active/enabled distinction as list_all_tools.
+        if let Some(stored) = rt
+            .stores()
+            .host_store()
+            .read()
+            .and_then(|snapshot| snapshot.tool().get(name))?
+            && !stored.builtin
+            && !stored.enabled
+            && !stored.path.is_empty()
+        {
+            return Ok(stored_external_tool_info(&stored));
+        }
+        return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
+    };
+
+    let stored = rt
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.tool().get(name))?;
+    let enabled = stored.is_none_or(|s| s.enabled);
+    let active = rt.tool_registry().is_active(&schema.name);
+    let input_schema = rt.tool_registry().get_input_schema(&schema.name);
+    let mcp_toolset = rt.tool_registry().mcp_toolset(&schema.name);
+
+    Ok(ToolInfo {
+        name: schema.name,
+        description: schema.description,
+        enabled,
+        active,
+        builtin: schema.builtin,
+        parameters: schema.parameters,
+        input_schema,
+        mcp_toolset,
+    })
+}
+
+pub(crate) fn ensure_tool_agent_facing(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+    ensure_tool_agent_facing_with_context(rt, name, &ToolContext::default())
+}
+
+pub(crate) fn ensure_tool_agent_facing_with_context(
+    rt: &OrbitRuntime,
+    name: &str,
+    context: &ToolContext,
+) -> Result<(), OrbitError> {
+    if rt.tool_registry().is_active(name) {
+        return Ok(());
+    }
+    if rt.tool_registry().has(name) {
+        // A plugin-backed entry is inactive for a reason the loader
+        // recorded — a grant the host has not given, a `requires` this
+        // host does not satisfy. Report that instead of the built-in
+        // surface's answer, which would be wrong for it.
+        if let Some(diagnostic) = rt.tool_registry().inactive_diagnostic(name) {
+            return Err(OrbitError::PolicyDenied(diagnostic));
+        }
+        return Err(OrbitError::PolicyDenied(inactive_agent_refusal(name)));
+    }
+    // A plugin this workspace switched off registers nothing, so its
+    // tools would otherwise read as unknown. Name the toggle instead.
+    if let Some(owner) = rt.plugin_load().workspace_disabled_owner(name) {
+        return Err(plugin_disabled_in_workspace(rt, &owner.name));
+    }
+    // Catalog/read failures suppress guidance rather than changing the refusal.
+    let definitions = list_mcp_tool_definitions(rt).unwrap_or_default();
+    Err(tool_suggestions::unknown_tool_error(
+        name,
+        definitions
+            .iter()
+            .filter(|definition| definition.schema.builtin)
+            .map(|definition| definition.schema.name.as_str()),
+        context,
+    ))
+}
+
+/// Refuse an `orbit <ns>` verb, before dispatch, when this workspace has
+/// switched the plugin off.
+pub(crate) fn ensure_plugin_enabled_in_workspace(
+    rt: &OrbitRuntime,
+    namespace: &str,
+) -> Result<(), OrbitError> {
+    if rt.plugin_load().is_disabled_in_workspace(namespace) {
+        return Err(plugin_disabled_in_workspace(rt, namespace));
+    }
+    Ok(())
+}
+
+fn list_tools_with_inactive(
+    rt: &OrbitRuntime,
+    include_inactive: bool,
+) -> Result<Vec<ToolInfo>, OrbitError> {
+    let registry_schemas = if include_inactive {
+        rt.tool_registry().all_schemas()
+    } else {
+        rt.tool_registry().schemas()
+    };
+    let stored_tools = rt
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.tool().list())?;
+
+    let mut tools: Vec<ToolInfo> = registry_schemas
+        .into_iter()
+        // A run-bound tool is served only to the managed runs that may
+        // call it; no operator listing shows it.
+        .filter(|schema| !rt.tool_registry().is_run_bound(&schema.name))
+        .map(|schema| {
+            let stored = stored_tools.iter().find(|s| s.name == schema.name);
+            let enabled = stored.is_none_or(|s| s.enabled);
+            let active = rt.tool_registry().is_active(&schema.name);
+            let input_schema = rt.tool_registry().get_input_schema(&schema.name);
+            let mcp_toolset = rt.tool_registry().mcp_toolset(&schema.name);
+            ToolInfo {
+                name: schema.name.clone(),
                 description: schema.description.clone(),
                 enabled,
+                active,
                 builtin: schema.builtin,
-                parameters: schema.parameters.clone(),
-            };
-            return self.with_mutation(|| {
-                self.stores()
-                    .host_store()
-                    .write(|tx| tx.tool().put(&tool))?;
-                let event = if enabled {
-                    OrbitEvent::ToolEnabled {
-                        name: name.to_string(),
-                    }
-                } else {
-                    OrbitEvent::ToolDisabled {
-                        name: name.to_string(),
-                    }
-                };
-                Ok(((), event))
-            });
-        }
+                parameters: schema.parameters,
+                input_schema,
+                mcp_toolset,
+            }
+        })
+        .collect();
 
-        self.with_mutation(|| {
-            self.stores()
-                .host_store()
-                .write(|tx| tx.tool().set_enabled(name, enabled))?;
+    // Add external tools that are in the store but not yet in the registry
+    for stored in &stored_tools {
+        if !stored.builtin && !tools.iter().any(|t| t.name == stored.name) {
+            tools.push(stored_external_tool_info(stored));
+        }
+    }
+
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(tools)
+}
+
+fn plugin_disabled_in_workspace(rt: &OrbitRuntime, plugin: &str) -> OrbitError {
+    OrbitError::PluginDisabledInWorkspace {
+        plugin: plugin.to_string(),
+        workspace: rt.workspace_label(),
+    }
+}
+
+fn set_tool_enabled_state(rt: &OrbitRuntime, name: &str, enabled: bool) -> Result<(), OrbitError> {
+    rt.tool_registry().refuse_family_operation_name(name)?;
+    let existing = rt
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.tool().get(name))?;
+    let registered = rt.tool_registry().has(name);
+    let disabled_external = existing
+        .as_ref()
+        .is_some_and(|stored| !stored.builtin && !stored.enabled && !stored.path.is_empty());
+    if !registered
+        && (!disabled_external || rt.plugin_load().workspace_disabled_owner(name).is_some())
+    {
+        return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
+    }
+
+    if registered && !rt.tool_registry().is_active(name) {
+        let changes_stored_state = existing
+            .as_ref()
+            .map_or(!enabled, |stored| stored.enabled != enabled);
+        if !changes_stored_state {
+            let state = if enabled { "enabled" } else { "disabled" };
+            let verb = if enabled { "enable" } else { "disable" };
+            return Err(OrbitError::PolicyDenied(format!(
+                "tool '{name}' is inactive on the agent tool surface and is already {state}; \
+                     `orbit tool {verb}` would be a no-op"
+            )));
+        }
+    }
+
+    if existing.is_none() {
+        let schema = rt
+            .tool_registry()
+            .get_schema(name)
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Tool, name.to_string()))?;
+        let tool = StoredTool {
+            name: name.to_string(),
+            path: String::new(),
+            description: schema.description.clone(),
+            enabled,
+            builtin: schema.builtin,
+            parameters: schema.parameters.clone(),
+        };
+        return rt.with_mutation(|| {
+            rt.stores().host_store().write(|tx| tx.tool().put(&tool))?;
             let event = if enabled {
                 OrbitEvent::ToolEnabled {
                     name: name.to_string(),
@@ -427,8 +405,24 @@ impl OrbitRuntime {
                 }
             };
             Ok(((), event))
-        })
+        });
     }
+
+    rt.with_mutation(|| {
+        rt.stores()
+            .host_store()
+            .write(|tx| tx.tool().set_enabled(name, enabled))?;
+        let event = if enabled {
+            OrbitEvent::ToolEnabled {
+                name: name.to_string(),
+            }
+        } else {
+            OrbitEvent::ToolDisabled {
+                name: name.to_string(),
+            }
+        };
+        Ok(((), event))
+    })
 }
 
 /// The refusal for an inactive built-in on the agent surface. Where a supported

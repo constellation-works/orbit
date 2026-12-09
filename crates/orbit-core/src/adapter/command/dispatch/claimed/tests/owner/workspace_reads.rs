@@ -76,12 +76,12 @@ impl Workspace {
     /// The follower's runtime bound to `binding`, routing to this owner.
     fn bind(&mut self, binding: WorkerInvocation) {
         self.fixture.binding = binding.clone();
-        self.fixture.runtime = self
-            .fixture
-            .runtime
-            .without_worker_routing()
-            .with_worker_invocation(binding, self.owner.clone())
-            .unwrap();
+        self.fixture.runtime = crate::runtime::with_worker_invocation(
+            crate::runtime::without_worker_routing(&self.fixture.runtime),
+            binding,
+            self.owner.clone(),
+        )
+        .unwrap();
     }
 
     /// The owner's own answer to `input`, as the bridge must return it.
@@ -198,7 +198,7 @@ fn scope_refusal(error: &str) -> bool {
 
 #[test]
 fn a_remote_owners_claimed_worker_reads_any_task_of_its_claimed_workspace() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_remote_owners_claimed_worker_reads_any_task_of_its_claimed_workspace,
     )) {
         return;
@@ -324,7 +324,7 @@ fn a_remote_owners_claimed_worker_reads_any_task_of_its_claimed_workspace() {
 
 #[test]
 fn a_claimed_worker_on_its_owners_machine_gets_the_same_workspace_reads_and_refusals() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_claimed_worker_on_its_owners_machine_gets_the_same_workspace_reads_and_refusals,
     )) {
         return;
@@ -482,11 +482,12 @@ fn a_claimed_worker_on_its_owners_machine_reads_and_writes_review_artifacts_only
         owner_machine_id: FOLLOWER.into(),
         ..fixture.binding.clone()
     };
-    fixture.runtime = fixture
-        .runtime
-        .without_worker_routing()
-        .with_worker_invocation(local.clone(), fixture.owner.clone())
-        .unwrap();
+    fixture.runtime = crate::runtime::with_worker_invocation(
+        crate::runtime::without_worker_routing(&fixture.runtime),
+        local.clone(),
+        fixture.owner.clone(),
+    )
+    .unwrap();
     fixture.binding = local;
     let (report, bytes) = fixture.report("report.json", &fixture.attempt_id);
     fixture.owner.hold(REVIEW_REPORT_ARTIFACT, &bytes);
@@ -608,10 +609,14 @@ fn a_claimed_worker_on_its_owners_machine_reads_and_writes_review_artifacts_only
         PUT,
         json!({"task_id": fixture.binding.task_id, "path": "evidence-alias.json", "source_path": ordinary_source}),
     );
-    let ordinary_put = fixture
-        .runtime
-        .execute_tool_command(&ordinary_tool, ordinary_input, None, None)
-        .unwrap();
+    let ordinary_put = crate::adapter::command::execute_tool_command(
+        &fixture.runtime,
+        &ordinary_tool,
+        ordinary_input,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(ordinary_put["id"], fixture.binding.task_id);
     let puts = fixture.owner.puts();
     assert_eq!(puts.len(), 3);

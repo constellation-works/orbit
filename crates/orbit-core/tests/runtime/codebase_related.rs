@@ -6,7 +6,6 @@
 
 use chrono::{DateTime, Utc};
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use serde_json::json;
 
 use super::dispatch_admission::isolated;
@@ -22,18 +21,18 @@ fn omitted_window_answers_over_thirty_days() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global orbit dir");
     std::fs::create_dir_all(&workspace).expect("workspace orbit dir");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
 
-    let related = runtime
-        .run_tool(
-            "orbit.codebase.related",
-            json!({
-                "path": "src/a.rs",
-                "rollup": "not-a-rollup",
-                "nature": "nope",
-            }),
-        )
-        .expect("omitted window and undeclared rollup or nature are not invalid input");
+    let related = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.related",
+        json!({
+            "path": "src/a.rs",
+            "rollup": "not-a-rollup",
+            "nature": "nope",
+        }),
+    )
+    .expect("omitted window and undeclared rollup or nature are not invalid input");
     assert_eq!(
         related["window"], "30d",
         "an omitted window answered over 90d before the shared related default: {related}"
@@ -43,29 +42,32 @@ fn omitted_window_answers_over_thirty_days() {
     assert_eq!(related["min_support"], 15, "{related}");
     assert_window_age(&related["since"], 30);
 
-    let wide = runtime
-        .run_tool(
-            "orbit.codebase.related",
-            json!({"path": "src/a.rs", "window": "90d"}),
-        )
-        .expect("an explicit 90d window is still accepted");
+    let wide = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.related",
+        json!({"path": "src/a.rs", "window": "90d"}),
+    )
+    .expect("an explicit 90d window is still accepted");
     assert_eq!(wide["window"], "90d", "{wide}");
     assert_window_age(&wide["since"], 90);
 
-    let analytics = runtime
-        .run_tool("orbit.codebase.analytics", json!({}))
-        .expect("analytics still accepts an empty selection");
+    let analytics = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.analytics",
+        json!({}),
+    )
+    .expect("analytics still accepts an empty selection");
     assert_eq!(
         analytics["window"], "90d",
         "analytics keeps the 90d default: {analytics}"
     );
 
-    let refused = runtime
-        .run_tool(
-            "orbit.codebase.show",
-            json!({"path": "src/a.rs", "nature": "nope"}),
-        )
-        .expect_err("show still rejects an unknown regression filter");
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.show",
+        json!({"path": "src/a.rs", "nature": "nope"}),
+    )
+    .expect_err("show still rejects an unknown regression filter");
     assert!(
         refused.to_string().contains("nature"),
         "show must still parse nature: {refused}"
@@ -112,7 +114,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     std::fs::write(repo.join("src/replaced.rs"), "historical file").expect("historical file");
     std::fs::write(repo.join("src/nested/child.rs"), "historical nested file")
         .expect("historical nested file");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
     let add = |title: &str, status, relations| {
         task::add_task(
             &runtime,
@@ -172,12 +174,12 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     .expect("reserve coupled task");
     assert_eq!(reserved["reserved"], true, "{reserved}");
     let query = |rollup: &str| {
-        runtime
-            .run_tool(
-                "orbit.codebase.analytics",
-                json!({"window":"all", "min_support":1, "rollup":rollup}),
-            )
-            .expect("analytics")
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.codebase.analytics",
+            json!({"window":"all", "min_support":1, "rollup":rollup}),
+        )
+        .expect("analytics")
     };
     let before_replacement = query("file");
     let previous_replaced = before_replacement["regressions"]["rows"]
@@ -268,26 +270,26 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         json!(["src/nested/child.rs"]),
         "{pair}"
     );
-    let detail = runtime
-        .run_tool(
-            "orbit.codebase.show",
-            json!({"path":"src/gone.rs", "window":"all", "min_support":1}),
-        )
-        .expect("detail");
+    let detail = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.show",
+        json!({"path":"src/gone.rs", "window":"all", "min_support":1}),
+    )
+    .expect("detail");
     assert_eq!(detail["absent_at_head"], true);
-    let replaced_detail = runtime
-        .run_tool(
-            "orbit.codebase.show",
-            json!({"path":"src/replaced.rs", "window":"all", "min_support":1}),
-        )
-        .expect("replaced file detail");
+    let replaced_detail = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.show",
+        json!({"path":"src/replaced.rs", "window":"all", "min_support":1}),
+    )
+    .expect("replaced file detail");
     assert_eq!(replaced_detail["absent_at_head"], true);
-    let nested_detail = runtime
-        .run_tool(
-            "orbit.codebase.show",
-            json!({"path":"src/nested/child.rs", "window":"all", "min_support":1}),
-        )
-        .expect("nested file detail");
+    let nested_detail = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.codebase.show",
+        json!({"path":"src/nested/child.rs", "window":"all", "min_support":1}),
+    )
+    .expect("nested file detail");
     assert_eq!(nested_detail["absent_at_head"], true, "{nested_detail}");
     let detail_regressions = &replaced_detail["rankings"]["regressions"];
     assert_eq!(detail_regressions["numerator"], replaced["numerator"]);

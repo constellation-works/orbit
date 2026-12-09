@@ -36,12 +36,17 @@ mod plugin_manifest;
 #[path = "publish_hook.rs"]
 pub(crate) mod plugin_manifest_publish_hook;
 mod plugin_recovery;
-mod task_tools;
+mod task_tool;
 
 use serde::Serialize;
 use std::path::PathBuf;
 
 pub(crate) use auto_task_catalog::heal_workspace_sync_auto_task_catalog;
+pub(crate) use plugin_manifest::migrate_plugin_manifest_tool_names;
+pub(crate) use task_tool::{
+    heal_local_auto_task_tool_names_best_effort, heal_task_tool_names,
+    migrate_pre_family_tool_names_on_open,
+};
 
 /// The actor a migration's task history event names.
 pub(crate) const TOOL_NAMES_MIGRATION_ACTOR: &str = "system:tool-names-migration";

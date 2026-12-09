@@ -587,10 +587,8 @@ fn an_incomplete_before_landing_review_pushes_its_reviewer_commit_and_merges_not
 /// decision; the failure handoff pushes nothing.
 fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_stranded_commit() {
     let mut fixture = Fixture::before_landing();
-    fixture.runtime = fixture
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(MergedForge));
+    fixture.runtime =
+        orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), Arc::new(MergedForge));
     let stranded = stranded_on("incomplete", fixture);
     let reviewer_commit = git(&stranded.fixture.repo, &["rev-parse", "HEAD"]);
 
@@ -644,10 +642,8 @@ fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_st
 /// settle comment must not call it worktree-only or decision-free.
 fn an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step() {
     let mut fixture = Fixture::before_landing();
-    fixture.runtime = fixture
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(MergedForge));
+    fixture.runtime =
+        orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), Arc::new(MergedForge));
     fixture.input["before_landing"] = json!(true);
     published(&fixture);
     fixture.admit();

@@ -13,7 +13,6 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use super::{EngineHost, private_vcs};
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{
     agent, crew, host_metadata, invocation, validation,
 };
@@ -177,7 +176,12 @@ impl HostEnvironment for EngineHost<'_> {
         input: Value,
         tool_context: ToolContext,
     ) -> Result<Value, OrbitError> {
-        OrbitRuntime::run_tool_with_context(self.runtime, name, input, tool_context)
+        crate::adapter::tool_execution::run_tool_with_context(
+            self.runtime,
+            name,
+            input,
+            tool_context,
+        )
     }
 
     fn run_private_vcs_operation(

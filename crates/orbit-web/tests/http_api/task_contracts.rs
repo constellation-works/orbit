@@ -440,7 +440,7 @@ fn get_task_artifact_rejects_adversarial_paths() {
         // A concrete escape target outside the artifact root, whose bytes
         // must never appear in a response.
         std::fs::write(
-            fixture.runtime.data_root().join("secret-fixture.txt"),
+            orbit_core::runtime::data_root(&fixture.runtime).join("secret-fixture.txt"),
             SECRET_CONTENT,
         )
         .expect("write secret fixture");
@@ -506,7 +506,8 @@ fn get_task_artifact_refuses_symlink_escaping_artifact_root() {
             let (fixture, server, task) = artifact_fixture();
             // Byte-identical to the seeded artifact, so size and digest would pass
             // and only the containment check can refuse the link.
-            let outside_twin = fixture.runtime.data_root().join("outside-twin.json");
+            let outside_twin =
+                orbit_core::runtime::data_root(&fixture.runtime).join("outside-twin.json");
             std::fs::write(&outside_twin, br#"{"ok":true}"#).expect("write outside twin");
             let blob_path =
                 find_artifact_blob(&fixture.runtime.global_root(), &task.id, "subdir/file.json")
@@ -1818,7 +1819,12 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 0,
                 "HTTP must not expire reservations or record expiry events"
             );
-            let shared = runtime.run_tool("orbit.task.locks", json!({})).unwrap();
+            let shared = orbit_core::adapter::tool_execution::run_tool(
+                runtime,
+                "orbit.task.locks",
+                json!({}),
+            )
+            .unwrap();
             for field in [
                 "locked_files",
                 "by_task",

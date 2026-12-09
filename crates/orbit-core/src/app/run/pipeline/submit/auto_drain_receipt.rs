@@ -18,7 +18,7 @@ pub struct AutoDrainRequest<'a> {
     pub for_seconds: Option<u64>,
     /// Concurrency ceiling override; omitted uses the job's own default.
     pub max_active_leaf_runs: Option<u32>,
-    pub completion: crate::application::workflow::CompletionPolicy,
+    pub completion: crate::app::run::CompletionPolicy,
     /// Run-scoped crew restriction [ORB-11242]; empty means unrestricted.
     pub allowed_crews: &'a [String],
     pub complexity_crews: orbit_config::ComplexityCrewPools,
@@ -41,7 +41,7 @@ impl Default for AutoDrainRequest<'_> {
         Self {
             for_seconds: None,
             max_active_leaf_runs: None,
-            completion: crate::application::workflow::CompletionPolicy::Review,
+            completion: crate::app::run::CompletionPolicy::Review,
             allowed_crews: &[],
             complexity_crews: orbit_config::ComplexityCrewPools::default(),
             actor: None,
@@ -87,7 +87,7 @@ pub struct AutoDrainSubmissionReceipt {
     pub submitted_at: String,
     profile: AutoDrainSubmissionProfile,
     selector: Option<String>,
-    pub completion: crate::application::workflow::CompletionPolicy,
+    pub completion: crate::app::run::CompletionPolicy,
     pub approve_proposed: bool,
     pub auto_fix: bool,
     pub max_active_leaf_runs: Value,
@@ -103,7 +103,7 @@ impl AutoDrainSubmissionReceipt {
     /// Canonical workflow alias (`"auto"`).
     #[must_use]
     pub const fn workflow(&self) -> &'static str {
-        crate::application::workflow::AUTO_WORKFLOW_ALIAS
+        crate::app::run::AUTO_WORKFLOW_ALIAS
     }
 
     /// Submission warnings in display order, including pull gate drift
@@ -226,7 +226,7 @@ pub fn auto_drain_submission_receipt(
     source: AutoDrainSubmissionSource<'_>,
     profile: AutoDrainSubmissionProfile,
 ) -> Result<AutoDrainSubmissionReceipt, OrbitError> {
-    let mut completion = crate::application::workflow::CompletionPolicy::Review;
+    let mut completion = crate::app::run::CompletionPolicy::Review;
     let mut approve_proposed = false;
     let mut auto_fix = false;
     let mut max_active_leaf_runs = json!(DEFAULT_AUTO_DRAIN_CONCURRENCY);
@@ -247,10 +247,7 @@ pub fn auto_drain_submission_receipt(
             review = crate::app::port::JobReview(rt)
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
-                .map_or(
-                    Value::Null,
-                    crate::application::contracts::review_layer_json,
-                );
+                .map_or(Value::Null, crate::app::run::review_layer_json);
             auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
                 .captured_auto_concurrency(&invoke.run_id)?;
             let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
@@ -277,10 +274,7 @@ pub fn auto_drain_submission_receipt(
             review = crate::app::port::JobReview(rt)
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
-                .map_or(
-                    Value::Null,
-                    crate::application::contracts::review_layer_json,
-                );
+                .map_or(Value::Null, crate::app::run::review_layer_json);
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Cli) => {}
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Http) => {
@@ -447,15 +441,15 @@ fn recorded_auto_drain_allowed_crews(run: &JobRun) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-fn recorded_auto_drain_completion(run: &JobRun) -> crate::application::workflow::CompletionPolicy {
+fn recorded_auto_drain_completion(run: &JobRun) -> crate::app::run::CompletionPolicy {
     match run
         .input
         .as_ref()
         .and_then(|input| input.get("completion"))
         .and_then(Value::as_str)
     {
-        Some("done") => crate::application::workflow::CompletionPolicy::Done,
-        _ => crate::application::workflow::CompletionPolicy::Review,
+        Some("done") => crate::app::run::CompletionPolicy::Done,
+        _ => crate::app::run::CompletionPolicy::Review,
     }
 }
 

@@ -333,14 +333,17 @@ fn observe_inline_completion_retry(
     } else {
         Value::Null
     };
-    let rows = rt.list_v2_audit_events(orbit_store::contract::V2AuditEventFilter {
-        workspace_id: rt.workspace_id()?,
-        run_id: Some(retry.run_id.clone()),
-        source: Some("v2_envelope".into()),
-        body_kinds: vec!["step_started".into()],
-        limit: Some(257),
-        ..Default::default()
-    })?;
+    let rows = crate::runtime::list_v2_audit_events(
+        rt,
+        orbit_store::contract::V2AuditEventFilter {
+            workspace_id: rt.workspace_id()?,
+            run_id: Some(retry.run_id.clone()),
+            source: Some("v2_envelope".into()),
+            body_kinds: vec!["step_started".into()],
+            limit: Some(257),
+            ..Default::default()
+        },
+    )?;
     if rows.len() > 256 {
         return Err(refuse("completion retry audit exceeds inspection window"));
     }

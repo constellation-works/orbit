@@ -27,8 +27,9 @@ use super::submit::bind_attempt_run;
 use super::{Change, RECONCILIATION_AUDIT, update_reconciliation};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
-use crate::application::contracts::{EngineHostPort, RECONCILIATION_FOLLOW_UP_TAG_PREFIX};
+use crate::unit::crew_pool::RECONCILIATION_FOLLOW_UP_TAG_PREFIX;
 
 /// An authenticated step of one admitted attempt.
 struct Admitted {

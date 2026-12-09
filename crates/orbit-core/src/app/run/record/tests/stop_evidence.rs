@@ -19,7 +19,7 @@ use crate::app::run::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, ScopeEvidence, StopEvidenceHeader,
     stop_evidence_path,
 };
-use crate::application::run_isolated_test;
+use crate::runtime::run_isolated_test;
 
 /// Stop evidence as a worker writes it: the binding header, then the
 /// handler's line.

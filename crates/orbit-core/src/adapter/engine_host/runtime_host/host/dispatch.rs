@@ -16,7 +16,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::EngineHost;
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::{cli_executor, dispatch, sandbox, task_context};
 use crate::adapter::engine_host::runtime_host::{agent, invocation, recovery};
 use crate::app::resident;
@@ -133,7 +132,7 @@ impl Dispatch for EngineHost<'_> {
         activity_name: &str,
         input: &Value,
     ) -> Option<PilotNotesResolution> {
-        OrbitRuntime::pilot_notes_for_activity(self.runtime, activity_name, input)
+        crate::unit::tag_instruction::pilot_notes_for_activity(self.runtime, activity_name, input)
     }
 
     fn notices_for_agent_input(

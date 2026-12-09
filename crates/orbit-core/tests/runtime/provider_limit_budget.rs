@@ -44,21 +44,23 @@ impl Fixture {
         std::fs::create_dir_all(root.path().join("repo/.orbit")).unwrap();
         std::fs::write(root.path().join("repo/.orbit/config.toml"), config).unwrap();
         let repo = root.path().join("repo");
-        let runtime = OrbitRuntime::from_roots_with_binding(
-            &root.path().join("global"),
-            &repo.join(".orbit"),
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_provider_budget".into(),
-                task_partition_id: "ws_provider_budget".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: ShipMode::Local,
-                base_branch: Some("main".into()),
-            },
-        )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &root.path().join("global"),
+                &repo.join(".orbit"),
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_provider_budget".into(),
+                    task_partition_id: "ws_provider_budget".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: ShipMode::Local,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        );
         Self {
             _root: root,
             runtime,
@@ -174,8 +176,9 @@ impl Fixture {
         resets_at: DateTime<Utc>,
         observed_at: DateTime<Utc>,
     ) {
-        self.runtime
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            &self.runtime,
+            &ProviderLimitObservation {
                 provider: "grok".into(),
                 account: None,
                 model: None,
@@ -191,8 +194,9 @@ impl Fixture {
                 run_id: None,
                 crew: None,
                 detail: String::new(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
 }
 

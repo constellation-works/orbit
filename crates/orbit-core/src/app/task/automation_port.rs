@@ -17,7 +17,7 @@ use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolic
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::application::contracts::{PilotFingerprints, PilotTaskReservation};
+use crate::app::task::{PilotFingerprints, PilotTaskReservation};
 
 /// One bounded Git reader pass whose commands share a single time and output
 /// budget, implemented by `automation`'s `Source`.

@@ -111,7 +111,7 @@ fn dispute_after_expiry(fx: &mut Fixture, dispute_age: Duration) -> Disputed {
         ),
     )
     .unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (peers, root) = super::drain_status_read::add_host_workspaces(fx, &["other", "swing"]);
     let home_rt = fx.runtime.clone();
 

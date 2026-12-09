@@ -17,7 +17,7 @@ use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::application::contracts::{
+use crate::app::task::{
     AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
 };
 

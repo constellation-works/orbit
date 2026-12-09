@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 
 /// One declared panel, as the API reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]

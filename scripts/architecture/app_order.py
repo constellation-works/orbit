@@ -8,15 +8,18 @@ an app or frame module, the apps it names
 read it through this module:
 
   check-architecture-map.py       every app has a row, and its mod.rs line matches it
-  check-dependency-direction.sh   an app names only the apps its row lists
+  check-dependency-direction.sh   nothing names an app or unit above it, and an
+                                  app names only the apps its row lists
   check-architecture-ratchet.py   counts the places that name upward
 
+  app_order.py check-order   fail when an app, frame module or unit names an
+                             app or unit above it, or a leaf app names an app
   app_order.py check-names   fail when an app or frame module names an app its
                              row does not list, or lists one it no longer names
   app_order.py names         print what each app and frame module names today
 
-A place is one line where a production source under app/ names another app
-(`app::<name>`) or a unit (`unit::<name>`): an absolute `crate::` path, a
+A place is one line where a production source under app/ or unit/ names another
+app (`app::<name>`) or unit (`unit::<name>`): an absolute `crate::` path, a
 `super::` or `self::` chain resolved from the file's module and its inline
 `mod` blocks, or a leaf of a grouped `use` tree, `pub use` included. Test code,
 comments and literals are not read. A glob import names the module it globs;
@@ -43,9 +46,10 @@ ORDER_PAGE = "docs/architecture/orbit-core.md"
 ORDER_HEADING = "App order"
 APP_TIERS = ("leaf", "core", "composing")
 # The frame is what every app runs against; the binder is the one file that
-# names both sides of a port and is exempt. A unit's row only places it: the
-# chain rules in check-dependency-direction.sh govern what a unit names.
+# names both sides of a port and is exempt. A unit's row places it: a unit
+# names nothing above its row, and its Names cell lists no edges.
 NAMED_TIERS = APP_TIERS + ("frame",)
+ORDERED_TIERS = NAMED_TIERS + ("unit",)
 TIERS = NAMED_TIERS + ("binder", "unit")
 NO_NAMES = "—"
 
@@ -330,13 +334,29 @@ def app_sources(root):
         yield owner, path, relative
 
 
+def unit_sources(root):
+    """Production sources under unit/, each with the `unit::<name>` it belongs to."""
+    unit_dir = root / UNIT_DIR
+    if not unit_dir.is_dir():
+        return
+    for path in sorted(unit_dir.rglob("*.rs")):
+        relative = path.relative_to(root / CORE_SRC).as_posix()
+        parts = relative.split("/")
+        if len(parts) == 2 and parts[1] == "mod.rs":
+            continue
+        if any(is_test_name(part) for part in parts[1:]):
+            continue
+        owner = parts[1][:-len(".rs")] if len(parts) == 2 else parts[1]
+        yield f"unit::{owner}", path, relative
+
+
 def scan(root):
-    """Every place where an app or frame module names another app or a unit."""
+    """Every place where an app, frame module or unit names another app or unit."""
     apps = app_names(root)
     units = {f"unit::{name}" for name in module_entries(root / UNIT_DIR)} \
         if (root / UNIT_DIR).is_dir() else set()
     places = []
-    for owner, path, relative in app_sources(root):
+    for owner, path, relative in [*app_sources(root), *unit_sources(root)]:
         masked = strip_test_items(mask_source(path.read_text(encoding="utf-8")))
         newlines = [match.start() for match in re.finditer("\n", masked)]
         seen = set()
@@ -355,13 +375,14 @@ def names_today(places):
     """{source: set of apps it names} from the scanned places."""
     named = {}
     for place in places:
-        if not place.target.startswith("unit::"):
+        if not place.source.startswith("unit::") and not place.target.startswith("unit::"):
             named.setdefault(place.source, set()).add(place.target)
     return named
 
 
 def wrong_direction(rows, places):
-    """Places where an app or frame module names an app or unit above it, or a leaf names any app.
+    """Places where an app, frame module or unit names an app or unit above it, or a leaf app
+    names any app.
 
     The binder is exempt. A source or target without a row is an OrderError.
     """
@@ -374,7 +395,7 @@ def wrong_direction(rows, places):
                 raise OrderError(f"{ORDER_PAGE}: `{name}` has no row in the declared order "
                                  f"(named at {place.path}:{place.line})")
         source_tier = tier[place.source]
-        if source_tier not in NAMED_TIERS:
+        if source_tier not in ORDERED_TIERS:
             continue
         leaf_to_app = source_tier == "leaf" and not place.target.startswith("unit::")
         if leaf_to_app or position[place.target] > position[place.source]:
@@ -404,25 +425,41 @@ def name_violations(rows, places):
     return messages
 
 
+def order_violations(rows, places):
+    """Messages for each place that names against the declared order.
+
+    A place whose source or target has no row is skipped here:
+    check-architecture-map.py requires a row for every app and unit.
+    """
+    rowed = {row.name for row in rows}
+    places = [place for place in places if place.source in rowed and place.target in rowed]
+    return [
+        f"orbit-core {row_label(place.source)} names {row_label(place.target)} at "
+        f"{place.path}:{place.line}, against the declared order in {ORDER_PAGE}; reach it "
+        f"through a port {row_label(place.source)} owns, bound in app::port"
+        for place in wrong_direction(rows, places)]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("check-names", "names"))
+    parser.add_argument("command", choices=("check-order", "check-names", "names"))
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT,
                         help="repository root (default: this checkout)")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
         places = scan(root)
-        rows = read_order(root) if args.command == "check-names" else None
-    except (OSError, OrderError) as error:
+        rows = read_order(root) if args.command != "names" else None
+        messages = order_violations(rows, places) if args.command == "check-order" \
+            else name_violations(rows, places) if args.command == "check-names" else []
+    except (OSError, UnicodeError, OrderError) as error:
         print(f"app order: {error}")
         return 2
     if args.command == "names":
         for source, targets in sorted(names_today(places).items()):
             print(f"{source}: {', '.join(sorted(targets))}")
         return 0
-    messages = name_violations(rows, places)
     if messages:
         print("\n".join(messages))
         return 1

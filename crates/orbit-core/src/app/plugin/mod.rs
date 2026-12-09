@@ -62,7 +62,7 @@ use std::path::PathBuf;
 use super::exec::{self, App, DashboardRow, Operation};
 use crate::Core;
 use crate::app::exec::Caller;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 pub(crate) use crate::runtime::plugin::definitions::{
@@ -513,8 +513,7 @@ impl<'a> App for PluginApp<'a> {
                 )?)
             }
             Command::WorkspaceEnabled(namespace) => Outcome::WorkspaceEnabled(
-                runtime
-                    .ensure_plugin_enabled_in_workspace(&namespace)
+                crate::adapter::command::ensure_plugin_enabled_in_workspace(runtime, &namespace)
                     .is_ok(),
             ),
             Command::InstalledChanged => {
