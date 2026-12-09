@@ -44,6 +44,11 @@
 //! `workflow.unlocked_path_validation_commands` instead, when that is set
 //! (see [`super::validation_scope`]); every output and log names the scope.
 //!
+//! [ORB-34199] When the input's `base_synchronized` is true (the `sync_base`
+//! rebase brought in base commits), `workflow.post_sync_check_commands` run
+//! ahead of the required list, so a rebase that merges cleanly but no longer
+//! builds fails here and never reaches the push.
+//!
 //! [ORB-16855] A candidate whose delivered tasks all carry `skip-validation`
 //! and whose every changed path since `base_sha` matches
 //! `workflow.light_delivery_paths` runs no command: the decision is
@@ -110,7 +115,11 @@ where
         Some(task_ids) => deferred_replays(host, &task_ids)?,
         None => Vec::new(),
     };
-    let commands = with_replays(host.required_validation_commands(), &replays);
+    let commands = with_post_sync_checks(
+        host,
+        input,
+        with_replays(host.required_validation_commands(), &replays),
+    );
     if commands.is_empty() {
         // [ORB-17140] Optional reuse evidence: with nothing to run, the
         // effective policy is all an unchanged completion retry can bind.
@@ -377,6 +386,31 @@ where
         output["owned_paths"] = json!(owned_paths);
     }
     Ok(output)
+}
+
+/// Put `workflow.post_sync_check_commands` ahead of `commands` when the input
+/// says base synchronization changed the candidate [ORB-34199]. A rebase onto
+/// new base commits can break the build without a conflict, and the required
+/// list may not compile, so the checks run first and a failure stops delivery
+/// through the same repair path as any required command. A candidate that
+/// synchronization left untouched, or an unset setting, adds nothing, and a
+/// check the required list already names runs once.
+fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    commands: Vec<String>,
+) -> Vec<String> {
+    if input.get("base_synchronized").and_then(Value::as_bool) != Some(true) {
+        return commands;
+    }
+    let mut checks = Vec::new();
+    for check in &host.run_settings().post_sync_check_commands {
+        if !commands.contains(check) && !checks.contains(check) {
+            checks.push(check.clone());
+        }
+    }
+    checks.extend(commands);
+    checks
 }
 
 /// Attribute every path the candidate changed since `ownership_base` to the

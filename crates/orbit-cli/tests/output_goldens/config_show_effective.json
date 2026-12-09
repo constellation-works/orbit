@@ -603,6 +603,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "workflow.post_sync_check_commands": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "workflow.provider_limit_budgets": {
       "scope": "built-in",
       "state": "default",

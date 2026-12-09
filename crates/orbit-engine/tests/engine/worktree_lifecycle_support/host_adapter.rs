@@ -232,6 +232,7 @@ impl_test_host! {
             std::sync::Arc::new(orbit_engine::RunSettings {
                 workspace_base_branch: BASE.to_string(),
                 unlocked_path_validation: self.unlocked_validation.lock().unwrap().clone(),
+                post_sync_check_commands: self.post_sync_checks.lock().unwrap().clone(),
                 generated_paths: self.generated_paths.lock().unwrap().clone(),
                 validation_build_output_env: vec!["BUILD_OUTPUT_DIR".into()],
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),

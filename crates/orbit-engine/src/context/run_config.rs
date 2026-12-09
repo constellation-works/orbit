@@ -31,6 +31,9 @@ pub struct RunSettings {
     /// `workflow.unlocked_path_validation_commands`: narrowed validation for
     /// repairs confined to unlocked paths.
     pub unlocked_path_validation: UnlockedPathValidation,
+    /// `workflow.post_sync_check_commands`: build checks that run ahead of the
+    /// required list when base synchronization changed the candidate's tree.
+    pub post_sync_check_commands: Vec<String>,
     /// `workflow.generated_paths`: conflicting paths regenerated with a
     /// command instead of merged during conflict recovery.
     pub generated_paths: Vec<GeneratedPath>,
@@ -95,6 +98,7 @@ impl Default for RunSettings {
             completion_hold_rules: Vec::new(),
             workspace_base_branch: "main".to_string(),
             unlocked_path_validation: UnlockedPathValidation::default(),
+            post_sync_check_commands: Vec::new(),
             generated_paths: Vec::new(),
             host_os: EvidenceHostOs::current(),
             agent_stall_window: Some(Duration::from_secs(AGENT_STALL_MINUTES * 60)),

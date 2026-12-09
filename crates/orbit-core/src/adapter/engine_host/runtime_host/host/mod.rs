@@ -50,6 +50,7 @@ impl<'a> EngineHost<'a> {
                 paths: settings.unlocked_context_paths().patterns().to_vec(),
                 commands: settings.unlocked_path_validation_commands().to_vec(),
             },
+            post_sync_check_commands: settings.post_sync_check_commands().to_vec(),
             generated_paths: settings
                 .generated_paths()
                 .iter()

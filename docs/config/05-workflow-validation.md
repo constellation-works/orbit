@@ -327,6 +327,24 @@ An implementer that needs recorded owner approval it cannot record itself stops 
 
 ---
 
+## Post-sync build check
+
+A rebase onto new base commits can merge without a conflict and still leave a tree that does not build: the base may add code that uses a type the candidate changed. A required list such as `make ci-guards` compiles nothing, so the broken head would be pushed. Set `workflow.post_sync_check_commands` to the build checks that catch it:
+
+```toml
+[workflow]
+post_sync_check_commands = ["cargo check --workspace --all-targets"]
+```
+
+When `sync_base` rewrote the branch onto new base commits (`rewritten` in its output, also on a recovery or resumed run and on a completion-time rebase that is re-reviewed), the `validate` step runs these commands before `workflow.required_validation_commands`, under the same runner, environment and build output bindings. A failing check fails the step with its output and the attached log, so it goes to step recovery and nothing is pushed; a failure the base shares is a [`baseline_red` hold](#a-red-base-is-held-not-blocked). A check the required list already names runs once.
+
+- A branch that was already on its base (`rewritten` false) runs none of them, so the cost is paid only after a real rebase.
+- Unset or `[]`, nothing is added. Orbit supplies no toolchain default: name the check your workspace builds with, and keep it under the workspace's build budget.
+- A prose-only candidate that qualifies for [light delivery](04-workflow-tags.md#light-delivery-skip-review-and-skip-validation) still skips validation.
+- Claimed leaves validate through `claim_validate` and do not run this check yet.
+
+---
+
 ## Revalidating an unlocked-path repair
 
 A conflict recovery, step recovery or final recovery that only reconciled prose need not rerun the whole required list. Set `workflow.unlocked_path_validation_commands` to the commands such a candidate needs instead, for example the docs and formatting gates:
