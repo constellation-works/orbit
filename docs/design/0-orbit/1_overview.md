@@ -3,7 +3,7 @@ title: Orbit — Overview
 id: DS-00
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-07
+updated_date: 2026-12-09
 last_validated: 2026-12-07
 status: Draft
 stage: building
@@ -53,7 +53,7 @@ Every feature design, once, under the question it answers. The grouping is a rea
 | Delivery | How does a finished change get reviewed and landed? | [`review-gate`](../review-gate/1_overview.md), [`cloud-dispatch`](../cloud-dispatch/1_overview.md), [`github-app-auth`](../github-app-auth/1_overview.md) |
 | Unattended operation | What keeps work moving when nobody is watching, and what calls the operator back? | [`routines`](../routines/1_overview.md), [`auto-tasks`](../auto-tasks/1_overview.md), [`automation-triggers`](../automation-triggers/1_overview.md), [`condition-triggers`](../condition-triggers/1_overview.md), [`standing-drain`](../standing-drain/1_overview.md), [`resident-orchestrator`](../resident-orchestrator/1_overview.md), [`standing-residents`](../standing-residents/1_overview.md), [`resident-consensus`](../resident-consensus/1_overview.md), [`operator-attention`](../operator-attention/1_overview.md), [`signal-acknowledgement`](../signal-acknowledgement/1_overview.md), [`fleet-notices`](../fleet-notices/1_overview.md) |
 | Many hosts | How do several machines share one store without two of them deciding? | [`host-registry`](../host-registry/1_overview.md), [`remote-access`](../remote-access/1_overview.md), [`mcp-bridge`](../mcp-bridge/1_overview.md), [`federated-mcp`](../federated-mcp/1_overview.md), [`distributed-drain`](../distributed-drain/1_overview.md), [`owner-failover`](../owner-failover/1_overview.md), [`host-onboarding`](../host-onboarding/1_overview.md), [`process-inventory`](../process-inventory/1_overview.md) |
-| Surfaces | How do a person and an agent reach the same operation? | [`user-interface`](../user-interface/1_overview.md), [`terminal-interface`](../terminal-interface/1_overview.md), [`mcp-session-context`](../mcp-session-context/1_overview.md), [`operations-as-data`](../operations-as-data/1_overview.md), [`claude-code-mod`](../claude-code-mod/1_overview.md), [`orbit-hook`](../orbit-hook/1_overview.md) |
+| Surfaces | How do a person and an agent reach the same operation? | [`user-interface`](../user-interface/1_overview.md), [`terminal-interface`](../terminal-interface/1_overview.md), [`mcp-session-context`](../mcp-session-context/1_overview.md), [`operations-as-data`](../operations-as-data/1_overview.md), [`claude-code-mod`](../claude-code-mod/1_overview.md), [`orbit-hook`](../orbit-hook/1_overview.md), [`operator-command-form`](../operator-command-form/1_overview.md) |
 | Extension | What can be added without changing the core? | [`plugins`](../plugins/1_overview.md), [`plugin-pages`](../plugin-pages/1_overview.md), [`distributions`](../distributions/1_overview.md), [`eval-harness`](../eval-harness/1_overview.md) |
 | Measurement | Which crew should do this, and did a change to Orbit help? | [`agent-scorecards`](../agent-scorecards/1_overview.md), [`model-ranking`](../model-ranking/1_overview.md), [`experiments`](../experiments/1_overview.md), [`backlog-forecast`](../backlog-forecast/1_overview.md) |
 | Structure | Where does code and prose live in this repository? | [`orbit-core`](../orbit-core/1_overview.md), [`architecture-restructure`](../architecture-restructure/1_overview.md), [`doc-layout`](../doc-layout/1_overview.md) |
