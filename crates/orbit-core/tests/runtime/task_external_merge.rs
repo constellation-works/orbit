@@ -8,18 +8,25 @@ mod pr_supersession;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_core::app::task;
 use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_core::composition::core_for_command;
 use orbit_core::runtime::task_pr_forge::ForgePullRequest;
 use orbit_core::unit::landing;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::HandoffObservation;
-use orbit_store::contract::{ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
+use orbit_store::contract::{
+    ClaimInvocation, ClaimMutation, ExecutionClaimPhase, JobRunStepParams,
+};
 use orbit_types::task::{ExternalRef, TaskDecision, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
     ExternalMergeSettlementEvidence, HandoffDelivery, LandingAttemptState, LandingStartState,
 };
-use serde_json::json;
+use orbit_types::workflow::{DeliveryRefusal, JobRunState, JobTargetType, PipelineState};
+use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
 use crate::external_merge_fixture::*;
@@ -61,10 +68,18 @@ crate::scenario_table!(
     unmet_criteria_hold,
     an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
     an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy,
+    blocked_task_without_authored_plan_recovers_via_remedy,
     an_unreadable_unmet_criteria_report_holds_settlement_fail_closed,
+    an_unreadable_unmet_criteria_report_on_an_unclaimed_blocked_task_holds_fail_closed,
     a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
     approving_a_task_held_for_unmet_criteria_reaches_done
+);
+
+#[cfg(unix)]
+crate::scenario_table!(
+    unmet_criteria_hold_merged_publication,
+    blocked_task_without_plan_and_merged_pr_recovers_via_remedy
 );
 
 crate::scenario_table!(
@@ -1009,6 +1024,18 @@ fn an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared()
     fx.assert_done(&task, "a later handoff with no unmet criteria releases it");
 }
 
+fn cli_update_task(
+    rt: &orbit_core::runtime::OrbitRuntime,
+    fields: Value,
+) -> Result<(), OrbitError> {
+    let map: Map<String, Value> = serde_json::from_value(fields).unwrap();
+    task::exec(
+        &core_for_command(rt.clone()),
+        task::Command::Operation(TaskVerb::Update, task::Input::new(map)),
+    )
+    .map(|_| ())
+}
+
 fn an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy() {
     let fx = Fixture::new();
     let task = fx.add_task("Blocked with a shortfall", TaskStatus::Blocked, &[702]);
@@ -1025,6 +1052,530 @@ fn an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_re
         "{error}"
     );
     fx.assert_status(&task, TaskStatus::Blocked, "settlement leaves it blocked");
+
+    cli_update_task(
+        &fx.runtime,
+        json!({
+            "id": task,
+            "status": "in-progress",
+            TASK_CLI_OPTIONS_PARAM: {},
+        }),
+    )
+    .expect("authored plan admits the advertised in-progress move");
+    fx.assert_status(&task, TaskStatus::InProgress, "moved back to work");
+    let still_held = fx.settle_err(&task, "report stays active after moving back to work");
+    assert!(still_held.contains("criterion 2 partial"), "{still_held}");
+    fx.clear_unmet_criteria(&task);
+    assert_eq!(fx.settle_one(&task).pr_number, 702);
+    fx.assert_done(&task, "cleared report settles after returning to work");
+}
+
+fn blocked_task_without_authored_plan_recovers_via_remedy() {
+    use orbit_core::app::task::TaskUpdateParams;
+
+    for (index, missing_plan) in ["", "To be authored by executing agent at start time."]
+        .into_iter()
+        .enumerate()
+    {
+        let pr_number = 720 + index as u64;
+        let fx = Fixture::new();
+        let task = fx.add_task("Blocked missing plan", TaskStatus::Blocked, &[pr_number]);
+        task::update_task_with_identity(
+            &fx.runtime,
+            &task,
+            TaskUpdateParams {
+                plan: Some(missing_plan.into()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        fx.merge(pr_number, &task, BOT, &fx.base.clone());
+        fx.report_partial_criterion(&task);
+
+        let error = fx.settle_err(&task, "blocked without plan");
+        assert!(error.contains("criterion 2 partial"), "{error}");
+        assert!(error.contains("stays blocked"), "{error}");
+        assert!(
+            error.contains(&format!(
+                "orbit task update {task} --status in-progress --plan"
+            )) && error.contains("execution plan"),
+            "{error}"
+        );
+        fx.assert_status(&task, TaskStatus::Blocked, "settlement leaves it blocked");
+
+        let bare_error = cli_update_task(
+            &fx.runtime,
+            json!({
+                "id": task,
+                "status": "in-progress",
+                TASK_CLI_OPTIONS_PARAM: {},
+            }),
+        )
+        .expect_err("bare --status in-progress refuses without an authored plan")
+        .to_string();
+        assert!(bare_error.contains("execution plan"), "{bare_error}");
+        fx.assert_status(&task, TaskStatus::Blocked, "bare move keeps blocked");
+
+        cli_update_task(
+            &fx.runtime,
+            json!({
+                "id": task,
+                "status": "in-progress",
+                "plan": "Finish criterion 2",
+                TASK_CLI_OPTIONS_PARAM: {},
+            }),
+        )
+        .expect("advertised --status in-progress --plan succeeds");
+        fx.assert_status(&task, TaskStatus::InProgress, "moved to in-progress");
+
+        cli_update_task(
+            &fx.runtime,
+            json!({
+                "id": task,
+                "plan": "",
+                TASK_CLI_OPTIONS_PARAM: {},
+            }),
+        )
+        .expect("clearing plan leaves report active");
+        let still_held = fx.settle_err(&task, "report stays active after clearing plan");
+        assert!(still_held.contains("criterion 2 partial"), "{still_held}");
+
+        fx.clear_unmet_criteria(&task);
+        assert_eq!(fx.settle_one(&task).pr_number, pr_number);
+        fx.assert_done(&task, "eligible clearing handoff settles to done");
+    }
+}
+
+#[cfg(unix)]
+fn blocked_task_without_plan_and_merged_pr_recovers_via_remedy() {
+    use orbit_core::app::task::TaskUpdateParams;
+    use orbit_core::runtime::OrbitRuntime;
+    use std::os::unix::fs::PermissionsExt;
+
+    for (index, missing_plan) in ["", "To be authored by executing agent at start time."]
+        .into_iter()
+        .enumerate()
+    {
+        let pr_number = 703 + index as u64;
+        let mut fx = Fixture::with_config(
+            "[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\n\
+             backend = \"cli\"\n[workflow]\ndefault_crew = \"fixture\"\nbase_branch = \"main\"\n",
+        );
+        let root = fx._root.path().to_path_buf();
+        let repo = fx.runtime.paths().repo_root.clone();
+        let remote = root.join("origin.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        settlement_git(&remote, &["init", "--bare", "-q"]);
+        settlement_git(&repo, &["init", "-q", "-b", "main"]);
+        settlement_git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/owner/repository.git",
+            ],
+        );
+        settlement_git(
+            &repo,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", remote.display()),
+                "https://github.com/owner/repository.git",
+            ],
+        );
+        settlement_git(&repo, &["add", "shared.txt"]);
+        settlement_git(&repo, &["commit", "-qm", "base"]);
+        let base_sha = settlement_git(&repo, &["rev-parse", "HEAD"]);
+        settlement_git(&repo, &["push", "-q", "-u", "origin", "main"]);
+
+        let pr_url = format!("https://github.com/owner/repository/pull/{pr_number}");
+        let task = task::add_task(
+            &fx.runtime,
+            orbit_core::app::task::TaskAddParams {
+                title: format!("Blocked without plan {index}"),
+                description: "Stopped native publication with merged PR and shortfall".into(),
+                acceptance_criteria: vec![
+                    "First criterion met.".into(),
+                    "Second criterion needs follow-up.".into(),
+                ],
+                plan: "Initial plan".into(),
+                context_files: vec!["file:shared.txt".into()],
+                crew: Some("fixture".into()),
+                status: Some(TaskStatus::Blocked),
+                external_refs: vec![ExternalRef {
+                    system: "github-pr".into(),
+                    id: pr_number.to_string(),
+                    url: Some(pr_url.clone()),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+
+        let branch = format!("orbit/{task}-47642870");
+        settlement_git(&repo, &["checkout", "-qb", &branch]);
+        std::fs::write(repo.join("shared.txt"), "candidate\n").unwrap();
+        settlement_git(&repo, &["add", "shared.txt"]);
+        settlement_git(&repo, &["commit", "-qm", "candidate"]);
+        let head = settlement_git(&repo, &["rev-parse", "HEAD"]);
+        settlement_git(&repo, &["push", "-q", "-u", "origin", &branch]);
+        settlement_git(&repo, &["checkout", "-q", "main"]);
+
+        let answer = root.join("pr.json");
+        std::fs::write(
+            &answer,
+            json!({
+                "number": pr_number,
+                "state": "MERGED",
+                "headRefName": branch,
+                "headRefOid": head,
+                "baseRefName": "main",
+                "url": pr_url,
+                "autoMergeRequest": null,
+                "mergedAt": "2026-12-08T00:00:00Z",
+                "mergeCommit": {"oid": MERGE_COMMIT},
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "statusCheckRollup": [],
+                "reviewDecision": "",
+                "isDraft": false,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let gh = bin.join("gh");
+        let gh_script = format!(
+            "#!/bin/sh\n[ \"$1 $2 $3\" = \"pr view {pr_number}\" ] || exit 99\ncat '{}'\n",
+            answer.display()
+        );
+        std::fs::write(&gh, gh_script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        let _env = orbit_common::test_env::scoped([
+            ("PATH", Some(path.to_str().unwrap())),
+            ("ORBIT_OPERATOR", Some("1")),
+        ]);
+        let rt: OrbitRuntime = orbit_core::test_support::with_runtime_env(
+            fx.runtime.clone(),
+            orbit_common::Env::capture(),
+        );
+        fx.runtime = rt;
+
+        let mut source = orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_ids": [task], "completion": "done", "auto_fix": true})),
+                None,
+            )
+            .unwrap();
+        let mut state = PipelineState::new(
+            source.run_id.clone(),
+            source.job_id.clone(),
+            source.input.clone().unwrap(),
+        );
+        let run_id = source.run_id.clone();
+        let pr_str = pr_number.to_string();
+        let steps = [
+            (
+                "worktree",
+                json!({"head_ref": branch, "base_sha": base_sha, "job_run_id": run_id}),
+            ),
+            (
+                "commit",
+                json!({
+                    "phase": "commit", "decision": "performed", "committed": true,
+                    "task_id": task, "job_run_id": run_id,
+                    "base_sha": base_sha, "commit_sha": head
+                }),
+            ),
+            (
+                "prepare_branch",
+                json!({
+                    "phase": "prepare", "base": "main", "base_ref": "origin/main",
+                    "base_sha": base_sha, "head": branch, "head_sha": head,
+                    "remote_sha": null, "sync_required": true
+                }),
+            ),
+            (
+                "sync_base",
+                json!({
+                    "phase": "rebase", "base": "main", "base_ref": "origin/main",
+                    "base_sha": base_sha, "head": branch, "head_sha_before": head,
+                    "head_sha": head, "rewritten": false, "remote_sha_before": null
+                }),
+            ),
+            (
+                "push",
+                json!({
+                    "phase": "push", "local_sha": head, "branch": branch,
+                    "remote_sha_before": null
+                }),
+            ),
+            (
+                "pr_open",
+                json!({
+                    "phase": "pr_open", "pr_number": pr_str, "head": branch,
+                    "base": "main", "base_ref": "origin/main", "base_sha": base_sha,
+                    "pr_url": pr_url
+                }),
+            ),
+        ];
+        for (step_idx, (step_id, output)) in steps.into_iter().enumerate() {
+            state.record_step(
+                step_idx as u32,
+                JobRunState::Success,
+                Some(output.clone()),
+                None,
+            );
+            state.record_pipeline_output(step_id, output);
+            orbit_core::test_support::EngineHost::new(&fx.runtime)
+                .complete_job_run_step(
+                    &source.run_id,
+                    &JobRunStepParams {
+                        step_index: step_idx,
+                        target_type: JobTargetType::Activity,
+                        target_id: step_id.into(),
+                        state: JobRunState::Success,
+                        started_at: source.created_at,
+                        finished_at: Utc::now(),
+                        duration_ms: Some(1),
+                        exit_code: Some(0),
+                        lock_wait_ms: None,
+                        agent_response_json: None,
+                        error_code: None,
+                        error_message: None,
+                    },
+                )
+                .unwrap();
+        }
+        source.state = JobRunState::Held;
+        source.finished_at = Some(Utc::now());
+        let held_code = DeliveryRefusal::CheckEvidenceInconclusive
+            .error_code()
+            .to_string();
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .complete_job_run_step(
+                &source.run_id,
+                &JobRunStepParams {
+                    step_index: 6,
+                    target_type: JobTargetType::Job,
+                    target_id: source.job_id.clone(),
+                    state: JobRunState::Held,
+                    started_at: source.created_at,
+                    finished_at: source.finished_at.unwrap(),
+                    duration_ms: None,
+                    exit_code: None,
+                    lock_wait_ms: None,
+                    agent_response_json: None,
+                    error_code: Some(held_code),
+                    error_message: Some("held".into()),
+                },
+            )
+            .unwrap();
+        state.compact_for_terminal(JobRunState::Held);
+        fx.runtime
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| {
+                tx.job_run()
+                    .put(&fx.runtime.workspace_id().unwrap(), &source, None)
+            })
+            .unwrap();
+        orbit_core::app::run::write_run_state(&fx.runtime, &source.run_id, &state).unwrap();
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                &task,
+                TaskAutomationUpdate {
+                    job_run_id: Some(source.run_id.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        task::update_task_with_identity(
+            &fx.runtime,
+            &task,
+            TaskUpdateParams {
+                plan: Some(missing_plan.into()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let mut merged = FakeForge::merged(
+            pr_number,
+            branch.clone(),
+            format!("Delivers {task}.\n\nOrbit run {}", source.run_id),
+            BOT,
+            "main",
+        );
+        merged.head_sha = head.clone();
+        merged.url = pr_url;
+        fx.forge.0.lock().unwrap().recent.push(merged);
+        fx.report_partial_criterion(&task);
+
+        let error = fx.settle_err(&task, "held blocked task without plan and merged PR");
+        assert!(error.contains("criterion 2 partial"), "{error}");
+        assert!(!error.contains("approve"), "{error}");
+        assert!(error.contains("stays blocked"), "{error}");
+        assert!(
+            error.contains(&format!(
+                "orbit task update {task} --status in-progress --plan"
+            )) && error.contains("execution plan"),
+            "missing plan remedy must include --plan and explain prerequisite: {error}"
+        );
+        assert!(
+            error.contains(&format!(
+                "orbit task update {task} --status backlog --discard-candidate"
+            )) && error.contains("merged"),
+            "merged PR remedy must include --discard-candidate and explain prerequisite: {error}"
+        );
+        fx.assert_status(&task, TaskStatus::Blocked, "settlement leaves it blocked");
+
+        let bare_in_progress = cli_update_task(
+            &fx.runtime,
+            json!({
+                "id": task,
+                "status": "in-progress",
+                TASK_CLI_OPTIONS_PARAM: {},
+            }),
+        )
+        .expect_err("bare --status in-progress refuses without an authored plan")
+        .to_string();
+        assert!(
+            bare_in_progress.contains("execution plan"),
+            "{bare_in_progress}"
+        );
+        fx.assert_status(&task, TaskStatus::Blocked, "bare in-progress keeps blocked");
+
+        let bare_backlog = cli_update_task(
+            &fx.runtime,
+            json!({
+                "id": task,
+                "status": "backlog",
+                TASK_CLI_OPTIONS_PARAM: {},
+            }),
+        )
+        .expect_err("bare --status backlog refuses when the published PR already merged")
+        .to_string();
+        assert!(
+            bare_backlog.contains("settle-merged") || bare_backlog.contains("--discard-candidate"),
+            "{bare_backlog}"
+        );
+        fx.assert_status(&task, TaskStatus::Blocked, "bare backlog keeps blocked");
+
+        if index == 0 {
+            cli_update_task(
+                &fx.runtime,
+                json!({
+                    "id": task,
+                    "status": "in-progress",
+                    "plan": "Complete criterion 2 docs",
+                    TASK_CLI_OPTIONS_PARAM: {},
+                }),
+            )
+            .expect("advertised --status in-progress --plan succeeds");
+            fx.assert_status(&task, TaskStatus::InProgress, "moved to in-progress");
+
+            cli_update_task(
+                &fx.runtime,
+                json!({
+                    "id": task,
+                    "plan": "",
+                    TASK_CLI_OPTIONS_PARAM: {},
+                }),
+            )
+            .expect("clearing plan succeeds while report remains");
+            let still_held = fx.settle_err(&task, "report persists after clearing plan");
+            assert!(still_held.contains("criterion 2 partial"), "{still_held}");
+            cli_update_task(
+                &fx.runtime,
+                json!({
+                    "id": task,
+                    "status": "review",
+                    TASK_CLI_OPTIONS_PARAM: {},
+                }),
+            )
+            .expect("move to review");
+        } else {
+            cli_update_task(
+                &fx.runtime,
+                json!({
+                    "id": task,
+                    "status": "backlog",
+                    TASK_CLI_OPTIONS_PARAM: {"discard_candidate": true},
+                }),
+            )
+            .expect("advertised --status backlog --discard-candidate succeeds");
+            fx.assert_status(&task, TaskStatus::Backlog, "moved to backlog");
+
+            cli_update_task(
+                &fx.runtime,
+                json!({
+                    "id": task,
+                    "status": "in-progress",
+                    "plan": "Re-implement criterion 2",
+                    TASK_CLI_OPTIONS_PARAM: {},
+                }),
+            )
+            .expect("backlog -> in-progress succeeds");
+            let still_held = fx.settle_err(&task, "report persists across backlog discard");
+            assert!(still_held.contains("criterion 2 partial"), "{still_held}");
+            cli_update_task(
+                &fx.runtime,
+                json!({
+                    "id": task,
+                    "status": "review",
+                    TASK_CLI_OPTIONS_PARAM: {},
+                }),
+            )
+            .expect("move to review");
+        }
+
+        let review_held = fx.settle_err(&task, "report still holds review before clearing");
+        assert!(
+            review_held.contains("held for review") && review_held.contains("criterion 2 partial"),
+            "{review_held}"
+        );
+        fx.clear_unmet_criteria(&task);
+        assert_eq!(fx.settle_one(&task).pr_number, pr_number);
+        fx.assert_done(&task, "eligible clearing handoff settles to done");
+    }
+}
+
+fn an_unreadable_unmet_criteria_report_on_an_unclaimed_blocked_task_holds_fail_closed() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Blocked unreadable report", TaskStatus::Blocked, &[712]);
+    fx.merge(712, &task, BOT, &fx.base.clone());
+    fx.report_unmet_criteria(&task, "not json");
+    let error = fx.settle_err(&task, "blocked unreadable report");
+    assert!(
+        error.contains("held for review") && error.contains("unreadable"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("orbit task update")
+            && !error.contains("approve")
+            && !error.contains("recover-claim"),
+        "unreadable unclaimed report prints only the unreadability reason: {error}"
+    );
+    fx.assert_status(&task, TaskStatus::Blocked, "settlement leaves it blocked");
+    assert!(
+        task::approve_task(&fx.runtime, &task, None, None).is_err(),
+        "review approval keeps its review-only guard"
+    );
 }
 
 fn an_unreadable_unmet_criteria_report_holds_settlement_fail_closed() {
