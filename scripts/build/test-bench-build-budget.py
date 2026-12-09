@@ -159,7 +159,7 @@ def make_fixture(root, script, name, *, archive_fail=False, allow_rm=False):
         PATH=str(tools) + os.pathsep + env["PATH"],
         BENCH_EVENTS=str(events),
         BENCH_WORK=str(work),
-        BENCH_REPO=str(script.parents[1]),
+        BENCH_REPO=str(script.parents[2]),
         BENCH_SOURCE=str(source),
         BENCH_ARCHIVE_FAIL="1" if archive_fail else "0",
         BENCH_ALLOW_RM="1" if allow_rm else "0",
