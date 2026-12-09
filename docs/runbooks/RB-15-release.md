@@ -412,41 +412,79 @@ The tag assertion can be tested without network access:
 
 ## Npm-install smoke: two artifacts
 
-The workflow checks out `server.json` and the smoke script from the trigger ref. It runs
-`scripts/release/smoke-npm-install.sh`, or, on a ref that predates the `scripts/` subject
-folders, the flat copy directly under `scripts/`, so a manual `tag` run of an older release
-uses that release's own script. The script installs the exact package version declared by
-that metadata from npm. The checked-out release contract and published package
-are independently available until npm publication completes.
+The workflow has two refs, and they can differ:
 
-| Trigger | Script and metadata come from | CLI comes from |
-|---|---|---|
-| push of tag `vX.Y.Z` | that tag | npm version declared by that tag's `server.json` |
-| `workflow_dispatch` | the selected ref | npm version declared by that ref's `server.json` |
-| weekly cron | the default branch | npm version declared by that branch's `server.json` |
+- **Workflow definition**: the ref that runs `smoke-npm-install.yml`. For a tag push it is
+  the tag, for the weekly cron the default branch, and for a manual dispatch the `--ref`
+  (`gh workflow run --ref` names the branch or tag that holds the workflow file).
+- **Checkout**: `inputs.tag` when set, otherwise `github.ref`. The workflow checks out that
+  ref, and the smoke script, `server.json` and `npm/package.json` all come from that tree.
+  The checkout also decides the layout: `scripts/release/smoke-npm-install.sh`, or, on a
+  checkout that predates the `scripts/` subject folders, the flat copy directly under
+  `scripts/`. So a `tag` run of an older release uses that release's own script.
 
-A green versioned smoke needs the metadata-declared npm version to be published
-and a script on the selected ref that speaks the CLI's current non-interactive
-contract.
+The npm version installed is `packages[0].version` in the checkout's `server.json`; the
+smoke also requires that file's top-level `version` and `npm/package.json` to agree with
+it. The workflow ref does not choose the version. When a tag is supplied, the smoke also asserts that the installed CLI
+matches it.
+
+| Trigger | Workflow definition from | Checkout (script, `server.json`) from | npm version comes from |
+|---|---|---|---|
+| push of tag `vX.Y.Z` | that tag | that tag | that tag's `server.json` |
+| `workflow_dispatch`, no `tag` | the `--ref` | the `--ref` | that ref's `server.json` |
+| `workflow_dispatch`, `tag=vX.Y.Z` | the `--ref` | `vX.Y.Z` | `vX.Y.Z`'s `server.json` |
+| weekly cron | the default branch | the default branch | that branch's `server.json` |
+
+A green versioned smoke needs the metadata-declared npm version to be published and a
+checkout whose script speaks the CLI's current non-interactive contract.
 
 If the post-publish smoke is red:
 
 1. Confirm `npm view @orbit-tools/cli version` equals the tag without `v`.
 2. Read the failing step and the captured stdout/stderr.
 3. Classify the failure:
-   - A script-only contract issue is fixed on `agent-main`; dispatch that ref.
-     Do not retag or publish a second npm version.
+   - A script-only contract issue is fixed on `agent-main`. Check the fix with the
+     branch-side run in step 4, which needs the branch's `server.json` to name a published
+     version. Do not retag or publish a second npm version.
    - A bad published binary, package, or release asset requires the next patch
      release. Tags and npm versions are immutable.
-4. A maintainer with Actions write permission can dispatch:
+4. A maintainer with Actions write permission picks the form by what the run must prove:
 
-   ```bash
-   gh workflow run smoke-npm-install.yml --ref agent-main
-   gh workflow run smoke-npm-install.yml --ref vX.Y.Z -f tag=vX.Y.Z
-   ```
+   - **Branch-side script check** (a script fix on `agent-main`, no tag):
 
-Do not dispatch an old tag after a script-only fix; it checks out the old
-script again.
+     ```bash
+     gh workflow run smoke-npm-install.yml --ref agent-main
+     ```
+
+     The definition, checkout, script and `server.json` all come from `agent-main`, so the
+     run tests the branch's script against the npm version that branch declares. It can go
+     green only when that version is already published. If `agent-main` names a version that
+     is not yet published (for example, an integration tip whose `server.json` names 0.60.0
+     before that release), the run fails at install, before the MCP checks, so it does not
+     test the script's contract; use another form.
+
+   - **Current workflow against a published tag** (the post-publish run, or a fix to
+     `smoke-npm-install.yml` such as its checkout or layout steps):
+
+     ```bash
+     gh workflow run smoke-npm-install.yml --ref agent-main -f tag=vX.Y.Z
+     ```
+
+     The definition comes from `agent-main`, where workflow changes land first; the
+     checkout, script, `server.json` and npm version come from `vX.Y.Z`. The tag's own
+     script runs, so a script fix on `agent-main` is not exercised by this form.
+
+   - **Rerun a tag's original run** (reproduce it as released):
+
+     ```bash
+     gh workflow run smoke-npm-install.yml --ref vX.Y.Z -f tag=vX.Y.Z
+     ```
+
+     The definition and checkout both come from the tag, so this loads that tag's historical
+     workflow file and never receives a workflow fix.
+
+Every `tag=` dispatch checks out that tag's script, so none of them runs a script fix made
+on `agent-main`. Do not use one after a script-only fix.
 
 ## Release signing key rotation and revocation
 
