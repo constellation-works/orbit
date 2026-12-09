@@ -104,72 +104,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
      conflict recovery) draws its crew from workflow.<tier>_complexity_crews for its \
      complexity. Delete the key and set those pools instead",
     ),
-    (
-        // compat-until: 2026-11-26 (82ca814c42c4)
-        "workflow.regression_risk.record_sites",
-        "ignored: regression.sites on regression_from links are always recorded; delete the key",
-    ),
-    // compat-until: 2026-12-07 (a044751e2336)
-    // [ORB-22803] The crew ladder was removed on 2026-11-07. Each key loads,
-    // warns and is ignored; code-health-sweep deletes these entries after
-    // 2026-12-07, when they become ordinary unknown settings.
-    ("workflow.crew_ladder.mode", CREW_LADDER_REMOVED_NOTE),
-    ("workflow.crew_ladder.rungs", CREW_LADDER_REMOVED_NOTE),
-    ("workflow.crew_ladder.tiers", CREW_LADDER_REMOVED_NOTE),
-    (
-        "workflow.crew_ladder.explore_rate",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    ("workflow.crew_ladder.margin", CREW_LADDER_REMOVED_NOTE),
-    ("workflow.crew_ladder.look_every", CREW_LADDER_REMOVED_NOTE),
-    ("workflow.crew_ladder.max_sample", CREW_LADDER_REMOVED_NOTE),
-    (
-        "workflow.crew_ladder.exclude_types",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_ladder.watch_window",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_ladder.retry_after_days",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_ladder.delivery_quality",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_ladder.quality_grade_margin",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_ladder.min_grade_coverage",
-        CREW_LADDER_REMOVED_NOTE,
-    ),
-    // [ORB-22806] Regression-risk prompt marks were removed on 2026-11-07.
-    // Each key loads, warns and is ignored; code-health-sweep deletes these
-    // entries after 2026-12-07, when they become ordinary unknown settings.
-    (
-        "workflow.regression_risk.enabled",
-        REGRESSION_RISK_REMOVED_NOTE,
-    ),
-    (
-        "workflow.regression_risk.window_days",
-        REGRESSION_RISK_REMOVED_NOTE,
-    ),
-    (
-        "workflow.regression_risk.min_support",
-        REGRESSION_RISK_REMOVED_NOTE,
-    ),
-    (
-        "workflow.regression_risk.threshold_percent",
-        REGRESSION_RISK_REMOVED_NOTE,
-    ),
-    (
-        "workflow.regression_risk.max_files",
-        REGRESSION_RISK_REMOVED_NOTE,
-    ),
     // [ORB-22804] The task-type list keeps routing type pools under its new
     // name; the performance weighting and its scorecard snapshots are gone.
     (
@@ -178,71 +112,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
      workflow.type_complexity_crews routes by; rename the tables to [[workflow.task_types]]. \
      This spelling stops being recognised after 2026-12-07",
     ),
-    ("workflow.crew_performance", CREW_PERFORMANCE_REMOVED_NOTE),
-    (
-        "workflow.crew_performance_strength",
-        CREW_PERFORMANCE_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_performance_cap",
-        CREW_PERFORMANCE_REMOVED_NOTE,
-    ),
-    (
-        "workflow.crew_performance_window_days",
-        CREW_PERFORMANCE_REMOVED_NOTE,
-    ),
-    // [ORB-22805] The explore brief was removed on 2026-11-07. Each key loads,
-    // warns and is ignored; code-health-sweep deletes these entries after
-    // 2026-12-07, when they become ordinary unknown settings.
-    ("workflow.explore_brief.enabled", EXPLORE_BRIEF_REMOVED_NOTE),
-    ("workflow.explore_brief.tags", EXPLORE_BRIEF_REMOVED_NOTE),
-    ("workflow.explore_brief.deliver", EXPLORE_BRIEF_REMOVED_NOTE),
-    // [ORB-22807] Visual review was removed on 2026-11-07. Each key loads,
-    // warns and is ignored; code-health-sweep deletes these entries after
-    // 2026-12-07, when they become ordinary unknown settings.
-    ("visual_review.manifests", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.default_width", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.mode", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.max_mocks", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.reviewer", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.max_images", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.max_image_tokens", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.max_findings", VISUAL_REVIEW_REMOVED_NOTE),
-    (
-        "visual_review.require_established",
-        VISUAL_REVIEW_REMOVED_NOTE,
-    ),
-    ("visual_review.block_at", VISUAL_REVIEW_REMOVED_NOTE),
-    ("visual_review.file_at", VISUAL_REVIEW_REMOVED_NOTE),
-    (
-        "workflow.purpose_crews.visual_review",
-        VISUAL_REVIEW_REMOVED_NOTE,
-    ),
-    // [ORB-22844] The evolution-pass, ux-rules and finding-verification
-    // routines were removed on 2026-11-07. Each key loads, warns and is
-    // ignored; code-health-sweep deletes these entries after 2026-12-07, when
-    // they become ordinary unknown settings.
-    ("resident.evolution.min_occurrences", EVOLUTION_REMOVED_NOTE),
-    (
-        "resident.evolution.min_distinct_cycles",
-        EVOLUTION_REMOVED_NOTE,
-    ),
-    (
-        "resident.evolution.min_distinct_mandates",
-        EVOLUTION_REMOVED_NOTE,
-    ),
-    (
-        "resident.evolution.min_cost_minutes",
-        EVOLUTION_REMOVED_NOTE,
-    ),
-    ("resident.evolution.max_proposals", EVOLUTION_REMOVED_NOTE),
-    ("ux_rules.surfaces", UX_RULES_REMOVED_NOTE),
-    ("ux_rules.runner", UX_RULES_REMOVED_NOTE),
-    ("ux_rules.ui_base_url", UX_RULES_REMOVED_NOTE),
-    ("ux_rules.max_new_tasks", UX_RULES_REMOVED_NOTE),
-    ("ux_rules.file_at", UX_RULES_REMOVED_NOTE),
-    ("ux_rules.disabled", UX_RULES_REMOVED_NOTE),
-    ("review.verify_findings", VERIFY_FINDINGS_REMOVED_NOTE),
     // compat-until: 2026-12-08 (675afe26ab01, ORB-22808)
     // [ORB-22808] Web terminal browser sessions were removed on 2026-11-08.
     // Each key loads, warns and is ignored; code-health-sweep deletes these
@@ -617,34 +486,6 @@ const PARKED_RECLAIM_FIXED_NOTE: &str = "ignored: worktree GC may remove a somed
 const EVOLUTION_REMOVED_NOTE: &str = "ignored: the evolution ledger and its weekly pass were \
      removed, so nothing records capability-gap costs or files evolution proposals; delete \
      the key. This key stops being recognised after 2026-12-08";
-
-const UX_RULES_REMOVED_NOTE: &str = "ignored: the ux-rules routine and its findings filer were \
-     removed, so nothing runs UI rule checks on a schedule or files tasks from them; delete the \
-     [ux_rules] table. This key stops being recognised after 2026-12-07";
-
-const VERIFY_FINDINGS_REMOVED_NOTE: &str = "ignored: finding verification was removed, so a \
-     review-filed bug is approved and promoted like any other task; delete the key. This key \
-     stops being recognised after 2026-12-07";
-
-const REGRESSION_RISK_REMOVED_NOTE: &str = "ignored: regression-risk prompt marks were removed; \
-     task riskiness scores use a fixed 30-day window and a minimum support of 5. Delete the \
-     [workflow.regression_risk] table. This key stops being recognised after 2026-12-07";
-
-const VISUAL_REVIEW_REMOVED_NOTE: &str = "ignored: visual review (mock comparison, `verify-mock-ui` \
-     capture and review) was removed; delete the [visual_review] table and \
-     workflow.purpose_crews.visual_review. This key stops being recognised after 2026-12-07";
-
-const EXPLORE_BRIEF_REMOVED_NOTE: &str = "ignored: the task pilot's explore brief was removed; \
-     delete the [workflow.explore_brief] table. This key stops being recognised after 2026-12-07";
-
-const CREW_LADDER_REMOVED_NOTE: &str = "ignored: the crew ladder and its standing shadow trials \
-     were removed; route each tier with workflow.<tier>_complexity_crews and delete the \
-     [workflow.crew_ladder] table. This key stops being recognised after 2026-12-07";
-
-const CREW_PERFORMANCE_REMOVED_NOTE: &str = "ignored: crew-performance weighting, its \
-     scorecard snapshots and the crew_performance_refresh routine were removed; route by type \
-     with workflow.type_complexity_crews and delete the key. This key stops being recognised \
-     after 2026-12-07";
 
 const SWEEP_POOL_NOTE: &str = "translated to workflow.purpose_crews.sweep_tasks, the one pool \
      every sweep-filed task (CI failure, Dependabot and code scanning, merged-head repair) draws \
