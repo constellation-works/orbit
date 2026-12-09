@@ -295,9 +295,17 @@ fn a_blocked_reason_counts_and_a_gap_resets_the_count() {
 /// Core's landing stop holder for pull request #13627, with its open request.
 /// Returns `(holder, request)`.
 fn landing_stop(fx: &Fixture) -> (String, String) {
+    landing_stop_for_pull(fx, 13627)
+}
+
+/// Core's landing stop holder for `number`, with its open request.
+/// Returns `(holder, request)`.
+fn landing_stop_for_pull(fx: &Fixture, number: u64) -> (String, String) {
     let holder = fx.add_task(TaskAddParams {
-        title: "Landing stop: pull request #13627".into(),
-        description: "Required checks failed.\n\nStop identity: ORB-34000 #13627 c9f97721".into(),
+        title: format!("Landing stop: pull request #{number}"),
+        description: format!(
+            "Required checks failed.\n\nStop identity: ORB-34000 #{number} c9f97721"
+        ),
         tags: vec![LANDING_STOP_DECISION_TAG.into()],
         crew: Some("dk".into()),
         ..Default::default()
@@ -306,7 +314,7 @@ fn landing_stop(fx: &Fixture) -> (String, String) {
         &fx.runtime,
         AgentDecisionRaise {
             task_id: holder.clone(),
-            question: "Pull request #13627 failed its checks. What now?".into(),
+            question: format!("Pull request #{number} failed its checks. What now?"),
             options: vec![
                 AgentDecisionOptionInput {
                     label: "Discard".into(),
@@ -420,6 +428,39 @@ fn a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it() {
         assert_eq!(entry["state"], "covered", "{entry}");
         assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
         assert_eq!(entry["detail"]["holder"], holder.as_str());
+    }
+}
+
+#[test]
+fn a_suffix_pull_number_does_not_cover_a_warn_for_a_different_path_pull() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::a_suffix_pull_number_does_not_cover_a_warn_for_a_different_path_pull",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (_holder, _request) = landing_stop_for_pull(&fx, 99999);
+    set_origin(&fx);
+    let prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+
+    // A query or fragment can mention a different PR, but only the URL path
+    // identifies the pull request the warn is about.
+    let warns: Vec<(String, Value)> = [
+        "https://github.com/org/repo/pull/13627?next=/pull/99999/checks".to_string(),
+        "https://github.com/org/repo/pull/13627#/pull/99999/checks".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, value)| (format!("{prefix}warn:suffix-{index}"), json!(value)))
+    .collect();
+
+    let fourth = restate_four_times(&fx, &mandate, &warns, false);
+    let list = fourth.as_array().unwrap();
+    assert_eq!(list.len(), warns.len(), "{fourth}");
+    for entry in list {
+        assert_eq!(entry["state"], "escalate", "{entry}");
+        assert!(entry["detail"].is_null(), "{entry}");
     }
 }
 
