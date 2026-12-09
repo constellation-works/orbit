@@ -238,7 +238,7 @@ jobs:
       - name: Run static repository guards
         env:
           CI_TEST_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
-        run: ./scripts/ci/ci-guardrails.sh --static
+        run: $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --static
 
   # [ORB-16695] The test gate is split across runners. "Test build" compiles
   # the workspace tests once and archives them (on an `affected:` PR, only the
@@ -392,7 +392,7 @@ jobs:
         run: |
           set -euo pipefail
           TIMEFORMAT='checks_seconds=%R'
-          time ./scripts/ci/ci-guardrails.sh --checks
+          time $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --checks
 
       # The Check job finishes only after the test build, every shard, the
       # partition jobs and the CI guardrails job, so its elapsed time is
@@ -613,7 +613,7 @@ jobs:
           export TMPDIR="$PWD/.orbit/tmp"
           cache_bin="$HOME/.orbit/cache/bin/sccache"
           ready=false
-          if timeout 60s scripts/build/compiler-cache.sh setup --install >"$install_log" 2>&1 \
+          if timeout 60s $(test -f scripts/build/compiler-cache.sh && echo scripts/build/compiler-cache.sh || echo scripts/compiler-cache.sh) setup --install >"$install_log" 2>&1 \
             && timeout 10s "$cache_bin" --version >>"$install_log" 2>&1; then
             ready=true
           else
@@ -748,7 +748,7 @@ jobs:
         run: |
           set -euo pipefail
           TIMEFORMAT='guardrails_seconds=%R'
-          time ./scripts/ci/ci-guardrails.sh --guards-core
+          time $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --guards-core
 
       # CI runners report bounded provenance only. The host-owned
       # `ci_failure_sweep_pipeline` queries GitHub and is the sole authority
@@ -786,7 +786,7 @@ jobs:
         run: |
           set -euo pipefail
           TIMEFORMAT='qa_guardrails_seconds=%R'
-          time ./scripts/ci/ci-guardrails.sh --guards-qa
+          time $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --guards-qa
 
       # CI runners report bounded provenance only. The host-owned
       # `ci_failure_sweep_pipeline` queries GitHub and is the sole authority
@@ -965,7 +965,7 @@ jobs:
         run: |
           set -euo pipefail
           TIMEFORMAT='test_build_seconds=%R'
-          time ./scripts/ci/ci-guardrails.sh --test-archive "$RUNNER_TEMP/nextest-archive.tar.zst"
+          time $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --test-archive "$RUNNER_TEMP/nextest-archive.tar.zst"
           ls -l "$RUNNER_TEMP/nextest-archive.tar.zst"
 
       # The partition proof reads only the original archive, never the
@@ -988,7 +988,7 @@ jobs:
           flock 9
           (
             status=0
-            ./scripts/ci/ci-guardrails.sh --test-partitions "$RUNNER_TEMP/nextest-archive.tar.zst" || status=$?
+            $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --test-partitions "$RUNNER_TEMP/nextest-archive.tar.zst" || status=$?
             echo "$status" >"$proof/status"
           ) >"$proof/output" 2>&1 </dev/null &
 
@@ -1370,7 +1370,7 @@ jobs:
             filter=(-E "package(${crates//,/) | package(})")
           fi
           TIMEFORMAT='nextest_shard_seconds=%R'
-          time ./scripts/build/cpu-utilisation.sh --label nextest -- \
+          time $(test -f scripts/build/cpu-utilisation.sh && echo ./scripts/build/cpu-utilisation.sh || echo ./scripts/cpu-utilisation.sh) --label nextest -- \
             cargo nextest run --profile ci --no-fail-fast --success-output immediate \
             --binaries-metadata target/nextest/binaries-metadata.json \
             --cargo-metadata target/nextest/cargo-metadata.json \
