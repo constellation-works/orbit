@@ -1,0 +1,154 @@
+//! [ORB-34199] Post-synchronization build checks.
+//!
+//! A rebase onto new base commits can merge cleanly and still leave a tree
+//! that no longer builds, and the required list may not compile anything.
+//! With `base_synchronized` set, `candidate_validate` runs
+//! `workflow.post_sync_check_commands` ahead of the required list and fails
+//! with the check's output; a candidate synchronization left alone pays for
+//! no check. Each command appends its name to a trace outside the checkout.
+
+use super::*;
+
+const RUN: &str = "jrun-post-sync-check";
+
+const TASK: &str = "T-POST-SYNC";
+
+/// A run's checkout holding one candidate file, validated through the shipped
+/// `candidate_validate` action. The check "fails to compile" only when the
+/// candidate's `lib.rs` and a base-introduced `base.rs` meet, as in a
+/// candidate that builds on its own base and on the new one, but not together.
+struct Candidate {
+    fixture: Fixture,
+    host: LifecycleHost,
+    checkout: Checkout,
+    base_sha: String,
+    trace: PathBuf,
+}
+
+impl Candidate {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let host = LifecycleHost::new(&fixture.repo);
+        host.add_task(TASK, TaskStatus::Backlog);
+        let setup = action(&host, "worktree_setup", &setup_input(&[TASK], RUN)).unwrap();
+        let checkout = Checkout::from_setup(&setup);
+        let trace = fixture.root.path().join("validation-trace");
+        let check = format!(
+            "printf 'check\\n' >> '{}'; if [ -f lib.rs ] && [ -f base.rs ]; then \
+             echo 'error[E0063]: missing field in lib.rs' >&2; exit 1; fi",
+            trace.display()
+        );
+        let required = format!("printf 'required\\n' >> '{}'", trace.display());
+        host.set_required_commands(&[&required]);
+        host.set_post_sync_checks(&[&check]);
+        commit_file(&checkout.path, "lib.rs", "fn feature() {}\n");
+        Self {
+            fixture,
+            host,
+            checkout,
+            base_sha: setup["base_sha"].as_str().unwrap().to_string(),
+            trace,
+        }
+    }
+
+    fn validate(&self, base_synchronized: Option<bool>) -> Result<Value, OrbitError> {
+        let mut input = json!({
+            "job_run_id": RUN, "completed_task_ids": [TASK],
+            "workspace_path": self.checkout.path,
+            "base_ref": BASE, "base_sha": self.base_sha,
+        });
+        if let Some(synchronized) = base_synchronized {
+            input["base_synchronized"] = json!(synchronized);
+        }
+        action(&self.host, "candidate_validate", &input)
+    }
+
+    /// The commands that ran since the last call, in order.
+    fn take_trace(&self) -> Vec<String> {
+        let trace = fs::read_to_string(&self.trace).unwrap_or_default();
+        fs::write(&self.trace, "").unwrap();
+        trace.lines().map(str::to_string).collect()
+    }
+
+    /// The base gains `file`, and the candidate is rebased onto it.
+    fn rebase_onto_new_base(&mut self, file: &str) {
+        self.base_sha = commit_file(&self.fixture.repo, file, "fn base() {}\n");
+        git(&self.checkout.path, &["rebase", "-q", BASE]);
+    }
+}
+
+/// A clean rebase whose result no longer builds fails validation with the
+/// compiler's output, and the required list never runs on the broken tree.
+fn a_rebase_that_breaks_the_build_fails_validation() {
+    isolated_in(
+        module_path!(),
+        "a_rebase_that_breaks_the_build_fails_validation",
+        || {
+            let mut candidate = Candidate::new();
+            candidate.rebase_onto_new_base("base.rs");
+            let error = candidate
+                .validate(Some(true))
+                .expect_err("the rebased tree does not build");
+            assert!(error.to_string().contains("E0063"), "{error}");
+            assert_eq!(candidate.take_trace(), ["check", "check"]);
+        },
+    );
+}
+
+/// A synchronization that kept the build working runs the check once, then the
+/// required list.
+fn a_rebase_that_still_builds_runs_the_check_before_the_required_list() {
+    isolated_in(
+        module_path!(),
+        "a_rebase_that_still_builds_runs_the_check_before_the_required_list",
+        || {
+            let mut candidate = Candidate::new();
+            fs::remove_file(candidate.checkout.path.join("lib.rs")).unwrap();
+            git(&candidate.checkout.path, &["commit", "-qam", "drop lib"]);
+            commit_file(&candidate.checkout.path, "other.rs", "fn other() {}\n");
+            candidate.rebase_onto_new_base("base.rs");
+            let output = candidate.validate(Some(true)).expect("the tree builds");
+            assert_eq!(candidate.take_trace(), ["check", "required"], "{output}");
+        },
+    );
+}
+
+/// With no new base commits (`base_synchronized` false or absent) the same
+/// tree runs no check, so the compile cost is not added.
+fn an_unsynchronized_candidate_runs_no_check() {
+    isolated_in(
+        module_path!(),
+        "an_unsynchronized_candidate_runs_no_check",
+        || {
+            let mut candidate = Candidate::new();
+            candidate.rebase_onto_new_base("base.rs");
+            for flag in [Some(false), None] {
+                candidate
+                    .validate(flag)
+                    .expect("only the required list runs");
+                assert_eq!(candidate.take_trace(), ["required"]);
+            }
+        },
+    );
+}
+
+/// Behavior-distinct rows share one bounded family process.
+#[test]
+fn post_sync_check_contracts() {
+    isolated_in(module_path!(), "post_sync_check_contracts", || {
+        crate::git_fixture::run_scenarios(&[
+            (
+                "a_rebase_that_breaks_the_build_fails_validation",
+                a_rebase_that_breaks_the_build_fails_validation,
+            ),
+            (
+                "a_rebase_that_still_builds_runs_the_check_before_the_required_list",
+                a_rebase_that_still_builds_runs_the_check_before_the_required_list,
+            ),
+            (
+                "an_unsynchronized_candidate_runs_no_check",
+                an_unsynchronized_candidate_runs_no_check,
+            ),
+        ]);
+    });
+}

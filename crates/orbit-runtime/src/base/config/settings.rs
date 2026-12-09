@@ -77,6 +77,7 @@ pub(crate) struct PathPolicySettings {
     pub(crate) unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths,
     pub(crate) footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
     pub(crate) unlocked_path_validation_commands: Vec<String>,
+    pub(crate) post_sync_check_commands: Vec<String>,
     pub(crate) generated_paths: std::collections::BTreeMap<String, String>,
     pub(crate) diff_test_paths: orbit_common::fs::path_filter::PathFilter,
     pub(crate) diff_non_code_paths: orbit_common::fs::path_filter::PathFilter,
@@ -180,6 +181,9 @@ pub struct OrbitRuntimeSettings {
     /// `workflow.unlocked_path_validation_commands`: what a candidate that
     /// changed only unlocked paths since its run's last full validation runs.
     unlocked_path_validation_commands: Vec<String>,
+    /// `workflow.post_sync_check_commands`: build checks run before required
+    /// validation once base synchronization changed the candidate.
+    post_sync_check_commands: Vec<String>,
     /// `workflow.generated_paths`: path glob to regenerate command.
     generated_paths: std::collections::BTreeMap<String, String>,
     /// `workflow.activity_timeouts`: exact activity name to wall-clock seconds.
@@ -269,6 +273,7 @@ impl OrbitRuntimeSettings {
             unlocked_context_paths: path_policy.unlocked_context_paths,
             footprint_lock_modes: path_policy.footprint_lock_modes,
             unlocked_path_validation_commands: path_policy.unlocked_path_validation_commands,
+            post_sync_check_commands: path_policy.post_sync_check_commands,
             generated_paths: path_policy.generated_paths,
             activity_timeouts: workflow.activity_timeouts,
             light_delivery_paths: delivery.light_delivery_paths,
@@ -289,6 +294,10 @@ impl OrbitRuntimeSettings {
     /// All configured per-activity CLI wall-clock budget overrides, in seconds.
     pub fn activity_wall_clock_timeouts(&self) -> &std::collections::BTreeMap<String, u64> {
         &self.activity_timeouts
+    }
+
+    pub fn post_sync_check_commands(&self) -> &[String] {
+        &self.post_sync_check_commands
     }
 
     pub(crate) fn final_recovery_wait_hours(&self) -> u32 {

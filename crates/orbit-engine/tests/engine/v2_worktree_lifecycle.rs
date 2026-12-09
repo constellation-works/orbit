@@ -40,6 +40,7 @@ mod generated_regeneration;
 #[path = "worktree_lifecycle_support/host_adapter.rs"]
 mod host_adapter;
 mod local_base_freshness;
+mod post_sync_check;
 pub(crate) mod preparation;
 #[cfg(unix)]
 mod resolution_intent;
@@ -658,6 +659,8 @@ struct LifecycleHost {
     /// `workflow.unlocked_context_paths` with
     /// `workflow.unlocked_path_validation_commands`.
     unlocked_validation: Mutex<orbit_engine::UnlockedPathValidation>,
+    /// `workflow.post_sync_check_commands`.
+    post_sync_checks: Mutex<Vec<String>>,
     /// `workflow.generated_paths`.
     generated_paths: Mutex<Vec<orbit_engine::GeneratedPath>>,
     /// The host's record of each run's last fully validated tree.
@@ -738,6 +741,7 @@ impl LifecycleHost {
             recovery_owner_refusal: copied(&self.recovery_owner_refusal),
             preparation_hook: Mutex::new(None),
             unlocked_validation: copied(&self.unlocked_validation),
+            post_sync_checks: copied(&self.post_sync_checks),
             generated_paths: copied(&self.generated_paths),
             validated_trees: copied(&self.validated_trees),
             pr_config: copied(&self.pr_config),
@@ -853,6 +857,10 @@ impl LifecycleHost {
             paths: paths.iter().map(ToString::to_string).collect(),
             commands: commands.iter().map(ToString::to_string).collect(),
         };
+    }
+
+    fn set_post_sync_checks(&self, commands: &[&str]) {
+        *self.post_sync_checks.lock().unwrap() = commands.iter().map(ToString::to_string).collect();
     }
 
     fn set_generated_path(&self, path: &str, command: &str) {

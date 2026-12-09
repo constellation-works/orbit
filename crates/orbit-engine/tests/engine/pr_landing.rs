@@ -1267,7 +1267,10 @@ fn run_shipped_landing_push(
 ) -> Result<(), String> {
     host.script_all(&rows_by_name! {
         "test_stub_worktree" => (json!({"job_run_id": RUN_ID, "workspace_path": fx.repo, "base_sha": fx.base_sha}));
-        "test_stub_sync_base" => (json!({"head": BRANCH, "base": BASE, "base_ref": BASE, "base_sha": fx.base_sha}));
+        "test_stub_sync_base" => (json!({
+            "head": BRANCH, "base": BASE, "base_ref": BASE,
+            "base_sha": fx.base_sha, "rewritten": false,
+        }));
         "test_stub_push" => (json!({"branch": BRANCH, "local_sha": fx.candidate, "phase": "push", "decision": "reused_current"}));
         "test_stub_pr_open" => (json!({"pr_number": PR_NUMBER}));
         "test_stub_landing_review_gate_settle" => (json!({"reviewer_fixed": true}));
@@ -2834,7 +2837,9 @@ fn a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure(sandb
             "workspace_path": fx.repo,
             "base_sha": fx.base_sha
         }));
-        "test_stub_sync_base" => (json!({"base_sha": fx.base_sha, "base_ref": BASE}));
+        "test_stub_sync_base" => (json!({
+            "base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false,
+        }));
         "test_stub_recovery" => (json!({"recovered": false}))
     });
     let mut job = job_asset(json!([
@@ -3645,7 +3650,9 @@ fn run_shipped_implementation(
         "test_stub_resume_candidate" => (json!({"implement": implemented, "repair": null}));
         "test_stub_implement" => (implementation.unwrap_or(Value::Null));
         "test_stub_commit" => (json!({"skipped_no_diff_expected": false}));
-        "test_stub_sync_base" => (json!({"base_sha": fx.base_sha, "base_ref": BASE}))
+        "test_stub_sync_base" => (json!({
+            "base_sha": fx.base_sha, "base_ref": BASE, "rewritten": false,
+        }))
     });
     let shipped = shipped_job(pipeline);
     let step = |id: &str| {

@@ -389,6 +389,13 @@ macro_rules! with_workflow_keys {
         allowed: format("shell commands"),
         resolve: resolve_unlocked_path_validation_commands,
     },
+    workflow_post_sync_check_commands: Vec<String> => Vec<String> {
+        key: "workflow.post_sync_check_commands", value_type: "array<string>",
+        description: "Build checks run before required validation after a base rebase.",
+        section: ConfigSection::Delivery, order: 69,
+        allowed: format("shell commands"),
+        resolve: resolve_unlocked_path_validation_commands,
+    },
     workflow_validation_env_path: Vec<String> => Vec<String> {
         key: "workflow.validation_env.path", value_type: "array<string>",
         description: "PATH entries added for required validation and local shell steps.",

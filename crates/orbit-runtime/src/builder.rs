@@ -359,6 +359,10 @@ pub(crate) fn build_context_from_roots(
                     .snapshot
                     .workflow_unlocked_path_validation_commands
                     .clone(),
+                post_sync_check_commands: runtime_config
+                    .snapshot
+                    .workflow_post_sync_check_commands
+                    .clone(),
                 generated_paths: runtime_config.snapshot.workflow_generated_paths.clone(),
                 diff_test_paths: orbit_common::fs::path_filter::PathFilter::new(
                     "workflow.test_paths",
