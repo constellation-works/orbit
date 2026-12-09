@@ -247,6 +247,56 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
         self.assertGreater(producer_checked, 0,
                            "the ownership guard must exercise the dependency producer checkout")
 
+    def test_candidate_entrypoints_follow_each_head_layout(self):
+        # Execute the path expressions from the actual current workflow steps.
+        # The two synthetic heads reproduce the flat pre-move and grouped trees;
+        # sentinel entrypoints reveal both the selected checkout and arguments.
+        workflows = [self.document, yaml.safe_load(
+            (ROOT / ".github/workflows/desktop.yml").read_text())]
+        expressions = []
+        pattern = re.compile(r"\$\(test -f (scripts/[^ ]+) && echo (?:\./)?[^ ]+ \|\| echo (?:\./)?(scripts/[^)]+)\)")
+        for document in workflows:
+            for job in document["jobs"].values():
+                for step in job.get("steps", []):
+                    for match in pattern.finditer(step.get("run", "")):
+                        expressions.append((match.group(), match.group(1), match.group(2)))
+        expected = {"ci-guardrails.sh", "compiler-cache.sh", "cpu-utilisation.sh",
+                    "test-desktop-advisories.py", "cargo-deny.sh"}
+        self.assertEqual({Path(grouped).name for _, grouped, _ in expressions}, expected)
+        self.assertGreaterEqual(len(expressions), 10)
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch, prefix="candidate-layout-") as directory:
+            root = Path(directory)
+            for layout in ("flat", "grouped"):
+                head = root / layout
+                for _, grouped, flat in expressions:
+                    path = head / (flat if layout == "flat" else grouped)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("#!/usr/bin/env python3\nimport sys\nprint(__file__, *sys.argv[1:])\n")
+                    path.chmod(0o755)
+                def git(*args):
+                    return self_test_hang.run(
+                        ["git", *args], step="candidate head fixture", cwd=head,
+                        text=True, capture_output=True, check=True)
+
+                git("init", "-q")
+                git("config", "user.name", "CI fixture")
+                git("config", "user.email", "ci@example.invalid")
+                git("add", "scripts")
+                git("commit", "-qm", layout + " candidate head")
+                git("checkout", "--detach", "-q")
+                for expression, grouped, flat in expressions:
+                    with self.subTest(layout=layout, script=grouped):
+                        result = self_test_hang.run(
+                            ["bash", "-e", "-c", expression + " candidate-argument"],
+                            step="candidate workflow entrypoint", cwd=head,
+                            text=True, capture_output=True, check=True)
+                        selected = flat if layout == "flat" else grouped
+                        invoked, argument = result.stdout.strip().rsplit(" ", 1)
+                        self.assertEqual(Path(invoked).resolve(), (head / selected).resolve())
+                        self.assertEqual(argument, "candidate-argument")
+
     def test_old_pr_head_gets_workflow_revision_helpers_without_changing_candidate_code(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

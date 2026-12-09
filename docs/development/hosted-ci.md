@@ -16,7 +16,9 @@ base revision under `.orbit/tmp/dependency-producer`. The scope job checks out `
 workflow-coupled `scripts/ci/ci-*.py` or `scripts/ci/ci-*.sh` helpers to any workflow:
 check them out before their first call and invoke them from that checkout.
 Candidate validation scripts such as `ci-guardrails.sh` stay in the primary
-checkout so they validate the PR's code and tests. Workflow/helper interface
+checkout so they validate the PR's code and tests. Workflow calls select the
+grouped path when present and otherwise the earlier flat path for candidate
+guards, desktop advisories, compiler cache and CPU timing scripts. Workflow/helper interface
 changes therefore require neither compatibility with older PR-head helpers nor
 rebasing older PRs. `scripts/ci/test-pr-state-workflows.py` guards helper ownership
 and executes an old-head/two-revision checkout fixture. The CI-failure sweep

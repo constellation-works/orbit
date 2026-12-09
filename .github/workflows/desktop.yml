@@ -125,11 +125,11 @@ jobs:
 
       - name: Advisory boundary regression
         # PyYAML is required, as for the main workflow's YAML fixture checks.
-        run: python3 scripts/release/test-desktop-advisories.py
+        run: python3 $(test -f scripts/release/test-desktop-advisories.py && echo scripts/release/test-desktop-advisories.py || echo scripts/test-desktop-advisories.py)
 
       - name: Audit desktop lockfile
         id: audit
-        run: scripts/release/cargo-deny.sh --manifest-path desktop/Cargo.toml --locked check advisories
+        run: $(test -f scripts/release/cargo-deny.sh && echo scripts/release/cargo-deny.sh || echo scripts/cargo-deny.sh) --manifest-path desktop/Cargo.toml --locked check advisories
 
   check:
     needs: pr-state
