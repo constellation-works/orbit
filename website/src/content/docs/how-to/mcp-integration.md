@@ -234,8 +234,9 @@ orbit config set --global machine.mcp.toolsets '["experiments"]'
 `--mode remote` asks the destination for the same role and toolsets, and
 `--mode federated` applies them to every destination.
 
-The `operator` role leaves ten opt-in toolsets out by default, 38 tools in all.
-The five toolsets below hold eight of them. Add them to enable those eight:
+The `operator` role leaves ten opt-in toolsets out by default. Beside them it
+serves `orbit.resident.control` alone, so 37 tools stay out in all. The five
+toolsets below hold eight of them. Add them to enable those eight:
 
 | Toolset | Tools |
 |---|---|
@@ -246,8 +247,9 @@ The five toolsets below hold eight of them. Add them to enable those eight:
 | `ui` | `orbit.ui` (`orbit_ui`) |
 
 The other five omitted toolsets, `experiments` (13 tools), `analytics` (3),
-`decision-channel` (2), `notice` (4) and `resident` (8), hold the remaining 30.
-Name them with `--toolset` the same way.
+`decision-channel` (2), `notice` (4) and `resident` (7 of its 8 tools, since the
+operator role serves `orbit.resident.control`), hold the remaining 29. Name them
+with `--toolset` the same way.
 
 For one server, add the five toolsets to the operator profile:
 
@@ -270,7 +272,8 @@ reach every tool regardless.
 
 ## Roles
 
-A role is a named set of toolsets for one kind of session:
+A role is a named set of toolsets for one kind of session, and it may also grant
+individual tools:
 
 | Role | Toolsets (beside `core`) |
 |---|---|
@@ -279,6 +282,11 @@ A role is a named set of toolsets for one kind of session:
 | `resident` | `tasks-read`, `tasks-write`, `runs`, `dispatch`, `pipelines`, `decisions`, `notice`, `resident`, `search` |
 | `agent` | `tasks-read`, `tasks-write`, `decisions`, `codebase`, `search`, `ui`, `leases`, `notice` |
 | `reader` | `tasks-read`, `runs`, `codebase`, `search` |
+
+The `operator` role also grants `orbit.resident.control` alone. An operator
+session, `orbit mcp serve --operator` with no `--role`, can pause, resume, stop
+or wake a resident mandate without the `resident` toolset; the other seven
+`resident` tools stay opt-in.
 
 ```bash
 orbit mcp serve --role reader
