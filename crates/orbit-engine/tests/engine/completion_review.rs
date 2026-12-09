@@ -33,6 +33,13 @@ const NO_DIFF_RUN: &str = "complete-no-diff-run";
 /// rebase conflicts, each repaired by a conflict recovery round.
 struct CompletionReviewHost {
     rebases: usize,
+    /// Whether each re-review round's reviewer commits a repair.
+    repaired: bool,
+    /// Whether each completion rebase rewrote the head onto new base commits.
+    rewritten: bool,
+    /// The zero-based candidate validation that refuses, as a failing
+    /// post-sync check would.
+    fail_validation_at: Option<usize>,
     stops_left: Mutex<Vec<usize>>,
     completions: Mutex<usize>,
     last_completion: Mutex<Option<Value>>,
@@ -44,12 +51,34 @@ impl CompletionReviewHost {
     fn new(rebases: usize, stops: &[usize]) -> Self {
         Self {
             rebases,
+            repaired: true,
+            rewritten: true,
+            fail_validation_at: None,
             stops_left: Mutex::new(stops.to_vec()),
             completions: Mutex::default(),
             last_completion: Mutex::default(),
             calls: Mutex::default(),
             invocations: Mutex::default(),
         }
+    }
+
+    /// Reviewers certify each re-review round without a repair commit.
+    fn with_no_repairs(mut self) -> Self {
+        self.repaired = false;
+        self
+    }
+
+    /// Completion rebases land on an unchanged base: no rewrite.
+    fn with_no_rewrite(mut self) -> Self {
+        self.rewritten = false;
+        self
+    }
+
+    /// The `index`th candidate validation refuses, as a failing post-sync
+    /// build would.
+    fn with_failing_validation_at(mut self, index: usize) -> Self {
+        self.fail_validation_at = Some(index);
+        self
     }
 
     fn calls(&self) -> Vec<(String, Value)> {
@@ -98,7 +127,7 @@ impl CompletionReviewHost {
                     "base_sha": format!("rebased-base{suffix}"),
                     "remote_sha_before": published,
                     "head_sha_before": published,
-                    "rewritten": true,
+                    "rewritten": self.rewritten,
                 },
                 "completed_task_ids": [],
                 "skipped_task_ids": [],
@@ -233,7 +262,7 @@ impl_test_host! {
                             } else {
                                 "candidate".to_string()
                             },
-                            "reviewer_fixed": re_review,
+                            "reviewer_fixed": re_review && self.repaired,
                             "review_fixes": "",
                         })
                     }
@@ -257,6 +286,24 @@ impl_test_host! {
                     json!({ "pr_number": "41", "pr_url": "https://example.invalid/41" })
                 }
                 "test_stub_promote_tasks" => json!({ "promoted": true }),
+                "test_stub_candidate_validate"
+                    if self.fail_validation_at.is_some_and(|index| {
+                        index
+                            == self
+                                .calls
+                                .lock()
+                                .expect("call log")
+                                .iter()
+                                .filter(|(called, _)| called == action)
+                                .count()
+                                - 1
+                    }) =>
+                {
+                    return Err(DispatchError::DeterministicActionRefused {
+                        action: "test_stub_candidate_validate".to_string(),
+                        message: "post-sync build check failed".to_string(),
+                    });
+                }
                 "test_stub_candidate_validate" => json!({ "decision": "passed" }),
                 "test_stub_pr_complete" => return self.pr_complete(input),
                 CONFLICT_RECOVERY => json!({}),
@@ -680,6 +727,10 @@ fn shipped_completion_rebases_re_reviews_and_completes_the_new_head() {
     );
     assert_eq!(revalidations[0]["base_sha"], "rebased-base");
     assert_eq!(
+        revalidations[0]["base_synchronized"], true,
+        "a rewritten head runs the post-sync build check"
+    );
+    assert_eq!(
         revalidations[0]["ownership_base_sha"],
         "rebased-implementation"
     );
@@ -785,6 +836,10 @@ fn a_repaired_conflict_after_a_re_review_re_reviews_again_and_delivers() {
     assert_eq!(revalidations.len(), 2);
     assert_eq!(revalidations[1]["base_sha"], "rebased-base-2");
     assert_eq!(
+        revalidations[1]["base_synchronized"], true,
+        "the second round forwards the rewrite into validation"
+    );
+    assert_eq!(
         revalidations[1]["ownership_base_sha"],
         "rebased-implementation-2"
     );
@@ -813,6 +868,107 @@ fn a_repaired_conflict_after_a_re_review_re_reviews_again_and_delivers() {
             .count(),
         completion_inputs.len() - 1
     );
+}
+
+/// A re-review that passes without a repair still revalidates a rewritten
+/// head, so the post-sync build check gates the republication [ORB-34289].
+fn a_repair_free_first_round_over_a_rewritten_head_runs_the_post_sync_check() {
+    let host = CompletionReviewHost::new(1, &[]).with_no_repairs();
+    let result = run(&host);
+
+    assert!(
+        matches!(&result, Ok(outcome) if outcome.success),
+        "{result:?}"
+    );
+    let calls = host.calls();
+    let revalidations = inputs_of(&calls, "test_stub_candidate_validate");
+    assert_eq!(revalidations.len(), 1, "{:?}", actions(&calls));
+    assert_eq!(revalidations[0]["base_sha"], "rebased-base");
+    assert_eq!(revalidations[0]["base_synchronized"], true);
+    assert_eq!(inputs_of(&calls, "test_stub_git_push").len(), 1);
+}
+
+/// A failing post-sync check on a repair-free rewritten head stops the run
+/// before the re-push: the published head stays as it was.
+fn a_failing_post_sync_check_keeps_the_published_head_in_the_first_round() {
+    let host = CompletionReviewHost::new(1, &[])
+        .with_no_repairs()
+        .with_failing_validation_at(0);
+    let result = run(&host);
+
+    let error = result.expect_err("the failing check refuses the run");
+    assert!(
+        error.to_string().contains("post-sync build check failed"),
+        "{error}"
+    );
+    let calls = host.calls();
+    assert!(inputs_of(&calls, "test_stub_git_push").is_empty());
+    assert_eq!(inputs_of(&calls, "test_stub_pr_complete").len(), 1);
+}
+
+/// The second round has the same guard, with or without a reviewer repair.
+fn a_second_round_rewritten_head_runs_the_post_sync_check_before_its_push() {
+    for repaired in [false, true] {
+        let host = if repaired {
+            CompletionReviewHost::new(2, &[])
+        } else {
+            CompletionReviewHost::new(2, &[]).with_no_repairs()
+        };
+        let result = run(&host);
+        assert!(
+            matches!(&result, Ok(outcome) if outcome.success),
+            "repaired={repaired}: {result:?}"
+        );
+        let calls = host.calls();
+        let revalidations = inputs_of(&calls, "test_stub_candidate_validate");
+        assert_eq!(revalidations.len(), 2, "repaired={repaired}");
+        assert_eq!(revalidations[1]["base_sha"], "rebased-base-2");
+        assert_eq!(revalidations[1]["base_synchronized"], true);
+        let names = actions(&calls);
+        let last_validate = names
+            .iter()
+            .rposition(|name| *name == "test_stub_candidate_validate")
+            .expect("validation ran");
+        let last_push = names
+            .iter()
+            .rposition(|name| *name == "test_stub_git_push")
+            .expect("second push ran");
+        assert!(last_validate < last_push, "validation precedes the push");
+    }
+
+    // The second round's check fails: only the first round's head was
+    // republished.
+    let host = CompletionReviewHost::new(2, &[])
+        .with_no_repairs()
+        .with_failing_validation_at(1);
+    assert!(run(&host).is_err());
+    assert_eq!(inputs_of(&host.calls(), "test_stub_git_push").len(), 1);
+}
+
+/// An unrewritten head forwards `base_synchronized: false`, so
+/// `candidate_validate` adds no post-sync build; a round that does not apply
+/// runs no validation at all.
+fn an_unrewritten_repair_free_re_review_forwards_no_rewrite() {
+    let host = CompletionReviewHost::new(2, &[])
+        .with_no_repairs()
+        .with_no_rewrite();
+    let result = run(&host);
+    assert!(
+        matches!(&result, Ok(outcome) if outcome.success),
+        "{result:?}"
+    );
+    let calls = host.calls();
+    let revalidations = inputs_of(&calls, "test_stub_candidate_validate");
+    assert_eq!(revalidations.len(), 2);
+    assert!(
+        revalidations
+            .iter()
+            .all(|input| input["base_synchronized"] == false)
+    );
+
+    let host = CompletionReviewHost::new(0, &[]);
+    assert!(matches!(&run(&host), Ok(outcome) if outcome.success));
+    assert!(inputs_of(&host.calls(), "test_stub_candidate_validate").is_empty());
 }
 
 /// The base moving under the second re-review as well ends at the bound: the
@@ -1278,6 +1434,22 @@ fn completion_review_contracts_1() {
             (
                 "conflict_recovery_rounds_are_bounded_per_failure",
                 conflict_recovery_rounds_are_bounded_per_failure,
+            ),
+            (
+                "a_repair_free_first_round_over_a_rewritten_head_runs_the_post_sync_check",
+                a_repair_free_first_round_over_a_rewritten_head_runs_the_post_sync_check,
+            ),
+            (
+                "a_failing_post_sync_check_keeps_the_published_head_in_the_first_round",
+                a_failing_post_sync_check_keeps_the_published_head_in_the_first_round,
+            ),
+            (
+                "a_second_round_rewritten_head_runs_the_post_sync_check_before_its_push",
+                a_second_round_rewritten_head_runs_the_post_sync_check_before_its_push,
+            ),
+            (
+                "an_unrewritten_repair_free_re_review_forwards_no_rewrite",
+                an_unrewritten_repair_free_re_review_forwards_no_rewrite,
             ),
             (
                 "shipped_no_diff_completion_holds_a_matching_task",

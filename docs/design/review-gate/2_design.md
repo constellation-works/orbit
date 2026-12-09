@@ -1820,8 +1820,9 @@ branch locally through the pinned `git_rebase` (a real conflict still reaches
 `pr_conflict_recovery`), publishes nothing, completes no task, and returns
 `re_review_required` with the rebase checkpoint. The pipeline then reviews the
 rebased head as a new review in the same lineage (`re_review_gate_admit`,
-`re_review`, `re_review_gate_settle`, and `re_review_validate` when that
-reviewer committed fixes), republishes the reviewed final candidate under a
+`re_review`, `re_review_gate_settle`, and `re_review_validate`, which runs the
+post-sync build check on a rewritten head and the required list on a reviewer
+commit), republishes the reviewed final candidate under a
 lease on the old published head (`re_push`), and completes it
 (`complete_reviewed_pr`). The base can move again under that re-review
 [ORB-14332], so `complete_reviewed_pr` also runs with `re_review_on_conflict`

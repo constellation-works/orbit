@@ -339,6 +339,7 @@ post_sync_check_commands = ["cargo check --workspace --all-targets"]
 When `sync_base` rewrote the branch onto new base commits (`rewritten` in its output, also on a recovery or resumed run and on a completion-time rebase that is re-reviewed), the `validate` step runs these commands before `workflow.required_validation_commands`, under the same runner, environment and build output bindings. A failing check fails the step with its output and the attached log, so it goes to step recovery and nothing is pushed; a failure the base shares is a [`baseline_red` hold](#a-red-base-is-held-not-blocked). A check the required list also names runs once, at its post-sync position ahead of the required-only commands.
 
 - A branch that was already on its base (`rewritten` false) runs none of them, so the cost is paid only after a real rebase.
+- Both completion re-review rounds run the check on a rewritten head, whether or not the reviewer committed a repair, before the head is republished. A round whose head is unchanged and not rewritten records `skipped_unchanged_candidate` and builds nothing.
 - Unset or `[]`, nothing is added. Orbit supplies no toolchain default: name the check your workspace builds with, and keep it under the workspace's build budget.
 - A prose-only candidate that qualifies for [light delivery](04-workflow-tags.md#light-delivery-skip-review-and-skip-validation) still skips validation.
 - Claimed leaves validate through `claim_validate` and do not run this check yet.
