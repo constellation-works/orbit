@@ -1,6 +1,6 @@
 # Operational settings and limits
 
-Housekeeping, failing-job warnings, fixed limits and path leases.
+Housekeeping, failing-job warnings, fixed limits, the security sweep and resident consensus.
 
 ## Other sections
 
