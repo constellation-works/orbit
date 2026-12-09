@@ -1,6 +1,8 @@
 //! Scoped monotonic clocks for boundary fixtures exercising delivery evidence.
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
 
 type Clock = Rc<dyn Fn() -> Instant>;
 

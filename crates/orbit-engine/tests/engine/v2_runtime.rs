@@ -480,7 +480,8 @@ fn when_false_step_skips_log_below_warn_and_other_skips_keep_warn() {
         module_path!(),
         "when_false_step_skips_log_below_warn_and_other_skips_keep_warn",
         || {
-            use tracing_subscriber::{Layer, layer::SubscriberExt};
+            use tracing_subscriber::Layer;
+            use tracing_subscriber::layer::SubscriberExt;
             struct StepId(Option<String>);
             impl tracing::field::Visit for StepId {
                 fn record_str(&mut self, field: &tracing::field::Field, value: &str) {

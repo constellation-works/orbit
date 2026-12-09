@@ -1,8 +1,6 @@
 use std::cell::Cell;
-use std::sync::{
-    Mutex, MutexGuard, OnceLock,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::env_vars;
 

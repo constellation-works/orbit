@@ -1,5 +1,6 @@
 use orbit_core::app::task;
-use orbit_types::{desktop::*, tool::ToolSessionContext};
+use orbit_types::desktop::*;
+use orbit_types::tool::ToolSessionContext;
 
 use super::desktop_support::{create, session};
 use super::task_support::{enter_isolated_child, test_runtime};

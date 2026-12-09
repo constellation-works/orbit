@@ -67,11 +67,9 @@ fn branch_lookup_retries_only_supervisor_timeouts_with_a_bounded_budget() {
     });
     let root = std::env::current_dir().unwrap();
     use orbit_common::test_env::{SupervisorSeam, with_supervision_clock, with_supervisor_seam};
-    use std::{
-        cell::Cell,
-        rc::Rc,
-        time::{Duration, Instant},
-    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
     let now = Rc::new(Cell::new(Instant::now()));
     let observed = Rc::clone(&now);
     let clock = Rc::clone(&now);

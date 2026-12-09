@@ -1,9 +1,7 @@
 #![allow(missing_docs)]
 
-use orbit_types::{
-    desktop::*,
-    tool::{McpCapability, ToolSessionContext},
-};
+use orbit_types::desktop::*;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 
 pub(crate) fn session(operator: bool) -> ToolSessionContext {
     let mut session = ToolSessionContext::default();

@@ -876,10 +876,8 @@ pub(super) fn serve_fixture() {
         use orbit_core::runtime::host_resource::{
             DiskSample, HostResourceProbe, HostResourceSample,
         };
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         struct Probe(AtomicUsize);
         impl HostResourceProbe for Probe {
             fn sample(&self, paths: &[PathBuf]) -> HostResourceSample {

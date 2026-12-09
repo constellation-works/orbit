@@ -7,10 +7,8 @@ use orbit_tools::{
 };
 use orbit_types::task::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct ManagedHost(AtomicUsize);
 

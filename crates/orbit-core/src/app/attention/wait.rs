@@ -7,7 +7,8 @@
 //! reported as clean: the timeout answer carries the current `degraded`
 //! entries, and a read that failed to the deadline is its own outcome.
 
-use orbit_common::{OrbitError, protocol::tool_input::parse_duration_seconds};
+use orbit_common::OrbitError;
+use orbit_common::protocol::tool_input::parse_duration_seconds;
 use orbit_tools::ToolContext;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;

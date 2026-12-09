@@ -1,23 +1,18 @@
 //! Strict proposed-task capture. Legacy task creation remains independent.
 
-use axum::{
-    extract::{RawQuery, State, rejection::JsonRejection},
-    response::{IntoResponse, Json, Response},
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{RawQuery, State};
+use axum::response::{IntoResponse, Json, Response};
+use orbit_common::OrbitError;
+use orbit_common::governance::authorization::{
+    AuthorizationDenial, CallerCapabilities, CallerEnvelope, DESKTOP_TASK_EDIT, authorize,
 };
-use orbit_common::{
-    OrbitError,
-    governance::authorization::{
-        AuthorizationDenial, CallerCapabilities, CallerEnvelope, DESKTOP_TASK_EDIT, authorize,
-    },
-    security::release::sha256_hex,
-};
+use orbit_common::security::release::sha256_hex;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::task::ProposedTaskInput;
 use orbit_core::app::task::{DashboardAction, Outcome};
-use orbit_types::{
-    tool::{McpCapability, ToolSessionContext},
-    workspace::WorkspaceCheckoutRole,
-};
+use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 
 use crate::api::write_caller::WebWriteCaller;

@@ -1,4 +1,5 @@
-use orbit_common::{OrbitError, storage::sqlite::sqlite_store_error};
+use orbit_common::OrbitError;
+use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
 
 use super::introspect::add_column_if_missing;

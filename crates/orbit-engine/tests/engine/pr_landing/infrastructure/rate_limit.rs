@@ -9,7 +9,8 @@
 //! [ORB-25938] With the host guard on, completion's reset lookup shares the
 //! admission probe's refresh interval.
 
-use std::{cell::Cell, cell::RefCell, rc::Rc};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use super::*;
 

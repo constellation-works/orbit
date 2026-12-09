@@ -1,13 +1,9 @@
 //! Task/job adapters retain existing creation and evidence provenance boundaries.
 
 use chrono::{DateTime, Utc};
-use orbit_automation::{
-    AutomationError, DeferredReason,
-    delivery::{
-        ActionOutcome, digest, evidence,
-        evidence::{EvidenceFacts, MIN_RATIONALE_CHARS},
-    },
-};
+use orbit_automation::delivery::evidence::{EvidenceFacts, MIN_RATIONALE_CHARS};
+use orbit_automation::delivery::{ActionOutcome, digest, evidence};
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     CrewSource, DERIVED_EXECUTION_SUMMARY_PREFIX, Task, TaskHistoryEntry, TaskStatus,

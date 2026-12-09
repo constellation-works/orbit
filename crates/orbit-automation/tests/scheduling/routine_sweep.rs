@@ -11,7 +11,8 @@ use orbit_automation::routines::sweep::{
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_store::{RoutineFireIntentParams, RoutineFireRecord, RoutineFireState, Store};
-use orbit_types::workflow::{JobRunState, automation::AutomationDiagnostic};
+use orbit_types::workflow::JobRunState;
+use orbit_types::workflow::automation::AutomationDiagnostic;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

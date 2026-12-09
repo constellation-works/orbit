@@ -45,32 +45,23 @@
 
 use chrono::{SecondsFormat, Utc};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::{
-    collections::BTreeMap,
-    fmt as std_fmt,
-    fs::File,
-    io::{self, IsTerminal, Write},
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, PoisonError},
-};
-use tracing::{
-    Event, Subscriber,
-    field::{Field, Visit},
-    span,
-};
+use std::fmt as std_fmt;
+use std::fs::File;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use tracing::field::{Field, Visit};
+use tracing::{Event, Subscriber, span};
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
-use tracing_subscriber::{
-    EnvFilter, Layer, Registry,
-    field::{RecordFields, VisitOutput},
-    fmt::{
-        self, FmtContext, FormattedFields, MakeWriter,
-        format::{DefaultVisitor, FormatEvent, FormatFields, Writer},
-    },
-    layer::SubscriberExt,
-    registry::LookupSpan,
-    util::SubscriberInitExt,
-};
+use tracing_subscriber::field::{RecordFields, VisitOutput};
+use tracing_subscriber::fmt::format::{DefaultVisitor, FormatEvent, FormatFields, Writer};
+use tracing_subscriber::fmt::{self, FmtContext, FormattedFields, MakeWriter};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 use crate::fs::io::{append_private_file, create_private_dir_all};
 use crate::security::redaction;

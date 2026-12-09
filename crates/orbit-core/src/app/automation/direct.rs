@@ -1,8 +1,7 @@
 //! Authorized direct delivery intents are retained before Git mutates the branch.
 
-use orbit_automation::{
-    AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
-};
+use orbit_automation::delivery::digest;
+use orbit_automation::{AutomationError, DeferredReason, automation_error_to_orbit};
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_types::workflow::automation::*;

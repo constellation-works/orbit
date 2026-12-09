@@ -2,7 +2,8 @@
 #![allow(clippy::expect_used)]
 
 use regex::{Captures, Regex};
-use std::{borrow::Cow, sync::OnceLock};
+use std::borrow::Cow;
+use std::sync::OnceLock;
 
 use super::env::redact_sensitive_env_text;
 

@@ -10,12 +10,11 @@ mod revision;
 pub(crate) mod test_support;
 
 use chrono::{DateTime, Utc};
-use orbit_automation::{AutomationError, delivery::digest};
+use orbit_automation::AutomationError;
+use orbit_automation::delivery::digest;
 use orbit_common::Env;
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::app::automation::SourceCache;
 

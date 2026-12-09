@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::workflow::{ReviewTiming, ReviewVerdict, automation::SourceRevision};
+use crate::workflow::automation::SourceRevision;
+use crate::workflow::{ReviewTiming, ReviewVerdict};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

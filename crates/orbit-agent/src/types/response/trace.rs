@@ -1,7 +1,8 @@
 use orbit_types::telemetry::InvocationTrace;
 use serde_json::Value;
 
-use super::{tool_calls::extract_tool_calls, usage::sum_usage};
+use super::tool_calls::extract_tool_calls;
+use super::usage::sum_usage;
 
 pub(super) fn extract_invocation_trace(documents: &[Value], duration_ms: u64) -> InvocationTrace {
     let usage = sum_usage(documents);

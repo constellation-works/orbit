@@ -1274,7 +1274,8 @@ cat '{}'
 /// other frame and still counting the dropped bytes as observed.
 fn claude_partial_content_events_are_not_relayed_as_agent_output() {
     use std::sync::{Arc, Mutex};
-    use tracing_subscriber::{Layer, layer::SubscriberExt};
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
 
     #[derive(Default)]
     struct RelayedLine {

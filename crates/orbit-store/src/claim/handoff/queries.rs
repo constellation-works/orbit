@@ -1,7 +1,8 @@
 //! Read access to accepted handoffs and captured claim contracts.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{ReviewCertificate, handoff::*};
+use orbit_types::workflow::ReviewCertificate;
+use orbit_types::workflow::handoff::*;
 
 use super::super::lifecycle::{decode, invalid};
 use super::{HANDOFF, START, TaskCoordination};

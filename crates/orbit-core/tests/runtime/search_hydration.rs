@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
-use tracing_subscriber::{Layer, layer::Context};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::Context;
 
 /// Tasks in the workspace; only [`MATCHING`] of them carry the query term.
 const TASKS: usize = 12;

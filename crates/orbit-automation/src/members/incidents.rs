@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AutomationError, DeferredReason, delivery::definition_epoch};
+use crate::delivery::definition_epoch;
+use crate::{AutomationError, DeferredReason};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IncidentFacts {

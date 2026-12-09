@@ -1,7 +1,8 @@
 //! Acknowledge a claimed member attempt with Core, or retire it as failed input.
 
 use orbit_store::Store;
-use orbit_types::workflow::automation::{members::*, *};
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::collections::BTreeSet;
 
 use super::evaluate::{active_batch, diagnostic_with_batch, member_state};

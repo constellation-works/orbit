@@ -880,8 +880,10 @@ impl Delivery {
 #[test]
 fn a_completed_pr_read_survives_a_delayed_waiter() {
     use orbit_common::test_env::{SupervisorSeam, with_supervision_clock, with_supervisor_seam};
+    use std::cell::Cell;
     use std::io::Write;
-    use std::{cell::Cell, rc::Rc, time::Instant};
+    use std::rc::Rc;
+    use std::time::Instant;
 
     if !isolated(
         module_path!(),

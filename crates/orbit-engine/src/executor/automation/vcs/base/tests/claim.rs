@@ -5,16 +5,20 @@ use orbit_common::test_env::{
 #[cfg(unix)]
 use serde_json::json;
 #[cfg(unix)]
+use std::cell::Cell;
+#[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 #[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::rc::Rc;
 #[cfg(unix)]
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use super::super::super::baseline::{cached_base_check, known_red};

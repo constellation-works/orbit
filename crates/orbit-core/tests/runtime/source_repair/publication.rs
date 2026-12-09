@@ -4,15 +4,15 @@ use orbit_common::security::release::sha256_hex;
 use orbit_core::app::task;
 use orbit_engine::execute_deterministic_action;
 use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
-use orbit_types::{
-    task::{
-        PublicationProofValue, PublicationSettlingDecision, PublicationSettlingObservation,
-        TaskDecision, TaskHistoryEntry,
-    },
-    workflow::{JobRunState, SourceRepairBinding},
+use orbit_types::task::{
+    PublicationProofValue, PublicationSettlingDecision, PublicationSettlingObservation,
+    TaskDecision, TaskHistoryEntry,
 };
+use orbit_types::workflow::{JobRunState, SourceRepairBinding};
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::Write, path::PathBuf};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::PathBuf;
 
 use super::fixture::{Fixture, git};
 

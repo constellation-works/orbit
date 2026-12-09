@@ -6,9 +6,9 @@ pub(super) mod codec;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_common::storage::sqlite::sqlite_store_error;
+use orbit_types::workflow::automation::recovery::RecoveryRecord;
 use orbit_types::workflow::automation::{
     AcceptedCoverage, AutomationState, BatchAttempt, BatchWaiver, Delivery,
-    recovery::RecoveryRecord,
 };
 use rusqlite::Connection;
 use rusqlite::{OptionalExtension, params};

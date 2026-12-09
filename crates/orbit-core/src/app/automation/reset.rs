@@ -8,7 +8,8 @@
 
 #[cfg(feature = "test-support")]
 pub(crate) mod probe_hook {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     type Hook = Rc<dyn Fn()>;
 

@@ -1,6 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once, run_process_streaming_stdout};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::super::log_cache::{LogCache, LogCacheKey, RedactedLog};
 use super::super::throttle::check_read_result;

@@ -45,6 +45,8 @@ R22_ORDER = (
 DEBT = R22_ORDER
 # Dedicated R12 debt for the whole-tree enforcement regression.
 WHOLE_TREE_R12 = "mod alpha;\nuse std::fmt;\n"
+# Dedicated R16 debt for the whole-tree enforcement regression.
+WHOLE_TREE_R16 = "use std::{fmt, io::Write};\n"
 # A plural directory with a Rust file at the base: its name is recorded debt (R1).
 WIDGET = "pub fn existing() -> u32 {\n    4\n}\n"
 REACH = "pub fn reach() -> u32 {\n    super::super::first()\n}\n"
@@ -1048,6 +1050,15 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/legacy.rs:2: R12:", result.stderr)
         self.assertIn("whole-tree STD-12 finding(s) for R12", result.stderr)
+
+    def test_recorded_r16_debt_fails_the_whole_tree_gate(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/legacy.rs": WHOLE_TREE_R16}, "record R16 debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/legacy.rs:1: R16:", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12, R16", result.stderr)
 
     def test_regrouped_block_with_recorded_debt_passes_after_fix(self):
         root, _ = make_repo(self)

@@ -453,7 +453,7 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R4 | the wrapper, with the fixer `--fix --mod-block` | none |
 | R5, R13 | the wrapper | 3,706 breaches |
 | R15 | none | `clippy::wildcard_imports` and `clippy::enum_glob_use` are enabled in neither workspace |
-| R16 | the wrapper | 251 breaches |
+| R16 | the wrapper, whole tree | none |
 | R18 | `missing_docs` at warn in both workspaces | presence only, and 142 files in 15 crates carry `allow(missing_docs)`; the content is review |
 | R19 | the wrapper | none |
 | R20, R23 | Clippy `arbitrary_source_item_ordering` and `inconsistent_struct_constructor`, plus the baseline in `check-rust-source-order.py` ([ORB-28969]) | coverage gaps tracked by [ORB-29039] |
@@ -497,6 +497,13 @@ STD-12@10 (v10) forbids a blank line between consecutive `mod x;` declarations, 
 - The fixer ran on every tracked Rust file but 41 that open PRs or in-progress tasks touch. It rewrote 351 files by blank lines and the `mod x;` sort alone: the non-blank lines of each file are unchanged as a multiset, and `cargo fmt --check` passes in both workspaces. That is a few over the 300-file guide, kept in one change so no commit leaves the gate red.
 - The initial whole-tree R12 count was 667 at `95e85f928`; the follow-up measured 52 on the latest `origin/agent-main` (`9b9edd8ca998`) after the in-flight changes landed: the prior 48 findings in six `orbit-core` files plus one each in `orbit-cli/src/output/common/mod.rs`, `orbit-common/src/storage/mod.rs`, `orbit-core/src/bootstrap/mod.rs` and `orbit-core/src/unit/mod.rs`. `python3 scripts/rust-style/check-source-style.py --fix --mod-block` rewrote 10 files, and the after count was 0.
 - `check-source-style-diff.py` lists R12 in its per-rule whole-tree set, so any R12 finding fails even when present at the merge base. Other listed rules remain diff-gated. The `STD-12@10 §R12` deviation and the R12 entry in “Remaining gates” are removed.
+
+## R16 is retired on the whole tree
+
+**Recorded:** 2026-12-09 · [ORB-34247]
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
+
+At `fdf610bf1` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R16 only) was 171 findings in 140 files; after the change it is 0. No nightly toolchain was installed, so the fixer was a one-off script (not committed) that parsed each flagged `use` tree and rewrote it as one `use` per module, followed by stable `cargo fmt` and `check-source-style.py --fix crates`, which rewrote no file. Splitting five `use super::super::{…}` groups turned one R26 line into several, so those lines now name `crate::` paths. No file was left out for in-flight work. The wrapper lists R16 in its whole-tree set, and the `STD-12@4 §R16` deviation is removed from `canon.toml`.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 

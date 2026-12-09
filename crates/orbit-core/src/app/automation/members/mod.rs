@@ -6,7 +6,8 @@ mod member_host;
 mod stale;
 
 use chrono::{DateTime, Utc};
-use orbit_types::workflow::automation::{members::*, *};
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 

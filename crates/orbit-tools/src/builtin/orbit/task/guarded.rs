@@ -1,11 +1,9 @@
 //! Optional guarded modes of existing task verbs, sharing the transactional write path.
 
+use orbit_common::OrbitError;
 use orbit_common::governance::operation::{OperationVerb, ParamType};
 use orbit_common::governance::task::TaskVerb;
-use orbit_common::{
-    OrbitError,
-    protocol::tool_input::{reject_unknown_tool_fields, required_string},
-};
+use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_string};
 use serde_json::{Value, json};
 
 use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;

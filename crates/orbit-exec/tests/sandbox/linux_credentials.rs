@@ -2,10 +2,8 @@
 
 use orbit_common::OrbitError;
 use orbit_exec::compile_linux_bwrap_argv;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::linux_sandbox::profile;
 

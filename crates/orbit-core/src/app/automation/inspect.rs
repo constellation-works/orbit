@@ -3,12 +3,12 @@
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
+use orbit_types::workflow::automation::{
+    AutomationDiagnostic, AutomationState, BatchState, DeliveryOwnership, DeliveryTrigger,
+    OwnerAuthority,
+};
 use orbit_types::workflow::{
     AutoTaskDefinition, AutoTaskSchedule, DedupePolicy, RoutineDefinition,
-    automation::{
-        AutomationDiagnostic, AutomationState, BatchState, DeliveryOwnership, DeliveryTrigger,
-        OwnerAuthority,
-    },
 };
 
 use super::{SourceCache, ownership};

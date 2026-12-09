@@ -50,7 +50,8 @@ fn cpu_window_reuses_advancing_or_repeated_ticks_without_refreshing_the_baseline
 
 #[test]
 fn cpu_window_missing_stale_future_or_identical_baselines_take_a_real_window() {
-    use super::super::{HostCpuTickHistory, platform::CPU_BASELINE_WINDOW};
+    use crate::host::resource::HostCpuTickHistory;
+    use crate::host::resource::platform::CPU_BASELINE_WINDOW;
     // Age endpoints, missing history, a future clock and an identical cached
     // observation all exercise the actual sampling decision, not just parsing.
     for (baseline_at, counters) in [
@@ -130,7 +131,7 @@ fn cpu_window_native_failures_clock_reversal_and_stalls_remain_unknown() {
 
 #[test]
 fn cpu_window_handles_tick_wrap_and_the_freshness_boundary() {
-    use super::super::HostCpuTickHistory;
+    use crate::host::resource::HostCpuTickHistory;
     for age in [1, 15000] {
         let mut history = HostCpuTickHistory {
             previous: None,

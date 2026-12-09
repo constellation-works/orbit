@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_types::workflow::automation::*;
 use serde_json::Value;
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use super::{ObservationLimits, Source};
 

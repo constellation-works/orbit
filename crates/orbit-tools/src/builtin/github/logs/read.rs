@@ -3,7 +3,9 @@ use orbit_exec::ExecRequest;
 use serde_json::Value;
 
 use super::super::{StreamedLog, StreamedLogCollector};
-use super::{fallback::*, selection::*, stream::*};
+use super::fallback::*;
+use super::selection::*;
+use super::stream::*;
 
 /// One bounded log read, and where its bytes came from.
 pub struct RunLogRead {

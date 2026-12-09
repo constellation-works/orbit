@@ -1,23 +1,17 @@
 //! Bounded authoritative run lineage and current task-intent evidence.
 
 use chrono::{DateTime, Utc};
-use orbit_automation::{
-    AutomationError, DeferredReason,
-    members::incidents::{IncidentFacts, incident_key},
-};
+use orbit_automation::members::incidents::{IncidentFacts, incident_key};
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_store::contract::TaskCandidates;
-use orbit_types::{
-    task::{Task, TaskEnvelopeV2, TaskStatus},
-    workflow::{JobRun, JobRunState, PipelineState},
-};
+use orbit_types::task::{Task, TaskEnvelopeV2, TaskStatus};
+use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::OrbitRuntime;
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
-use crate::{
-    OrbitRuntime,
-    app::run::{RunOwnerLiveness, run_owner_liveness},
-};
 
 pub(crate) type IncidentMembers = BTreeMap<String, Vec<String>>;
 

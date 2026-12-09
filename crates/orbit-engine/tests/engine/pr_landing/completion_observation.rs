@@ -2,7 +2,8 @@
 
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::activity_job::V2AuditEventKind;
-use std::{cell::Cell, rc::Rc};
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::*;
 

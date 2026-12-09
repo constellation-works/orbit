@@ -3,12 +3,10 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
-use orbit_types::{
-    record::{EffectiveStatus, Notice, NoticeKind},
-    tool::{
-        AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-        AttentionWorkspace,
-    },
+use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
+use orbit_types::tool::{
+    AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
+    AttentionWorkspace,
 };
 use serde_json::json;
 

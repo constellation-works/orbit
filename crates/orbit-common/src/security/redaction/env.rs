@@ -1,5 +1,6 @@
 use serde_json::Value;
-use std::{borrow::Cow, sync::OnceLock};
+use std::borrow::Cow;
+use std::sync::OnceLock;
 
 use super::error::redact_json_with;
 use crate::env_vars;

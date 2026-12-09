@@ -1780,7 +1780,9 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
 #[cfg(unix)]
 fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
     use orbit_common::test_env::{SupervisorSeam, with_supervision_clock, with_supervisor_seam};
-    use std::{cell::Cell, rc::Rc, time::Instant};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Instant;
 
     if !isolated(
         module_path!(),

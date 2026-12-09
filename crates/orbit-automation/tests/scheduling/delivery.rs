@@ -5,19 +5,14 @@
 //! `delivery_adopt` and `delivery_recovery` share this fixture.
 
 use chrono::{TimeZone, Utc};
-use orbit_automation::delivery::{
-    self, ActionOutcome, DeliveryHost, Evaluation, evidence::EvidenceFacts,
-};
+use orbit_automation::delivery::evidence::EvidenceFacts;
+use orbit_automation::delivery::{self, ActionOutcome, DeliveryHost, Evaluation};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_store::Store;
 use orbit_types::workflow::automation::*;
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub(super) const CONSUMER: &str = "ws/qa";
 

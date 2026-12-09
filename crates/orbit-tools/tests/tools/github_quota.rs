@@ -9,11 +9,11 @@ use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{EnvironmentMode, ExecRequest, ExecutionResult, StdinMode};
 use orbit_tools::github_cli::{LogReadBounds, RunLogRequests, read_run_log_guarded};
+use orbit_tools::github_quota::GithubCaller::{Agent, Background, Delivery};
 use orbit_tools::github_quota::{
-    self, GithubCaller,
-    GithubCaller::{Agent, Background, Delivery},
-    GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore, GithubResourceStatus, ObservedQuota,
-    QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
+    self, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore,
+    GithubResourceStatus, ObservedQuota, QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE,
+    RESOURCE_GRAPHQL, RateLimitAnswer,
 };
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;

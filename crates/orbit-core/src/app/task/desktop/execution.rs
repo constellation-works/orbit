@@ -12,10 +12,8 @@ use orbit_common::OrbitError;
 use orbit_engine::HostEnvironment;
 use orbit_engine::PullRequestStatus;
 use orbit_store::contract::{ClaimInspection, ClaimRun, ClaimSettlementKind, ExecutionClaimPhase};
-use orbit_types::{
-    task::Task,
-    workflow::handoff::{AcceptedHandoff, HandoffDelivery},
-};
+use orbit_types::task::Task;
+use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffDelivery};
 
 use super::validation::invalid;
 use crate::OrbitRuntime;

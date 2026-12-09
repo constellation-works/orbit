@@ -1,7 +1,8 @@
 //! Startup-only TLS material; the shared transport bounds handshakes and HTTP.
 
 use orbit_common::OrbitError;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;

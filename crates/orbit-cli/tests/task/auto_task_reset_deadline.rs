@@ -4,17 +4,15 @@ use chrono::Utc;
 use orbit_core::app::auto_task::AutoTaskDeleteParams;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
 use orbit_types::workflow::automation::recovery::ResetRequest;
-use std::{
-    cell::Cell,
-    fs,
-    os::unix::fs::PermissionsExt,
-    time::{Duration, Instant},
-};
+use std::cell::Cell;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
-use crate::{
-    auto_task_lifecycle_cli::{baselined_delivery_consumer, git, publish_origin_if_configured},
-    isolated_cli_fixture::Fixture,
+use crate::auto_task_lifecycle_cli::{
+    baselined_delivery_consumer, git, publish_origin_if_configured,
 };
+use crate::isolated_cli_fixture::Fixture;
 
 /// Intercept only fetch; every local ref command still runs the real Git.
 /// The supervised leader announces its PID before hanging. Advance time only
