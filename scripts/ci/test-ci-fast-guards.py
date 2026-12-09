@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "architecture"))
 # The removed-label checks load the docs guards in-process; they import a docs sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
 import dependency_guard_fixture
+import rust_source
 import self_test_inventory
 
 
@@ -5796,6 +5797,44 @@ runpy.run_path(sys.argv[1], run_name="__main__")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn('".ws-badge"', result.stderr)
         self.assertIn(f"{self.DOC}:4", result.stderr)
+
+
+class RustSourceTestItemTests(unittest.TestCase):
+    """`strip_test_items` blanks the gated element and never the code after it."""
+
+    def strip(self, source):
+        return rust_source.strip_test_items(rust_source.mask_source(source))
+
+    def test_gated_element_is_blanked_and_following_production_code_stays(self):
+        cases = {
+            "parameter": "fn f(a: u8, #[cfg(test)] hook: u8) -> u8 { PROD(); a }",
+            "first parameter": "fn f(#[cfg(test)] hook: u8, a: u8) -> u8 { PROD(); a }",
+            "generic parameter": "fn f(#[cfg(test)] h: Map<K, V>, a: u8) { PROD(); }",
+            "field": "struct S { a: u8, #[cfg(test)] pub hook: Box<dyn Fn(u8, u8)> }\nfn g() { PROD(); }",
+            "literal field": "fn g() { S { #[cfg(test)] hook: H { x: 1 }, a: 1 }; PROD(); }",
+            "argument": "fn g() { call(a, #[cfg(test)] hook(1, 2), b); PROD(); }",
+            "variant": "enum E { A, #[cfg(test)] B { x: u8 }, C }\nfn g() { PROD(); }",
+            "statement": "fn g() { #[cfg(test)] { x(); } PROD(); }",
+            "let": "fn g() { #[cfg(test)] let a = if b { 1 } else { 2 }; PROD(); }",
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                stripped = self.strip(source)
+                self.assertIn("PROD()", stripped)
+                self.assertNotIn("hook", stripped)
+                self.assertEqual(len(stripped), len(source))
+
+    def test_gated_item_runs_to_its_block_or_semicolon(self):
+        stripped = self.strip(
+            "#[cfg(test)] fn f<A, B>(a: A) where A: X, B: Y { HIDDEN(); }\n"
+            "impl X { #[cfg(test)] pub(crate) fn g() { HIDDEN(); } fn h() { PROD(); } }\n"
+            "#[cfg(test)] const HIDDEN: u8 = 0;\nfn k() { PROD(); }")
+        self.assertNotIn("HIDDEN", stripped)
+        self.assertEqual(stripped.count("PROD()"), 2)
+
+    def test_production_gated_elements_stay_visible(self):
+        source = "fn f(a: u8, #[cfg(not(test))] hook: u8) { PROD(); }"
+        self.assertEqual(self.strip(source), rust_source.mask_source(source))
 
 
 class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):

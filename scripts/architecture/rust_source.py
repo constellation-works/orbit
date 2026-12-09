@@ -1,8 +1,9 @@
 """Shared Rust source scanning helpers.
 
 `mask_source` blanks comments and string and char literals while keeping
-newlines and offsets. The architecture scans also blank items gated by
-`#[cfg(test)]`, so later pattern and bracket matches see production code only.
+newlines and offsets. The architecture scans also blank each item, field,
+parameter, argument or variant gated by `#[cfg(test)]`, so later pattern and
+bracket matches see production code only.
 The independent mask is shared by check-architecture-ratchet.py, app_order.py,
 and check-too-many-arguments.py; the latter counts attributes in test items too.
 """
@@ -215,7 +216,105 @@ def _can_match_without_test(expression):
     return satisfiable({})
 
 
+ITEM_KEYWORD = re.compile(
+    r"(?:fn|mod|use|struct|enum|impl|trait|const|static|type|extern|unsafe|async"
+    r"|macro_rules|union(?=\s+[A-Za-z_]))\b")
+FURTHER_ATTRIBUTE = re.compile(r"\s*#\s*\[")
+VISIBILITY = re.compile(r"\s*(?:pub\b\s*(?:\([^()]*\))?\s*)?")
+ELEMENT_DELIMITER = re.compile(r"[;,{(\[)}\]<>]")
+CONTINUES_AFTER_BLOCK = re.compile(r"[,;)}\]?.]|else\b")
+
+
+def _bracket_parents(masked, positions):
+    """The opening bracket enclosing each offset in `positions` (sorted), or None."""
+    parents = {}
+    stack = []
+    wanted = iter(positions)
+    target = next(wanted, None)
+    for match in re.finditer(r"[(){}\[\]]", masked):
+        while target is not None and target < match.start():
+            parents[target] = stack[-1] if stack else None
+            target = next(wanted, None)
+        if match.group() in "({[":
+            stack.append(match.group())
+        elif stack:
+            stack.pop()
+    while target is not None:
+        parents[target] = stack[-1] if stack else None
+        target = next(wanted, None)
+    return parents
+
+
+def _skip_attributes(masked, index):
+    """Offset after any further attributes and a visibility that start at index."""
+    while True:
+        match = FURTHER_ATTRIBUTE.match(masked, index)
+        if match is None:
+            break
+        index = closing(masked, match.end() - 1) + 1
+    return VISIBILITY.match(masked, index).end()
+
+
+def _generic_open(text, index):
+    """Whether the `<` at index opens generic arguments (`Vec<`, `::<`), not a comparison."""
+    return index > 0 and (text[index - 1].isalnum() or text[index - 1] in "_:") \
+        and text[index + 1:index + 2] not in ("=", "<")
+
+
+def _element_end(masked, start, parent):
+    """Offset just past the field, parameter, argument, variant or statement at start.
+
+    It ends before the `,` or closing bracket that follows it, or after its `;`.
+    A block ends it only in a statement position, where nothing continues the
+    expression after the block.
+    """
+    angle = 0
+    index = start
+    while True:
+        match = ELEMENT_DELIMITER.search(masked, index)
+        if match is None:
+            return len(masked)
+        char = match.group()
+        at = match.start()
+        if char in "([{":
+            end = closing(masked, at) + 1
+            if char == "{" and parent == "{" and angle == 0:
+                follow = re.compile(r"\s*").match(masked, end).end()
+                if not CONTINUES_AFTER_BLOCK.match(masked, follow):
+                    return end
+            index = end
+        elif char == "<":
+            angle += 1 if _generic_open(masked, at) else 0
+            index = at + 1
+        elif char == ">":
+            if angle and masked[at - 1:at] not in ("-", "="):
+                angle -= 1
+            index = at + 1
+        elif angle and char == ",":
+            index = at + 1
+        elif char == ";":
+            return at + 1
+        else:  # `,` or an unmatched closing bracket
+            return at
+
+
+def _item_end(masked, start):
+    delimiter = top_delimiter(masked, start, len(masked))
+    if delimiter == -1:
+        return len(masked)
+    if masked[delimiter] == ";":
+        return delimiter + 1
+    return closing(masked, delimiter) + 1
+
+
 def _cfg_test_only_spans(masked):
+    """Spans of the attribute and the single element it gates, for cfg(test)-only attributes.
+
+    An item runs to its `;` or block. A field, parameter, argument or variant
+    runs to the `,` or closing bracket after it, so the code that follows the
+    element stays visible.
+    """
+    candidates = []
     for match in CFG_ATTRIBUTE.finditer(masked):
         open_paren = match.end() - 1
         close_paren = closing(masked, open_paren)
@@ -230,15 +329,16 @@ def _cfg_test_only_spans(masked):
             continue
         if _can_match_without_test(expression):
             continue
-        attribute_end = close_paren + 1 + end_attribute.end()
-        delimiter = top_delimiter(masked, attribute_end, len(masked))
-        if delimiter == -1:
-            end = len(masked)
-        elif masked[delimiter] == ";":
-            end = delimiter + 1
+        candidates.append((match.start(), close_paren + 1 + end_attribute.end()))
+    parents = _bracket_parents(masked, [start for start, _ in candidates])
+    for start, attribute_end in candidates:
+        parent = parents[start]
+        body = _skip_attributes(masked, attribute_end)
+        if parent in ("(", "[") or (parent == "{" and not ITEM_KEYWORD.match(masked, body)):
+            end = _element_end(masked, body, parent)
         else:
-            end = closing(masked, delimiter) + 1
-        yield match.start(), end
+            end = _item_end(masked, attribute_end)
+        yield start, end
 
 
 def strip_test_items(masked):

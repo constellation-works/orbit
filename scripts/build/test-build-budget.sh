@@ -742,6 +742,73 @@ run_agent_environment_case() {
     || fail "$case_name agent environment admitted $(cat "$state/max") commands, expected $expected_slots"
 }
 
+# Forward cancellation, but keep admission until the command finishes handling it.
+run_termination_delay_case() {
+  local termination_state="$1" locks_dir="$2" abort_early="${3:-0}"
+  mkdir -p "$termination_state"
+  ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
+    "$WRAPPER" -- "$TMP/helper.py" "$termination_state" owner term-delay &
+  owner_pid=$!
+  track_pid "$owner_pid"
+  wait_for "$termination_state/started-owner"
+  local helper_pid helper_identity
+  read -r helper_pid helper_identity <"$termination_state/helper-pid-owner"
+  [[ -n "$helper_pid" && -n "$helper_identity" ]] \
+    || fail "termination helper did not record PID and start identity"
+  kill -TERM "$owner_pid"
+  wait_for "$termination_state/terminating"
+  ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
+    _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS=0.05 \
+    run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$termination_state" queued sleep 0.01 \
+    2>"$termination_state/queued.err" &
+  queued_pid=$!
+  track_pid "$queued_pid"
+  wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
+    "$termination_state/queued.err"
+  [[ ! -e "$termination_state/started-queued" ]] \
+    || fail "cancellation released the slot before the command finished"
+  if [[ "$abort_early" == "1" ]]; then
+    if [[ -n "${TEST_ABORT_RECORD:-}" ]]; then
+      printf '%s %s\n%s %s\n%s %s\n%s\n' \
+        "$owner_pid" "$(process_identity "$owner_pid")" \
+        "$helper_pid" "$helper_identity" \
+        "$queued_pid" "$(process_identity "$queued_pid")" \
+        "$TMP" >"$TEST_ABORT_RECORD"
+    fi
+    fail "simulated assertion failure before release-owner"
+  fi
+  touch "$termination_state/release-owner"
+  set +e
+  wait "$owner_pid"
+  owner_status=$?
+  set -e
+  forget_pid "$owner_pid"
+  [[ "$owner_status" == "143" ]] || fail "cancellation lost the command's exit status"
+  wait "$queued_pid" || fail "cancellation did not release admission after the command exited"
+  forget_pid "$queued_pid"
+}
+
+# Each `bash "$0"` sub-run below sets _TEST_BUILD_BUDGET_MODE. Dispatch it here,
+# before the cases above and below, so a sub-run executes only its own mode
+# inside its timeout instead of repeating every earlier case.
+if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "cancellation-abort" ]]; then
+  run_termination_delay_case "$TMP/termination-abort" "${_TEST_BUILD_BUDGET_LOCKS:?}" 1
+  exit 1
+fi
+
+if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "completed-helper-reused-pid" ]]; then
+  mkdir -p "$TMP/reused-state"
+  read -r target_pid target_ident <<<"${_TEST_REUSED_TARGET:?}"
+  # Simulate completed helper, detached, and watch records whose PIDs now match
+  # an unrelated live process (via a different start identity), plus a bare PID.
+  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/helper-pid-completed"
+  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/detached-pid"
+  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/watch-pid"
+  printf '%s\n' "$target_pid" >"$TMP/reused-state/helper-pid-bare"
+  TEST_COMPLETE=1
+  exit 0
+fi
+
 # Mutation control: a wrapper that admits every contender must fail the barrier.
 control_state="$TMP/over-admission"
 mkdir -p "$control_state"
@@ -905,70 +972,6 @@ is_owned_process_alive "$detached_pid" "$detached_identity" \
   || fail "detached child exited before the admission assertion"
 kill_verified_pid "$detached_pid" "$detached_identity" TERM
 forget_pid "$detached_pid"
-
-# Forward cancellation, but keep admission until the command finishes handling it.
-run_termination_delay_case() {
-  local termination_state="$1" locks_dir="$2" abort_early="${3:-0}"
-  mkdir -p "$termination_state"
-  ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
-    "$WRAPPER" -- "$TMP/helper.py" "$termination_state" owner term-delay &
-  owner_pid=$!
-  track_pid "$owner_pid"
-  wait_for "$termination_state/started-owner"
-  local helper_pid helper_identity
-  read -r helper_pid helper_identity <"$termination_state/helper-pid-owner"
-  [[ -n "$helper_pid" && -n "$helper_identity" ]] \
-    || fail "termination helper did not record PID and start identity"
-  kill -TERM "$owner_pid"
-  wait_for "$termination_state/terminating"
-  ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
-    _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS=0.05 \
-    run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$termination_state" queued sleep 0.01 \
-    2>"$termination_state/queued.err" &
-  queued_pid=$!
-  track_pid "$queued_pid"
-  wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
-    "$termination_state/queued.err"
-  [[ ! -e "$termination_state/started-queued" ]] \
-    || fail "cancellation released the slot before the command finished"
-  if [[ "$abort_early" == "1" ]]; then
-    if [[ -n "${TEST_ABORT_RECORD:-}" ]]; then
-      printf '%s %s\n%s %s\n%s %s\n%s\n' \
-        "$owner_pid" "$(process_identity "$owner_pid")" \
-        "$helper_pid" "$helper_identity" \
-        "$queued_pid" "$(process_identity "$queued_pid")" \
-        "$TMP" >"$TEST_ABORT_RECORD"
-    fi
-    fail "simulated assertion failure before release-owner"
-  fi
-  touch "$termination_state/release-owner"
-  set +e
-  wait "$owner_pid"
-  owner_status=$?
-  set -e
-  forget_pid "$owner_pid"
-  [[ "$owner_status" == "143" ]] || fail "cancellation lost the command's exit status"
-  wait "$queued_pid" || fail "cancellation did not release admission after the command exited"
-  forget_pid "$queued_pid"
-}
-
-if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "cancellation-abort" ]]; then
-  run_termination_delay_case "$TMP/termination-abort" "${_TEST_BUILD_BUDGET_LOCKS:?}" 1
-  exit 1
-fi
-
-if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "completed-helper-reused-pid" ]]; then
-  mkdir -p "$TMP/reused-state"
-  read -r target_pid target_ident <<<"${_TEST_REUSED_TARGET:?}"
-  # Simulate completed helper, detached, and watch records whose PIDs now match
-  # an unrelated live process (via a different start identity), plus a bare PID.
-  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/helper-pid-completed"
-  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/detached-pid"
-  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/watch-pid"
-  printf '%s\n' "$target_pid" >"$TMP/reused-state/helper-pid-bare"
-  TEST_COMPLETE=1
-  exit 0
-fi
 
 run_termination_delay_case "$TMP/termination-delay" "$TMP/locks-termination-delay" 0
 
