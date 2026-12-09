@@ -766,7 +766,10 @@ impl OwnerWaveAdmission {
 }
 
 #[derive(schemars::JsonSchema)]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "Only the derived JsonSchema reads this type; it is never constructed"
+)]
 struct DistributedDrainWireContract {
     request: AdmissionRequest,
     handoff: orbit_types::workflow::handoff::TaskHandoff,
