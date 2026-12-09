@@ -32,6 +32,8 @@ Config is parsed at startup, and invalid entries fail loud. Common errors:
 
 If **either file** contains `review_policy = "after-landing"`, even if another layer masks it, the repair refuses before changing or backing up either config. First choose the intended consumer state with `orbit auto-task toggle delivery-code-review on` or `off`. Set `review.timing` and `review.minutes` explicitly as needed, then remove the legacy policy manually and rerun the repair. Toggling the consumer alone does not make the legacy key safe for automatic removal.
 
+The repair also refuses, before any write, when removing a workspace file's retired keys would leave it holding only `[plugin_enablement]`. Such a file no longer overrides `execution.codex.approval_policy`, `execution.codex.sandbox` or `execution.env.pass`, so they would start inheriting from the global file. Set those keys explicitly in the workspace file (`orbit config set <key> <value>`), then rerun the repair.
+
 | Deprecated | Translation |
 |---|---|
 | `workflow.system_crew` | Ignored: system work draws from `workflow.<tier>_complexity_crews` ([system work](06-crews.md#system-work-draws-from-the-complexity-pools)). Delete the key and set those pools. |
