@@ -21,14 +21,15 @@ const READER_TOOLS: [&str; 9] = [
     "orbit_workspace_list",
 ];
 
-/// The operator role's default advertised surface (16 tools; the opt-in tools
+/// The operator role's default advertised surface (17 tools; the opt-in tools
 /// in `OPERATOR_OPT_IN_TOOLS` and the other opt-in toolsets are enabled via
 /// `--toolset` / `machine.mcp.toolsets`).
-const OPERATOR_DEFAULT_TOOLS: [&str; 16] = [
+const OPERATOR_DEFAULT_TOOLS: [&str; 17] = [
     "orbit_attention",
     "orbit_command_exec",
     "orbit_decision",
     "orbit_friction",
+    "orbit_resident_control",
     "orbit_routine_control",
     "orbit_run",
     "orbit_search",

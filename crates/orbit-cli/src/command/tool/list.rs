@@ -34,8 +34,9 @@ impl ExecuteCore for ToolListArgs {
             .transpose()?;
         if let Some(role) = role {
             tools.retain(|tool| {
-                tool.mcp_toolset
-                    .is_some_and(|toolset| toolset != McpToolset::Local && role.includes(toolset))
+                tool.mcp_toolset.is_some_and(|toolset| {
+                    toolset != McpToolset::Local && role.serves_tool(toolset, &tool.name)
+                })
             });
         }
 

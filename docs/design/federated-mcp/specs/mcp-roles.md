@@ -60,7 +60,9 @@ Roles are defined in one place, `McpRole::toolsets`:
 their own allowlists, which still decide what a managed run may call. The
 `resident` toolset (every `orbit.resident.*` tool,
 including `orbit.resident.grant`, `show` and `list` from [ORB-21242] and
-`relay` and `control` from [ORB-21245]) is in `manager` and `resident`.
+`relay` and `control` from [ORB-21245]) is in `manager` and `resident`; `operator` serves `orbit.resident.control` alone
+([ORB-34191], `McpRole::tools`), so an operator-authorized session can pause,
+resume, stop or wake a mandate.
 The `notice` toolset ([ORB-21211]) is in `manager`, `resident` and `agent`.
 The roles, not another add-on toolset, are how those surfaces are served.
 
@@ -118,5 +120,6 @@ filters. `orbit mcp listen` takes the same `--role` and `--toolset`.
 - [ORB-20234] — opt-in toolsets and the `toolset_not_enabled` refusal
 - [ORB-21245] — the resident toolset that joins the manager and resident roles
 - [ORB-21211] — the `notice` toolset
+- [ORB-34191] — the operator role serves `orbit.resident.control` alone
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
