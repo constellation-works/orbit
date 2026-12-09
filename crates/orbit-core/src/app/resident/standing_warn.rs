@@ -8,7 +8,9 @@
 //! checkpoints in a row carry it, the brief tells the next cycle to escalate
 //! it once. The cycle records that as a [`ESCALATION_KIND`] action on the same
 //! subject, with or without repeating the warn, which ends the duty while the
-//! wording stands; a changed wording is a new ask and starts again. A crashed
+//! wording stands, provided its result is `ok` or `already_done` (a `failed`
+//! or `refused` attempt leaves the duty open); a changed wording is a new
+//! ask and starts again. A crashed
 //! cycle's synthesized `incomplete` checkpoint is skipped, not a gap; an
 //! `incomplete` one the agent wrote counts like any other. A warn about a pull
 //! request that already has an open landing-stop request is
@@ -189,7 +191,9 @@ impl StandingWarns<'_> {
 /// that records [`ESCALATION_KIND`] for a subject without repeating the
 /// `warn`/`blocked` entry is the escalation cycle: it neither counts nor ends
 /// the streak either, and it marks the ask escalated when the checkpoints
-/// before it carry the same wording.
+/// before it carry the same wording. Only an escalation whose result is `ok`
+/// or `already_done` marks the ask escalated; a `failed` or `refused` one
+/// leaves it for the next cycle to escalate.
 fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
     let Some((newest, earlier)) = checkpoints.split_last() else {
         return Vec::new();
@@ -219,11 +223,20 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
                 .iter()
                 .any(|other| other.kind == action.kind && other.subject == action.subject)
         };
-        let escalates = |checkpoint: &ResidentCheckpoint| {
+        // An escalation that failed or was refused did not happen: it leaves
+        // the ask unescalated, so the next brief still asks for one.
+        let attempts = |checkpoint: &ResidentCheckpoint| {
             checkpoint
                 .actions
                 .iter()
                 .any(|other| other.kind == ESCALATION_KIND && other.subject == action.subject)
+        };
+        let escalates = |checkpoint: &ResidentCheckpoint| {
+            checkpoint.actions.iter().any(|other| {
+                other.kind == ESCALATION_KIND
+                    && other.subject == action.subject
+                    && matches!(other.result.as_str(), "ok" | "already_done")
+            })
         };
         let mut cycles = 0;
         let mut escalated_in: Option<String> = None;
@@ -238,8 +251,10 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
                         .take()
                         .or_else(|| escalates(checkpoint).then(|| checkpoint.cycle.clone()));
                 }
-            } else if !states_ask(checkpoint) && escalates(checkpoint) {
-                pending.get_or_insert_with(|| checkpoint.cycle.clone());
+            } else if !states_ask(checkpoint) && attempts(checkpoint) {
+                if escalates(checkpoint) {
+                    pending.get_or_insert_with(|| checkpoint.cycle.clone());
+                }
             } else {
                 break;
             }
