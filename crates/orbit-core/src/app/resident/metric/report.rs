@@ -113,6 +113,49 @@ fn recovery_json(inputs: &MeasureInputs) -> Value {
     })
 }
 
+fn usage_json(cycles: &[Value]) -> Value {
+    fn aggregate(cycles: &[&Value]) -> Value {
+        let mut result = json!({"cycles": cycles.len()});
+        for key in [
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_create_tokens",
+            "cache_create_1h_tokens",
+        ] {
+            let values: Option<Vec<u64>> = cycles.iter().map(|cycle| cycle[key].as_u64()).collect();
+            result[key] = if cycles.is_empty() {
+                Value::Null
+            } else {
+                json!(values.map(|v| v.into_iter().sum::<u64>()))
+            };
+        }
+        let costs: Option<Vec<f64>> = cycles
+            .iter()
+            .map(|cycle| cycle["cost_usd"].as_f64())
+            .collect();
+        result["cost_usd"] = if cycles.is_empty() {
+            Value::Null
+        } else {
+            json!(costs.map(|v| v.into_iter().sum::<f64>()))
+        };
+        result
+    }
+    let all: Vec<_> = cycles.iter().collect();
+    let progress: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|c| c["outcome"] == "progress")
+        .collect();
+    let idle: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|c| c["outcome"] == "idle")
+        .collect();
+    json!({"total": aggregate(&all), "progress": aggregate(&progress),
+        "idle": aggregate(&idle), "cycles": cycles})
+}
+
 pub(super) fn mandate_json(
     task_id: &str,
     active_days: f64,
@@ -148,6 +191,7 @@ pub(super) fn mandate_json(
             "reversal_rate": "not_derivable",
             "recovery": "not_derivable",
             "recovery_cost": "not_derivable",
+            "usage": "not_derivable",
             "references": references,
         });
     }
@@ -164,6 +208,7 @@ pub(super) fn mandate_json(
         "reversal_rate": reversals,
         "recovery": recovery.clone(),
         "recovery_cost": recovery,
+        "usage": usage_json(&inputs.cycles),
         "references": references,
     })
 }

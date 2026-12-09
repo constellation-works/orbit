@@ -389,6 +389,9 @@ fn agent_effort_is_recorded_after_resolution_and_survives_configuration_changes(
         let shown = fixture.show_json(id);
         let launches = shown["run"]["agent_executions"].as_array().unwrap();
         assert_eq!(launches.len(), 1, "{shown}");
+        assert_eq!(launches[0]["usage"]["input"], 100, "{shown}");
+        assert_eq!(launches[0]["usage"]["output"], 20, "{shown}");
+        assert_eq!(launches[0]["usage"]["cache_read"], 0, "{shown}");
         assert_eq!(launches[0]["crew"], "sol");
         assert_eq!(launches[0]["reasoning_effort"], serde_json::json!(effort));
         let step_launches: Vec<_> = shown["steps"]

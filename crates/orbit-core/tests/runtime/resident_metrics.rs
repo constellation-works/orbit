@@ -160,13 +160,90 @@ fn human_write_undoes_checkpoint_action_once() {
         .unwrap();
     resident::set_resident_live_cycle(&runtime, &id, Some("rcy-live"), None).unwrap();
 
+    runtime
+        .insert_invocation_trace_record(&orbit_store::contract::InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "jrun-live".into(),
+            activity_id: "cycle".into(),
+            agent: "codex".into(),
+            provider: Some("codex".into()),
+            account: None,
+            model: Some("gpt-6.1-sol".into()),
+            task_ids: vec![id.clone()],
+            trace: orbit_types::telemetry::InvocationTrace {
+                usage: orbit_types::telemetry::TokenUsage {
+                    input: 100,
+                    output: 20,
+                    cache_read: 30,
+                    cache_create: 0,
+                    cache_create_1h: 0,
+                },
+                ..Default::default()
+            },
+        })
+        .unwrap();
     let before = metrics(&runtime, json!({"mandate": id}));
+    let usage = &before["mandates"][0]["usage"];
+    assert_eq!(usage["progress"]["input_tokens"], 100, "{before}");
+    assert_eq!(usage["total"]["output_tokens"], 20, "{before}");
+    assert_eq!(usage["cycles"][0]["cache_read_tokens"], 30, "{before}");
+    assert!(usage["progress"]["cost_usd"].as_f64().is_some(), "{before}");
+    assert!(usage["idle"]["input_tokens"].is_null(), "{before}");
+    assert_eq!(
+        before["totals"]["usage"]["total"]["input_tokens"], 100,
+        "{before}"
+    );
     assert_eq!(before["mandates"][0]["reversals"]["total"], 2, "{before}");
     assert_eq!(
         before["mandates"][0]["reversals"]["reversed"], 0,
         "{before}"
     );
     assert_eq!(before["mandates"][0]["reversals"]["rate"], 0.0, "{before}");
+
+    let idle = ResidentLiveCycle {
+        cycle: "rcy-idle".into(),
+        run_id: "jrun-idle".into(),
+        expires_at: Utc::now() + Duration::hours(1),
+    };
+    resident::set_resident_live_cycle(&runtime, &id, None, Some(&idle)).unwrap();
+    resident::append_resident_checkpoint(
+        &runtime,
+        &id,
+        json!({
+            "kind":"resident.checkpoint", "schema":1, "mandate":id, "cycle":"rcy-idle",
+            "run_id":"jrun-idle", "crew":"sol", "recovery_of":null,
+            "wake":{"reasons":["heartbeat"],"digest":format!("sha256:{}", "0".repeat(64))},
+            "authority":{"rights":["promote"],"observe_only":false,"narrowed_by":null},
+            "actions":[],"decisions":[],"requests":[],"notes":"",
+            "next_wake":{"reason":"heartbeat","not_before":"2030-01-01T00:00:00Z"},
+            "continuity":"off","outcome":"idle","probe":false
+        }),
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-idle"), None).unwrap();
+    let mixed = metrics(&runtime, json!({"mandate":id}));
+    assert_eq!(
+        mixed["mandates"][0]["usage"]["progress"]["input_tokens"], 100,
+        "{mixed}"
+    );
+    assert_eq!(
+        mixed["mandates"][0]["usage"]["idle"]["cycles"], 1,
+        "{mixed}"
+    );
+    assert!(
+        mixed["mandates"][0]["usage"]["idle"]["input_tokens"].is_null(),
+        "{mixed}"
+    );
+    assert!(
+        mixed["mandates"][0]["usage"]["total"]["input_tokens"].is_null(),
+        "{mixed}"
+    );
+    assert!(
+        mixed["mandates"][0]["usage"]["total"]["cost_usd"].is_null(),
+        "{mixed}"
+    );
 
     // Two human writes undo the same recorded action: a status write back
     // to `proposed`, and a relay naming the action key. Counted once.

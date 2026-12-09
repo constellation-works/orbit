@@ -32,6 +32,7 @@ enum MetricsReference {
 
 /// One mandate's (or one baseline task's) four measures over the window.
 pub(super) struct MeasureInputs {
+    pub(super) cycles: Vec<Value>,
     pub(super) interventions: Vec<Value>,
     intervention_times: Vec<DateTime<Utc>>,
     pub(super) escalations: Vec<orbit_types::task::DecisionRequest>,
@@ -93,6 +94,7 @@ pub fn resident_metrics(
 
     let mut mandates = Vec::new();
     let mut totals = MeasureInputs {
+        cycles: Vec::new(),
         interventions: Vec::new(),
         intervention_times: Vec::new(),
         escalations: Vec::new(),
@@ -148,6 +150,7 @@ pub fn resident_metrics(
             &inputs,
             MetricsReportKind::Mandate,
         ));
+        totals.cycles.extend(inputs.cycles);
         totals.interventions.extend(inputs.interventions);
         totals.escalations.extend(inputs.escalations);
         totals.foreign_references.extend(inputs.foreign_references);
@@ -269,7 +272,38 @@ fn measure_task(
         span_end,
     );
     let (foreign_references, unreachable_references) = reference_summary(&references);
+    let mut cycles = Vec::new();
+    for (at, checkpoint) in &timed_checkpoints {
+        if *at < span_start || *at > span_end {
+            continue;
+        }
+        let evidence = crate::app::run::activity_invocation_evidence(rt, &checkpoint.run_id)?;
+        let invocations: Vec<_> = evidence
+            .iter()
+            .filter(|row| matches!(row.activity_id.as_str(), "cycle" | "cycle_fallback"))
+            .collect();
+        let measured = !invocations.is_empty() && invocations.iter().all(|row| row.usage.is_some());
+        let priced = measured && invocations.iter().all(|row| row.derived_cost_usd.is_some());
+        let sum = |f: fn(&orbit_types::telemetry::TokenUsage) -> u64| {
+            invocations
+                .iter()
+                .filter_map(|row| row.usage.as_ref())
+                .map(f)
+                .sum::<u64>()
+        };
+        cycles.push(json!({
+            "cycle": checkpoint.cycle, "run_id": checkpoint.run_id, "outcome": checkpoint.outcome,
+            "input_tokens": measured.then(|| sum(|u| u.input)),
+            "output_tokens": measured.then(|| sum(|u| u.output)),
+            "cache_read_tokens": measured.then(|| sum(|u| u.cache_read)),
+            "cache_create_tokens": measured.then(|| sum(|u| u.cache_create)),
+            "cache_create_1h_tokens": measured.then(|| sum(|u| u.cache_create_1h)),
+            "cost_usd": priced.then(|| invocations.iter()
+                .filter_map(|row| row.derived_cost_usd).sum::<f64>()),
+        }));
+    }
     Ok(MeasureInputs {
+        cycles,
         interventions,
         intervention_times,
         escalations,

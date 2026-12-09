@@ -122,6 +122,7 @@ rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`,
 derived read-only from task history, decision requests, checkpoints and audit
 rows:
 
+- provider token usage and model-price-derived cost, per cycle, total and split by progress or idle; missing usage or prices leave totals unavailable;
 - manual interventions (per mandate and per active mandate-day);
 - escalation load (per mandate-day and per human-day, median answer latency,
   share answered with the recommended option, expired-unanswered);

@@ -736,6 +736,8 @@ the checkpoints above, by `orbit resident metrics` ([ORB-21247]); none needs a n
 | Reversal rate | Share of resident decisions and actions later undone by a human within 7 days: a promoted task sent back to `proposed` or rejected, a reverted merge, a requeue undone, a relay with `reverses: <decision>`, a vetoed digest decision | Checkpoint `decisions[]` and `actions[]` with action keys, joined to later human writes on the same subject |
 | Recovery cost of a crashed cycle | Cycles that ended without an agent checkpoint; time from the dead cycle's start to the next good checkpoint; recovery cycle slot minutes; actions repeated (must be 0: slice 3's action ledger answers a retried completed action); human interventions needed | Cycle leases, `outcome: incomplete` checkpoints, run records, action keys (slice 3, [ORB-21244]) |
 
+**Provider usage.** Checkpoints identify cycle runs whose persisted model invocation counters and model-price-derived costs appear per cycle, split by `progress` and `idle`, and in total across outcomes. Missing counters or prices leave the corresponding total unavailable; native provider input and cache counters are not necessarily disjoint.
+
 **Baseline.** `orbit resident metrics --baseline <assignment>` computes the same measures, where
 they are derivable, from an interactive orchestration task's history. The first baseline is
 [ORB-21178]. Interventions and escalations are partly derivable from its comments. Reversals and

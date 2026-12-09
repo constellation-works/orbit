@@ -94,11 +94,23 @@ pub fn activity_invocation_evidence(
         },
     )?
     .into_iter()
-    .map(|record| ActivityInvocationEvidence {
-        execution: record.execution,
-        activity_id: record.activity_id,
-        provider: record.provider.unwrap_or(record.agent),
-        model: record.model,
+    .map(|record| {
+        let usage = orbit_types::telemetry::TokenUsage {
+            input: record.input_tokens,
+            output: record.output_tokens,
+            cache_read: record.cache_read_tokens,
+            cache_create: record.cache_create_tokens,
+            cache_create_1h: record.cache_create_1h_tokens,
+        };
+        ActivityInvocationEvidence {
+            execution: record.execution,
+            activity_id: record.activity_id,
+            provider: record.provider.unwrap_or(record.agent),
+            model: record.model,
+            usage: (!usage.is_unmeasured()).then_some(usage),
+            derived_cost_usd: record.derived_cost_usd,
+            provider_cost_usd: record.provider_cost_usd,
+        }
     })
     .collect())
 }

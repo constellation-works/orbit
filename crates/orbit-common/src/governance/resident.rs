@@ -227,8 +227,13 @@ const METRICS: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Metrics,
     cli_path: &["metrics"],
     tool_name: "orbit.resident.metrics",
-    tool_description: "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
-    cli_about: "Report resident interventions, escalation load, reversals and recovery cost",
+    tool_description: concat!(
+        "Report resident widening measures over a window (interventions, escalation load, ",
+        "reversals, crash-recovery cost, and cycle token usage and priced cost). Read-only. ",
+        "Measure definitions: the orbit skill's tool-surface-registry.md reference, ",
+        "section `Resident tools`."
+    ),
+    cli_about: "Report resident interventions, escalation load, reversals, recovery and usage",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
     params: &[METRICS_PARAMS, ATTRIBUTION],
