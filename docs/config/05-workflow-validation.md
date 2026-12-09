@@ -342,6 +342,7 @@ When `sync_base` rewrote the branch onto new base commits (`rewritten` in its ou
 - Both completion re-review rounds run the check on a rewritten head, whether or not the reviewer committed a repair, before the head is republished. A round whose head is unchanged and not rewritten records `skipped_unchanged_candidate` and builds nothing.
 - Unset or `[]`, nothing is added. Orbit supplies no toolchain default: name the check your workspace builds with, and keep it under the workspace's build budget.
 - A prose-only candidate that qualifies for [light delivery](04-workflow-tags.md#light-delivery-skip-review-and-skip-validation) still skips validation.
+- When a rewritten candidate qualifies for [unlocked-path narrowing](#revalidating-an-unlocked-path-repair), applicable post-sync checks still run ahead of `workflow.unlocked_path_validation_commands`.
 - Claimed leaves validate through `claim_validate` and do not run this check yet.
 
 ---
@@ -355,7 +356,7 @@ A conflict recovery, step recovery or final recovery that only reconciled prose 
 unlocked_path_validation_commands = ["make ci-fast"]
 ```
 
-When required validation runs on a candidate, Orbit compares the candidate's tree with the last tree this run passed the full `workflow.required_validation_commands` list on. If every changed path matches `workflow.unlocked_context_paths`, only these commands run. Any other change runs the full list, for example a rebase onto a base that brought a code change, because that combination has never been validated. The decision rests on the tree diff alone, never on what an agent reports it changed.
+When required validation runs on a candidate, Orbit compares the candidate's tree with the last tree this run passed the full `workflow.required_validation_commands` list on. If every changed path matches `workflow.unlocked_context_paths`, only these commands run (after any applicable `workflow.post_sync_check_commands` when base synchronization rewrote the head). Any other change runs the full list, for example a rebase onto a base that brought a code change, because that combination has never been validated. The decision rests on the tree diff alone, never on what an agent reports it changed.
 
 - Only a full pass becomes the comparison point. A narrowed pass does not, so successive prose repairs are always compared with code that passed the full list.
 - The comparison point lives in the memory of the Orbit process that ran the validation, where an agent cannot write it. A run resumed by another process, a claimed leaf, a changed required list and the first validation of a run all run the full list.
