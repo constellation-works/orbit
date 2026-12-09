@@ -937,10 +937,19 @@ function runsEmptyText() {
   return `No job runs${extra} in this workspace (${windowPhrase()}).`;
 }
 
+const RUN_SORT_LABELS = { state: "State", job: "Job", task: "Task", run_id: "Run ID", when: "When", duration: "Duration" };
+
+// The order the table is in now, so the scope line follows a column sort.
+function runSortPhrase() {
+  const { key, dir } = runSort;
+  if (key === "when") return dir === "asc" ? "oldest first" : "newest first";
+  return `sorted by ${RUN_SORT_LABELS[key] || key} ${dir === "asc" ? "ascending" : "descending"}`;
+}
+
 function runsScopeText() {
   let lead = "Every job run";
   if (runFilter === "failed") lead = "Failed, timed-out, and interrupted job runs";
-  const qualifiers = ["newest first", windowPhrase()];
+  const qualifiers = [runSortPhrase(), windowPhrase()];
   if (runTaskId) qualifiers.push(`task ${runTaskId}`);
   if (runJobId) qualifiers.push(`job ${runJobId}`);
   return `${lead}, ${qualifiers.join(", ")}.`;
@@ -948,7 +957,7 @@ function runsScopeText() {
 
 function runsScopeNote() {
   // The Running filter needs no scope line: the filter itself, the header's
-  // in-flight total and the newest-first sort already state the scope, so a
+  // in-flight total and the sort arrow already state the scope, so a
   // second line would restate the same fact above the table (STD-07). The
   // limit line below stays the single count line for that filter.
   if (runFilter === "running") return null;
@@ -958,7 +967,7 @@ function runsScopeNote() {
     title: "Failed includes failed, timed-out and interrupted job runs in the selected window. Health › Incidents › Errors lists step and event failures in that window.",
   });
   note.dataset.key = "runs-scope-note";
-  note.dataset.hash = `scope-${runFilter}-${getWindow()}-${runTaskId}-${runJobId}`;
+  note.dataset.hash = `scope-${runFilter}-${getWindow()}-${runTaskId}-${runJobId}-${runSort.key}-${runSort.dir}`;
   return note;
 }
 

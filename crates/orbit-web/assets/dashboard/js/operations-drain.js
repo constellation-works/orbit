@@ -396,7 +396,10 @@ function paintConcreteHostSelect(fleet, workspace) {
 function renderAutoDrainHead(payload) {
   const { capacity, phase, running, label, pulling, pullLabel } = autoDrainPhase(payload);
   updateDrainIndicators(pulling ? "pulling" : phase, pulling ? pullLabel : label);
-  if (!isAggregateView()) paintRailDrainReading({
+  // The rail reads the board's own host. A follower picked in the card, like
+  // an aggregate card, shows its state in the card only; the fleet poll keeps
+  // the rail on the board's row, so a card poll never overwrites it.
+  if (!isAggregateView() && !boardDrainHost) paintRailDrainReading({
     phase: pulling ? "pulling" : phase,
     used: capacity.active_leaf_runs ?? capacity.occupancy?.active_leaf_runs ?? null,
     ceiling: capacity.max_active_leaf_runs ?? null,
