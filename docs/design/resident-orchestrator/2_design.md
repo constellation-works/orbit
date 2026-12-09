@@ -228,29 +228,32 @@ workspace and marks it due when:
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
 the heartbeat; validated minimum 5 min, checked at clock ticks) and no cycle is live. The sweep is an
 independent reason, not a second heartbeat: `sweep_minutes` is at least the floor, and a sweep due with
-no change starts a model cycle unless the heartbeat is due in the same check
-(below).
+no change starts a model cycle unless the heartbeat is due in the same check and its complete
+qualifying attention read permits the unchanged skip (below).
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When the heartbeat is the only due reason, or the only other one is a sweep due in the same
-check, and the watched baseline is unchanged, the cycle
-entry point can record an `unchanged` checkpoint and return without starting a model cycle, but
-only while all of these hold: the deadline has not passed, no maintenance notice is open, the
-previous checkpoint exists and did not end `incomplete` or `handoff`, and no request the resident
-raised on the assignment, or on a task in its baseline, is still open. Otherwise the heartbeat
-runs the model cycle. A coincident sweep does not prevent the skip when it finds nothing new: its one read
-is the qualifying attention for the mandate's covered workspaces and rights (the items the
-would-wake log records), which lies outside the wake items. The sweep records that read's digest in the
-grant, and the combined wake skips only when it equals the previous sweep's (a mandate with no
-earlier read compares against an empty one) and the baseline is unchanged, under every guard above. A sweep
-that finds a changed item (`digest_changed`), new or changed attention, or cannot read attention, a
-sweep due alone and any other reason run the model cycle. Only a sweep reads attention: the wake
-digest and the due decision of every other wake ignore it. The
-common mandate whose sweep equals its heartbeat therefore costs no model cycles while idle. The configured heartbeat is not a maximum interval between model cycles. With
-`sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
-permitting, except when the sweep falls due in the same check as the heartbeat and nothing changed;
-a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
-the sweep interval rather than unchanged checks.
+check, and the watched baseline is unchanged, the cycle entry point can record an `unchanged`
+checkpoint and return without starting a model cycle, but only while all of these hold: the deadline
+has not passed, no maintenance notice is open, the previous checkpoint exists and did not end
+`incomplete` or `handoff`, and no request the resident raised on the assignment, or on a task in its
+baseline, is still open. Otherwise the heartbeat runs the model cycle. A coincident sweep also needs
+a complete qualifying attention read for the mandate's covered workspaces and rights (the items the
+would-wake log records). A complete read advances the digest stored in the grant; the combined wake
+skips only when that digest matches the last complete read (an assignment with no earlier read
+compares against an empty one), the watched baseline is unchanged and every guard above passes. A
+failed, degraded, truncated or unresolved-workspace read starts the model cycle even if no visible
+items changed, and leaves the last complete digest untouched until a complete read is available. A
+sweep that finds a changed item (`digest_changed`), new or changed attention, a sweep due alone and
+any other wake reason also run the model cycle. Only a sweep reads attention: the wake digest and the
+due decision of every other wake ignore it. A mandate whose sweep equals its heartbeat therefore
+costs no model cycles while idle when complete attention reads keep matching and no other wake or
+skip guard applies. The configured heartbeat is not a maximum interval between model cycles. With
+`sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle permitting,
+except when the sweep falls due in the same check as the heartbeat, the watch baseline is unchanged,
+the complete attention read matches the previous one and no other skip guard applies; a sweep shorter
+than the heartbeat runs first, so an idle mandate gets model cycles at the sweep interval rather
+than unchanged checks.
 
 The wake digest is a hash over the facts that can change what a cycle should do:
 
@@ -289,10 +292,13 @@ for faster reaction. The validated floor minimum is 5 min; the clock cadence is 
 The clock observes the floor at each tick, so the floor takes effect at the first tick at or after it
 elapses. A busy mandate whose qualifying changes arrive on every tick starts one model cycle per floor
 interval and sees all
-accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
-sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
-than the heartbeat, and a sweep that falls due together with a heartbeat records `unchanged` while
-nothing changed, attention included.
+accumulated changes together. With complete unchanged attention and no other wake reason, an idle
+mandate with `sweep_minutes` set starts one model cycle per sweep interval; unchanged heartbeat
+checks fill the time between sweeps only when the sweep is longer than the heartbeat. A sweep due
+with the heartbeat records `unchanged` only when the watch baseline and complete qualifying attention
+read are unchanged and every skip guard passes. An incomplete, degraded or truncated attention read
+starts a model cycle and leaves the last complete digest in place until a complete read can be
+compared with it.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),

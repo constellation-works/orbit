@@ -11,10 +11,16 @@ Cadence, and relaying grants and directions verbatim. Mandates and the operator 
 ## Cadence: floor, heartbeat and sweep
 
 The **heartbeat** is the longest a resident goes without a check. An unchanged
-heartbeat check (the heartbeat alone, or with a sweep due in the same check)
-writes an `unchanged` checkpoint without a model cycle; changed wake items, open
-requests, deadlines, a mandate reopened after a handoff, a sweep due alone and
-other wake reasons still run a cycle.
+heartbeat check (alone or with a sweep due in the same check) writes an
+`unchanged` checkpoint without a model cycle only when its wake items are
+unchanged and every applicable skip guard passes.
+
+A coincident sweep also needs a complete qualifying attention read that
+matches the last complete read. An incomplete sweep read starts a model cycle
+and leaves the last complete digest in place.
+
+Changed wake items, open requests, deadlines, a mandate reopened after a
+handoff, a sweep due alone and other wake reasons still run a cycle.
 
 The **floor** is the shortest gap between two cycles, however much changes; it
 bounds cost when the resident has something to react to. Between them, each
@@ -43,10 +49,17 @@ the last cycle that started a model (from task creation before the first), so an
 unchanged heartbeat check does not reset it.
 
 A sweep that falls due in the same check as the heartbeat does not prevent the
-unchanged skip: with every wake item and the attention the sweep reads unchanged,
-and no guard above in play, the
-check records `unchanged` and starts no model. A `sweep_minutes` equal to
-`heartbeat_minutes` therefore adds no model cycles on an idle resident.
+unchanged skip when every wake item is unchanged, no guard above applies, and
+the sweep gets a complete qualifying attention read whose digest matches the
+last complete read.
+
+A failed, degraded, truncated or unresolved-workspace read starts a model cycle
+even when its visible items are unchanged; it does not replace the last
+complete digest. The next complete read is compared with that baseline, and a
+match can restore the unchanged skip.
+
+A `sweep_minutes` equal to `heartbeat_minutes` therefore adds no model cycles
+on an idle resident while complete attention reads keep matching.
 
 A change, new attention the mandate's rights can act on, an open request, a deadline or any other wake reason still runs the
 cycle. For a model look on a quiet mandate, set the sweep shorter than the
