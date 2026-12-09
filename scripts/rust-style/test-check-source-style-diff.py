@@ -237,6 +237,16 @@ CHAINED_CONST = (
     "mod inner {\n    use super::Pair;\n\n    const A: u32 = Pair {\n        // Why one.\n"
     "        left: 1,\n    }\n    .value();\n"
 )
+# The same chained initializer with a comment between `}` and the chain: rustfmt keeps
+# the comment attached to the continuation, so no R12 blank line is owed.
+CHAINED_COMMENTED_LINE = CHAINED_CONST.replace(
+    "        left: 1,\n    }\n    .value();\n",
+    "        left: 1,\n    }\n    // Explain value projection.\n    .value();\n",
+)
+CHAINED_COMMENTED_BLOCK = CHAINED_CONST.replace(
+    "        left: 1,\n    }\n    .value();\n",
+    "        left: 1,\n    }\n    /* Explain value projection. */\n    .value();\n",
+)
 
 
 def run_git(root, *args):
@@ -948,6 +958,36 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/chained.rs:19: R12: no blank line before this top-level item", result.stderr)
+
+    def test_commented_method_chain_after_a_multiline_const_initializer_is_not_an_item(self):
+        for name, fixture in (
+            ("line", CHAINED_COMMENTED_LINE),
+            ("block", CHAINED_COMMENTED_BLOCK),
+        ):
+            with self.subTest(comment=name):
+                root, base = make_repo(self)
+                commit(
+                    root,
+                    {"src/chained.rs": fixture + "\n    const B: u32 = 2;\n}\n" + TAIL},
+                    "chain a const past a comment",
+                )
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_comment_before_adjacent_const_after_a_chained_initializer_still_fails(self):
+        root, base = make_repo(self)
+        commit(
+            root,
+            {
+                "src/chained.rs": CHAINED_COMMENTED_LINE
+                + "    // Docs for B.\n    const B: u32 = 2;\n}\n"
+                + TAIL
+            },
+            "crowd the next const",
+        )
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/chained.rs:20: R12: no blank line before this top-level item", result.stderr)
 
     def test_seeded_blank_line_fails_and_corrected_passes(self):
         root, base = make_repo(self)

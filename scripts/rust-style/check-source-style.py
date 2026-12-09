@@ -362,6 +362,8 @@ def unit_last_row(lines, head_row, end, depth):
 
     An item ends where a `;` or a closing brace returns to `depth`; a following row that
     opens with `.` or `?` continues the expression, as in `Pair { .. }\n.value();`.
+    Comment-only rows between the closing row and the continuation belong to the
+    item, as in `Pair { .. }\n// why\n.value();`.
     """
     unit_end = head_row
     while unit_end < end:
@@ -370,6 +372,8 @@ def unit_last_row(lines, head_row, end, depth):
             break
         if current.end_depth == depth and depth in current.closes:
             following = unit_end + 1
+            while following < end and is_comment_only(lines[following]):
+                following += 1
             if following < end and continues_expression(lines[following], depth):
                 unit_end = following
                 continue
