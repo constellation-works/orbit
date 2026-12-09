@@ -2376,7 +2376,7 @@ Read-only history does not need the same dependencies as live execution: retired
 - [ORB-22844] — Remove the verify_finding tool alongside the retired routines.
 - [ORB-23301] — Carry fault and fault_evidence on final-recovery decisions.
 - [ORB-24328] — Admit a moved HEAD on a published review settlement for the exact final candidate.
-- [ORB-24639] — Invalidate workspace-local activity copies when a new mutating tool lands.
+- [ORB-24639] — Keep older disallow-list response-correction activity copies loading: asset load admits a disallow list that omits a later mutating tool, and dispatch denies every mutating tool the list lacks.
 - [ORB-24993] — Resume a delivery on requeue when publication was preserved.
 - [ORB-25144] — Condition publication on the invocation's authority.
 - [ORB-25393] — Normalize an exit-0 failed envelope naming a well-formed kind to a blocker.
