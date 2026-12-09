@@ -128,11 +128,19 @@ is pending is not an answerable decision.
 
 ### A warn that keeps standing
 
-The brief's `standing_warns` lists each warn or blocked reason the last
-checkpoint restated: `kind`, `subject`, `reason`, `restated_checkpoints` and a
-`state`. A warn that three checkpoints in a row restate with the same wording
-and no change is not working: escalate it once. Never write "still stands" a
-fourth time.
+The brief's `standing_warns` lists each warn or blocked reason the newest
+observed checkpoint restated: `kind`, `subject`, `reason`,
+`restated_checkpoints` and a `state`.
+
+- `restated_checkpoints` counts the consecutive observed checkpoints carrying
+  the same wording, skipping a synthesized `incomplete` checkpoint and an
+  escalation-only `warn-escalation` checkpoint for the same subject: neither
+  counts nor ends the streak.
+- Three observed restatements with no change escalate once; never write
+  "still stands" a fourth time.
+- Only an ordinary observed gap restarts the count: a checkpoint you wrote
+  with neither the `warn`/`blocked` entry nor a `warn-escalation` entry for
+  the same subject. A reworded ask is a new ask and counts from one.
 
 - `restated`: fewer than three. Carry on.
 - `escalate`: do this cycle's one escalation, below.
@@ -162,9 +170,10 @@ On `escalate`, in this order:
    `warn-escalation`, `subject` the same key (or task id) as the `warn` or
    `blocked` entry, `ref` the decision id or the escalated notice's key. Keep
    the `warn` or `blocked` entry in that checkpoint too, as in every cycle the
-   ask stands. The entry is what keeps the next cycles from escalating again;
-   an `incomplete` checkpoint between them does not end the count. A reworded
-   ask is a new ask and counts from one.
+   ask stands.
+   - The entries are what keep the next cycles from escalating again, under
+     the counting rules above: only an ordinary observed gap restarts the
+     count, and a reworded ask counts from one.
 
 ### Request comment shape
 
