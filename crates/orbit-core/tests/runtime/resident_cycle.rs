@@ -3051,6 +3051,98 @@ PY
 
 #[cfg(unix)]
 #[test]
+fn a_rejected_conversation_is_not_retried_after_a_fallback_that_records_no_id() {
+    let fx = isolated_fixture!(
+        a_rejected_conversation_is_not_retried_after_a_fallback_that_records_no_id
+    );
+    let bin_dir = tempfile::tempdir().unwrap();
+    let program = bin_dir.path().join("codex");
+    let invocations_log = bin_dir.path().join("invocations.jsonl");
+    let fresh_count = bin_dir.path().join("fresh-count");
+    // Fresh launches emit `th-old`, then no id, then `th-new`; resuming
+    // `th-old` is rejected as expired.
+    let script = format!(
+        r#"#!/bin/sh
+cat >/dev/null
+python3 - '{log}' '{count}' "$@" <<'PY'
+import json, pathlib, sys
+log, count, args = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3:]
+with log.open('a') as f:
+    f.write(json.dumps(args) + '\n')
+thread = None
+if "resume" in args:
+    if args[args.index("resume") + 1] == "th-old":
+        sys.stderr.write("session th-old has expired\n")
+        sys.exit(1)
+else:
+    fresh = int(count.read_text()) if count.exists() else 0
+    count.write_text(str(fresh + 1))
+    thread = ["th-old", None, "th-new"][fresh]
+envelope = {{"schemaVersion": 1, "status": "success", "result": {{"outcome": "idle", "summary": "ok"}}, "error": None}}
+if thread:
+    print(json.dumps({{"type": "thread.started", "thread_id": thread}}))
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": json.dumps(envelope)}}}}))
+print(json.dumps({{"type": "turn.completed", "usage": {{}}}}))
+PY
+"#,
+        log = invocations_log.display(),
+        count = fresh_count.display()
+    );
+    fx.install_codex(&program, script);
+    let (watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
+    let now = Utc::now();
+
+    // (continuity, conversation_ref, continuity_reason) each brief must show.
+    let expected = [
+        ("rebuilt", Value::Null, json!("no_saved_conversation")),
+        ("resumed", json!("th-old"), Value::Null),
+        ("rebuilt", Value::Null, json!("no_saved_conversation")),
+        ("resumed", json!("th-new"), Value::Null),
+    ];
+    for (index, (continuity, reference, reason)) in expected.iter().enumerate() {
+        let run = fx.cycle_run(&mandate, &format!("resident-rejected-{index}"));
+        fx.update_task(
+            &watched,
+            TaskUpdateParams {
+                status: Some(if index % 2 == 0 {
+                    TaskStatus::Blocked
+                } else {
+                    TaskStatus::Backlog
+                }),
+                ..Default::default()
+            },
+        );
+        let brief = fx.begin_cycle(&run, now + Duration::minutes(130 * index as i64));
+        assert_eq!(brief["continuity"], *continuity, "cycle {index}: {brief}");
+        assert_eq!(brief["conversation_ref"], *reference, "cycle {index}");
+        assert_eq!(brief["continuity_reason"], *reason, "cycle {index}");
+        assert!(fx.dispatch_cycle(&run, &brief).unwrap(), "cycle {index}");
+        fx.write_checkpoint(
+            &brief,
+            &run,
+            json!({"continuity": continuity, "conversation_ref": null}),
+        );
+        fx.finish_cycle(&run);
+    }
+
+    let calls: Vec<Vec<String>> = std::fs::read_to_string(&invocations_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let resumed = |call: &[String], id: &str| call.windows(2).any(|pair| pair == ["resume", id]);
+    // Cycle 1 fresh; cycle 2 rejected resume then fresh fallback; cycle 3
+    // fresh without retrying `th-old`; cycle 4 resumes `th-new`.
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    assert!(calls[0].iter().all(|arg| arg != "resume"), "{calls:?}");
+    assert!(resumed(&calls[1], "th-old"), "{calls:?}");
+    assert!(calls[2].iter().all(|arg| arg != "resume"), "{calls:?}");
+    assert!(calls[3].iter().all(|arg| arg != "resume"), "{calls:?}");
+    assert!(resumed(&calls[4], "th-new"), "{calls:?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn instructed_checkpoint_preserves_conversation_ref_across_two_resumed_cycles() {
     let fx = isolated_fixture!(
         instructed_checkpoint_preserves_conversation_ref_across_two_resumed_cycles

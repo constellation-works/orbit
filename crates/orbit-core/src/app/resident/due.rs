@@ -675,20 +675,38 @@ pub(crate) fn resumable_conversation(
     if let Some(reason) = continuity_rebuild_reason(history, cycle) {
         return Err(reason);
     }
-    let recorded = history
-        .iter()
-        .rev()
-        .filter(|entry| entry.event == RESIDENT_CONVERSATION_REF_EVENT)
-        .filter_map(|entry| {
-            serde_json::from_str::<ResidentConversationNote>(entry.note.as_deref()?).ok()
-        })
-        .find(|note| note.cycle != cycle)
-        .map(|note| (note.crew, note.reference));
+    // The newest event wins: a rebuild after the newest recorded conversation
+    // means that conversation was rejected, and no later cycle recorded a new
+    // one (a fresh fallback may emit no ID), so it must not be retried.
+    let mut recorded = None;
+    let mut rebuilt_cycle = None;
+    for entry in history.iter().rev() {
+        if entry.event == RESIDENT_CONVERSATION_REF_EVENT {
+            let note = entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<ResidentConversationNote>(note).ok());
+            if let Some(note) = note.filter(|note| note.cycle != cycle) {
+                recorded = Some((note.crew, note.reference));
+                break;
+            }
+        } else if entry.event == RESIDENT_CONTINUITY_REBUILT_EVENT {
+            let note = entry.note.as_deref().map(ResidentContinuityNote::parse);
+            if let Some(note) = note.filter(|note| note.cycle != cycle) {
+                rebuilt_cycle = Some(note.cycle);
+                break;
+            }
+        }
+    }
     let saved = recorded.or_else(|| {
         let last = checkpoints
             .iter()
             .rev()
             .find(|c| c.outcome != "unchanged")?;
+        // A checkpoint older than the rebuild may carry the rejected reference.
+        if rebuilt_cycle.is_some_and(|rebuilt| last.cycle != rebuilt) {
+            return None;
+        }
         Some((last.crew.clone(), last.conversation_ref.clone()?))
     });
     let Some((crew, reference)) = saved else {
