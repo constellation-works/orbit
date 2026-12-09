@@ -110,4 +110,15 @@ jobs:
         shell: bash
         env:
           SMOKE_NPM_INSTALL_TAG: ${{ inputs.tag || '' }}
-        run: ./scripts/release/smoke-npm-install.sh
+        run: |
+          set -euo pipefail
+          # The checkout decides the layout: releases cut before the scripts/
+          # subject folders carry the smoke at scripts/ and no release/ copy.
+          if [[ -f scripts/release/smoke-npm-install.sh ]]; then
+            ./scripts/release/smoke-npm-install.sh
+          elif [[ -f scripts/smoke-npm-install.sh ]]; then
+            ./scripts/smoke-npm-install.sh
+          else
+            echo "No npm install smoke script in this checkout" >&2
+            exit 1
+          fi

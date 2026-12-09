@@ -412,8 +412,10 @@ The tag assertion can be tested without network access:
 
 ## Npm-install smoke: two artifacts
 
-The workflow checks out `scripts/release/smoke-npm-install.sh` and `server.json` from the
-trigger ref, while the script installs the exact package version declared by
+The workflow checks out `server.json` and the smoke script from the trigger ref. It runs
+`scripts/release/smoke-npm-install.sh`, or, on a ref that predates the `scripts/` subject
+folders, the flat copy directly under `scripts/`, so a manual `tag` run of an older release
+uses that release's own script. The script installs the exact package version declared by
 that metadata from npm. The checked-out release contract and published package
 are independently available until npm publication completes.
 
