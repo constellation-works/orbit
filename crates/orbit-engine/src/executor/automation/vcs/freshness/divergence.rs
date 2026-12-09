@@ -3,10 +3,10 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::super::remote_probe::{exact_remote_branch_sha, remote_ref_output};
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, commit_sha, git_output, resolve_worktree_start_point,
 };
+use crate::executor::automation::vcs::remote_probe::{exact_remote_branch_sha, remote_ref_output};
 
 #[derive(Debug, Clone)]
 pub(in crate::executor::automation::vcs) struct BranchFreshness {

@@ -1,6 +1,6 @@
 use clap::Args;
 
-use super::super::role::CliCheckoutRole;
+use crate::command::workspace::role::CliCheckoutRole;
 
 #[derive(Args)]
 pub struct WorkspaceInitArgs {

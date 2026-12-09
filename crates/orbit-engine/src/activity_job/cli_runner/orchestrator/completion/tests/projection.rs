@@ -4,8 +4,10 @@ use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use serde_json::json;
 use std::time::Duration;
 
-use super::super::super::super::supervisor::CapturedOutput;
-use super::super::super::completion::{ProviderExit, print_budget_exhausted, project_completion};
+use crate::activity_job::cli_runner::orchestrator::completion::{
+    ProviderExit, print_budget_exhausted, project_completion,
+};
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
 use crate::activity_job::cli_runner::tests::test_support::TestHost;
 
 pub(super) fn project(stalled: bool, timed_out: bool) -> crate::DispatchOutcome {

@@ -350,7 +350,7 @@ pub fn validate_workspace_registry(
             }
         }
     }
-    super::super::publication::validate_publication_bindings(registry, context)?;
+    crate::workspace_registry::publication::validate_publication_bindings(registry, context)?;
     Ok(changed)
 }
 

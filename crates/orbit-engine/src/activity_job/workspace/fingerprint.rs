@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::SystemTime;
 
-use super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 use crate::executor::automation::vcs::git::{GitBytesOutcome, git_run_bytes};
 
 // Fingerprint parsing and recovery patches require uncolored a/ and b/

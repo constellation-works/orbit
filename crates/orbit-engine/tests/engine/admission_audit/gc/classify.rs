@@ -11,7 +11,7 @@ use super::support::*;
 /// A directory whose `.git` link still resolves may be a moved worktree that
 /// `git worktree repair` brings back, so GC leaves it for an operator.
 fn gc_keeps_an_unregistered_directory_whose_git_link_still_resolves() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_keeps_an_unregistered_directory_whose_git_link_still_resolves"
     )) {
@@ -49,7 +49,7 @@ fn gc_keeps_an_unregistered_directory_whose_git_link_still_resolves() {
 
 /// A leftover is reclaimed only on the same gates as any worktree.
 fn gc_keeps_a_leftover_whose_task_is_not_settled() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_keeps_a_leftover_whose_task_is_not_settled"
     )) {
@@ -82,7 +82,7 @@ fn gc_keeps_a_leftover_whose_task_is_not_settled() {
 
 #[test]
 fn gc_ownership_contracts() {
-    super::super::run_family(
+    crate::admission_audit::run_family(
         concat!(module_path!(), "::gc_ownership_contracts"),
         module_path!(),
         &[

@@ -38,9 +38,9 @@ impl Commands {
                 dispatch_init,
             ),
             Commands::Workspace(command) => {
-                use super::super::workspace::WorkspacePublicationSubcommand;
-                use super::super::workspace::WorkspaceSourceRemoteSubcommand;
-                use super::super::workspace::WorkspaceSubcommand;
+                use crate::command::workspace::WorkspacePublicationSubcommand;
+                use crate::command::workspace::WorkspaceSourceRemoteSubcommand;
+                use crate::command::workspace::WorkspaceSubcommand;
                 // `app::workspace::exec` authorizes the governed `remove` and confirmed
                 // `teardown`, so no governed operation is declared here.
                 let (subcommand, runtime_need) = match &command.command {
@@ -109,7 +109,7 @@ impl Commands {
                 operation
             }
             Commands::Config(command) => {
-                use super::super::config::ConfigSubcommand;
+                use crate::command::config::ConfigSubcommand;
                 let subcommand = match &command.command {
                     ConfigSubcommand::Show(_) => "show",
                     ConfigSubcommand::Get(_) => "get",
@@ -132,7 +132,7 @@ impl Commands {
                 operation
             }
             Commands::Host(command) => {
-                use super::super::host::HostSubcommand;
+                use crate::command::host::HostSubcommand;
                 let (subcommand, target_id) = match &command.command {
                     HostSubcommand::Add(args) => ("add", Some(args.ssh_target.as_str())),
                     HostSubcommand::List(_) => ("list", None),
@@ -196,7 +196,7 @@ impl Commands {
                 operation
             }
             Commands::Run(command) => {
-                use super::super::run::RunSubcommand;
+                use crate::command::run::RunSubcommand;
                 let (subcommand, target_type, target_id, runtime_need) = match &command.command {
                     RunSubcommand::Auto(_) => (
                         "auto",
@@ -303,7 +303,7 @@ impl Commands {
                 )
             }
             Commands::Gc(command) => {
-                use super::super::gc::GcTarget;
+                use crate::command::gc::GcTarget;
                 let (target, runtime_need) = match &command.target {
                     GcTarget::Worktrees(_) => ("worktrees", RuntimeNeed::Required),
                     // Tmp GC must observe pending/running/retrying rows without bootstrap
@@ -329,7 +329,7 @@ impl Commands {
                 )
             }
             Commands::Clock(command) => {
-                use super::super::clock::ClockSubcommand;
+                use crate::command::clock::ClockSubcommand;
                 let subcommand = match &command.command {
                     ClockSubcommand::Status => "status",
                     ClockSubcommand::Pause => "pause",
@@ -375,7 +375,7 @@ impl Commands {
                 operation
             }
             Commands::Routine(command) => {
-                use super::super::routine::RoutineSubcommand;
+                use crate::command::routine::RoutineSubcommand;
                 // The two governed verbs open a runtime so the routine app's
                 // `exec` can decide and audit; the rest stay runtime-free.
                 let (subcommand, target_id, toggle) = match &command.command {
@@ -410,7 +410,7 @@ impl Commands {
                 CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine)
             }
             Commands::Script(command) => {
-                use super::super::script::ScriptSubcommand;
+                use crate::command::script::ScriptSubcommand;
                 let (subcommand, target_id, runtime_need) = match &command.command {
                     ScriptSubcommand::List(_) => ("list", None, RuntimeNeed::ReadOnly),
                     ScriptSubcommand::Show(args) => {
@@ -439,9 +439,9 @@ impl Commands {
                 )
             }
             Commands::Task(command) => {
-                use super::super::task::TaskInvocation;
-                use super::super::task::TaskPublicationSubcommand;
-                use super::super::task::TaskSubcommand;
+                use crate::command::task::TaskInvocation;
+                use crate::command::task::TaskPublicationSubcommand;
+                use crate::command::task::TaskSubcommand;
                 let (subcommand, target_type, target_id) = match &command.command {
                     // The registry-derived task verbs take their runtime need,
                     // audit metadata and id routing from the spec.
@@ -567,7 +567,7 @@ impl Commands {
             }
             // The agent scorecards are registry-driven like codebase.
             Commands::Agents(command) => {
-                use super::super::agents::AgentsSubcommand;
+                use crate::command::agents::AgentsSubcommand;
                 match &command.command {
                     AgentsSubcommand::Operation(invocation) => {
                         registry_operation(invocation, core_dispatch!(Agents))
@@ -615,7 +615,7 @@ impl Commands {
                 core_dispatch!(Log),
             ),
             Commands::Doctor(command) => {
-                use super::super::doctor::DoctorSubcommand;
+                use crate::command::doctor::DoctorSubcommand;
                 // Inspection avoids reconciliation on open: the bare report
                 // changes no durable state (STD-01 §R31), so it opens the
                 // write-free runtime and creates or migrates no store before
@@ -677,7 +677,7 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Automation))
             }
             Commands::Job(command) => {
-                use super::super::job::JobSubcommand;
+                use crate::command::job::JobSubcommand;
                 let (subcommand, target_id, job_run_id) = match &command.command {
                     JobSubcommand::List(_) => ("list", None, None),
                     JobSubcommand::Show(args) => ("show", Some(args.job_id.as_str()), None),
@@ -750,7 +750,7 @@ impl Commands {
                 .plugin_callback_entry_point(true)
             }
             Commands::Plugin(command) => {
-                use super::super::plugin::{PluginSecretSubcommand, PluginSubcommand};
+                use crate::command::plugin::{PluginSecretSubcommand, PluginSubcommand};
                 let (subcommand, target_id) = match &command.command {
                     PluginSubcommand::Add(args) => ("add", Some(args.source.clone())),
                     PluginSubcommand::Upgrade(args) => ("upgrade", Some(args.name.clone())),
@@ -813,7 +813,7 @@ impl Commands {
                 )
             }
             Commands::Mcp(command) => {
-                use super::super::mcp::McpSubcommand;
+                use crate::command::mcp::McpSubcommand;
                 let subcommand = match &command.command {
                     McpSubcommand::Init(_) => "init",
                     McpSubcommand::Remove(_) => "remove",
@@ -853,7 +853,7 @@ impl Commands {
                 operation
             }
             Commands::Web(command) => {
-                use super::super::web::WebSubcommand;
+                use crate::command::web::WebSubcommand;
                 let subcommand = match &command.command {
                     WebSubcommand::Serve(_) => "serve",
                     WebSubcommand::Connect(_) => "connect",
@@ -872,7 +872,7 @@ impl Commands {
                 operation
             }
             Commands::Skill(command) => {
-                use super::super::skill::SkillSubcommand;
+                use crate::command::skill::SkillSubcommand;
                 let (subcommand, target_id) = match &command.command {
                     SkillSubcommand::List(_) => ("list", None),
                     SkillSubcommand::Show(args) => ("show", Some(args.name.as_str())),

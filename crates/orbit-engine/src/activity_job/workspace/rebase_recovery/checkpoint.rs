@@ -2,10 +2,10 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-use super::super::fingerprint::git_stdout;
-use super::super::{DispatchError, WorktreeBoundaryGuard};
 use super::intent::ResolutionIntentSlot;
 use super::metadata::RecoveryMetadata;
+use crate::activity_job::workspace::fingerprint::git_stdout;
+use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
 
 pub(in crate::activity_job::workspace) struct RebaseRecoveryCheckpoint {
     pub(super) metadata: RecoveryMetadata,

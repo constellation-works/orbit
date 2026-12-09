@@ -5,10 +5,10 @@ use orbit_types::task::Task;
 use orbit_types::workflow::MergeMessage;
 use std::path::Path;
 
-use super::super::forge_text;
-use super::super::git::{git_command_success, git_output_raw};
 use super::message::{InnerCommit, squash_merge_message};
 use crate::context::{HostEnvironment, PrConfig, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::forge_text;
+use crate::executor::automation::vcs::git::{git_command_success, git_output_raw};
 
 /// Record and field separators in the inner-commit log.
 const FIELD: char = '\u{1f}';

@@ -28,7 +28,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 
 const SLOT_COUNT: usize = 16;
 

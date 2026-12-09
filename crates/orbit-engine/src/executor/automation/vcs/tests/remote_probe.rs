@@ -6,8 +6,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-use super::super::freshness::remote_branch_sha;
-use super::super::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
 
 const STUB_GIT: &str = r#"#!/bin/sh
 set -eu
@@ -89,83 +89,92 @@ fn branch_lookup_retries_only_supervisor_timeouts_with_a_bounded_budget() {
         move || clock.get(),
         || {
             with_supervisor_seam(seam, || {
-                super::super::remote_probe::with_remote_probe_backoff(10, || {
-                    let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-                    for (timeouts, response, refusal, calls) in [
-                        (1, format!("{sha}\trefs/heads/candidate\n"), "", 2),
-                        (1, String::new(), "", 2),
-                        (100, String::new(), "", 3),
-                        (0, String::new(), "fatal: Authentication failed", 1),
-                        (0, String::new(), "fatal: connection timed out", 1),
-                        (1, String::new(), "fatal: Authentication failed", 2),
-                    ] {
-                        for (name, value) in [
-                            ("count", "0".to_string()),
-                            ("timeouts", timeouts.to_string()),
-                            ("response", response.clone()),
-                            ("refusal", refusal.to_string()),
+                crate::executor::automation::vcs::remote_probe::with_remote_probe_backoff(
+                    10,
+                    || {
+                        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                        for (timeouts, response, refusal, calls) in [
+                            (1, format!("{sha}\trefs/heads/candidate\n"), "", 2),
+                            (1, String::new(), "", 2),
+                            (100, String::new(), "", 3),
+                            (0, String::new(), "fatal: Authentication failed", 1),
+                            (0, String::new(), "fatal: connection timed out", 1),
+                            (1, String::new(), "fatal: Authentication failed", 2),
                         ] {
-                            fs::write(root.join(name), value).unwrap();
-                        }
-                        let began = observed.get();
-                        let result =
-                            remote_branch_sha(&orbit_common::Env::capture(), &root, "candidate");
-                        assert!(
-                            observed.get().duration_since(began)
-                                >= Duration::from_secs(timeouts.min(3)),
-                            "stalled reads must reach their supervised deadlines"
-                        );
-                        if timeouts == 100 {
-                            let error = result
-                                .expect_err("remote reads must exhaust a bounded retry budget");
-                            assert!(
-                                error.is_timeout(),
-                                "timeout classification survives: {error}"
+                            for (name, value) in [
+                                ("count", "0".to_string()),
+                                ("timeouts", timeouts.to_string()),
+                                ("response", response.clone()),
+                                ("refusal", refusal.to_string()),
+                            ] {
+                                fs::write(root.join(name), value).unwrap();
+                            }
+                            let began = observed.get();
+                            let result = remote_branch_sha(
+                                &orbit_common::Env::capture(),
+                                &root,
+                                "candidate",
                             );
-                            let message = error.to_string();
                             assert!(
-                                message.contains("branch freshness ls-remote probe"),
-                                "{message}"
+                                observed.get().duration_since(began)
+                                    >= Duration::from_secs(timeouts.min(3)),
+                                "stalled reads must reach their supervised deadlines"
                             );
-                            assert!(message.contains("3 attempts"), "{message}");
-                            assert!(message.contains("per-attempt timeout=1000ms"), "{message}");
-                            assert!(message.contains("backoff=30ms"), "{message}");
-                            let elapsed = message
-                                .split("elapsed=")
-                                .nth(1)
-                                .unwrap()
-                                .split("ms")
-                                .next()
-                                .unwrap()
-                                .parse::<u64>()
-                                .unwrap();
-                            assert!(
-                                elapsed >= 30,
-                                "elapsed includes attempts and backoff: {message}"
-                            );
-                        } else if !refusal.is_empty() {
-                            let error = result
-                                .expect_err("a completed Git refusal must stop the read retry");
-                            assert!(
-                                !error.is_timeout(),
-                                "a diagnostic is not a deadline: {error}"
-                            );
-                            assert!(error.to_string().contains(refusal), "{error}");
-                        } else {
-                            let expected = (!response.is_empty()).then(|| sha.to_string());
+                            if timeouts == 100 {
+                                let error = result
+                                    .expect_err("remote reads must exhaust a bounded retry budget");
+                                assert!(
+                                    error.is_timeout(),
+                                    "timeout classification survives: {error}"
+                                );
+                                let message = error.to_string();
+                                assert!(
+                                    message.contains("branch freshness ls-remote probe"),
+                                    "{message}"
+                                );
+                                assert!(message.contains("3 attempts"), "{message}");
+                                assert!(
+                                    message.contains("per-attempt timeout=1000ms"),
+                                    "{message}"
+                                );
+                                assert!(message.contains("backoff=30ms"), "{message}");
+                                let elapsed = message
+                                    .split("elapsed=")
+                                    .nth(1)
+                                    .unwrap()
+                                    .split("ms")
+                                    .next()
+                                    .unwrap()
+                                    .parse::<u64>()
+                                    .unwrap();
+                                assert!(
+                                    elapsed >= 30,
+                                    "elapsed includes attempts and backoff: {message}"
+                                );
+                            } else if !refusal.is_empty() {
+                                let error = result
+                                    .expect_err("a completed Git refusal must stop the read retry");
+                                assert!(
+                                    !error.is_timeout(),
+                                    "a diagnostic is not a deadline: {error}"
+                                );
+                                assert!(error.to_string().contains(refusal), "{error}");
+                            } else {
+                                let expected = (!response.is_empty()).then(|| sha.to_string());
+                                assert_eq!(
+                                    result.unwrap(),
+                                    expected,
+                                    "a stalled PR preparation read must recover"
+                                );
+                            }
                             assert_eq!(
-                                result.unwrap(),
-                                expected,
-                                "a stalled PR preparation read must recover"
+                                fs::read_to_string(root.join("count")).unwrap().trim(),
+                                calls.to_string(),
+                                "only supervisor deadlines may consume additional attempts"
                             );
                         }
-                        assert_eq!(
-                            fs::read_to_string(root.join("count")).unwrap().trim(),
-                            calls.to_string(),
-                            "only supervisor deadlines may consume additional attempts"
-                        );
-                    }
-                });
+                    },
+                );
             })
         },
     );

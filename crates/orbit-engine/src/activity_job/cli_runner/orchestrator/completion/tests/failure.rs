@@ -5,9 +5,9 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use super::super::super::super::response_diagnostics::declared_failure_code;
 use super::projection::{project, project_provider_output, project_stdout};
 use crate::DispatchError;
+use crate::activity_job::cli_runner::response_diagnostics::declared_failure_code;
 
 #[test]
 fn a_stalled_provider_fails_transient_without_a_wall_clock_timeout() {

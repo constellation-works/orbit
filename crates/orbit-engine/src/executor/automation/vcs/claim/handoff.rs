@@ -9,14 +9,14 @@ use orbit_types::workflow::handoff::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::{git_output, git_output_raw};
-use super::super::handoff::reports_failure;
-use super::super::light_delivery::light_delivery_decision;
 use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::{git_output, git_output_raw};
+use crate::executor::automation::vcs::handoff::reports_failure;
+use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 
 /// The claimed-task artifact carrying findings the claimed worker could not
 /// file on the owner [ORB-14792].
@@ -221,7 +221,7 @@ pub(in crate::executor::automation) fn claim_handoff<
         review,
         execution_summary,
         validation,
-        footprint_widening: super::super::commit::validate_claim_new_paths(
+        footprint_widening: crate::executor::automation::vcs::commit::validate_claim_new_paths(
             &host.process_env(),
             &workspace_path,
             &context.footprint,

@@ -5,13 +5,13 @@ use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FailureHandoffDecision, HeldCa
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::claim::carry_to_durable_ref;
-use super::super::commit::commit_failure_candidate;
-use super::super::git::git_output;
 use super::{MAX_VALIDATION_ENVIRONMENT_DIAGNOSTIC_BYTES, VALIDATION_ENVIRONMENT_EVENT};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::vcs::claim::carry_to_durable_ref;
+use crate::executor::automation::vcs::commit::commit_failure_candidate;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Read the branch and committed head kept by a failure handoff.
 fn candidate_head(

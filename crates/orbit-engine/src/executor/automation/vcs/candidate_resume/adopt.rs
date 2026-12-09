@@ -22,8 +22,8 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::super::git::{git_command_success, git_output, git_run};
 use super::Candidate;
+use crate::executor::automation::vcs::git::{git_command_success, git_output, git_run};
 
 /// Whether this checkout continues on the candidate's branch.
 pub(super) enum Adoption {

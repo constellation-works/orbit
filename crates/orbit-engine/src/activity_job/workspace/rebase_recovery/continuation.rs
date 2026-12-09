@@ -2,20 +2,20 @@ use orbit_types::task::ContextWideningStep;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::boundary_guard::is_host_owned_path;
-use super::super::fingerprint::{
-    GitWorktreeFingerprint, changed_paths, git_fingerprint, git_is_ancestor, git_output_raw,
-    git_stdout,
-};
-use super::super::generated_paths::{conflicted_generated_paths, regenerate};
-use super::super::rebase_repairs::{
-    adopt_resolution_intents, earlier_companion_paths, unrepaired_conflict_paths,
-};
-use super::super::{DispatchError, WorktreeBoundaryGuard};
 use super::checkpoint::{RebaseContinuation, RebaseRecoveryCheckpoint};
 use super::git::{
     git_mutation, git_mutation_output, index_unchanged, recheck_recovery_owner, unmerged_paths,
 };
+use crate::activity_job::workspace::boundary_guard::is_host_owned_path;
+use crate::activity_job::workspace::fingerprint::{
+    GitWorktreeFingerprint, changed_paths, git_fingerprint, git_is_ancestor, git_output_raw,
+    git_stdout,
+};
+use crate::activity_job::workspace::generated_paths::{conflicted_generated_paths, regenerate};
+use crate::activity_job::workspace::rebase_repairs::{
+    adopt_resolution_intents, earlier_companion_paths, unrepaired_conflict_paths,
+};
+use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::absorbed::{ABSORBING_STEP, AbsorbedReason, covering_commit};
 

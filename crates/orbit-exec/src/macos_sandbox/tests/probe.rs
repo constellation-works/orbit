@@ -1,5 +1,5 @@
 // Fault injection is needed to exercise Seatbelt refusal classification on Linux.
-use super::super::probe::{ApplyResult, SandboxExecApplyProbe, classify_apply_result};
+use crate::macos_sandbox::probe::{ApplyResult, SandboxExecApplyProbe, classify_apply_result};
 
 #[test]
 fn only_exit_71_with_sandbox_apply_can_skip_a_test() {

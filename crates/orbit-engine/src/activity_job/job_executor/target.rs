@@ -26,7 +26,7 @@ const CONTRACT_CORRECTION_VALUE_BYTES: usize = 4_096;
 
 /// One dispatch of the step's activity.
 struct Dispatched {
-    outcome: super::super::dispatcher::DispatchOutcome,
+    outcome: crate::activity_job::dispatcher::DispatchOutcome,
     timed_out: bool,
     /// The dispatch was the reviewer of an admitted attempt.
     reviewer: bool,
@@ -37,12 +37,12 @@ struct Dispatched {
 enum ContractCorrection {
     /// A successful response: its fields overlay the original's.
     Accepted {
-        outcome: super::super::dispatcher::DispatchOutcome,
+        outcome: crate::activity_job::dispatcher::DispatchOutcome,
         input: Value,
     },
     /// A response that is not successful: the original refusal stands.
     Refused {
-        outcome: super::super::dispatcher::DispatchOutcome,
+        outcome: crate::activity_job::dispatcher::DispatchOutcome,
         input: Value,
     },
 }
@@ -410,7 +410,7 @@ fn review_report_request(
 fn hold_failed_reviewer_for_evidence(
     ctx: &ExecCtx<'_, impl ReviewGate + ?Sized>,
     input: &Value,
-    dispatch: &mut super::super::dispatcher::DispatchOutcome,
+    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
 ) {
     if dispatch.success {
         return;
@@ -545,7 +545,7 @@ fn correct_implementer_contract(
     ctx: &ExecCtx<'_>,
     spec: &ActivityV2Spec,
     input: &Value,
-    first: &super::super::dispatcher::DispatchOutcome,
+    first: &crate::activity_job::dispatcher::DispatchOutcome,
 ) -> Option<ContractCorrection> {
     if !first.success
         || input.get(CONTRACT_CORRECTION_KEY).is_some()
@@ -679,7 +679,7 @@ fn accept_implementer_deferral(
     input: &Value,
     success: bool,
     message: Option<String>,
-    dispatch: &mut super::super::dispatcher::DispatchOutcome,
+    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
 ) -> (bool, Option<String>) {
     if !success || !is_implementer_step(step, target) {
         return (success, message);
@@ -723,7 +723,7 @@ fn accept_implementer_owed_criteria(
     input: &Value,
     success: bool,
     message: Option<String>,
-    dispatch: &mut super::super::dispatcher::DispatchOutcome,
+    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
 ) -> (bool, Option<String>) {
     if !success || !is_implementer_step(step, target) {
         return (success, message);
@@ -856,7 +856,7 @@ pub(super) fn persist_dispatch_invocation(
     ctx: &ExecCtx<'_, impl Recovery + ?Sized>,
     step_id: &str,
     input: &Value,
-    dispatch: &super::super::dispatcher::DispatchOutcome,
+    dispatch: &crate::activity_job::dispatcher::DispatchOutcome,
 ) {
     let Some(invocation) = dispatch.invocation.as_ref() else {
         return;
@@ -885,7 +885,8 @@ pub(super) fn crew_overridden_spec(
     // Crew selection precedes dispatch. A stateful pool draw needs the same
     // executing identity here that dispatch supplies when `run_id` names a
     // different, originating run (such as a failed follower claim).
-    let rendered_input = super::super::dispatcher::inject_run_id(rendered_input, &ctx.run_id);
+    let rendered_input =
+        crate::activity_job::dispatcher::inject_run_id(rendered_input, &ctx.run_id);
     let Some(resolved) = resolve_crew_settings(ctx.host, inline_spec, &rendered_input, &ctx.input)?
     else {
         return Ok(None);

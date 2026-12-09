@@ -224,7 +224,7 @@ fn fetch_remote_base_locked(
             tracing::warn!(attempt, branch, %error, "retrying remote base fetch after transport failure");
             last_transport_error = Some(error);
             let backoff = Duration::from_millis(250 * (1 << attempt));
-            super::super::remote_probe::fixed_wait(
+            crate::executor::automation::vcs::remote_probe::fixed_wait(
                 backoff.min(hold_limit.saturating_sub(held_since.elapsed())),
             );
             continue;
@@ -237,7 +237,7 @@ fn fetch_remote_base_locked(
                 branch,
                 "retrying origin fetch after git ref update contention"
             );
-            super::super::remote_probe::fixed_wait(git_fetch_cas_retry_delay());
+            crate::executor::automation::vcs::remote_probe::fixed_wait(git_fetch_cas_retry_delay());
             continue;
         }
         break;

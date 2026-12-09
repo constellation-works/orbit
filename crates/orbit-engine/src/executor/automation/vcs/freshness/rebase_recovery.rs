@@ -4,19 +4,19 @@ use orbit_common::{OrbitError, RecoverableVcsConflict};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::input::{input_string_field, required_input_string};
-use super::super::absorbed::{
-    ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
-};
-use super::super::git::{
-    git_output_raw, git_path, git_success, git_timeout_error, timeout_recovery_error,
-};
-use super::super::handoff::{HandoffContext, rebase_in_progress};
 use super::checkpoint::{RecoveryCheckpointLookup, recovery_checkpoint_lookup, recovery_run_id};
 use super::divergence::original_base_sha;
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::vcs::absorbed::{
+    ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
+};
+use crate::executor::automation::vcs::git::{
+    git_output_raw, git_path, git_success, git_timeout_error, timeout_recovery_error,
+};
+use crate::executor::automation::vcs::handoff::{HandoffContext, rebase_in_progress};
 
 /// How the current HEAD relates to the certified recovery of the prepared
 /// rewrite; see [`recovered_rewrite`].
@@ -226,7 +226,7 @@ pub(super) fn recover_started_rebase_timeout<T>(
     head: &str,
     head_sha_before: &str,
     base_sha: &str,
-    outcome: &super::super::git::GitOutcome,
+    outcome: &crate::executor::automation::vcs::git::GitOutcome,
 ) -> Result<T, OrbitError> {
     let timeout = git_timeout_error(
         workspace_path,

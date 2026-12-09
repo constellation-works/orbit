@@ -2,9 +2,11 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::input::{required_string, valid_expected_remote_sha};
-use super::super::process::execute;
-use super::super::{DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS};
+use crate::executor::automation::vcs::operations::input::{
+    required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::execute;
+use crate::executor::automation::vcs::operations::{DEFAULT_TIMEOUT_MS, SLOW_TIMEOUT_MS};
 
 /// [ORB-15308] Close one pull request of this repository, by number, with a
 /// comment saying why. Single-shot: a retry after an ambiguous failure could

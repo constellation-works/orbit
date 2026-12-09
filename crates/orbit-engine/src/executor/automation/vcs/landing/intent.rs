@@ -5,13 +5,13 @@ use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::{fetch_remote_base, git_command_success};
 use super::observe::{adopt_base_update, observe_candidate, pin_for, resolve_landing_ref};
 use super::record::{complete, describe, record, stop, stop_pr};
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state, diagnostics};
 

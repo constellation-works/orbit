@@ -3,31 +3,35 @@ use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::completion_deadline::Deadline;
-use super::super::input::{number, required_string, text};
 use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapshot};
 use super::support::{complete_list, unreadable};
 use super::workflow::gate_passed;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::failed_workflow;
+use crate::executor::automation::vcs::operations::input::{number, required_string, text};
 
 /// Observe the reserved attempt and all current gates before any completion.
 /// A missing gate is never inferred to pass from the PR's CLEAN state.
 /// Observation only reads: a rate-limited read waits for the reset within the
 /// deadline and observes again, and never resends the reserved mutation.
-pub(in super::super) fn observe(
+pub(in crate::executor::automation::vcs::operations) fn observe(
     process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
-    super::super::read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
-        observe_once(process_env, input, pass)
-    })
+    crate::executor::automation::vcs::operations::read_reset::read_through_throttles(
+        process_env,
+        deadline,
+        workspace,
+        |pass| observe_once(process_env, input, pass),
+    )
 }
 
 fn observe_once(
     process_env: &orbit_common::Env,
     input: &Value,
-    pass: &super::super::read_reset::SnapshotWaits,
+    pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let evidence: PrInfrastructureEvidence = serde_json::from_value(input["evidence"].clone())
@@ -39,7 +43,7 @@ fn observe_once(
                 "candidate-owned workflow failure cannot authorize infrastructure recovery",
             ));
         }
-        return super::super::failed_workflow::observe_failed_workflow(
+        return failed_workflow::observe_failed_workflow(
             process_env,
             deadline,
             workspace,

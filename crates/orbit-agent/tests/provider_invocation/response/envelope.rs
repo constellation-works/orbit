@@ -172,7 +172,7 @@ mod usage {
 
     use orbit_types::telemetry::TokenUsage;
 
-    use super::super::execution;
+    use crate::response::execution;
     use orbit_agent::ParsedStdout;
 
     #[test]

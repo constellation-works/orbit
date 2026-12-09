@@ -370,7 +370,7 @@ impl CiQueries for HostCiQueries {
     }
 
     fn remote_branch_heads(&self) -> Result<RemoteBranchHeads, OrbitError> {
-        let output = super::super::vcs::git::git_output(
+        let output = crate::executor::automation::vcs::git::git_output(
             &self.process_env,
             &self.repo_root,
             &["ls-remote", "--heads", "origin"],
@@ -383,7 +383,7 @@ impl CiQueries for HostCiQueries {
     /// Answered from the host checkout. A run commit this checkout has not
     /// fetched yet is fetched by object id first; that writes no ref.
     fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, OrbitError> {
-        use super::super::vcs::git::{git_command_success, git_success};
+        use crate::executor::automation::vcs::git::{git_command_success, git_success};
 
         for sha in [ancestor, descendant] {
             if sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {

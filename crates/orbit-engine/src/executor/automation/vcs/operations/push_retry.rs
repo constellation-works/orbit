@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::super::git::direct_remote_target;
 use super::input::{
     optional_string, reject_option_like, required_string, valid_expected_remote_sha,
 };
 use super::process::{execute, run_vcs_process, succeeded};
 use super::{CANDIDATE_REF_PREFIX, DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS};
+use crate::executor::automation::vcs::git::direct_remote_target;
 
 /// A forge incident refuses pushes for minutes, not milliseconds
 /// [ORB-14617]: six attempts with exponential backoff of 10 s doubling to a

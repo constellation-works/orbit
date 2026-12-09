@@ -16,18 +16,18 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::time::Duration;
 
-use super::super::super::response_diagnostics::{
+use super::frames;
+use super::observation::{EnvelopeFacts, ProviderTerminal};
+use crate::activity_job::cli_runner::orchestrator::limit::reported_limit;
+use crate::activity_job::cli_runner::response_diagnostics::{
     bounded_diagnostic, declared_failure_code, declared_failure_diagnostic,
     with_sandbox_write_attribution,
 };
-use super::super::super::spawn_diagnostics::{
+use crate::activity_job::cli_runner::spawn_diagnostics::{
     copilot_model_unavailable_diagnostic, macos_keychain_auth_diagnostic,
     macos_sandbox_apply_failure_diagnostic,
 };
-use super::super::super::supervisor::CapturedOutput;
-use super::super::limit::reported_limit;
-use super::frames;
-use super::observation::{EnvelopeFacts, ProviderTerminal};
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
 use crate::activity_job::dispatcher::ResolvedSandbox;
 
 pub(super) struct CompletionFailureInput<'a> {

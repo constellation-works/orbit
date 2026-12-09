@@ -1,8 +1,10 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::super::git::{git_failure_error, git_run, git_success, git_timeout_error};
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
+use crate::executor::automation::vcs::git::{
+    git_failure_error, git_run, git_success, git_timeout_error,
+};
 
 /// Merge the commit a moved remote published on `base` into the local `base`
 /// branch, in the checkout that holds it.

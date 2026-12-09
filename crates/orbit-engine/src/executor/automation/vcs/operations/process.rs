@@ -50,7 +50,9 @@ pub(super) fn execute_with_transient_retry(
                     attempt,
                     "retrying private automation VCS operation after a transient GitHub failure"
                 );
-                super::super::remote_probe::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
+                crate::executor::automation::vcs::remote_probe::fixed_wait(
+                    GITHUB_TRANSIENT_RETRY_DELAY,
+                );
                 attempt += 1;
             }
             Err(error) => return Err(error),
@@ -231,7 +233,7 @@ fn build_vcs_request(
             OrbitError::InvalidInput("Git operation requires a working directory".to_string())
         })?;
         let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        Ok(super::super::git::git_request(
+        Ok(crate::executor::automation::vcs::git::git_request(
             process_env,
             root,
             &args,

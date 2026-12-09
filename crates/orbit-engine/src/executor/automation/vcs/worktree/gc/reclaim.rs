@@ -19,7 +19,7 @@ pub(super) fn collect_build_output(
         report.action = "skipped:worker_alive".to_string();
         return Ok(report);
     }
-    report.reclaim = super::super::reclaim::collect(
+    report.reclaim = crate::executor::automation::vcs::worktree::reclaim::collect(
         process_env,
         worktree,
         reclaim_patterns(options),
@@ -64,8 +64,8 @@ pub fn run_worktree_has_reclaim_output(
     patterns: &[String],
 ) -> bool {
     run_worktree_paths(process_env, repo_root, run).is_ok_and(|paths| {
-        paths
-            .iter()
-            .any(|path| super::super::reclaim::has_matches(path, patterns))
+        paths.iter().any(|path| {
+            crate::executor::automation::vcs::worktree::reclaim::has_matches(path, patterns)
+        })
     }) || super::host_targets::run_has_host_target(process_env, repo_root, run)
 }

@@ -17,10 +17,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::DEFAULT_TIMEOUT_MS;
-use super::super::input::{required_string, valid_expected_remote_sha};
-use super::super::process::execute_with_transient_retry;
 use super::log_answer::CiJobLogAnswer;
+use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::input::{
+    required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 // Unknown provider strings remain observations, never a successful verdict.
 macro_rules! ci_job_tokens {
@@ -604,7 +606,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
     .in_directory(workspace_path);
     let deadline = input
         .get("deadline_ms")
-        .map(|_| super::super::super::completion_deadline::Deadline::from_input(input))
+        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
         .transpose()?;
     let last_timeout = std::cell::Cell::new(DEFAULT_TIMEOUT_MS);
     let budget_expired = std::cell::Cell::new(false);
@@ -681,7 +683,10 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
         if budget_expired.get() {
             return Err(deadline.expired_error());
         }
-        super::super::super::completion_deadline::probe("prerequisite log", deadline.remaining()?);
+        crate::executor::automation::vcs::completion_deadline::probe(
+            "prerequisite log",
+            deadline.remaining()?,
+        );
         deadline.remaining()?;
     }
     Ok(CiJobLogAnswer::from_read(read))

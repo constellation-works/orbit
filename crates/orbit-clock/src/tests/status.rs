@@ -4,11 +4,9 @@ use orbit_common::OrbitError;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::super::manager::{
-    ClockCommandRunner, ClockPlatform, ManagerCommand, ManagerCommandOutput,
-};
-use super::super::status::{LaunchdHealthProbe, clock_status_with, doctor_clock_not_running_issue};
 use crate::TICK_DEADLINE;
+use crate::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, ManagerCommandOutput};
+use crate::status::{LaunchdHealthProbe, clock_status_with, doctor_clock_not_running_issue};
 
 struct Manager {
     enabled: bool,

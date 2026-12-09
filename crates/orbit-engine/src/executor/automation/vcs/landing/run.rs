@@ -8,9 +8,6 @@ use std::cell::Cell;
 use std::ops::Deref;
 use std::time::Duration;
 
-use super::super::super::ci::bounded_u64;
-use super::super::super::input::input_string_field;
-use super::super::remote_probe::fixed_wait as sleep;
 use super::intent::{LandingView, reconcile_intent};
 use super::local::{land_already_landed, land_local_candidate, land_no_diff};
 use super::pull_request::land_pull_request;
@@ -18,6 +15,9 @@ use super::record::{hold_pr, record_stop, stop};
 use crate::context::{
     HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::ci::bounded_u64;
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// Budget for waiting out required checks on a pull request before the attempt
 /// stops. The same shape `pr_complete` uses, so operators tune one thing.
@@ -82,7 +82,7 @@ impl LandingBudget {
             MAX_POLL_INTERVAL_SECONDS,
         )?
         .max(MIN_POLL_INTERVAL_SECONDS);
-        let started_ms = super::super::completion_deadline::now_ms()?;
+        let started_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
         let deadline_ms = started_ms.saturating_add(if max_wait_seconds == 0 {
             // Zero disables poll waits; synchronous provider operations still
             // receive a finite recovery deadline.
@@ -103,7 +103,8 @@ impl LandingBudget {
     fn allows(&self, backoff: Duration) -> Result<bool, OrbitError> {
         let backoff_ms = u64::try_from(backoff.as_millis()).unwrap_or(u64::MAX);
         Ok(
-            super::super::completion_deadline::now_ms()?.saturating_add(backoff_ms)
+            crate::executor::automation::vcs::completion_deadline::now_ms()?
+                .saturating_add(backoff_ms)
                 < self.deadline_ms,
         )
     }

@@ -9,9 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::deferred_sandbox::{claimed_deferred_replays, with_replays};
-use super::super::git::{BaseSyncMode, normalize_base_branch};
-use super::super::light_delivery::light_delivery_decision;
 use super::input::{refused, required_workspace};
 use super::observe::{claimed_base_sync, observe, observe_with, require_clean_candidate};
 use super::{already_resolved, no_diff};
@@ -20,6 +17,9 @@ use crate::context::{
 };
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::baseline::run_validation_command;
+use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
+use crate::executor::automation::vcs::git::{BaseSyncMode, normalize_base_branch};
+use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 use crate::executor::automation::vcs::required::command::RequiredCommandRun;
 use crate::executor::automation::vcs::required::judgment::{Evaluation, Lane, validation_decision};
 
@@ -610,7 +610,7 @@ fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment
         if let Err(error) = serde_json::to_vec(&content)
             .map_err(|error| OrbitError::Execution(error.to_string()))
             .and_then(|bytes| {
-                super::super::required::evidence::retain(
+                crate::executor::automation::vcs::required::evidence::retain(
                     host,
                     std::slice::from_ref(&context.task_id),
                     &context.run_id,

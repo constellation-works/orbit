@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use super::super::read_throttle::{read_not_before, rfc3339_ms};
 use super::query::{CiQueries, LogScope, RemoteBranchHeads, RunLog};
 use crate::executor::automation::github_host::AuthStatus;
+use crate::executor::automation::read_throttle::{read_not_before, rfc3339_ms};
 
 /// GitHub rate-limited the sweep's reads; the snapshot carries `rate_limit`
 /// with the time the sweep may read again.

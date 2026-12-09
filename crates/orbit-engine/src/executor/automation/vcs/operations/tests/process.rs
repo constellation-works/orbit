@@ -8,7 +8,7 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
 
-use super::super::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const CHECK_RUNS: [&str; 2] = ["api", "repos/o/r/commits/abc/check-runs"];
 

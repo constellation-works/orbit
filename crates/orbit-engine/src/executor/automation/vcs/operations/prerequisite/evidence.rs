@@ -3,28 +3,32 @@ use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::completion_deadline::Deadline;
-use super::super::CI_PREREQUISITE_EVIDENCE;
-use super::super::ci::ci_job_log;
-use super::super::input::{number, required_string, same, text};
-use super::super::workflow_dependency::dependency;
 use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapshot};
 use super::support::{api, complete_list, unreadable};
 use super::workflow::{gate_present, workflow};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::CI_PREREQUISITE_EVIDENCE;
+use crate::executor::automation::vcs::operations::ci::ci_job_log;
+use crate::executor::automation::vcs::operations::failed_workflow;
+use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
+use crate::executor::automation::vcs::operations::workflow_dependency::dependency;
 
 /// Diagnose only an absent protected context with a static failed dependency.
 /// A rate-limited read anywhere in the pass, after the snapshot included,
 /// waits for the provider's reset within the deadline and reads the evidence
 /// again; nothing here mutates.
-pub(in super::super) fn evidence(
+pub(in crate::executor::automation::vcs::operations) fn evidence(
     process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
-    super::super::read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
-        evidence_once(process_env, input, pass)
-    })
+    crate::executor::automation::vcs::operations::read_reset::read_through_throttles(
+        process_env,
+        deadline,
+        workspace,
+        |pass| evidence_once(process_env, input, pass),
+    )
 }
 
 /// [ORB-25918] A prerequisite log whose fallback read the provider throttled.
@@ -43,7 +47,7 @@ fn throttled_prerequisite_log(diagnostic: &str, throttle: &ProviderReadThrottle)
 fn evidence_once(
     process_env: &orbit_common::Env,
     input: &Value,
-    pass: &super::super::read_reset::SnapshotWaits,
+    pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let pr = required_string(input, "pr")?;
@@ -82,12 +86,8 @@ fn evidence_once(
             .iter()
             .any(|run| run["pull_requests"].as_array().is_some_and(Vec::is_empty))
     {
-        let failures = super::super::failed_workflow::failed_workflow_evidence(
-            process_env,
-            deadline,
-            workspace,
-            &snapshot,
-        )?;
+        let failures =
+            failed_workflow::failed_workflow_evidence(process_env, deadline, workspace, &snapshot)?;
         if let Some(evidence) = failures.into_iter().find(|evidence| {
             evidence
                 .failed_workflow_run()
@@ -135,7 +135,7 @@ fn evidence_once(
         )?;
         let job_list = complete_list(&jobs, "jobs")?;
         if job_list.is_empty() {
-            let failures = super::super::failed_workflow::failed_workflow_evidence(
+            let failures = failed_workflow::failed_workflow_evidence(
                 process_env,
                 deadline,
                 workspace,
@@ -200,7 +200,7 @@ fn evidence_once(
             let [failed_step] = failed_steps.as_slice() else {
                 return Err(unreadable("ambiguous failed prerequisite step"));
             };
-            super::super::workflow_read::api_step(
+            crate::executor::automation::vcs::operations::workflow_read::api_step(
                 &dependency.workflow,
                 &dependency.prerequisite,
                 text(failed_step, "name", unreadable)?,
@@ -232,7 +232,7 @@ fn evidence_once(
             if gate.app_id.is_some_and(|app| app != app_id) {
                 return Err(unreadable("protected integration differs"));
             }
-            super::super::workflow_dependency::certify_rerun(
+            crate::executor::automation::vcs::operations::workflow_dependency::certify_rerun(
                 &dependency,
                 job_list,
                 &snapshot.required,

@@ -17,9 +17,6 @@ use orbit_types::workflow::handoff::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::deferred_sandbox::{claimed_deferred_replays, with_replays};
-use super::super::git::{BaseSyncMode, git_output, resolve_worktree_start_point};
-use super::super::review_gate::revision;
 use super::already_resolved;
 use super::delivery::repository;
 use super::input::refused;
@@ -32,6 +29,11 @@ use crate::executor::automation::vcs::commit::{
     NO_DIFF_EXPECTED_SKIP, claimed_clean_base_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,
 };
+use crate::executor::automation::vcs::deferred_sandbox::{claimed_deferred_replays, with_replays};
+use crate::executor::automation::vcs::git::{
+    BaseSyncMode, git_output, resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::review_gate::revision;
 
 /// The decision `claim_validate` records for a `no-diff-expected` skip.
 pub(super) const SKIPPED_NO_DIFF_EXPECTED: &str = NO_DIFF_EXPECTED_SKIP;

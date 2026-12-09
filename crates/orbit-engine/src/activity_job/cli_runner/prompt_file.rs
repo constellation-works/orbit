@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use tempfile::TempPath;
 
-use super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 
 /// A prompt written to a private regular file. `TempPath` deletes the file
 /// when this value drops, so it lives exactly as long as the invocation that

@@ -3,13 +3,13 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffCandidate, HandoffDelivery};
 use std::path::Path;
 
-use super::super::pr_answers::{
-    DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
-};
-use super::super::review_gate::revision;
 use super::input::refused;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::git::{git_output, git_success, slug};
+use crate::executor::automation::vcs::pr_answers::{
+    DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
+};
+use crate::executor::automation::vcs::review_gate::revision;
 
 /// Resolve one accepted revision in the *owner's* checkout, fetching it first
 /// when the object only exists on the remote [ORB-12500].
@@ -107,7 +107,12 @@ pub fn verify_handoff_pull_request_head(
     candidate: &HandoffCandidate,
     status: &PullRequestStatus,
 ) -> Result<(), OrbitError> {
-    super::super::checks::verify_published_base_update(process_env, workspace, candidate, status)?;
+    crate::executor::automation::vcs::checks::verify_published_base_update(
+        process_env,
+        workspace,
+        candidate,
+        status,
+    )?;
     observe_accepted_revision(
         process_env,
         workspace,
@@ -169,7 +174,7 @@ fn observe_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
         &submitted.candidate.commit,
     );
     if accepted && status.head_sha.as_deref() != Some(&submitted.candidate.commit) {
-        super::super::checks::verify_published_base_update(
+        crate::executor::automation::vcs::checks::verify_published_base_update(
             &host.process_env(),
             workspace_path,
             submitted,

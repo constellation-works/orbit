@@ -11,7 +11,7 @@ use orbit_types::workflow::activity_job::Provider;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::super::dispatcher::ResolvedSandbox;
+use crate::activity_job::dispatcher::ResolvedSandbox;
 
 /// Text `sandbox-exec` writes when the kernel refuses to apply the compiled
 /// profile at all. It is the wrapper's own failure, not the confined program's.

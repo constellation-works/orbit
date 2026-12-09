@@ -159,9 +159,9 @@ impl PreparationEligibility {
         self.normalized() == Self::default().normalized()
     }
 
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
         let invalid = |detail: &str| {
-            Err(super::super::error::WorkflowError::Invalid(format!(
+            Err(crate::workflow::error::WorkflowError::Invalid(format!(
                 "state trigger eligibility {detail}"
             )))
         };
@@ -327,13 +327,13 @@ impl FreshnessOverride {
         self.material_fields.is_none() && self.source_sensitivity.is_none()
     }
 
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
         if self
             .material_fields
             .as_ref()
             .is_some_and(|fields| fields.is_empty())
         {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger freshness material_fields requires at least one field".into(),
             ));
         }
@@ -401,23 +401,23 @@ pub struct PreparationPolicy {
 }
 
 impl StateTrigger {
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
         if self.kind == StateTriggerKind::PreparationEligible {
             self.eligibility.validate()?;
             self.freshness.validate()?;
         } else if !self.eligibility.is_default() {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger eligibility applies to kind preparation_eligible only".into(),
             ));
         } else if !self.freshness.is_empty() {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger freshness applies to kind preparation_eligible only".into(),
             ));
         }
         if self.kind == StateTriggerKind::ResidentDue
             && self.batch_size.is_some_and(|size| size != 1)
         {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger kind resident_due runs one mandate per cycle: batch_size must be 1"
                     .into(),
             ));
@@ -426,7 +426,7 @@ impl StateTrigger {
             .batch_size
             .is_some_and(|size| !(1..=MAX_BATCH_SIZE.min(self.max_items)).contains(&size))
         {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger batch_size must be between 1 and the smaller of 50 and max_items"
                     .into(),
             ));
@@ -442,7 +442,7 @@ impl StateTrigger {
             || self.deadline_minutes == 0
             || self.deadline_minutes > 1440
         {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "state trigger requires owner, branch, positive debounce <= max wait, 1..50 members, retries <= 5 and deadline 1..1440 minutes".into(),
             ));
         }

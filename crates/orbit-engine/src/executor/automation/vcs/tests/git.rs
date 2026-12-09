@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::super::git::{
+use crate::executor::automation::vcs::git::{
     GitTimeoutBudget, GitTimeoutBudgetGuard, fetch_remote_base_within, git_failure_error,
     git_output_raw, git_run, git_run_bytes,
 };

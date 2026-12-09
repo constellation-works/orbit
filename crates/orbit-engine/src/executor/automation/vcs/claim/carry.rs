@@ -26,12 +26,12 @@ use orbit_types::workflow::{CandidateCarry, CandidateCarryOutput};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::commit::commit_claimed_partial;
-use super::super::git::git_output;
-use super::super::operations::{CANDIDATE_REF_PREFIX, CANDIDATE_REF_PUSH};
-use super::super::push::ensure_origin_publishes_elsewhere;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::vcs::commit::commit_claimed_partial;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::operations::{CANDIDATE_REF_PREFIX, CANDIDATE_REF_PUSH};
+use crate::executor::automation::vcs::push::ensure_origin_publishes_elsewhere;
 
 /// Largest push diagnostic the carry output keeps.
 const MAX_CARRY_REASON_BYTES: usize = 1024;

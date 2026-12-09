@@ -44,6 +44,6 @@ impl Tool for OrbitPipelineWaitTool {
     }
 
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
-        super::super::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineWait)
+        crate::builtin::orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineWait)
     }
 }

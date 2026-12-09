@@ -2,9 +2,9 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::DEFAULT_TIMEOUT_MS;
-use super::super::input::{optional_string, required_string};
-use super::super::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
+use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 /// Upper bound on pull requests one listing of every open pull request reads.
 const PR_LIST_OPEN_LIMIT: &str = "500";
@@ -311,13 +311,14 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
         PR_STATUS_VIEW_FIELDS.to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
-        super::super::super::completion_deadline::Deadline::from_input(input)?.execute(
-            process_env,
-            "gh",
-            args,
-            Path::new(workspace_path),
-            "PR status",
-        )?
+        crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?
+            .execute(
+                process_env,
+                "gh",
+                args,
+                Path::new(workspace_path),
+                "PR status",
+            )?
     } else {
         execute_with_transient_retry(
             process_env,
@@ -393,7 +394,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         format!("query={query}"),
     ];
     let deadline = if input.get("deadline_ms").is_some() {
-        Some(super::super::super::completion_deadline::Deadline::from_input(input)?)
+        Some(crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?)
     } else {
         None
     };
@@ -443,7 +444,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             }
             Err(error) => return Err(error),
         };
-        if attempt >= super::super::GITHUB_TRANSIENT_ATTEMPTS {
+        if attempt >= crate::executor::automation::vcs::operations::GITHUB_TRANSIENT_ATTEMPTS {
             return Err(failure);
         }
         if let Some(deadline) = deadline
@@ -456,7 +457,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             attempt,
             "retrying PR required-checks read after an unavailable response"
         );
-        super::super::super::remote_probe::fixed_wait(super::super::GITHUB_TRANSIENT_RETRY_DELAY);
+        crate::executor::automation::vcs::remote_probe::fixed_wait(
+            crate::executor::automation::vcs::operations::GITHUB_TRANSIENT_RETRY_DELAY,
+        );
         attempt += 1;
     }
 }

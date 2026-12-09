@@ -5,8 +5,10 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use super::super::{SpawnTraceContext, SpawnWithTimeoutRequest, spawn_with_timeout};
 use super::test_support::{process_is_live, spawn_test_request};
+use crate::activity_job::cli_runner::supervisor::{
+    SpawnTraceContext, SpawnWithTimeoutRequest, spawn_with_timeout,
+};
 use crate::activity_job::cli_runner::tests::test_support::sh_args;
 
 const WINDOW: Duration = Duration::from_millis(500);

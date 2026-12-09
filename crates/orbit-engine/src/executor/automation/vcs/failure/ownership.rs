@@ -8,12 +8,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::claim::carry_to_durable_ref;
-use super::super::commit::{capture_uncommitted_diff, partial_repair_message};
-use super::super::git::{BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths};
-use super::super::push::push_batch_changes_inner;
-use super::super::resume::ensure_retry_descends_from;
-use super::super::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
 use super::{FOREIGN_REBASE_EVENT, LANDING_REVIEW_STEPS, PipelineFailure, REVIEW_ADMISSION_STEPS};
@@ -24,10 +18,18 @@ use crate::context::{
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
+use crate::executor::automation::vcs::claim::carry_to_durable_ref;
+use crate::executor::automation::vcs::commit::{capture_uncommitted_diff, partial_repair_message};
 use crate::executor::automation::vcs::freshness::{
     rebase_belongs_to_attempt, rebase_provenance_summary,
 };
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
+    BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths,
+};
+use crate::executor::automation::vcs::push::push_batch_changes_inner;
+use crate::executor::automation::vcs::resume::ensure_retry_descends_from;
+use crate::executor::automation::vcs::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 
 /// The settlement step of the before-landing review.
 const LANDING_SETTLE_STEP: &str = "landing_review_gate_settle";

@@ -4,12 +4,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 
-use super::super::super::input::input_string_field;
-use super::super::completion_hold::{ChangedPaths, candidate_commit_changed_paths};
-use super::super::git::{git_command_success, git_output};
-use super::super::worktree::{
-    checkout_holding_branch, ensure_base_checkout_ready, ensure_clean_checkout,
-};
 use super::intent::LandingView;
 use super::observe::{observe_or_stop, resolve_landing_ref};
 use super::record::{
@@ -18,6 +12,14 @@ use super::record::{
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::completion_hold::{
+    ChangedPaths, candidate_commit_changed_paths,
+};
+use crate::executor::automation::vcs::git::{git_command_success, git_output};
+use crate::executor::automation::vcs::worktree::{
+    checkout_holding_branch, ensure_base_checkout_ready, ensure_clean_checkout,
 };
 
 /// Owner-local delivery: no origin, no pull request, and a fast-forward of the

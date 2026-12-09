@@ -5,9 +5,9 @@ use orbit_types::workflow::JobRunState;
 use std::path::Path;
 use std::time::Instant;
 
-use super::super::breaker::ObservedFire;
-use super::super::loader::{LoadedRoutine, RoutineLoadError};
 use crate::condition::GuardVerdict;
+use crate::routines::breaker::ObservedFire;
+use crate::routines::loader::{LoadedRoutine, RoutineLoadError};
 
 /// Core-supplied owner facts, independent of persisted run status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

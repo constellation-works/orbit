@@ -21,12 +21,12 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::host_evidence::run_host_sandbox_test;
 use super::input::refused;
 use super::validation::ClaimedResult;
 use crate::context::{
     ClaimExecutionContext, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::host_evidence::run_host_sandbox_test;
 
 /// The most output a failure message quotes, from the end of the run.
 const MAX_QUOTED_OUTPUT_BYTES: usize = 4 * 1024;

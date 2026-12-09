@@ -5,16 +5,17 @@ use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use super::super::super::base::refresh::RefreshStep;
-use super::super::super::commit::squash_merge_fields;
-use super::super::super::operations;
-use super::super::intent::reconcile_intent;
-use super::super::observe::observe_candidate;
-use super::super::record::{behind_base, complete, record, refuse_pr};
 use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
+use crate::executor::automation::vcs::base::refresh::RefreshStep;
+use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::landing::intent::reconcile_intent;
+use crate::executor::automation::vcs::landing::observe::observe_candidate;
+use crate::executor::automation::vcs::landing::record::{behind_base, complete, record, refuse_pr};
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
 use crate::executor::automation::vcs::pr_answers::answers::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status,
@@ -30,7 +31,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError> {
         let context = self.context;
-        super::super::super::base::refresh::recover(
+        crate::executor::automation::vcs::base::refresh::recover(
             self.host,
             crate::executor::automation::vcs::base::refresh::BaseRefreshOwner {
                 workspace: &self.workspace,
@@ -310,7 +311,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             "reviewed_head_sha": head,
             "report_base_modified": true,
             "workspace_path": self.workspace_path,
-            (super::super::super::PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
+            (PR_MERGE_ATTRIBUTION_FIELD): context.merge_attribution,
         });
         // An unreadable task still lands: the squash takes its subject from
         // the candidate's own commits, which were composed from the task.

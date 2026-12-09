@@ -4,9 +4,9 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::SLOW_TIMEOUT_MS;
-use super::super::input::required_string;
-use super::super::process::execute;
+use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
+use crate::executor::automation::vcs::operations::input::required_string;
+use crate::executor::automation::vcs::operations::process::execute;
 
 pub(in crate::executor::automation::vcs::operations) fn edit_pr_body(
     process_env: &orbit_common::Env,

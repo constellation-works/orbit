@@ -20,11 +20,11 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use super::super::input::{input_string_field, required_job_run_id};
-use super::super::vcs::completion_hold::{
+use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
+use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use crate::executor::automation::vcs::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold,
 };
-use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 use crate::executor::automation::vcs::unmet_criteria::{
     record_unmet_criteria_hold, unmet_criteria_hold,
 };
@@ -140,7 +140,7 @@ pub(in crate::executor::automation) fn complete_tasks<
                 comment: None,
                 note: Some(authorization.to_string()),
                 agent: None,
-                model: super::super::vcs::ship_done_attribution(task),
+                model: crate::executor::automation::vcs::ship_done_attribution(task),
                 calling_run_id: Some(run_id.to_string()),
             },
         )?;

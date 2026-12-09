@@ -21,7 +21,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use super::super::usage_window::{percent, top_level_frames};
+use crate::providers::usage_window::{percent, top_level_frames};
 use crate::types::request_usage;
 
 /// The most of a rollout's end Orbit reads. A long session's rollout runs to

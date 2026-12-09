@@ -63,17 +63,17 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use super::super::super::baseline::recorded_base_runs;
-use super::super::super::build_output::{
-    HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
-};
-use super::super::super::scratch_target::{LEASE_LABEL, leased_target};
 use super::held::{HeldDirectory, Identity, entry_name};
 use super::leftovers::worker_may_be_alive;
 use super::paths::{attributed_task_ids, run_worktree_paths};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
+use crate::executor::automation::vcs::baseline::recorded_base_runs;
+use crate::executor::automation::vcs::build_output::{
+    HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
+};
+use crate::executor::automation::vcs::scratch_target::{LEASE_LABEL, leased_target};
 
 #[cfg(feature = "test-support")]
 pub use removal_fixture::with_host_target_removal_hook;

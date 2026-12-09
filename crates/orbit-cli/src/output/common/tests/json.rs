@@ -10,9 +10,9 @@ use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionPhase, Resident
 use serde_json::{Value, json};
 use std::process::Command;
 
-use super::super::json::error_payload;
 use crate::command::tool::{ToolCommand, ToolRunArgs, ToolSubcommand};
 use crate::command::{Cli, Commands};
+use crate::output::common::json::error_payload;
 
 fn run_isolated_test(test_name: &str) -> bool {
     const CHILD: &str = "ORBIT_TEST_ISOLATED_OUTPUT_JSON";

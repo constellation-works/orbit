@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use super::super::super::audit_writer::V2AuditWriter;
-use super::super::super::dispatcher::{DispatchError, ResolvedCliExecutor, ResolvedSandbox};
+use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::dispatcher::{DispatchError, ResolvedCliExecutor, ResolvedSandbox};
 use crate::context::ResolvedActivityTools;
 use crate::test_support::impl_test_host;
 

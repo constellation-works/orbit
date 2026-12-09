@@ -4,7 +4,7 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::super::git::{git_output, git_output_raw};
+use crate::executor::automation::vcs::git::{git_output, git_output_raw};
 
 #[derive(Default)]
 pub(super) struct WorktreeStatusCounts {

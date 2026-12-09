@@ -3,11 +3,11 @@ use orbit_types::task::{
     Task, TaskRelation, TaskRelationType,
 };
 
-use super::super::message::{
-    RegressionLandedCommit, RegressionLandedCommits, delivery_commit_message,
-};
 use super::test_support::task_with_file;
 use crate::context::PrConfig;
+use crate::executor::automation::vcs::commit::message::{
+    RegressionLandedCommit, RegressionLandedCommits, delivery_commit_message,
+};
 use crate::executor::automation::vcs::delivery_marker::delivery_markers;
 
 const LANDED_SHA: &str = "5cac195ba9abcdef0123456789abcdef01234567";

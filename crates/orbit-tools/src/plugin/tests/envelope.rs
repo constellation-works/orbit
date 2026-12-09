@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::super::backend::{
+use super::support::{capture_logs, spec};
+use crate::plugin::backend::{
     DeliveredPluginSecret, PluginBackendSpec, PluginConfigSection, PluginSecretDelivery,
     PluginSecretSource,
 };
-use super::super::envelope::{CallSecrets, apply_secret_updates, take_plugin_secret_updates};
-use super::support::{capture_logs, spec};
+use crate::plugin::envelope::{CallSecrets, apply_secret_updates, take_plugin_secret_updates};
 
 /// A source holding values for more names than any one plugin declares, and
 /// recording which names it was asked for.

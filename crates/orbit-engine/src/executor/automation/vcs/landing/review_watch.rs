@@ -33,22 +33,22 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::super::super::ci::bounded_u64;
-use super::super::super::input::input_string_field;
-use super::super::completion_deadline::now_ms;
-use super::super::remote_probe::fixed_wait;
 use super::run::transport_failure;
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::ci::bounded_u64;
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
+use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::freshness::resolve_pr_base;
 use crate::executor::automation::vcs::pr_answers::answers::{
     CheckState, PullRequestStatus, read_pr_status_before,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::remote_probe::fixed_wait;
 
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
 
@@ -234,7 +234,7 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                     let hold = if now_expired {
                         None
                     } else {
-                        match super::super::pr::recover_review_ci(
+                        match crate::executor::automation::vcs::pr::recover_review_ci(
                             host,
                             &retry_input,
                             &task_id,
@@ -242,7 +242,7 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                             &status,
                             deadline_ms,
                         )? {
-                            super::super::pr::ReviewCiRetryStep::PollAgain => {
+                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::PollAgain => {
                                 match wait_for_next_poll(
                                     host,
                                     &task_id,
@@ -262,8 +262,12 @@ pub(in crate::executor::automation) fn pr_checks_watch<
                                     }
                                 }
                             }
-                            super::super::pr::ReviewCiRetryStep::Hold(reason) => Some(reason),
-                            super::super::pr::ReviewCiRetryStep::Observe => None,
+                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Hold(
+                                reason,
+                            ) => Some(reason),
+                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Observe => {
+                                None
+                            }
                         }
                     };
                     let observed = failed_observation(

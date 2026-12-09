@@ -3,11 +3,11 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::super::git::git_success;
 use super::author::{orbit_committers_accepted, reviewer_author, reviewer_authors_accepted};
 use super::git_ops::{
     ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, staged_changed_files,
 };
+use crate::executor::automation::vcs::git::git_success;
 
 /// Stage every worktree change for a reviewer repair commit [ORB-11333].
 pub(in crate::executor::automation::vcs) fn stage_everything(

@@ -7,13 +7,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use super::super::super::input::required_input_string;
-use super::super::completion_deadline::now_ms;
-use super::super::git::{GitDeadlineGuard, git_output};
-use super::super::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, rebase_in_progress,
-    record_failed_handoff,
-};
 use super::checkpoint::{recorded_workspace_matches, recovery_run_id};
 use super::divergence::remote_branch_sha;
 use super::rebase::prepare_pr_handoff_inner;
@@ -21,7 +14,14 @@ use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recover
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::input::required_input_string;
+use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{GitDeadlineGuard, git_output};
+use crate::executor::automation::vcs::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, rebase_in_progress,
+    record_failed_handoff,
+};
 
 const PREPARE: &str = "prepare_branch";
 

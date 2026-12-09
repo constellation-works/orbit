@@ -6,9 +6,9 @@ use orbit_types::task::{NO_DIFF_EXPECTED_TAG, refuses_implementer_writes};
 use orbit_types::workflow::handoff::{ALREADY_RESOLVED_FIELD, AlreadyResolved};
 use serde_json::Value;
 
-use super::super::git::git_output;
 use super::scope::{NewPathPolicy, task_candidate_paths};
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_output;
 
 /// Response fields stay advisory for edited candidates and owner runs, whose
 /// evidence is already attached to durable task state. A claimed clean base

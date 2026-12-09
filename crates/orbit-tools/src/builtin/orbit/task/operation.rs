@@ -22,10 +22,10 @@ use orbit_common::protocol::tool_input::{
 };
 use serde_json::Value;
 
-use super::super::domain_control::{bounded, bounded_read, mode_field_error};
-use super::super::operation::GuardedModes;
-use super::super::{apply_session_orchestrator_default, resolve_workspace_argument};
 use super::guarded;
+use crate::builtin::orbit::domain_control::{bounded, bounded_read, mode_field_error};
+use crate::builtin::orbit::operation::GuardedModes;
+use crate::builtin::orbit::{apply_session_orchestrator_default, resolve_workspace_argument};
 use crate::{OrbitBuiltinAction, ToolContext};
 
 const SNAPSHOT_KEYS: &[&str] = &[
@@ -430,8 +430,11 @@ fn snapshot(ctx: &ToolContext, mut input: Value) -> Result<Value, OrbitError> {
             object.remove(key);
         }
     }
-    let result =
-        super::super::execute_host_action(ctx, input, OrbitBuiltinAction::DesktopTaskSnapshot)?;
+    let result = crate::builtin::orbit::execute_host_action(
+        ctx,
+        input,
+        OrbitBuiltinAction::DesktopTaskSnapshot,
+    )?;
     let mut result = project_response(result, projection);
     if ignored_limit {
         if !result.is_object() {

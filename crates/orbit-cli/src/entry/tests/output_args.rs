@@ -5,8 +5,8 @@
 use clap::Command;
 use orbit_core::adapter::command::{PluginCliGroup, PluginCliVerb};
 
-use super::super::discover::cli_command;
-use super::super::output_args::{JSON_ARG_ID, requested_output};
+use crate::entry::discover::cli_command;
+use crate::entry::output_args::{JSON_ARG_ID, requested_output};
 use crate::plugin_cli;
 
 #[test]

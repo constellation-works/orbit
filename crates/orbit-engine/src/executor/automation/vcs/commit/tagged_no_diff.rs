@@ -14,7 +14,7 @@ use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::git_output;
+use crate::executor::automation::vcs::git::git_output;
 
 /// The owner's tag-skip decision, which the claimed checkpoint shares.
 pub(in crate::executor::automation::vcs) const DECISION: &str = "skipped_no_diff_expected";

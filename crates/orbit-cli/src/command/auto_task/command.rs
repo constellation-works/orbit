@@ -15,9 +15,9 @@ use orbit_core::Core;
 use orbit_core::app::auto_task::{self, Command, Input};
 use serde_json::Value;
 
-use super::super::operation_args::Invocation;
 use super::prepare::prepare;
 use super::render::render;
+use crate::command::operation_args::Invocation;
 use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]

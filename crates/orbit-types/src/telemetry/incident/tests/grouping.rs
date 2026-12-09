@@ -5,11 +5,11 @@ use std::path::Path;
 
 // Admitted unit test: combinatorial pure grouping logic. The frozen merger
 // is an oracle for fold precedence, ambiguous ownership, and moving windows.
-use super::super::grouping::{
+use crate::telemetry::incident::grouping::{
     group_failure_incidents, probe_collapse_cited_run_cascades, probe_group_run_cascades,
     probe_push_unique, probe_sort_samples,
 };
-use super::super::types::{CASCADE_WINDOW_SECS, FailureIncident, PropagationLink};
+use crate::telemetry::incident::types::{CASCADE_WINDOW_SECS, FailureIncident, PropagationLink};
 use crate::telemetry::{AuditEvent, AuditEventStatus};
 
 #[derive(Deserialize)]

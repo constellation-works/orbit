@@ -2,8 +2,8 @@ use orbit_types::workflow::{
     FINAL_RECOVERY_CREWS_KEY, FinalRecoveryDecision, PR_CANDIDATE_WORKFLOW_FAILURE_MARKER,
 };
 
-use super::super::*;
 use super::types;
+use crate::activity_job::job_executor::*;
 
 /// Keys whose value names the provider, crew or model a step ran on.
 const MODEL_IDENTITY_KEYS: [&str; 13] = [
@@ -280,7 +280,7 @@ pub(super) fn refused_step_output(ctx: &ExecCtx<'_>, step: &JobV2Step) -> Value 
         return unwrap_step_output(output);
     }
     let mut keys = Vec::new();
-    super::super::execute::collect_step_keys(step, &mut keys);
+    crate::activity_job::job_executor::execute::collect_step_keys(step, &mut keys);
     let nested = keys
         .into_iter()
         .filter_map(|key| {

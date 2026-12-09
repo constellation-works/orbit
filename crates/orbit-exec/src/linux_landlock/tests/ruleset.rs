@@ -5,9 +5,9 @@
 
 use std::path::PathBuf;
 
-use super::super::grants::{LandlockGrant, LandlockPathGrant};
-use super::super::probe::RulesetScope;
-use super::super::ruleset::{Ruleset, abi_version};
+use crate::linux_landlock::grants::{LandlockGrant, LandlockPathGrant};
+use crate::linux_landlock::probe::RulesetScope;
+use crate::linux_landlock::ruleset::{Ruleset, abi_version};
 
 /// Set to `1` in CI so a kernel without the required Landlock ABI fails
 /// these regressions instead of skipping them (STD-04 §R8).
@@ -15,11 +15,11 @@ const REQUIRE_LANDLOCK_RULESET_ENV: &str = "ORBIT_REQUIRE_LANDLOCK_RULESET";
 
 fn ruleset() -> Option<Ruleset> {
     let abi = abi_version();
-    if abi < super::super::probe::MINIMUM_LANDLOCK_ABI {
+    if abi < crate::linux_landlock::probe::MINIMUM_LANDLOCK_ABI {
         let detail = format!(
             "Landlock ABI {abi} is below the required ABI {}; Landlock is \
              unavailable or disabled on this kernel",
-            super::super::probe::MINIMUM_LANDLOCK_ABI
+            crate::linux_landlock::probe::MINIMUM_LANDLOCK_ABI
         );
         if std::env::var(REQUIRE_LANDLOCK_RULESET_ENV).as_deref() == Ok("1") {
             panic!("{REQUIRE_LANDLOCK_RULESET_ENV}=1: {detail}");

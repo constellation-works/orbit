@@ -7,11 +7,11 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::input::input_string_field;
-use super::super::git::git_output;
 use super::checkpoint::head_descends_from_pin;
 use super::checkpoint::pinned_object_id;
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::git_output;
 
 /// These checkpoints prove history, not validation or review. A resumed phase
 /// reruns their actions; retaining them never permits skipping delivery gates.

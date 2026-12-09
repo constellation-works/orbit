@@ -5,8 +5,8 @@ use orbit_types::task::{Task, TaskArtifact};
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::git::git_output;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_output;
 
 /// The evidence kind's existing checkpoint contract and refusal wording.
 pub(super) struct Specification {

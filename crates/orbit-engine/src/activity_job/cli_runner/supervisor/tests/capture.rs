@@ -1,8 +1,8 @@
 use std::time::Duration;
 use tempfile::tempdir;
 
-use super::super::{SpawnWithTimeoutRequest, spawn_with_timeout};
 use super::test_support::{spawn_test_request, stdin_trace};
+use crate::activity_job::cli_runner::supervisor::{SpawnWithTimeoutRequest, spawn_with_timeout};
 
 /// The supervisor's private capture boundary must be exercised before the
 /// blob store can redact it; public runtime fixtures cannot control pipe cuts.
@@ -11,7 +11,7 @@ fn output_capture_redacts_boundary_tokens_before_blob_storage() {
     use orbit_common::security::redaction::{argv_redactor, redact_all};
     use orbit_common::storage::blob_store::BlobStore;
 
-    use super::super::super::stdout_preview::bounded_redacted_text;
+    use crate::activity_job::cli_runner::stdout_preview::bounded_redacted_text;
 
     const LIMIT: usize = 1024 * 1024;
     const SECRET: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";

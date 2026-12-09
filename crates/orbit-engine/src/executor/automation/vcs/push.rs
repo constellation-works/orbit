@@ -8,7 +8,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use super::super::input::{canonicalize_existing_dir, input_string_field, required_job_run_id};
 use super::claim::carry_to_durable_ref;
 use super::git::commit_sha;
 use super::git::{
@@ -25,6 +24,9 @@ use super::pr_answers::{PrMergeState, classify_pr_state, read_pr_status};
 use super::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
+use crate::executor::automation::input::{
+    canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
 
 /// Marker a before-landing repair uses once its pull request merged at the

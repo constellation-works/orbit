@@ -6,7 +6,7 @@ use orbit_types::plugin::{
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use super::super::backend::PluginBackendSpec;
+use crate::plugin::backend::PluginBackendSpec;
 
 pub(super) fn spec(
     command: PathBuf,

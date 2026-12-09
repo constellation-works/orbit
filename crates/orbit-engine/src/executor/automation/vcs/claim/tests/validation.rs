@@ -1,7 +1,7 @@
 use serde_json::json;
 
-use super::super::validation::claimed_base_ref_for_tests;
 use crate::context::ClaimExecutionContext;
+use crate::executor::automation::vcs::claim::validation::claimed_base_ref_for_tests;
 
 // Admission: combinatorial pure ref-selection logic. The public claim action
 // refuses invalid sync modes during observation, before its red-base hold

@@ -19,20 +19,51 @@ const AMBIGUOUS_WORKFLOW_MARKER: &str = "could not resolve to a unique workflow"
 /// `gh run list` stderr when `--workflow` names no workflow.
 const UNKNOWN_WORKFLOW_MARKER: &str = "could not find any workflows named";
 
-super::super::gh_tool! {
+crate::builtin::github::gh_tool! {
     pub struct GithubRunListTool;
     name: "github.run.list";
     description: "List recent GitHub Actions workflow runs with each run's reported head SHA. Filter by branch, workflow, status/conclusion, and event.";
     parameters: [
-        super::super::tool_param("branch", "Restrict to runs for one branch", "string", false),
-        super::super::tool_param("workflow", "Restrict to one workflow file name (for example codeql.yml) or numeric workflow id; a job display name is not a workflow name and is not accepted", "string", false),
-        super::super::tool_param("status", "Restrict to one run status or conclusion (queued, in_progress, completed, failure, success, cancelled, timed_out, action_required)", "string", false),
-        super::super::tool_param("event", "Restrict to one triggering event (push, pull_request, schedule)", "string", false),
-        super::super::tool_param("limit", "Maximum runs to return (default 20, capped at 100)", "integer", false),
-        super::super::tool_param("repo", "Repository in owner/name format (uses current directory if omitted)", "string", false),
+        crate::builtin::github::tool_param(
+            "branch",
+            "Restrict to runs for one branch",
+            "string",
+            false,
+        ),
+        crate::builtin::github::tool_param(
+            "workflow",
+            "Restrict to one workflow file name (for example codeql.yml) or numeric workflow id; a job display name is not a workflow name and is not accepted",
+            "string",
+            false,
+        ),
+        crate::builtin::github::tool_param(
+            "status",
+            "Restrict to one run status or conclusion (queued, in_progress, completed, failure, success, cancelled, timed_out, action_required)",
+            "string",
+            false,
+        ),
+        crate::builtin::github::tool_param(
+            "event",
+            "Restrict to one triggering event (push, pull_request, schedule)",
+            "string",
+            false,
+        ),
+        crate::builtin::github::tool_param(
+            "limit",
+            "Maximum runs to return (default 20, capped at 100)",
+            "integer",
+            false,
+        ),
+        crate::builtin::github::tool_param(
+            "repo",
+            "Repository in owner/name format (uses current directory if omitted)",
+            "string",
+            false,
+        ),
     ];
     request: |ctx, input| {
-        build_exec_request(input).map(|request| super::super::in_tool_workspace(request, ctx))
+        build_exec_request(input)
+            .map(|request| crate::builtin::github::in_tool_workspace(request, ctx))
     }
     response: |_ctx, input, result| {
         if let Some(error) = workflow_resolution_error(input, result) {
@@ -40,7 +71,7 @@ super::super::gh_tool! {
         }
         check_exec_result(result, "gh run list")?;
 
-        let runs = super::super::parse_gh_json(&result.stdout, "gh run list")?;
+        let runs = crate::builtin::github::parse_gh_json(&result.stdout, "gh run list")?;
         let runs: Vec<Value> = runs
             .as_array()
             .map(|entries| entries.iter().map(project_run).collect())
@@ -141,17 +172,20 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
         ));
     }
     let mut args = vec!["run".to_string(), "list".to_string()];
-    super::super::push_optional_flag(&mut args, input, "branch", "--branch")?;
-    super::super::push_optional_flag(&mut args, input, "workflow", "--workflow")?;
-    super::super::push_optional_flag(&mut args, input, "status", "--status")?;
-    super::super::push_optional_flag(&mut args, input, "event", "--event")?;
-    super::super::push_repo_flag(&mut args, input)?;
+    crate::builtin::github::push_optional_flag(&mut args, input, "branch", "--branch")?;
+    crate::builtin::github::push_optional_flag(&mut args, input, "workflow", "--workflow")?;
+    crate::builtin::github::push_optional_flag(&mut args, input, "status", "--status")?;
+    crate::builtin::github::push_optional_flag(&mut args, input, "event", "--event")?;
+    crate::builtin::github::push_repo_flag(&mut args, input)?;
     args.push("--limit".to_string());
-    args.push(super::super::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?.to_string());
+    args.push(
+        crate::builtin::github::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?
+            .to_string(),
+    );
     args.push("--json".to_string());
     args.push(RUN_LIST_FIELDS.to_string());
 
-    Ok(super::super::gh_exec_request(
+    Ok(crate::builtin::github::gh_exec_request(
         args,
         None,
         TIMEOUT_DEFAULT_MS,

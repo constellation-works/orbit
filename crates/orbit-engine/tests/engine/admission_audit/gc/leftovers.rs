@@ -14,7 +14,7 @@ use super::support::*;
 
 #[cfg(unix)]
 fn gc_reclaims_the_leftover_of_a_removal_that_failed_partway() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_reclaims_the_leftover_of_a_removal_that_failed_partway"
     )) {
@@ -85,7 +85,7 @@ fn gc_reclaims_the_leftover_of_a_removal_that_failed_partway() {
 
 #[cfg(unix)]
 fn gc_reclaims_trash_directory_when_deleter_pid_is_dead() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_reclaims_trash_directory_when_deleter_pid_is_dead"
     )) {
@@ -152,7 +152,7 @@ fn gc_reclaims_trash_directory_when_deleter_pid_is_dead() {
 }
 
 fn gc_reclaims_trash_directory_when_age_exceeds_timeout() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_reclaims_trash_directory_when_age_exceeds_timeout"
     )) {
@@ -202,7 +202,7 @@ fn gc_reclaims_trash_directory_when_age_exceeds_timeout() {
 }
 
 fn gc_keeps_trash_directory_when_deleter_pid_is_alive_and_within_timeout() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_keeps_trash_directory_when_deleter_pid_is_alive_and_within_timeout"
     )) {
@@ -246,7 +246,7 @@ fn gc_keeps_trash_directory_when_deleter_pid_is_alive_and_within_timeout() {
 }
 
 fn gc_leaves_malformed_trash_directory_as_unrecognized() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_leaves_malformed_trash_directory_as_unrecognized"
     )) {
@@ -292,7 +292,7 @@ fn reaped_child_pid() -> u32 {
 
 #[test]
 fn gc_leftover_lifetime_contracts() {
-    super::super::run_family(
+    crate::admission_audit::run_family(
         concat!(module_path!(), "::gc_leftover_lifetime_contracts"),
         module_path!(),
         &[

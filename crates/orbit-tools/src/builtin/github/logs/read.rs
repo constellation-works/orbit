@@ -2,10 +2,10 @@ use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, Provid
 use orbit_exec::ExecRequest;
 use serde_json::Value;
 
-use super::super::{StreamedLog, StreamedLogCollector};
 use super::fallback::*;
 use super::selection::*;
 use super::stream::*;
+use crate::builtin::github::{StreamedLog, StreamedLogCollector};
 
 /// One bounded log read, and where its bytes came from.
 pub struct RunLogRead {

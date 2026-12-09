@@ -9,10 +9,10 @@ use orbit_types::workflow::handoff::{
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::delivery_marker::commits_matching;
-use super::super::git::git_output;
 use super::message::{RegressionLandedCommit, RegressionLandedCommits};
 use crate::context::{PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::delivery_marker::commits_matching;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Best-effort: a target that cannot be resolved is simply absent, which
 /// omits its `Fixes:` line and never fails the commit.

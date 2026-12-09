@@ -6,17 +6,6 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::commit::commit_failure_candidate;
-use super::super::git::{
-    base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
-};
-use super::super::handoff::{
-    comment_already_recorded, ensure_executing_run_not_terminal, rebase_in_progress,
-    review_repair_comment_key,
-};
-use super::super::interrupted_review::review_in_flight;
-use super::super::pr::{close_earlier_task_pull_requests, open_or_reuse_unchecked};
-use super::super::push::push_batch_changes_inner;
 use super::conflict::{
     blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step, unmerged_paths,
 };
@@ -42,8 +31,21 @@ use crate::context::{
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
+use crate::executor::automation::vcs::commit::commit_failure_candidate;
 use crate::executor::automation::vcs::freshness::original_base_sha;
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::handoff::{
+    comment_already_recorded, ensure_executing_run_not_terminal, rebase_in_progress,
+    review_repair_comment_key,
+};
+use crate::executor::automation::vcs::interrupted_review::review_in_flight;
+use crate::executor::automation::vcs::pr::{
+    close_earlier_task_pull_requests, open_or_reuse_unchecked,
+};
+use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
 /// Block on a merged pull request whose review repair was preserved.
 ///

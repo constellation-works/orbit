@@ -4,7 +4,7 @@
 //! spawn, which the spawn boundary cannot demonstrate without a root-owned
 //! fixture.
 
-use super::super::wrapper::{
+use crate::linux_sandbox::wrapper::{
     HOST_BWRAP_PATH, WrapperEntry, ownership_refusal, verified_bwrap_path_at,
 };
 

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::super::test_support::tool_schema;
+use crate::adapter::test_support::tool_schema;
 use crate::name_map::build_name_map;
 
 #[test]

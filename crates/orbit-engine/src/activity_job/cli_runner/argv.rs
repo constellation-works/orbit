@@ -6,8 +6,8 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::super::dispatcher::ResolvedSandbox;
 use super::spawn::linux_bwrap_mask;
+use crate::activity_job::dispatcher::ResolvedSandbox;
 
 /// Build the argv we audit-log. When wrapped, the parent process the kernel
 /// sees is the trusted `sandbox-exec`, so we prepend

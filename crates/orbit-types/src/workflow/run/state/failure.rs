@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::super::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
-use super::super::failure_classification_text;
 use crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE;
+use crate::workflow::run::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
+use crate::workflow::run::failure_classification_text;
 
 /// Token a provider failure diagnostic carries when the provider itself could
 /// not be used on this host — its CLI refused authentication, say — as
@@ -443,9 +443,9 @@ impl ClaimFailureClass {
             Some(Self::Environment)
         } else if is_owner_route_unavailable(failure_code, message) {
             Some(Self::OwnerRoute)
-        } else if super::super::is_baseline_red_failure(error_code, message)
+        } else if crate::workflow::run::is_baseline_red_failure(error_code, message)
             && message
-                .and_then(super::super::BaselineRedHold::from_text)
+                .and_then(crate::workflow::run::BaselineRedHold::from_text)
                 .is_some()
         {
             Some(Self::BaselineRed)
@@ -453,8 +453,8 @@ impl ClaimFailureClass {
             || error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE)
             || typed(STALLED_ERROR_CODE, STALLED_MARKER)
             || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
-            || super::super::is_forge_unavailable(error_code, message)
-            || super::super::is_upgrade_pending(error_code, message)
+            || crate::workflow::run::is_forge_unavailable(error_code, message)
+            || crate::workflow::run::is_upgrade_pending(error_code, message)
         {
             Some(Self::Transient)
         } else {

@@ -10,7 +10,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::operations::valid_candidate_ref;
 use super::adopt::{Adoption, adopt_published_branch};
 use super::apply::{Applied, apply, outcome_name, output, record, resume, tail};
 use super::{
@@ -21,6 +20,7 @@ use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProce
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
+use crate::executor::automation::vcs::operations::valid_candidate_ref;
 
 /// How the task's latest status decision released held run `run_id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

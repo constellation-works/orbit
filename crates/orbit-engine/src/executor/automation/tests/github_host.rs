@@ -9,7 +9,7 @@ use orbit_tools::github_quota::{
 use std::collections::BTreeMap;
 use tempfile::TempDir;
 
-use super::super::github_host::run_gh;
+use crate::executor::automation::github_host::run_gh;
 
 #[test]
 fn background_read_at_the_background_reserve_runs_nothing() {
@@ -22,9 +22,9 @@ fn background_read_at_the_background_reserve_runs_nothing() {
         current_dir: None,
         timeout_ms: Some(10_000),
         stdin_mode: StdinMode::Null,
-        environment_mode: EnvironmentMode::ClearAndSet(super::super::vcs::git::gh_environment(
-            &orbit_common::Env::capture(),
-        )),
+        environment_mode: EnvironmentMode::ClearAndSet(
+            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture()),
+        ),
         debug: false,
     };
     let account = github_quota::request_account_key(&orbit_common::Env::capture(), &request);

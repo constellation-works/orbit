@@ -3,12 +3,12 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::completion_deadline::Deadline;
-use super::super::MAX_WORKFLOW_SOURCE_BYTES;
-use super::super::input::{number, same, text};
 use super::support::{api, unreadable};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::MAX_WORKFLOW_SOURCE_BYTES;
+use crate::executor::automation::vcs::operations::input::{number, same, text};
 
-pub(in super::super) fn workflow(
+pub(in crate::executor::automation::vcs::operations) fn workflow(
     process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
@@ -40,7 +40,7 @@ pub(in super::super) fn workflow(
         unreadable,
     )?;
     let head = text(run, "head_sha", unreadable)?;
-    let contents = super::super::read_cache::contents_at_commit(
+    let contents = crate::executor::automation::vcs::operations::read_cache::contents_at_commit(
         process_env,
         deadline,
         workspace,
@@ -64,16 +64,19 @@ pub(in super::super) fn workflow(
     // head to carry the identical workflow blob proves the merge cannot
     // substitute a different DAG. Changed workflow definitions hold.
     let source_base = text(&run["pull_requests"][0]["base"], "sha", unreadable)?;
-    if !super::super::input::valid_expected_remote_sha(Some(source_base)) {
+    if !crate::executor::automation::vcs::operations::input::valid_expected_remote_sha(Some(
+        source_base,
+    )) {
         return Err(unreadable("workflow event base commit"));
     }
-    let base_contents = super::super::read_cache::contents_at_commit(
-        process_env,
-        deadline,
-        workspace,
-        &path,
-        source_base,
-    )?;
+    let base_contents =
+        crate::executor::automation::vcs::operations::read_cache::contents_at_commit(
+            process_env,
+            deadline,
+            workspace,
+            &path,
+            source_base,
+        )?;
     same(
         &base_contents["sha"],
         &json!(blob),
@@ -121,7 +124,7 @@ pub(in super::super) fn workflow(
 }
 
 /// Presence, including unsuccessful evidence, prevents absent-workflow diagnosis.
-pub(in super::super) fn gate_present(
+pub(in crate::executor::automation::vcs::operations) fn gate_present(
     gate: &RequiredGate,
     checks: &[Value],
     statuses: &[Value],
@@ -137,7 +140,7 @@ pub(in super::super) fn gate_present(
             .any(|status| status["context"] == gate.context))
 }
 
-pub(in super::super) fn gate_passed(
+pub(in crate::executor::automation::vcs::operations) fn gate_passed(
     gate: &RequiredGate,
     checks: &[Value],
     statuses: &[Value],

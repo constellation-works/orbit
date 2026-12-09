@@ -6,9 +6,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::super::super::git::{git_command_success, git_output};
-use super::super::{WorktreeIdentity, resolve_shared_worktree_path};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::executor::automation::vcs::git::{git_command_success, git_output};
+use crate::executor::automation::vcs::worktree::{WorktreeIdentity, resolve_shared_worktree_path};
 
 /// The names directly under the managed worktree root, read once so a sweep
 /// over a long run history indexes only the derived paths that exist.

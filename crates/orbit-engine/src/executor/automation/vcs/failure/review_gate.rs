@@ -9,16 +9,16 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::commit::{is_partial_repair_message, partial_repair_message};
-use super::super::freshness::remote_branch_sha;
-use super::super::git::{git_output, git_output_raw};
-use super::super::push::push_batch_changes_inner;
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
 use super::{PipelineFailure, REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::vcs::commit::{is_partial_repair_message, partial_repair_message};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::{git_output, git_output_raw};
+use crate::executor::automation::vcs::push::push_batch_changes_inner;
 
 /// A fresh run resets its review ledger; bound automatic continuations across
 /// those lineages by the preserved tree instead of the rewritten commit.
@@ -57,7 +57,7 @@ pub(super) fn preserve_review_gate_candidate<
         .map(|admitted| admitted.attempt_id.trim())
         .filter(|attempt_id| !attempt_id.is_empty());
     let partial_repair = match &reviewer_model {
-        Some(model) => super::super::review_gate::commit_reviewer_repairs(
+        Some(model) => crate::executor::automation::vcs::review_gate::commit_reviewer_repairs(
             &host.process_env(),
             workspace_path,
             model,
@@ -71,8 +71,10 @@ pub(super) fn preserve_review_gate_candidate<
         )?,
         None => None,
     };
-    let leftover =
-        super::super::review_gate::uncommitted_paths(&host.process_env(), workspace_path)?;
+    let leftover = crate::executor::automation::vcs::review_gate::uncommitted_paths(
+        &host.process_env(),
+        workspace_path,
+    )?;
     let head = git_output(
         &host.process_env(),
         workspace_path,

@@ -13,12 +13,14 @@ use orbit_tools::ToolContext;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::super::super::environment::{
+use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::cli_runner::orchestrator::dispatch::CliDispatchContext;
+use crate::activity_job::cli_runner::orchestrator::environment::{
     activity_deadline_env, add_browser_kit_env, require_claude_worker_credential, require_crew_env,
 };
-use super::super::super::policy::{activity_policy_env, drop_inherited_policy_env};
-use super::super::CliDispatchContext;
-use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::cli_runner::orchestrator::policy::{
+    activity_policy_env, drop_inherited_policy_env,
+};
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::{
     HostEnvironment, ProvenanceEnv, ResolvedActivityTools, RunLifecycle,

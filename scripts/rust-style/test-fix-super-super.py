@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Self-test for the R26 fixer: each `super::super…` path becomes its `crate::…` path."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parent
+
+FILES = {
+    "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n',
+    "src/lib.rs": "mod a;\n",
+    "src/a/mod.rs": "mod b;\n#[path = \"../elsewhere/moved.rs\"]\nmod moved;\n",
+    "src/a/b.rs": (
+        "use super::super::top::Thing;\n\n"
+        "pub(in super::super) fn f() -> super::super::top::Thing {\n"
+        "    super::super::top::make()\n}\n\n"
+        "mod inline {\n    pub fn g() { super::super::super::top::make(); }\n}\n\n"
+        "// super::super::comment stays\n"
+        "const S: &str = \"super::super::string stays\";\n"
+    ),
+    "src/elsewhere/moved.rs": "fn h() { super::super::x(); }\n",
+    "src/macros.rs": "macro_rules! m { () => { super::super::x() }; }\n",
+}
+
+
+def run(root, *args):
+    return subprocess.run(
+        [sys.executable, str(root / "scripts/rust-style/fix-super-super.py"), *args],
+        cwd=root, capture_output=True, text=True,
+    )
+
+
+class FixSuperSuper(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        (self.root / "scripts/rust-style").mkdir(parents=True)
+        for name in ("check-source-style.py", "fix-super-super.py"):
+            shutil.copy(SCRIPTS / name, self.root / "scripts/rust-style" / name)
+        for name, text in FILES.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def read(self, name):
+        return (self.root / name).read_text()
+
+    def test_rewrites_from_the_module_path_and_leaves_literals(self):
+        done = run(self.root, "src/a", "src/elsewhere")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = self.read("src/a/b.rs")
+        self.assertIn("use crate::top::Thing;", text)
+        self.assertIn("pub(in crate) fn f() -> crate::top::Thing {", text)
+        self.assertIn("    crate::top::make()", text)
+        # In `mod inline` three levels climb from crate::a::b::inline to the crate root.
+        self.assertIn("crate::top::make(); }", text)
+        self.assertIn("// super::super::comment stays", text)
+        self.assertIn('"super::super::string stays"', text)
+        # A #[path] module sits where its declaration puts it: crate::a::moved climbs to the root.
+        self.assertEqual(self.read("src/elsewhere/moved.rs"), "fn h() { crate::x(); }\n")
+
+    def test_is_idempotent(self):
+        run(self.root, "src/a", "src/elsewhere")
+        once = {name: self.read(name) for name in FILES}
+        done = run(self.root, "src/a", "src/elsewhere")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({name: self.read(name) for name in FILES}, once)
+
+    def test_names_what_it_leaves(self):
+        done = run(self.root)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("src/macros.rs:1: left unchanged: not reached from a crate root", done.stderr)
+        self.assertEqual(self.read("src/macros.rs"), FILES["src/macros.rs"])
+
+    def test_only_named_files_change(self):
+        run(self.root, "src/elsewhere")
+        self.assertEqual(self.read("src/a/b.rs"), FILES["src/a/b.rs"])
+
+    def test_dry_run_writes_nothing(self):
+        done = run(self.root, "--dry-run", "src/a")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.read("src/a/b.rs"), FILES["src/a/b.rs"])
+
+
+if __name__ == "__main__":
+    unittest.main()

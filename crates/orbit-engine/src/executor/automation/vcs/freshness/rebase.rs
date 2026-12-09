@@ -4,16 +4,6 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::input::{input_string_field, required_input_string};
-use super::super::absorbed::{AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate};
-use super::super::git::{
-    GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_failure_error, git_output,
-    git_run, git_success, resolve_worktree_start_point,
-};
-use super::super::handoff::{
-    FailedHandoffPhase, HandoffContext, load_handoff_context, rebase_in_progress,
-    record_failed_handoff,
-};
 use super::checkpoint::recovery_run_id;
 use super::divergence::{branch_freshness_against_ref, remote_branch_sha};
 use super::rebase_recovery::{
@@ -25,7 +15,19 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::input::{input_string_field, required_input_string};
+use crate::executor::automation::vcs::absorbed::{
+    AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
+};
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
+    GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_failure_error, git_output,
+    git_run, git_success, resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::handoff::{
+    FailedHandoffPhase, HandoffContext, load_handoff_context, rebase_in_progress,
+    record_failed_handoff,
+};
 
 pub(in crate::executor::automation) fn prepare_pr_handoff<
     H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized,
@@ -83,7 +85,8 @@ pub(super) fn prepare_pr_handoff_inner(
     let head_sha =
         commit_sha(process_env, &context.workspace_path, &head).map_err(prepare_error)?;
     let base = input_string_field(input, "base").unwrap_or_else(|| "main".to_string());
-    let sync_mode = super::super::git::base_sync_mode_from_input(input).map_err(prepare_error)?;
+    let sync_mode = crate::executor::automation::vcs::git::base_sync_mode_from_input(input)
+        .map_err(prepare_error)?;
     let base_ref =
         resolve_worktree_start_point(process_env, &context.workspace_path, &base, sync_mode)
             .map_err(prepare_error)?;
@@ -156,7 +159,7 @@ where
                     .iter()
                     .any(|task| task.tags.iter().any(|tag| tag == "no-diff-expected")) =>
         {
-            match super::super::candidate_validate::candidate_validate(
+            match crate::executor::automation::vcs::candidate_validate::candidate_validate(
                 host,
                 &json!({
                     "job_run_id": recovery_run_id(input, &context),
@@ -280,7 +283,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
         )));
     }
     if let RecoveredRewrite::Overtaken(checkpoint) = &recovery {
-        return super::super::base::chase::chase_advanced_base(
+        return crate::executor::automation::vcs::base::chase::chase_advanced_base(
             host,
             input,
             context,

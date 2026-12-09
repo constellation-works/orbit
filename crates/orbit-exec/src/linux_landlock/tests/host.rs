@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use super::super::host::host_read_grants;
 use crate::linux_landlock::grants_read;
+use crate::linux_landlock::host::host_read_grants;
 
 fn environment(pairs: &[(&str, &Path)]) -> Vec<(String, String)> {
     pairs

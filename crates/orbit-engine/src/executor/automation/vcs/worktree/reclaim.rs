@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::super::git::git_output_paths;
+use crate::executor::automation::vcs::git::git_output_paths;
 
 /// One declared path inspected or deleted by reclamation.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
