@@ -23,27 +23,17 @@ impl crate::app::run::TaskPort<'_> {
         task: &Task,
         bound_id: &str,
     ) -> Result<Option<(String, JobRun, Vec<String>)>, OrbitError> {
-        let rt = self.0;
-        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-            task_id: Some(task.id.clone()),
-            limit: Some(1),
-            include_steps: false,
-            ..Default::default()
-        })?;
-        let Some(listed) = newest
-            .first()
-            .filter(|run| run.run_id != bound_id && run.state == JobRunState::Held)
+        let Some(held) = self
+            .newest_held_delivery_run(task)?
+            .filter(|run| run.run_id != bound_id)
         else {
-            return Ok(None);
-        };
-        let Some(held) = crate::app::run::get_job_run_backend(rt, &listed.run_id)? else {
             return Ok(None);
         };
         if !held_for_review_decision(&held) {
             return Ok(None);
         }
-        let Some(lineage) = held_completion_retry_lineage(rt, &held, task, Some(bound_id))? else {
+        let Some(lineage) = held_completion_retry_lineage(self.0, &held, task, Some(bound_id))?
+        else {
             return Ok(None);
         };
         Ok(Some((held.run_id.clone(), held, lineage)))

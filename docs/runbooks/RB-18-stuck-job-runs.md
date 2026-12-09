@@ -1308,7 +1308,12 @@ first. Every newer execution of the task must be an acknowledged replacement: a
 conclusively stopped, cancelled, failed-before-source (with settled final
 recovery) or held-before-source owner-local run. For an inline
 publication, a completion retry whose publication checkpoints match the original
-is also acknowledged. The task must be bound to the newest of them. A
+is also acknowledged. So is a held completion retry, such as an out-of-run auto-fix
+hand-back, whose own final-recovery `resume` republished the same pull request
+from the original's worktree: inspection binds that retry and its republished
+head, which must descend from the head Orbit itself last published (the
+original's push or a recorded auto-fix push) through the receipt's repair
+commit. The task must be bound to the newest of them. A
 footprint-held run passed candidate adoption and recorded its own `commit`
 checkpoint, so it is neither a held-before-source replacement nor a matching
 completion retry. Inspection therefore refuses before the branch is bound, and the
@@ -2404,7 +2409,9 @@ but a later run may try the same head and blocker while budget remains.
 **A held `auto_fix_stopped` task.** The stopped leaf is `held`, not failed, so
 `orbit task update <id> --status backlog` refuses it (`is held, not a conclusively
 stopped failed delivery`), and `orbit task requeue` without `--discard-candidate`
-takes only a blocked task.
+takes only a blocked task. When every delivery run of the task is held, that
+refusal names the keeping route on the newest held run (a completion retry
+before the run it retried): the `resume_delivery` command below.
 `orbit run cancel` does not stop a held run: it emits both
 `pipeline.run.cancel.requested` and `pipeline.run.cancel.completed` audit
 records with the same `request_id`. The completion record reports
@@ -2736,7 +2743,7 @@ step, written once per code and pull request head:
 | `completion_not_authorized` | The checks passed but the delivery never carried `--complete` (a `--complete` run that failed or held is not this case; its own hold or failure is the disposition) | Merge the pull request, then `orbit task settle-merged <task-id>` settles it, unless an unmet-criteria hold applies (see the settlement rules above): a newest report naming an unmet or partly met criterion, or one that cannot be read, leaves the merged task in its current status. Approving an unclaimed `review` task after reading the reasons completes it directly, with no further settlement step (a `blocked` task cannot be approved; move it back to work first); a later handoff that reports every criterion met also releases the hold (a `handed_off` claim keeps the write lock, so follow its settlement refusal and recover it instead; see [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). Settle again only after the report clears or the named blocking state is resolved |
 | `pull_request_conflicting` | The pull request conflicts with its base | Fix PR, or rebase it |
 | `required_checks_failed` | A required check failed on the head | Fix PR, or repair it |
-| `publication_identity_changed` | The pull request no longer matches the revision the stopped run published; the entry names what differs | Check the new head, then discard the candidate with `orbit task update <task-id> --status backlog --discard-candidate`: this closes the moved pull request, and the next run implements fresh and publishes a new one |
+| `publication_identity_changed` | The pull request no longer matches the revision the stopped run published; the entry names what differs. Orbit's own later pushes are that publication, not a change: an auto-fix push the run's lineage recorded, and a held completion retry's final-recovery republication of the same pull request | Check the new head, then discard the candidate with `orbit task update <task-id> --status backlog --discard-candidate`: this closes the moved pull request, and the next run implements fresh and publishes a new one |
 | `review_not_settled` | The required pre-landing review does not cover the head | Requeue the task for review |
 | `ambiguous_delivery_pull_requests` | Several open pull requests deliver the task, so Orbit merges none of them; the entry lists them and is written again only when that set changes | Close all but the pull request to land |
 | `merge_refused` | The forge refused the merge; the entry quotes why | Read the reason and merge by hand |

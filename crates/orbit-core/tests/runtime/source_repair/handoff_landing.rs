@@ -34,7 +34,7 @@ thread_local! {
 }
 
 #[derive(Clone)]
-struct Forge(Arc<Mutex<ForgeState>>);
+pub(super) struct Forge(Arc<Mutex<ForgeState>>);
 
 struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
@@ -44,7 +44,7 @@ struct ForgeState {
 }
 
 impl Forge {
-    fn for_fixture(f: &Fixture) -> Self {
+    pub(super) fn for_fixture(f: &Fixture) -> Self {
         Self(Arc::new(Mutex::new(ForgeState {
             pull: Some(HandoffLandingPullRequest {
                 blockers: PullRequestBlockers {
@@ -69,6 +69,17 @@ impl Forge {
             merge_refusal: None,
             merges: 0,
         })))
+    }
+
+    /// Report the open pull request at `head`.
+    pub(super) fn set_head(&self, head: &str) {
+        let mut state = self.0.lock().unwrap();
+        state.pull.as_mut().unwrap().blockers.head_sha = head.to_string();
+    }
+
+    /// How many merges the forge performed.
+    pub(super) fn merges(&self) -> usize {
+        self.0.lock().unwrap().merges
     }
 
     fn merge(&self) {
