@@ -9,11 +9,11 @@ use orbit_types::workflow::OwedCriterion;
 
 use super::*;
 
-const HOST: &str = "hm_owner";
+pub(super) const HOST: &str = "hm_owner";
 
-const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
+pub(super) const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
 
-fn owed() -> OwedCriterion {
+pub(super) fn owed() -> OwedCriterion {
     OwedCriterion {
         criterion: 1,
         host: HOST.into(),
@@ -25,7 +25,7 @@ fn owed() -> OwedCriterion {
 
 /// Apply the owner pilot's assessment of the pair's task, typing criterion 1
 /// post-deploy when `typed`.
-fn assess(pair: &Pair, typed: bool) {
+pub(super) fn assess(pair: &Pair, typed: bool) {
     let owner = &pair.wire.owner;
     let task = &pair.tasks[0];
     let action = |name: &str, input: Value| {
@@ -45,21 +45,43 @@ fn assess(pair: &Pair, typed: bool) {
     } else {
         json!([])
     };
+    // A checkout under version control must prove what the pilot inspected.
+    let has_commit = crate::git_test_support::command()
+        .arg("-C")
+        .arg(&pair.owner_repo)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    let inspected = if has_commit {
+        json!({
+            "observed_revision": git(&pair.owner_repo, &["rev-parse", "HEAD"]).trim(),
+            "observed_tree": git(&pair.owner_repo, &["rev-parse", "HEAD^{tree}"]).trim(),
+        })
+    } else {
+        json!({})
+    };
+    let mut result = json!({"partition_index": 0, "task_ids": [task], "tasks": [{
+        "task_id": task, "context_files_after": ["file:src/f0.rs"],
+        "disposition": "selectors", "recommended_crew": "fixture",
+        "recommended_complexity": "low", "confidence": "high",
+        "assessment_rationale": "The file contains the repair.",
+        "validation_approach": "Land the handoff.",
+        "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
+        "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+        "duplicate_of": null, "already_landed": null,
+        "post_deploy": post_deploy,
+    }]});
+    result
+        .as_object_mut()
+        .unwrap()
+        .extend(inspected.as_object().unwrap().clone());
     let applied = action(
         "apply_task_pilot_results",
         json!({
             "workspace_path": pair.owner_repo, "prepared": prepared,
-            "results": [{"partition_index": 0, "task_ids": [task], "tasks": [{
-                "task_id": task, "context_files_after": ["file:src/f0.rs"],
-                "disposition": "selectors", "recommended_crew": "fixture",
-                "recommended_complexity": "low", "confidence": "high",
-                "assessment_rationale": "The file contains the repair.",
-                "validation_approach": "Land the handoff.",
-                "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
-                "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
-                "duplicate_of": null, "already_landed": null,
-                "post_deploy": post_deploy,
-            }]}],
+            "results": [result],
         }),
     );
     assert_eq!(applied["applied_count"], 1, "{applied}");

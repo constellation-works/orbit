@@ -456,8 +456,9 @@ impl TaskCoordination {
     /// task in `review` while its implementer's current report names an unmet
     /// criterion, as `task_complete` does: it records an
     /// `unmet_criteria_held` entry and returns the comment to write beside
-    /// it. An operator's approval of this handoff is the person's decision
-    /// the hold waits for, so it lands as approved.
+    /// it, whether or not a post-deploy criterion is also owed. An operator's
+    /// approval of this handoff is the person's decision the hold waits for,
+    /// so it lands as approved.
     pub(super) fn complete_landing_attempt(
         &self,
         auth: &ClaimInvocation,
@@ -493,11 +494,10 @@ impl TaskCoordination {
         self.settle_landing_request(handoff_id, LandingStartState::Completed, effects)?;
         let owes =
             PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty());
-        let unmet = if owes {
-            None
-        } else {
-            self.owner_policy_unmet_hold(auth, history)?
-        };
+        // An owed post-deploy criterion and an unmet acceptance criterion are
+        // distinct obligations: both keep the task in review, and each leaves
+        // its own record.
+        let unmet = self.owner_policy_unmet_hold(auth, history)?;
         params.status = (!owes && unmet.is_none()).then_some(TaskStatus::Done);
         params.status_note = Some(evidence.into());
         params.status_event = Some(LANDING_COMPLETED_EVENT.into());
