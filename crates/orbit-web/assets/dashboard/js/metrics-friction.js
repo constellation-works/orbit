@@ -86,6 +86,15 @@ function excludedText(cell) {
   return n > 0 ? `${n} ${n === 1 ? "invocation" : "invocations"}` : "";
 }
 
+/// Whether the cell holds a measured amount to show. A spend sum that leaves
+/// invocations out is still a measurement when any covered invocation recorded
+/// it, zero included; with none covered, nothing was measured and the sum is
+/// unavailable. A cell that leaves nothing out always shows its sum.
+function hasMeasuredAmount(cell) {
+  if (!(cell && cell.excluded_invocations > 0)) return true;
+  return cell.covered_invocations === undefined ? cell.count > 0 : cell.covered_invocations > 0;
+}
+
 /// What an excluded invocation lacks, per unit.
 function missingWhat(unit) {
   return unit === "usd" ? "no provider cost" : "uncovered tokens";
@@ -268,7 +277,7 @@ export function frictionModel(payload, { windowKey, shown, bucketTitle, bucketWi
           tip.rows.push({
             key: family.swatch,
             name: family.label,
-            value: `${point.count || !left ? fmtAmount(family.unit, point.count) : "—"} · ${point.denominator} done · ${fmtRate(family.unit, point.rate)}/task${left ? ` · ${left} ${missingWhat(family.unit)}, not counted` : ""}`,
+            value: `${hasMeasuredAmount(point) ? fmtAmount(family.unit, point.count) : "—"} · ${point.denominator} done · ${fmtRate(family.unit, point.rate)}/task${left ? ` · ${left} ${missingWhat(family.unit)}, not counted` : ""}`,
           });
         }
         const parts = families
@@ -294,9 +303,10 @@ export function frictionModel(payload, { windowKey, shown, bucketTitle, bucketWi
             ...families.map((family) => {
               const point = family.points[i];
               const left = excludedText(point);
-              if (!point.count && !left) return null;
-              // No covered invocation means no spend was measured, not $0.
-              const measured = point.count || !left ? fmtAmount(family.unit, point.count) : "—";
+              if (!point.count && !left && !(point.covered_invocations > 0)) return null;
+              // No covered invocation means no spend was measured, not $0; a
+              // covered zero is a measured zero.
+              const measured = hasMeasuredAmount(point) ? fmtAmount(family.unit, point.count) : "—";
               return `${measured} (${fmtRate(family.unit, point.rate)})${left ? ` †${point.excluded_invocations}` : ""}`;
             }),
             String(done),
