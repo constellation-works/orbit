@@ -152,3 +152,90 @@ fn process_actor_is_used_for_task_attribution() {
         task.created_by
     );
 }
+
+#[test]
+fn automated_attribution_ignores_ambient_agent_session_env() {
+    let child = "actor_identity::automated_attribution_child";
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|key| {
+        command.env_remove(key);
+    });
+    command
+        .args(["--exact", child, "--ignored", "--nocapture"])
+        .env("USER", "fixture-user")
+        .env("USERNAME", "fixture-user")
+        .env("LOGNAME", "fixture-user")
+        .env("CLAUDE_CODE_SESSION_ID", "ambient-session")
+        .env("ORBIT_AGENT_MODEL", "claude-sonnet-5-5");
+    let logs = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let output = orbit_common::test_env::run_child_test(&mut command, child, logs.path());
+    orbit_common::test_env::assert_child_test_passed(
+        child,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+}
+
+#[test]
+#[ignore = "isolated child entry point"]
+fn automated_attribution_child() {
+    use chrono::Utc;
+    use orbit_types::identity::RecordActorKind;
+    use orbit_types::workflow::{JobRun, JobRunState};
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+
+    let routine = runtime.automated_record_actor(None);
+    assert_eq!(routine.actor_kind, RecordActorKind::Routine);
+    assert_eq!(routine.label, "system");
+    assert!(routine.session_id.is_none() && routine.formation_room.is_none());
+    assert!(routine.seat.is_none() && routine.provider.is_none() && routine.model.is_none());
+
+    let now = Utc::now();
+    let run_id = "jrun-actor-identity-fixture";
+    runtime
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            tx.job_run().put(
+                &runtime.workspace_id().unwrap(),
+                &JobRun {
+                    build: None,
+                    run_id: run_id.into(),
+                    job_id: "task_pr_pipeline".into(),
+                    attempt: 1,
+                    state: JobRunState::Running,
+                    scheduled_at: now,
+                    created_at: now,
+                    started_at: Some(now),
+                    finished_at: None,
+                    duration_ms: None,
+                    pid: None,
+                    pid_start_time: None,
+                    input: None,
+                    retry_source_run_id: None,
+                    knowledge_metrics: None,
+                    resolved_crew: Some("fixture-crew".into()),
+                    crew_model: Some("gpt-5".into()),
+                    steps: Vec::new(),
+                    executed_on: None,
+                },
+                None,
+            )
+        })
+        .unwrap();
+    let actor = runtime.automated_record_actor(Some(run_id));
+    assert_eq!(actor.actor_kind, RecordActorKind::JobRun);
+    assert_eq!(actor.label, "codex");
+    assert_eq!(actor.provider.as_deref(), Some("openai"));
+    assert_eq!(actor.model.as_deref(), Some("gpt-5"));
+    assert_eq!(actor.crew.as_deref(), Some("fixture-crew"));
+    assert_eq!(actor.job_run_id.as_deref(), Some(run_id));
+    assert!(actor.session_id.is_none() && actor.formation_room.is_none() && actor.seat.is_none());
+}

@@ -115,7 +115,7 @@ orbit migrate --confirm    # apply them
 ```text
 COMPONENT         CURRENT  SUPPORTED
 workspace layout  10       10
-store schema      108      108
+store schema      107      107
 
 workspace: /path/to/repo/.orbit (orbit 0.60.0)
 

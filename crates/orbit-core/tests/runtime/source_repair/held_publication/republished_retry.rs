@@ -26,6 +26,7 @@ struct Republished {
 
 fn system_entry(event: &str, note: String) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: event.into(),
@@ -36,6 +37,7 @@ fn system_entry(event: &str, note: String) -> TaskHistoryEntry {
         decision: None,
         surface: None,
         caller: None,
+        actor: None,
     }
 }
 

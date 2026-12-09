@@ -642,6 +642,24 @@ impl Somewhere {
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
+    def test_fix_does_not_merge_a_moved_test_mod_into_a_run_with_a_trailing_doc(self):
+        # `/// docs for tests` documents `tests`, the item after `omega`: sigma must not go between.
+        files = {
+            "src/doc_run.rs": "mod zeta;\n#[cfg(test)]\nmod sigma;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod omega; /// docs for tests\n#[cfg(test)]\nmod tests;\n",
+        }
+        root = scratch_repo(self, files)
+        result = fix(root, "--mod-block", *files)
+        self.assertEqual(
+            (root / "src/doc_run.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod omega; /// docs for tests\n"
+            "#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod sigma;\n",
+        )
+        self.assertIn("src/doc_run.rs:7: R12: not fixed", result.stderr)
+        self.assertIn("rewrote 1 of", result.stdout)
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
     def test_fix_classifies_a_test_only_mod_by_its_outer_cfg_predicates(self):
         stay = {
             # The module is named `test`, but no cfg names it.
