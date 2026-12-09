@@ -9,10 +9,12 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::{AttentionItem, AttentionKind};
 use orbit_types::workflow::ResidentRight;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 use super::ResidentEffectiveAuthority;
 use super::attention_port::ResidentAttentionPort;
+use super::wake::ResidentWakeObservation;
 use crate::OrbitRuntime;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -93,6 +95,39 @@ impl ResidentWouldWake<'_> {
         }))
     }
 
+    /// A sweep's one attention read: records the digest of the qualifying
+    /// items in `observation` as the baseline the next sweep compares, and
+    /// reports whether it differs from the previous read (an observation
+    /// without one stands for no items). A read that fails reports a change,
+    /// so the caller never skips on attention it could not see.
+    pub(super) fn sweep_moved(
+        &self,
+        effective: &ResidentEffectiveAuthority,
+        observation: &mut ResidentWakeObservation,
+    ) -> bool {
+        let previous = observation
+            .attention()
+            .map_or_else(|| attention_digest(&BTreeSet::new()), str::to_string);
+        let fingerprints = self.qualifying_items(effective).map(|items| {
+            items
+                .into_iter()
+                .map(|item| item.fingerprint)
+                .collect::<BTreeSet<String>>()
+        });
+        match fingerprints {
+            Ok(fingerprints) => {
+                let current = attention_digest(&fingerprints);
+                let moved = current != previous;
+                observation.set_attention(current);
+                moved
+            }
+            Err(error) => {
+                tracing::warn!(%error, "resident sweep could not read attention");
+                true
+            }
+        }
+    }
+
     fn covered_workspaces_for_effective(
         &self,
         effective: &ResidentEffectiveAuthority,
@@ -120,35 +155,42 @@ impl ResidentWouldWake<'_> {
         (covered, selectors)
     }
 
+    /// Qualifying attention items in the covered workspaces; empty when no
+    /// right can act on an attention kind.
+    fn qualifying_items(
+        &self,
+        effective: &ResidentEffectiveAuthority,
+    ) -> Result<Vec<AttentionItem>, OrbitError> {
+        let kinds = qualifying_attention_kinds(&effective.rights);
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (covered, selectors) = self.covered_workspaces_for_effective(effective);
+        let kind_names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+        let mut input = json!({
+            "kind": kind_names,
+            "candidate_read": true,
+        });
+        if self.0.workspace_catalog().is_some() && !selectors.is_empty() {
+            input["workspace"] = json!(selectors);
+        }
+        Ok(crate::app::port::ResidentAttention(self.0)
+            .resident_due_attention(input, &covered)?
+            .into_iter()
+            .filter(|item| {
+                covered.contains(&item.workspace.id)
+                    && item_qualifies_for_rights(item, &effective.rights)
+            })
+            .collect())
+    }
+
     fn try_record_if_changed(
         &self,
         task_id: &str,
         effective: &ResidentEffectiveAuthority,
         now: DateTime<Utc>,
     ) -> Result<(), OrbitError> {
-        let kinds = qualifying_attention_kinds(&effective.rights);
-        let qualifying = if kinds.is_empty() {
-            Vec::new()
-        } else {
-            let (covered, selectors) = self.covered_workspaces_for_effective(effective);
-            let kind_names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
-            let mut input = json!({
-                "kind": kind_names,
-                "candidate_read": true,
-            });
-            if self.0.workspace_catalog().is_some() && !selectors.is_empty() {
-                input["workspace"] = json!(selectors);
-            }
-            crate::app::port::ResidentAttention(self.0)
-                .resident_due_attention(input, &covered)?
-                .into_iter()
-                .filter(|item| {
-                    covered.contains(&item.workspace.id)
-                        && item_qualifies_for_rights(item, &effective.rights)
-                })
-                .collect()
-        };
-
+        let qualifying = self.qualifying_items(effective)?;
         let total_items = qualifying.len();
         let kept: Vec<AttentionItem> = qualifying.into_iter().take(MAX_WOULD_WAKE_ITEMS).collect();
         let current_fingerprints: BTreeSet<String> =
@@ -238,6 +280,17 @@ impl ResidentWouldWake<'_> {
             .map(str::to_string)
             .collect())
     }
+}
+
+/// The digest a sweep records for a set of qualifying item fingerprints; the
+/// empty set is what a baseline without a recorded read stands for.
+pub(crate) fn attention_digest(fingerprints: &BTreeSet<String>) -> String {
+    format!(
+        "sha256:{}",
+        orbit_types::identity::lower_hex(Sha256::digest(
+            serde_json::to_vec(fingerprints).unwrap_or_default()
+        ))
+    )
 }
 
 /// Attention kinds whose source needs to be queried for a mandate holding

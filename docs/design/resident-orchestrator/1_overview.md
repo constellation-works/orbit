@@ -25,8 +25,9 @@ rather than held in an open chat. It is an Orbit activity, not a daemon and not 
 the mandate's assignment task, runs one bounded **cycle** (check, recover, dispatch, promote,
 merge, only within the authority the human granted), writes a structured **checkpoint** and
 exits. When nothing has changed and only the heartbeat is due (alone, or with a sweep due in the
-same check), a fire can end as an `unchanged` checkpoint core writes without starting a model; a
-sweep due alone, a change, a deadline, maintenance or an open request still runs one cycle. In front
+same check that finds no new attention), a fire can end as an `unchanged` checkpoint core writes
+without starting a model; a sweep due alone, a change, new attention, a deadline, maintenance or an
+open request still runs one cycle. In front
 of the residents sits one **manager**: an interactive session of any provider and the human's
 only conversational surface. It files and scopes mandates, relays the human's grants and
 directions verbatim, posts fleet notices and summarises progress. It holds no loop and no state
@@ -89,7 +90,8 @@ resident that quietly works around a gap hides it. The manager digest and fricti
 - **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
   next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor
   (which defaults to the heartbeat). A heartbeat fire, or a heartbeat with a coincident sweep, over an
-  unchanged baseline records an `unchanged` checkpoint without a model.
+  unchanged baseline (and, for the sweep, unchanged attention) records an `unchanged` checkpoint
+  without a model.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment

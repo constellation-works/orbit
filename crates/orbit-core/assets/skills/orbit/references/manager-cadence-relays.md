@@ -43,11 +43,12 @@ the last cycle that started a model (from task creation before the first), so an
 unchanged heartbeat check does not reset it.
 
 A sweep that falls due in the same check as the heartbeat does not prevent the
-unchanged skip: with every wake item unchanged and no guard above in play, the
+unchanged skip: with every wake item and the attention the sweep reads unchanged,
+and no guard above in play, the
 check records `unchanged` and starts no model. A `sweep_minutes` equal to
 `heartbeat_minutes` therefore adds no model cycles on an idle resident.
 
-A change, an open request, a deadline or any other wake reason still runs the
+A change, new attention the mandate's rights can act on, an open request, a deadline or any other wake reason still runs the
 cycle. For a model look on a quiet mandate, set the sweep shorter than the
 heartbeat (a sweep due alone always starts one), for example
 `sweep_minutes: 360`; leave it out otherwise.

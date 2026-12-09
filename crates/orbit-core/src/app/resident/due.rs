@@ -563,7 +563,15 @@ pub(crate) fn resident_due(
     }
     let baseline_unchanged = baseline
         .as_ref()
-        .is_some_and(|baseline| *baseline == wake_observation);
+        .is_some_and(|baseline| baseline.same_items_as(&wake_observation));
+    // Only a sweep reads attention; every other cycle keeps the digest the
+    // last sweep recorded, so the grant carries it forward.
+    if let Some(attention) = baseline
+        .as_ref()
+        .and_then(ResidentWakeObservation::attention)
+    {
+        wake_observation.set_attention(attention.to_string());
+    }
     Ok(ResidentDue {
         mandate,
         digest,

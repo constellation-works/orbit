@@ -238,10 +238,14 @@ entry point can record an `unchanged` checkpoint and return without starting a m
 only while all of these hold: the deadline has not passed, no maintenance notice is open, the
 previous checkpoint exists and did not end `incomplete` or `handoff`, and no request the resident
 raised on the assignment, or on a task in its baseline, is still open. Otherwise the heartbeat
-runs the model cycle. A coincident sweep does not prevent the skip: the sweep has no read of its
-own, its findings are the wake items, so "the sweep found nothing new" is the same
-`baseline_unchanged` comparison, and the combined wake takes every guard above. A sweep that finds a
-changed item (`digest_changed`), a sweep due alone and any other reason run the model cycle. The
+runs the model cycle. A coincident sweep does not prevent the skip when it finds nothing new: its one read
+is the qualifying attention for the mandate's covered workspaces and rights (the items the
+would-wake log records), which lies outside the wake items. The sweep records that read's digest in the
+grant, and the combined wake skips only when it equals the previous sweep's (a mandate with no
+earlier read compares against an empty one) and the baseline is unchanged, under every guard above. A sweep
+that finds a changed item (`digest_changed`), new or changed attention, or cannot read attention, a
+sweep due alone and any other reason run the model cycle. Only a sweep reads attention: the wake
+digest and the due decision of every other wake ignore it. The
 common mandate whose sweep equals its heartbeat therefore costs no model cycles while idle. The configured heartbeat is not a maximum interval between model cycles. With
 `sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
 permitting, except when the sweep falls due in the same check as the heartbeat and nothing changed;
@@ -288,7 +292,7 @@ interval and sees all
 accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
 sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
 than the heartbeat, and a sweep that falls due together with a heartbeat records `unchanged` while
-nothing changed.
+nothing changed, attention included.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
