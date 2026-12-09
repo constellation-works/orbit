@@ -1,5 +1,7 @@
 # Execution configuration
 
+The agent subprocess: `[execution]` keys, its environment and provider credentials.
+
 ## Execution
 
 | Key | Default | What it does |

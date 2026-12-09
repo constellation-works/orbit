@@ -1,5 +1,7 @@
 # Workflow tags
 
+Task tags that change how a task is delivered, reviewed or piloted.
+
 ## Light delivery: `skip-review` and `skip-validation`
 
 A candidate containing a task tagged `security-state-review` requires a

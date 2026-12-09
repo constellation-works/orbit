@@ -215,7 +215,7 @@ render_guide_rows() {
   done < <(find "$directory" -maxdepth 1 -type f -name '*.md' ! -path "$docs_dir/INDEX.md" ! -name "${excluded:-.}" | sort)
 }
 
-# The root of docs/ holds the index and the two maps of old headings; every other page
+# The root of docs/ holds the index, the config guide and the development map; every other page
 # belongs in a folder that answers one question. See docs/design/doc-layout/2_design.md.
 check_docs_root() {
   local file

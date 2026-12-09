@@ -1,5 +1,7 @@
 # Workflow configuration
 
+Delivery defaults in `[workflow]`: base branch, crew defaults, locks, throttles, pilot freshness and timeouts.
+
 ## `[workflow]` — branch and crew defaults
 
 ```toml

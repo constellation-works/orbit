@@ -4,7 +4,7 @@ summary: Reference for Orbit's runtime configuration and environment variables.
 last_validated: 2026-11-22
 ---
 
-# Orbit Configuration
+# Orbit configuration
 
 Reference for Orbit's `config.toml`: every fixed key, its default and what it does. `orbit config keys` prints the same keys with descriptions. `orbit init` writes a minimal template, [`crates/orbit-config/assets/default-config.toml`](../../crates/orbit-config/assets/default-config.toml), with the agent environment allowlist, the Codex sandbox mode, review-skip mappings for shipped auto-task provenance tags, and the `[workflow]` table its crew keys go into; this page is the reference. The website has a shorter overview under [Reference › Configuration](https://orbit-cli.com/reference/config/). To add an execution lane rather than configure a shipped one, see the [executor onboarding runbook](../runbooks/RB-08-executor-onboarding.md).
 

@@ -1,5 +1,7 @@
 # Operational settings and limits
 
+Housekeeping, failing-job warnings, fixed limits and path leases.
+
 ## Other sections
 
 The remaining keys, grouped as `orbit config show` groups them.

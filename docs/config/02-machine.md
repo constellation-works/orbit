@@ -1,5 +1,7 @@
 # Machine configuration
 
+Settings for this machine: its identity, dashboard, MCP roles, capability labels, GitHub quota and worker containment.
+
 ## `[machine]` — who this machine is
 
 Global-only. `orbit init` writes the identity keys once.

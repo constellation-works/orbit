@@ -1,5 +1,7 @@
 # Crews and crew selection
 
+Which provider and model run a task: `[crews.<name>]`, complexity and purpose pools, and usage limits.
+
 ## `[crews.<name>]` — which provider-model runs the task
 
 A crew is one provider-model assignment. An activity uses the crew named in its rendered input, otherwise the run's resolved crew.

@@ -1,5 +1,7 @@
 # Providers and executors
 
+Provider names and how they resolve, provider CLI notes, and executor probes and inputs.
+
 ## Provider identity and resolution
 
 Every `provider` string (a crew's, an activity's inline `provider`, setup detection) goes through one canonical parser.

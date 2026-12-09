@@ -1,5 +1,7 @@
 # Pull requests, commits, and branches
 
+Pull request, commit and branch settings, and their templates.
+
 ## `[pr]` — pull requests
 
 | Key | Default | What it does |
