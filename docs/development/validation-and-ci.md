@@ -280,9 +280,11 @@ To check whether a failure is pre-existing, replay the same command on the unmod
 
 This repository currently has no blanket local required-validation commands. The required PR checks gate merges on `agent-main`: `Check / Clippy / Test` and `Test shard 1/3`, `Test shard 2/3`, and `Test shard 3/3`. Use focused local checks for the changed behavior as described in [AGENTS.md](../../AGENTS.md#gates); the PR checks report their results on GitHub.
 
+A narrowed repair needs a nonempty required list, so this example sets one. It is illustrative; the repository's own policy is the reviewable example below.
+
 ```toml
 [workflow]
-required_validation_commands = []
+required_validation_commands = ["make ci-guards"]
 unlocked_path_validation_commands = ["make ci-fast"]
 
 [workflow.generated_paths]
@@ -293,7 +295,7 @@ unlocked_path_validation_commands = ["make ci-fast"]
 build_output_env = ["CARGO_TARGET_DIR"]
 ```
 
-A repair that changed only Markdown since the run's last full pass reruns only `make ci-fast` ([revalidating an unlocked-path repair](../config/05-workflow-validation.md#revalidating-an-unlocked-path-repair)), and a conflict on `docs/INDEX.md` or `docs/design/FEATURES.md` is resolved by regenerating it ([generated paths](../config/03-workflow.md#generated-paths-are-regenerated-not-merged)).
+Narrowing compares the candidate with the run's last full pass, so it needs a nonempty required list: an empty full list (no required command and no deferred-sandbox replay) records no comparison point and runs no unlocked command. A repair that changed only `workflow.unlocked_context_paths` (Markdown by default) since that pass reruns only `make ci-fast` ([revalidating an unlocked-path repair](../config/05-workflow-validation.md#revalidating-an-unlocked-path-repair)). When `sync_base` rewrote the candidate, the applicable `workflow.post_sync_check_commands` run first, ahead of `make ci-fast`; a candidate that was not rewritten runs only `make ci-fast`. This repository's required list is currently empty, so narrowing applies here only through a deferred-sandbox replay. A conflict on `docs/INDEX.md` or `docs/design/FEATURES.md` is resolved by regenerating it ([generated paths](../config/03-workflow.md#generated-paths-are-regenerated-not-merged)).
 
 The reviewable [workspace configuration example](../../config/orbit-workspace.toml) shows
 the current repository policy. Merge applicable settings into the owner configuration
