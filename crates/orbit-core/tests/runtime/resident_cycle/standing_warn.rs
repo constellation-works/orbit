@@ -53,6 +53,7 @@ fn cycle_with(
 }
 
 /// As [`cycle_with`], the checkpoint also carrying `overrides` (an outcome).
+/// An `action_result` override sets every action's result instead of `ok`.
 fn cycle_recording(
     fx: &Fixture,
     mandate: &str,
@@ -86,12 +87,20 @@ fn cycle_brief(
     fx.as_cycle_agent(&run, act);
     assert_eq!(brief["cycle_count"], 1, "{brief}");
     let prefix = brief["action_key_prefix"].as_str().unwrap().to_string();
+    let mut overrides = overrides;
+    let result = overrides
+        .as_object_mut()
+        .unwrap()
+        .remove("action_result")
+        .map_or("ok".to_string(), |value| {
+            value.as_str().unwrap().to_string()
+        });
     let actions: Vec<Value> = entries
         .iter()
         .enumerate()
         .map(|(position, (kind, subject, reference))| {
             json!({"key": format!("{prefix}{}", position + 1), "kind": kind,
-                   "subject": subject, "result": "ok", "ref": reference})
+                   "subject": subject, "result": result, "ref": reference})
         })
         .collect();
     let mut record = json!({"actions": actions, "outcome": "progress"});
@@ -336,6 +345,91 @@ fn an_incomplete_checkpoint_the_agent_wrote_keeps_its_escalation() {
         || {},
     );
     assert_eq!(cycle(&fx, &mandate, 7, &[warn]), json!([]));
+}
+
+#[test]
+fn an_escalation_that_failed_or_was_refused_leaves_the_ask_to_escalate() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_escalation_that_failed_or_was_refused_leaves_the_ask_to_escalate",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+    let escalation = ("warn-escalation", key.as_str(), "DR-example");
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    // An accepted incomplete checkpoint restates the warn, and its escalation
+    // failed: the next brief still asks for the escalation.
+    let mut index = 4;
+    for result in ["failed", "refused"] {
+        let unsuccessful = cycle_recording(
+            &fx,
+            &mandate,
+            index,
+            &[warn, escalation],
+            json!({"outcome": "incomplete", "error": "escalation did not land",
+                   "action_result": result}),
+            || {},
+        );
+        assert_eq!(
+            only(&unsuccessful)["state"],
+            "escalate",
+            "{result}: {unsuccessful}"
+        );
+        index += 1;
+    }
+    // An escalation-only attempt that failed is transparent: it neither
+    // counts nor ends the streak, and the ask is still to escalate.
+    cycle_recording(
+        &fx,
+        &mandate,
+        index,
+        &[escalation],
+        json!({"action_result": "failed"}),
+        || {},
+    );
+    assert_eq!(cycle(&fx, &mandate, index + 1, &[warn]), json!([]));
+    let after = cycle(&fx, &mandate, index + 2, &[warn, escalation]);
+    assert_eq!(only(&after)["state"], "escalate", "{after}");
+    assert_eq!(only(&after)["restated_checkpoints"], 6, "{after}");
+
+    // The retry succeeded: the ask is escalated from then on.
+    let later = cycle(&fx, &mandate, index + 3, &[warn]);
+    assert_eq!(only(&later)["state"], "escalated", "{later}");
+}
+
+#[test]
+fn an_already_done_escalation_in_an_incomplete_checkpoint_deduplicates() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_already_done_escalation_in_an_incomplete_checkpoint_deduplicates",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    let fourth = cycle_recording(
+        &fx,
+        &mandate,
+        4,
+        &[warn, ("warn-escalation", key.as_str(), "DR-example")],
+        json!({"outcome": "incomplete", "error": "stopped early",
+               "action_result": "already_done"}),
+        || {},
+    );
+    assert_eq!(only(&fourth)["state"], "escalate", "{fourth}");
+    let fifth = cycle(&fx, &mandate, 5, &[warn]);
+    assert_eq!(only(&fifth)["state"], "escalated", "{fifth}");
 }
 
 #[test]
