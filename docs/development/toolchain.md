@@ -2,7 +2,6 @@
 type: context
 summary: "Rust toolchain rules: workspace-local toolchains, MSRV, Windows, cargo-deny and vendored dashboard JavaScript."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 ## Workspace-local Rust toolchains

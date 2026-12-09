@@ -2,7 +2,6 @@
 type: context
 summary: "Where superseded, retired and parked feature designs are kept, and why none of them is authoritative."
 created_date: 2026-10-24
-updated_date: 2026-12-09
 ---
 
 # Archived designs

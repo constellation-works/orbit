@@ -2,7 +2,6 @@
 type: context
 summary: "Guide to the dated QA, review and incident evidence records kept while developing Orbit."
 created_date: 2026-10-24
-updated_date: 2026-12-09
 ---
 
 # Agent records

@@ -2,7 +2,6 @@
 type: context
 summary: "Rules for filesystem writes and child processes in Orbit code."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 ## Filesystem writes

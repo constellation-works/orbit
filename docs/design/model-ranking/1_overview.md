@@ -2,7 +2,7 @@
 title: Model Ranking — Overview
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-09
+updated_date: 2026-12-06
 last_validated: 2026-11-11
 status: Accepted
 stage: building

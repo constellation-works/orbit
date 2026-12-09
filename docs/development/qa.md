@@ -2,7 +2,6 @@
 type: context
 summary: "How to run fixtures and manual reproductions that change Orbit state in isolation."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 ## Safe Mutable CLI Fixtures

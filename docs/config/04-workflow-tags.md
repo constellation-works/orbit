@@ -2,7 +2,6 @@
 type: context
 summary: "Task tags that change how a task is delivered, reviewed or piloted."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Workflow tags

@@ -2,7 +2,6 @@
 type: context
 summary: "The parts that shape work on Orbit, each linked to the document that owns it."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # How the repository is worked

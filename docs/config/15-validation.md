@@ -2,7 +2,6 @@
 type: context
 summary: "Common config load errors and how to fix each one."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Validation and errors

@@ -2,7 +2,6 @@
 type: context
 summary: "What the worker sandboxes allow: shared Cargo caches, pseudo-ttys and the host-health auto-task."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Sandbox configuration

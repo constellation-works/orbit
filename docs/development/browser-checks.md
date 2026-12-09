@@ -2,7 +2,6 @@
 type: context
 summary: "How to run browser checks on a prepared host, the MCP Apps prototype, and the desktop app."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 ## Browser checks on a prepared host

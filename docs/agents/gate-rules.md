@@ -2,7 +2,6 @@
 type: context
 summary: "Full text of the AGENTS.md gate rules: which checks a diff runs before handoff, and when local CodeQL is owed."
 created_date: 2026-11-22
-updated_date: 2026-12-09
 ---
 
 # Gate rules

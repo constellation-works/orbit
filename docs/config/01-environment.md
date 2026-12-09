@@ -2,7 +2,6 @@
 type: context
 summary: "Environment variables Orbit reads, and the ones launchers set for runs."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Environment variables

@@ -2,7 +2,6 @@
 type: context
 summary: "Entry point to the development reference, and how job runs record the build that ran them."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Development reference

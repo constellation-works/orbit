@@ -2,7 +2,7 @@
 title: Federated MCP — Design
 owner: grok
 created_date: 2026-08-23
-updated_date: 2026-12-09
+updated_date: 2026-12-04
 last_validated: 2026-11-17
 status: Draft
 feature: federated-mcp

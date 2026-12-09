@@ -2,7 +2,6 @@
 type: context
 summary: "Evidence of which CLI commands have an observed, isolated passing process case, and which are excluded."
 created_date: 2026-10-03
-updated_date: 2026-12-09
 ---
 
 # CLI command evidence

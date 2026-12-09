@@ -2,7 +2,6 @@
 type: context
 summary: "Starting map of where dashboard code lives, for agents working on dashboard tasks."
 created_date: 2026-10-25
-updated_date: 2026-12-09
 ---
 
 # Dashboard map

@@ -2,7 +2,6 @@
 type: context
 summary: "Snapshot audit of every unit-test baseline identity against the admission criteria, as of 2026-10-12."
 created_date: 2026-10-12
-updated_date: 2026-12-09
 ---
 
 # Unit-test admission audit — 2026-10-12

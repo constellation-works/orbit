@@ -2,7 +2,6 @@
 type: context
 summary: "Candidate plan to fold CLI process and workspace test entry points into contract tables without losing coverage."
 created_date: 2026-10-13
-updated_date: 2026-12-09
 ---
 
 # CLI process and workspace test budget candidate

@@ -2,7 +2,6 @@
 type: context
 summary: "Experiments, workspace seeding and plugins."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Experiments, workspace seeding, and plugins

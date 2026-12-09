@@ -2,7 +2,6 @@
 type: context
 summary: "Which crews take over after a provider fails: failure holds, final recovery and PR auto-fix."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 # Crew routing for failure and recovery

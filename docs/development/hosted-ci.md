@@ -2,7 +2,6 @@
 type: context
 summary: "How hosted CI splits the full check across jobs on pull requests, and which revisions each job uses."
 created_date: 2026-11-27
-updated_date: 2026-12-09
 ---
 
 ### Hosted CI
