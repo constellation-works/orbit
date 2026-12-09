@@ -737,6 +737,74 @@ fn interrupted_unbound_publication_rewrite_discloses_and_discards_on_answer() {
     );
 }
 
+fn retired_publication_rewrite_does_not_discard_again() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    let forge = delivery_forge(&f);
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+    park_source(&mut f, JobRunState::Interrupted, false);
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let (run, _) = next(&f);
+    f.source = run;
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [{"summary": "Rewrite", "consequence": "Retry",
+                "rewrite": {"description": "A changed task"},
+                "action": {"kind": "requeue"}},
+                {"summary": "Reject", "consequence": "Stop", "action": {"kind": "reject"}}],
+            "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    let rewrite = &request.answers[0];
+    assert!(
+        !rewrite.label.contains("candidate is discarded"),
+        "{rewrite:?}"
+    );
+    assert!(
+        !rewrite.consequence.contains("candidate is discarded"),
+        "{rewrite:?}"
+    );
+    answer(&f, &request, "1").unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    assert_eq!(task.status, TaskStatus::Backlog);
+    assert_eq!(task.description, "A changed task");
+    assert_eq!(task.github_pr_number(), Some("17"));
+    assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
+    assert_eq!(forge.closed.lock().unwrap().len(), 1);
+}
+
 fn live_interrupted_pipeline_publication_refuses_rewrite_without_discarding() {
     let mut f = Fixture::new();
     super::published_owner::publication(&mut f);
@@ -813,5 +881,6 @@ crate::scenario_table!(
     interrupted_publication_cannot_be_automatically_requeued,
     interrupted_pipeline_publication_rewrite_discloses_and_discards_on_answer,
     interrupted_unbound_publication_rewrite_discloses_and_discards_on_answer,
+    retired_publication_rewrite_does_not_discard_again,
     live_interrupted_pipeline_publication_refuses_rewrite_without_discarding
 );
