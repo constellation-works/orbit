@@ -148,6 +148,28 @@ def strip_not_blocks(selector):
     return "".join(out)
 
 
+def strip_has_blocks(selector):
+    """Remove :has(...) blocks so descendant classes are not subject classes."""
+    out = []
+    index = 0
+    total = len(selector)
+    while index < total:
+        if selector[index] == ":" and selector[index:index + 5].lower() == ":has(":
+            depth = 1
+            index += 5
+            while index < total and depth > 0:
+                if selector[index] == "(":
+                    depth += 1
+                elif selector[index] == ")":
+                    depth -= 1
+                index += 1
+            out.append(" ")
+        else:
+            out.append(selector[index])
+            index += 1
+    return "".join(out)
+
+
 def positive_class_names(selector):
     return class_names(strip_not_blocks(selector))
 
@@ -318,10 +340,11 @@ def is_bare_item_compound(compound):
     anything deeper, so a descendant selector ending in one can grow the last
     item just as its `>` form does.
     """
-    if (not compound or positive_class_names(compound)
-            or re.fullmatch(r"\*?(?::[\w-]+(?:\([^)]*\))?)*", compound) is None):
+    subject = strip_has_blocks(compound).strip()
+    if (not compound or positive_class_names(subject)
+            or re.fullmatch(r"\*?(?::[\w-]+(?:\([^)]*\))?)*", subject) is None):
         return False
-    return compound.startswith("*") or END_ITEM.search(strip_not_blocks(compound)) is not None
+    return subject.startswith("*") or END_ITEM.search(strip_not_blocks(subject)) is not None
 
 
 def descendant_of_stack(selector, stack):
