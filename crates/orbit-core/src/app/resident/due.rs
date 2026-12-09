@@ -605,6 +605,7 @@ pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> 
 
 /// Use explicit launch records for new cycles; older cycles retain their
 /// historical checkpoint-based interpretation for persisted compatibility.
+// compat-until: 2027-01-03 (e90565f2cb43)
 fn last_model_cycle_at(
     cycles: &[StartedCycle],
     checkpoints: &[ResidentCheckpoint],

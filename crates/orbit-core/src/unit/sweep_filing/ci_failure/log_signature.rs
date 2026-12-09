@@ -228,6 +228,7 @@ fn is_generic_command(tokens: &[&str]) -> bool {
 
 /// Preserve the shipped signature algorithm only for looking up existing
 /// compiler and per-job test tags, including metadata-only test identities.
+// compat-until: 2026-10-24 (107a760958ac)
 pub(super) fn legacy_signature(lines: &[(LineKind, &str)], step: &str) -> String {
     if lines
         .last()
@@ -294,6 +295,7 @@ pub(super) fn legacy_signature(lines: &[(LineKind, &str)], step: &str) -> String
 /// Frozen substring matcher for the persisted compiler-owner key. Retain the
 /// original successful-test/header and assertion-payload exclusions when a
 /// current Content line is restored to its old Marker classification.
+// compat-until: 2026-11-22 (e6ecde60b227)
 fn legacy_marker_line(lowered: &str) -> bool {
     let trimmed = lowered.trim();
     let successful_test = trimmed

@@ -35,6 +35,7 @@ use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// The shared namespace releases before owner scoping pinned attempts in.
 /// Counted and retained by cleanup; never written or deleted here.
+// compat-until: 2026-11-04 (910c417453d2, ORB-14164)
 const LEGACY_NAMESPACE: &str = "refs/orbit/automation/";
 
 const OWNED_NAMESPACE: &str = "refs/orbit/pins/v1/";

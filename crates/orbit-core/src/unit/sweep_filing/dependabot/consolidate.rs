@@ -349,6 +349,7 @@ fn replacement_params(consolidation: &Consolidation, repo_root: &std::path::Path
 /// every field the cause signature depends on is required — a record edited
 /// past recognition is reported as unparsable instead of being grouped on
 /// partial evidence.
+// compat-until: 2026-11-21 (7ed5cad6cf98, ORB-17633)
 fn parse_alert_evidence_legacy(description: &str) -> Option<(String, Value)> {
     let fields = evidence_fields(description);
     let text = |key: &str| fields.get(key).cloned();

@@ -759,6 +759,7 @@ fn upgrade_resume_admission_mismatch(
 
 /// [ORB-22808] A selective policy an earlier build captured is ignored, so
 /// it is no drift: nothing evaluates it and no current admission carries one.
+// compat-until: 2026-12-07 (675afe26ab01, ORB-22808)
 fn ignore_legacy_selective_policy(previous: &mut ReviewAdmission) {
     previous.selective_before_landing = None;
 }

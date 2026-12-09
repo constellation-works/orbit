@@ -142,6 +142,7 @@ fn managed_asset_kind_directory(asset_kind: &str) -> String {
     }
 }
 
+// compat-until: 2026-09-08 (77d50ab6c248, ORB-10684)
 pub(super) fn ambiguous_legacy_yaml_files(
     dir: &Path,
     managed_assets: &BTreeMap<String, String>,

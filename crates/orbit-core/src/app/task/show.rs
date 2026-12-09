@@ -82,6 +82,7 @@ fn show_task_row(runtime: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError
 
 /// Owners that predate the `listed_task` projection still serve the readout
 /// through the workspace list. A current owner never takes this path.
+// compat-until: 2026-12-14 (50d3058e6175, ORB-24400)
 fn legacy_listed_show_row(
     runtime: &OrbitRuntime,
     id: &str,
