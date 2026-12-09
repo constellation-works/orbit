@@ -904,6 +904,42 @@ impl Somewhere {
             self.assertIn(path + ":1: ", result.stderr)
         self.assertIn("trailing doc comment", result.stderr)
 
+    def test_trailing_outer_doc_across_blank_lines_stays_with_its_item(self):
+        # alpha moves to the file's end after omega; the doc above the blank line still
+        # documents omega.
+        source = (
+            "mod zeta;\n#[cfg(test)]\npub mod alpha;\n\n"
+            "fn main() {} /// marker doc\n\n#[cfg(test)]\npub mod omega;\n"
+        )
+        files = {"src/lib.rs": source, "src/zeta.rs": "", "src/alpha.rs": "", "src/omega.rs": ""}
+        root = scratch_repo(self, files)
+        rustdoc = shutil.which("rustdoc")
+        self.assertIsNotNone(rustdoc, "rustdoc is required to check where the fixer leaves the doc")
+
+        def documented_modules():
+            """The modules whose generated rustdoc page shows the marker."""
+            completed = subprocess.run(
+                [rustdoc, "--crate-name", "fixture", "--cfg", "test", "--edition", "2024",
+                 "-o", str(root / "docs"), "src/lib.rs"],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            return {name for name in ("alpha", "omega")
+                    if "marker doc" in (root / "docs/fixture" / name / "index.html").read_text()}
+
+        # The premise: rustdoc attaches the doc across the blank line to omega.
+        self.assertEqual(documented_modules(), {"omega"})
+        fix(root, "--mod-block", "src/lib.rs")
+        fixed = (root / "src/lib.rs").read_text()
+        self.assertEqual(fixed, "mod zeta;\n\nfn main() {} /// marker doc\n\n#[cfg(test)]\n"
+                                "pub mod omega;\n#[cfg(test)]\npub mod alpha;\n")
+        self.assertEqual(documented_modules(), {"omega"})
+        self.assertEqual(check(root), [])
+        again = fix(root, "--mod-block", "src/lib.rs")
+        self.assertEqual((root / "src/lib.rs").read_text(), fixed)
+        self.assertEqual(documented_modules(), {"omega"})
+        self.assertIn("rewrote 0 of", again.stdout)
+
     def test_multiline_comment_within_one_item_is_regrouped_with_it(self):
         source = (
             "use crate::types::Example;\n"
