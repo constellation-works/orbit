@@ -7,14 +7,14 @@ use std::collections::BTreeSet;
 
 use crate::workflow::{ReviewTiming, ReviewVerdict, automation::SourceRevision};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffArtifactRef {
     pub path: String,
     pub sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HandoffDelivery {
     PullRequest {
@@ -32,7 +32,7 @@ pub enum HandoffDelivery {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffCandidate {
     pub repository: String,
@@ -47,7 +47,7 @@ pub struct HandoffCandidate {
 /// What the leaf's review settled. `not_required` keeps its original
 /// spelling, so handoffs recorded before before-PR evidence existed still
 /// read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HandoffReviewDisposition {
     /// The claim's contract captured no review before landing: no reviewed
@@ -64,7 +64,7 @@ pub enum HandoffReviewDisposition {
 /// The leaf's review of the candidate it hands off. Every field is
 /// a claim the owner checks against the certificate artifact it holds and
 /// its own observation of the candidate; none is trusted on its own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffReviewEvidence {
     /// The review attempt the certificate was issued for.
@@ -94,7 +94,7 @@ pub struct HandoffReviewEvidence {
     pub host_evidence: Vec<HandoffArtifactRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffReview {
     pub policy: ReviewTiming,
@@ -138,7 +138,7 @@ impl HandoffReview {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TaskHandoff {
     pub schema_version: u32,
@@ -161,13 +161,17 @@ pub struct TaskHandoff {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_criteria: Vec<crate::workflow::OwedCriterion>,
     /// Acceptance criteria the claimed implementer handed off unmet or only
-    /// partly met (its `unmet_criteria` output). A claimed worker cannot
-    /// write its task's history, so the owner records this list as the
-    /// task's current unmet-criteria report when it accepts the handoff; an
-    /// empty list clears an earlier report. Completion under the owner's
-    /// policy then holds the task in review while the report names one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unmet_criteria: Vec<crate::workflow::UnmetCriterion>,
+    /// partly met (its `unmet_criteria` output), or `None` when the handoff
+    /// carried no criteria report (a legacy worker or a resumed candidate that
+    /// skipped implementation). A claimed worker cannot write its task's
+    /// history, so the owner records `Some(criteria)` as the task's current
+    /// unmet-criteria report when it accepts the handoff (`Some(vec![])`
+    /// serializes as `[]` and explicitly clears an earlier report); `None`
+    /// preserves any active or unreadable prior report. Completion under the
+    /// owner's policy then holds the task in review while the report names
+    /// one or is unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmet_criteria: Option<Vec<crate::workflow::UnmetCriterion>>,
     /// Culprit tasks the claimed implementer attributed this task's
     /// regression to (its `regression_from` output). A claimed worker cannot
     /// write its task's relations, so the owner checks each target against
@@ -184,7 +188,7 @@ pub struct TaskHandoff {
 }
 
 /// Captured command output in an owner-accessible task artifact, never an agent reply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffValidationLog {
     pub schema_version: u32,
@@ -216,7 +220,7 @@ pub struct HandoffValidationLog {
 /// this base before it accepts the log. When both OSes are known and differ,
 /// the owner checks that the base is still on its captured base-branch history
 /// and accepts the follower's reported failures for that OS without a base run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandoffKnownRed {
     /// The base commit the leaf compared with: the handed-off candidate's base.

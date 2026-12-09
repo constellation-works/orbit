@@ -16,7 +16,7 @@ pub(super) const MARKER: &str = "[flaky_validation]";
 
 /// Tests that failed a required command, passed on its base, then passed an
 /// isolated replay on the same candidate. Outputs are bounded by the runner.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FlakyValidation {
     /// Required command as configured.

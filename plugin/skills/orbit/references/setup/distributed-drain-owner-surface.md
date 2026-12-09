@@ -150,9 +150,9 @@ summaries unless `detail=true`. There is no distributed tab; the panel appears
 only for a task this workspace holds a claim for, and a replica reports that
 the owner machine holds that state.
 
-Followers must match the owner's pull request schema, independently of `orbit --version`.
+Followers must match the owner's distributed-drain wire schema, independently of `orbit --version`.
 The read-only probe reports `protocol_fingerprint`, a SHA-256 fingerprint of the JSON schema
-derived from the running build's `AdmissionRequest` and all its nested types. The follower
+derived from the running build's `AdmissionRequest`, `TaskHandoff`, `HandoffValidationLog`, and all their nested types. The follower
 first probes with legacy-compatible fields, checks that fingerprint and `protocol_schema`,
 then declares `caller_fingerprint` on a second probe.
 

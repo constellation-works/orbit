@@ -31,7 +31,7 @@ pub const POST_DEPLOY_HEADER: &str = "post-deploy:";
 
 /// One acceptance criterion a delivery owes until the deployed build is
 /// measured.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OwedCriterion {
     /// 1-based index of the task's acceptance criteria.

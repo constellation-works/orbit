@@ -575,6 +575,7 @@ fn to_itself(owner: &OrbitRuntime) -> Arc<Wire> {
         local: Mutex::new(true),
         prefix_hosts: Mutex::default(),
         by_id_reads: Mutex::default(),
+        reject_unknown_unmet_criteria: Mutex::default(),
         before_settle: Mutex::default(),
         before_pull: Mutex::default(),
     })

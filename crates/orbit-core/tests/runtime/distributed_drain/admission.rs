@@ -673,17 +673,27 @@ fn fingerprintless_older_revision_pull_keeps_the_invalid_input_refusal() {
     assert_owner_untouched(&pair);
 }
 
-/// The incident's same-version builds must differ as soon as an admission
-/// field changes, including a nested field. This checks the live probe against
-/// the generated request shape instead of pinning a manually bumped hash.
+/// The incident's same-version builds must differ as soon as an admission or
+/// strict settlement/handoff field changes, including a nested field. This
+/// checks the live probe against the generated wire contract schema instead of
+/// pinning a manually bumped hash.
 fn probe_fingerprint_tracks_request_types_and_refuses_changed_shapes() {
     let pair = Pair::new(1);
     let probe = owner_call(&pair, "orbit.drain.probe", json!({})).unwrap();
-    let schema = orbit_store::contract::admission_request_schema();
+    let request_only_fingerprint = sha256_hex(
+        orbit_store::contract::admission_request_schema()
+            .to_string()
+            .as_bytes(),
+    );
+    assert_ne!(
+        probe["protocol_fingerprint"], request_only_fingerprint,
+        "protocol_fingerprint must cover handoff/settlement shapes, not AdmissionRequest alone"
+    );
+    let schema = orbit_store::contract::distributed_drain_protocol_schema();
     let fingerprint = sha256_hex(schema.to_string().as_bytes());
     assert_eq!(
         probe["protocol_fingerprint"], fingerprint,
-        "the failed-pull incident requires the live fingerprint to change with the derived request types"
+        "the failed-pull incident requires the live fingerprint to change with the derived wire types"
     );
     for (section, name, field) in [
         ("properties", "future_field", json!({"type": "string"})),
@@ -691,6 +701,16 @@ fn probe_fingerprint_tracks_request_types_and_refuses_changed_shapes() {
             "definitions",
             "AdmissionRunContext",
             json!({"type": "object", "properties": {"future_field": {"type": "boolean"}}}),
+        ),
+        (
+            "definitions",
+            "TaskHandoff",
+            json!({"type": "object", "properties": {"future_handoff_field": {"type": "string"}}}),
+        ),
+        (
+            "definitions",
+            "HandoffValidationLog",
+            json!({"type": "object", "properties": {"future_log_field": {"type": "string"}}}),
         ),
     ] {
         let mut changed = schema.clone();

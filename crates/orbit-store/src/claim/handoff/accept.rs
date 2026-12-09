@@ -53,8 +53,10 @@ impl TaskCoordination {
         {
             return Err(invalid("invalid typed handoff identity or summary"));
         }
-        UnmetCriterion::check_all(&handoff.unmet_criteria)
-            .map_err(|reason| invalid(&format!("invalid typed handoff: {reason}")))?;
+        if let Some(unmet) = &handoff.unmet_criteria {
+            UnmetCriterion::check_all(unmet)
+                .map_err(|reason| invalid(&format!("invalid typed handoff: {reason}")))?;
+        }
         let candidate = &handoff.candidate;
         if [
             &candidate.repository,
@@ -322,15 +324,16 @@ impl TaskCoordination {
         }
         // A claimed worker cannot write its task's history, so its
         // implementer's unmet criteria become the task's current report here,
-        // as the implement step records them on an owner run. An all-met
-        // handoff clears only an outstanding report, including an unreadable
-        // one.
-        if !handoff.unmet_criteria.is_empty()
-            || !matches!(UnmetCriteriaReport::current(history), Ok(None))
+        // as the implement step records them on an owner run. An explicit
+        // all-met report (`Some([])`) clears an outstanding or unreadable
+        // report; an omitted report (`None`, from a legacy leaf or a handoff
+        // that did not run an implementer) leaves any prior report intact.
+        if let Some(unmet) = &handoff.unmet_criteria
+            && (!unmet.is_empty() || !matches!(UnmetCriteriaReport::current(history), Ok(None)))
         {
             let report = UnmetCriteriaReport {
                 run_id: handoff.run_id.clone(),
-                criteria: handoff.unmet_criteria.clone(),
+                criteria: unmet.clone(),
             };
             params.append_history.push(
                 TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)

@@ -405,7 +405,7 @@ impl ReviewedHandoff {
             validation: vec![],
             footprint_widening: vec![],
             owed_criteria: vec![],
-            unmet_criteria: vec![],
+            unmet_criteria: Some(vec![]),
             regression_from: vec![],
             visual: None,
         };

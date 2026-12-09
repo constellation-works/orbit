@@ -203,9 +203,9 @@ reports typed `protocol_skew` before sending any pull. Binary-version equality i
 because wire changes can land between releases. Completion authorization is resolved
 from durable owner-side grants; the input does not grant merge rights.
 
-Followers must match the owner's pull request schema, independently of `orbit --version`.
+Followers must match the owner's distributed-drain wire schema, independently of `orbit --version`.
 The read-only probe reports `protocol_fingerprint`, a SHA-256 fingerprint of the JSON schema
-derived from the running build's `AdmissionRequest` and all its nested types. The follower
+derived from the running build's `AdmissionRequest`, `TaskHandoff`, `HandoffValidationLog`, and all their nested types. The follower
 first probes with legacy-compatible fields, checks that fingerprint and `protocol_schema`,
 then declares `caller_fingerprint` on a second probe. A different or missing fingerprint,
 including a legacy owner, refuses with typed `protocol_skew` before any `orbit.task.pull`.

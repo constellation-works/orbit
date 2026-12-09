@@ -765,35 +765,53 @@ impl OwnerWaveAdmission {
     }
 }
 
+#[derive(schemars::JsonSchema)]
+#[allow(dead_code)]
+struct DistributedDrainWireContract {
+    request: AdmissionRequest,
+    handoff: orbit_types::workflow::handoff::TaskHandoff,
+    validation_log: orbit_types::workflow::handoff::HandoffValidationLog,
+}
+
+fn generate_draft07_schema<T: schemars::JsonSchema>() -> serde_json::Value {
+    schemars::generate::SchemaSettings::draft07()
+        // Prose edits must not create wire skew. Transform schema nodes,
+        // preserving properties actually named title/description.
+        .with_transform(schemars::transform::RecursiveTransform(
+            |schema: &mut schemars::Schema| {
+                schema.remove("title");
+                schema.remove("description");
+            },
+        ))
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
+}
+
 /// The pull wire shape, derived from the same request and nested types that
 /// admission deserializes. No field list or manually bumped revision can drift
 /// from these types. Keep the draft explicit across generator upgrades.
 pub fn admission_request_schema() -> &'static serde_json::Value {
     static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    SCHEMA.get_or_init(|| {
-        schemars::generate::SchemaSettings::draft07()
-            // Prose edits must not create wire skew. Transform schema nodes,
-            // preserving request properties actually named title/description.
-            .with_transform(schemars::transform::RecursiveTransform(
-                |schema: &mut schemars::Schema| {
-                    schema.remove("title");
-                    schema.remove("description");
-                },
-            ))
-            .into_generator()
-            .into_root_schema_for::<AdmissionRequest>()
-            .to_value()
-    })
+    SCHEMA.get_or_init(generate_draft07_schema::<AdmissionRequest>)
 }
 
-/// SHA-256 of the generated pull request schema, including nested contracts.
+/// The distributed-drain wire contract schema: admission requests together
+/// with the strict handoff and validation-log settlement shapes.
+pub fn distributed_drain_protocol_schema() -> &'static serde_json::Value {
+    static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(generate_draft07_schema::<DistributedDrainWireContract>)
+}
+
+/// SHA-256 of the generated distributed-drain wire contract schema, including
+/// pull requests, typed handoffs, validation logs, and their nested types.
 /// Both endpoints compute this from their running build, independently of the
 /// release version and the legacy protocol revision.
 pub fn distributed_drain_protocol_fingerprint() -> &'static str {
     static FINGERPRINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FINGERPRINT.get_or_init(|| {
         orbit_common::security::release::sha256_hex(
-            admission_request_schema().to_string().as_bytes(),
+            distributed_drain_protocol_schema().to_string().as_bytes(),
         )
     })
 }

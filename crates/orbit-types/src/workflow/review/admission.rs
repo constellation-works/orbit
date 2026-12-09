@@ -61,7 +61,7 @@ const PREFLIGHT_PASSED_DECISION: &str = "preflight_passed";
 /// `before-pr` is deprecated but preserved byte-for-byte for already-admitted
 /// runs, claims, resumes, and evidence; new admissions prefer `none` or
 /// `before-landing`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewTiming {
     /// The run delivers without a before-PR review.
