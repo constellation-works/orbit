@@ -6,7 +6,7 @@ tags: [operations, jobs, runs, recovery, debugging]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**", "crates/orbit-runtime/src/stored/audit/run/trail.rs"]
 related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-10496, ORB-10801, ORB-17179, ORB-18166]
-last_validated: 2026-11-22
+last_validated: 2026-12-09
 ---
 
 # Recover Stuck Job Runs
@@ -2740,6 +2740,38 @@ step, written once per code and pull request head:
 | `review_not_settled` | The required pre-landing review does not cover the head | Requeue the task for review |
 | `ambiguous_delivery_pull_requests` | Several open pull requests deliver the task, so Orbit merges none of them; the entry lists them and is written again only when that set changes | Close all but the pull request to land |
 | `merge_refused` | The forge refused the merge; the entry quotes why | Read the reason and merge by hand |
+
+A follow-up with any code but `completion_not_authorized` that still stands
+thirty minutes after the owner pass first recorded it on the same pull request
+and head (for `ambiguous_delivery_pull_requests`, the same set of open pull
+requests) asks you: the pass files one human-crew task tagged
+`landing-stop-decision`, related to the delivery task, and raises one decision
+request on it as `owner-landing`. The delivery task records a
+`landing_stop_asked` entry naming that holder; it never holds the request, so a
+pull request that turns green still merges. The holder's description carries
+the code and detail, the pull request and head, when the stop was first
+recorded, the delivery run, the automatic repairs spent of three and the next
+step above. The options:
+
+| Option | Offered | Recommended |
+|---|---|---|
+| Repair it in place | `required_checks_failed` or `pull_request_conflicting` with a repair left | Whenever offered |
+| Discard the candidate and run the task again | Always | `publication_identity_changed`, or a conflict or failed checks with no repair left |
+| Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests` |
+| Leave it | Always | Never |
+
+Answer it with `orbit decision answer` or on the dashboard. The answer records
+the choice and completes the holder; it applies nothing, so take the act
+through its own entry point (Fix PR, the discard requeue, or the next step
+above). The pass asks once per pull request and head: a request a decision cap
+refused (five open per filer) or one that expired is raised again on the same
+holder, and an answered stop never asks again on that head. It asks nothing for
+`required_checks_failed` while the task holds a base hold for the head
+(`pr_auto_fix_base_red`, or a `ci_base_suspect` not reclassified): the pass
+reads the task's holds only, not the base branch's checks. Without a configured
+human crew no holder can be filed and the stop stays an attention item. The
+pass archives the holder once the delivery task leaves `review`, the pull
+request closes or its head moves.
 
 ### After revoking a claimed handoff
 

@@ -44,6 +44,11 @@
 //! completion authority (a run that had it and stopped is not that case)
 //! records `completion_not_authorized` with the operator as owner: merging it
 //! is the operator's choice, never Orbit's.
+//!
+//! Any other stop that still stands thirty minutes after the pass first
+//! recorded it on the same pull request and head raises one decision request
+//! on a human-crew holder task, and each pass archives a holder whose stop has
+//! ended ([`super::landing_stop`]).
 
 use orbit_common::OrbitError;
 use orbit_types::task::{
@@ -59,6 +64,7 @@ use super::candidate::{settlement_candidate, stopped_publication_mismatch};
 use super::entry::settle_externally_merged_task_as;
 use super::land::{DeliveryMergeOutcome, OpenDelivery};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
+use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
@@ -71,15 +77,20 @@ use crate::app::task::{
 /// [`LandingFollowUp`].
 pub const LANDING_FOLLOW_UP_EVENT: &str = "landing_follow_up";
 
-/// Who records the follow-up and settles the merge in task history.
-const AUTO_LAND_ACTOR: &str = "owner-landing";
+/// Who records the follow-up and settles the merge in task history, and the
+/// filer a landing stop's decision request is raised as.
+pub(super) const AUTO_LAND_ACTOR: &str = "owner-landing";
 
 /// The audit step an owner sweep's automatic landing names. Its row's run is
 /// the completion-authorised delivery run the merge acts on.
 const AUTO_LAND_MERGE_STEP: &str = "owner_sweep.auto_land";
 
 /// Follow-up code for a task with several open delivery pull requests.
-const AMBIGUOUS_DELIVERY_CODE: &str = "ambiguous_delivery_pull_requests";
+pub(super) const AMBIGUOUS_DELIVERY_CODE: &str = "ambiguous_delivery_pull_requests";
+
+/// Follow-up code for passed checks on a delivery that never carried
+/// completion authority: the merge is the operator's, so it never asks.
+pub(super) const COMPLETION_NOT_AUTHORIZED_CODE: &str = "completion_not_authorized";
 
 /// The owner of a follow-up that needs a person.
 pub const FOLLOW_UP_OWNER_OPERATOR: &str = "operator";
@@ -127,11 +138,12 @@ pub fn land_completion_authorized_tasks(rt: &OrbitRuntime) -> Result<Vec<AutoLan
         None,
         None,
     )?;
-    if tasks.is_empty() {
-        return Ok(Vec::new());
-    }
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
     let mut landed = Vec::new();
+    let carried = if tasks.is_empty() {
+        Default::default()
+    } else {
+        crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?
+    };
     for task in tasks {
         let id = task.id.clone();
         match auto_land_one(rt, task, &carried) {
@@ -145,6 +157,9 @@ pub fn land_completion_authorized_tasks(rt: &OrbitRuntime) -> Result<Vec<AutoLan
             ),
         }
     }
+    // After the landings, so a pull request merged on this pass closes its
+    // holder on this pass too.
+    close_ended_holders(rt)?;
     Ok(landed)
 }
 
@@ -179,6 +194,27 @@ fn auto_land_one(
     if current_completion_hold(task.status, &history).is_some() {
         return Ok(None);
     }
+    let delivery = StoppedDelivery {
+        run_id: &run_id,
+        held: needs_passed_check,
+    };
+    // Record the stop, then ask the operator once it has stood (see
+    // `super::landing_stop`). `pulls` are the pull requests the stop names:
+    // the one judged, or every open one for an ambiguity. A failed ask is
+    // logged: the follow-up stays recorded and the next pass judges again.
+    let stop = |follow_up: LandingFollowUp, pulls: &[u64]| -> Result<(), OrbitError> {
+        record_follow_up(rt, &task, &history, follow_up.clone())?;
+        if let Err(error) = ask_when_stood(rt, &task, &history, &follow_up, pulls, &delivery) {
+            tracing::warn!(
+                target: "orbit.core.external_merge",
+                task_id = %task.id,
+                code = %follow_up.code,
+                error = %error,
+                "could not raise the landing stop's decision request"
+            );
+        }
+        Ok(())
+    };
     let Ok(candidate) = settlement_candidate(rt, task.clone(), carried) else {
         return Ok(None);
     };
@@ -196,10 +232,7 @@ fn auto_land_one(
         OpenDelivery::Several(numbers) => {
             // Choosing between them is the operator's: merge nothing and
             // say so on the task.
-            record_follow_up(
-                rt,
-                &task,
-                &history,
+            stop(
                 LandingFollowUp {
                     code: AMBIGUOUS_DELIVERY_CODE.to_string(),
                     owner: FOLLOW_UP_OWNER_OPERATOR.to_string(),
@@ -210,6 +243,7 @@ fn auto_land_one(
                          close all but the one to land"
                     ),
                 },
+                &numbers,
             )?;
             return Ok(None);
         }
@@ -242,10 +276,7 @@ fn auto_land_one(
     if let Some(difference) =
         stopped_publication_mismatch(rt, &candidate, &blockers.pull, base.as_deref(), &head)?
     {
-        record_follow_up(
-            rt,
-            &task,
-            &history,
+        stop(
             follow_up(
                 "publication_identity_changed",
                 format!(
@@ -253,32 +284,28 @@ fn auto_land_one(
                      recorded: {difference}"
                 ),
             ),
+            &[number],
         )?;
         return Ok(None);
     }
     if let Err(reason) =
         super::land::ensure_delivery_target_branch(number, base.as_deref(), &expected_base)
     {
-        record_follow_up(rt, &task, &history, follow_up("merge_refused", reason))?;
+        stop(follow_up("merge_refused", reason), &[number])?;
         return Ok(None);
     }
     if blockers.conflicting {
-        record_follow_up(
-            rt,
-            &task,
-            &history,
+        stop(
             follow_up(
                 "pull_request_conflicting",
                 format!("pull request #{number} conflicts with its base"),
             ),
+            &[number],
         )?;
         return Ok(None);
     }
     if !blockers.failed_required_checks.is_empty() {
-        record_follow_up(
-            rt,
-            &task,
-            &history,
+        stop(
             follow_up(
                 "required_checks_failed",
                 format!(
@@ -286,6 +313,7 @@ fn auto_land_one(
                     blockers.failed_required_checks
                 ),
             ),
+            &[number],
         )?;
         return Ok(None);
     }
@@ -299,14 +327,12 @@ fn auto_land_one(
         return Ok(None);
     }
     if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(&task, Some(&head), None)? {
-        record_follow_up(
-            rt,
-            &task,
-            &history,
+        stop(
             follow_up(
                 "review_not_settled",
                 "the required pre-landing review does not cover the pull request head".to_string(),
             ),
+            &[number],
         )?;
         return Ok(None);
     }
@@ -379,57 +405,49 @@ fn auto_land_one(
             Ok(None)
         }
         DeliveryMergeOutcome::Conflicting => {
-            record_follow_up(
-                rt,
-                &task,
-                &history,
+            stop(
                 follow_up(
                     "pull_request_conflicting",
                     format!("pull request #{number} conflicts with its base"),
                 ),
+                &[number],
             )?;
             Ok(None)
         }
         DeliveryMergeOutcome::ChecksNotReady { failed, .. } => {
             if !failed.is_empty() {
-                record_follow_up(
-                    rt,
-                    &task,
-                    &history,
+                stop(
                     follow_up(
                         "required_checks_failed",
                         format!("required checks failed on pull request #{number}: {failed:?}"),
                     ),
+                    &[number],
                 )?;
             }
             Ok(None)
         }
         DeliveryMergeOutcome::TargetBranchChanged { reason } => {
-            record_follow_up(rt, &task, &history, follow_up("merge_refused", reason))?;
+            stop(follow_up("merge_refused", reason), &[number])?;
             Ok(None)
         }
         DeliveryMergeOutcome::ReviewNotSettled => {
-            record_follow_up(
-                rt,
-                &task,
-                &history,
+            stop(
                 follow_up(
                     "review_not_settled",
                     "the required pre-landing review does not cover the pull request head"
                         .to_string(),
                 ),
+                &[number],
             )?;
             Ok(None)
         }
         DeliveryMergeOutcome::ForgeRefused { reason } => {
-            record_follow_up(
-                rt,
-                &task,
-                &history,
+            stop(
                 follow_up(
                     "merge_refused",
                     format!("the forge refused to merge pull request #{number}: {reason}"),
                 ),
+                &[number],
             )?;
             Ok(None)
         }
@@ -465,7 +483,7 @@ fn record_unauthorized_follow_up(
         task,
         history,
         LandingFollowUp {
-            code: "completion_not_authorized".to_string(),
+            code: COMPLETION_NOT_AUTHORIZED_CODE.to_string(),
             owner: FOLLOW_UP_OWNER_OPERATOR.to_string(),
             pull_request: number,
             head_sha: observation.head_sha().map(str::to_string),

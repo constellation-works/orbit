@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
-use orbit_types::task::Task;
+use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::{self, JobRun, PipelineState, RunDeliveryObservation};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -90,6 +90,14 @@ impl TaskRunReadPort for TaskPort<'_> {
             (true, false) => DeliveryCompletion::Stopped,
             (false, _) => DeliveryCompletion::NotAuthorized,
         })
+    }
+
+    fn pr_repairs_spent(
+        &self,
+        history: &[TaskHistoryEntry],
+        pr_number: &str,
+    ) -> Result<u32, OrbitError> {
+        crate::app::run::pr_auto_fix_spent(history, pr_number)
     }
 
     fn current_publication_run_digest(

@@ -238,7 +238,8 @@ pub(crate) use pipeline_command::validate_resident_job_call;
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
-    admit_pr_infrastructure, live_out_of_run_auto_fixes, repair_out_of_run_pull_requests,
+    admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
+    repair_out_of_run_pull_requests,
 };
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 #[cfg(not(feature = "test-support"))]

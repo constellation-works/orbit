@@ -8,7 +8,7 @@ status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, owner-landing, operator-attention, spec]
 related_features: [operator-attention, distributed-drain, resident-orchestrator]
-related_artifacts: [ORB-34192, ORB-25966, ORB-25510, ORB-33806]
+related_artifacts: [ORB-34192, ORB-34235, ORB-25966, ORB-25510, ORB-33806]
 last_updated: 2026-12-09
 ---
 
@@ -20,8 +20,8 @@ Once the stop has stood thirty minutes on one head, core raises one decision req
 pull request and head. The operator receives it. Core closes it when the stop ends. No
 resident, drain or session has to be present.
 
-**Status.** The operator approved this design on 2026-12-09 ([ORB-34192]). Nothing in it is
-built. It is the one part the operator took from a wider proposal; the part set aside is recorded
+**Status.** The operator approved this design on 2026-12-09 ([ORB-34192]). It is built
+([ORB-34235]) with one narrowing: a stop reads the task's base holds alone (§2). It is the one part the operator took from a wider proposal; the part set aside is recorded
 [with the resident's recovery rights](../../resident-orchestrator/4_decisions.md#recover-does-not-repair-a-review-delivery-whose-required-checks-fail).
 Code and documents were read at `63f2c4aeda` (agent-main, 2026-12-08). Figures are measured
 unless marked as an estimate.
@@ -97,8 +97,8 @@ of its own is live. No decision request is open on it. Its newest delivery run c
 completion authority and ended `success`, or `held` on a hold a fresh forge read can clear.
 
 **Thirty minutes.** It is the threshold at which `review_delivery_stalled` reports a conflict or
-failed checks (`STALLED_AFTER`,
-`crates/orbit-core/src/app/run/delivery_attention/stalled_review.rs`). One definition of a
+failed checks (`STALLED_REVIEW_AFTER`,
+`crates/orbit-core/src/app/task/external_merge/landing_stop.rs`). One definition of a
 stalled review delivery serves both. It is also how core reads that no repair will be admitted.
 An admitted repair makes the delivery live, which hides the task from the pass, and then pushes
 a new head, which starts the clock again. A stop that has stood thirty minutes on one head is
@@ -123,6 +123,11 @@ required checks are red. The repair belongs to the base, and the
 [standing rule](../4_decisions.md#a-wait-raises-no-request) gives a wait no request. Base state
 is the read [decision routing](./decision-routing.md#4-a-wait-raises-no-request) uses for its
 `base_green` wait. Pending checks are already a wait in the pass: it records no stop for them.
+
+*As built* ([ORB-34235]): the pass reads no base state. That read needs a forge call, and the
+base-check cache records only a green base. A `required_checks_failed` stop waits on the task's
+base holds alone: `pr_auto_fix_base_red` for the head, or a `ci_base_suspect` for the head that
+no later `ci_base_suspect_reclassified` withdrew.
 
 ## 3. The request
 
@@ -287,7 +292,8 @@ answered, how many closed by themselves, and which answer was taken. Requests fo
 
 - How many `landing_follow_up` entries exist, by code, and how long each stood.
 - Whether the owner host has a human crew configured.
-- The base-state read: taken from the decision routing spec, not from code.
+- The base-state read: taken from the decision routing spec, not from code. The build reads the
+  task's base holds alone ([ORB-34235]).
 - How the base-repair decision's holder closes when its wait ends unanswered. §6 is designed
   here, not copied.
 - Statements about the pass, the caps and request supersession come from one read of the cited
@@ -296,6 +302,7 @@ answered, how many closed by themselves, and which answer was taken. Requests fo
 ## Task References
 
 - [ORB-34192] — asked for this design after pull request #13627 stayed red for seventeen hours.
+- [ORB-34235] — built landing stop requests.
 - [ORB-25966] — added the owner landing and its `landing_follow_up` entry.
 - [ORB-25510] — added the system-raised owner decision whose shape this reuses.
 - [ORB-33806] — designed decision routing and the rule that a wait raises no request.

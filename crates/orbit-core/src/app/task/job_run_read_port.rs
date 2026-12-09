@@ -8,7 +8,7 @@
 //! by the run app and bound in `app::port`.
 
 use orbit_common::OrbitError;
-use orbit_types::task::Task;
+use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::{JobRun, PipelineState, RunDeliveryObservation};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -82,6 +82,14 @@ pub(crate) trait TaskRunReadPort {
     /// Whether `task_id`'s newest delivery run authorised completion and ended
     /// where a fresh forge read may finish it.
     fn delivery_completion(&self, task_id: &str) -> Result<DeliveryCompletion, OrbitError>;
+
+    /// The repairs pull request `pr_number` has spent of its automatic
+    /// repair budget, read from the task's repair ledger in `history`.
+    fn pr_repairs_spent(
+        &self,
+        history: &[TaskHistoryEntry],
+        pr_number: &str,
+    ) -> Result<u32, OrbitError>;
 
     /// The stopped owner run's stored publication revision, if no delivery superseded it.
     fn current_publication_run_digest(

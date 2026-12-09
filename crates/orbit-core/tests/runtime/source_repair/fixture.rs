@@ -527,24 +527,19 @@ impl Fixture {
     /// Admit final recovery on this fixture's runtime: give it a crew pool
     /// and reopen the runtime on that configuration.
     pub(super) fn enable_final_recovery(&mut self) {
-        let config = self.repo.join(".orbit/config.toml");
-        let text = std::fs::read_to_string(&config).unwrap().replacen(
-            "[workflow]\n",
-            "[workflow]\nfinal_recovery_crews = [\"fixture\"]\n",
-            1,
-        );
-        std::fs::write(&config, text).unwrap();
-        self.runtime = orbit_core::runtime::with_automation_execution_location(
-            orbit_core::composition::from_roots(
-                &self._root.path().join("global"),
-                &self.repo.join(".orbit"),
+        self.reconfigure(|text| {
+            text.replacen(
+                "[workflow]\n",
+                "[workflow]\nfinal_recovery_crews = [\"fixture\"]\n",
+                1,
             )
-            .unwrap(),
-            Some(ExecutionLocation {
-                machine_id: "hm_fixture".into(),
-                machine_name: None,
-            }),
-        );
+        });
+    }
+
+    /// Configure a human crew, which holds the decisions Orbit raises, and
+    /// reopen the runtime on that configuration.
+    pub(super) fn add_human_crew(&mut self) {
+        self.reconfigure(|text| format!("{text}\n[crews.dk]\nkind = \"human\"\n"));
     }
 
     /// Replace only isolated fixture evidence, including deliberately inconsistent refs.
@@ -769,6 +764,24 @@ impl Fixture {
                 .unwrap()
                 .unwrap(),
             self.state
+        );
+    }
+
+    /// Rewrite the fixture's config with `edit` and reopen the runtime on it.
+    fn reconfigure(&mut self, edit: impl FnOnce(String) -> String) {
+        let config = self.repo.join(".orbit/config.toml");
+        let text = edit(std::fs::read_to_string(&config).unwrap());
+        std::fs::write(&config, text).unwrap();
+        self.runtime = orbit_core::runtime::with_automation_execution_location(
+            orbit_core::composition::from_roots(
+                &self._root.path().join("global"),
+                &self.repo.join(".orbit"),
+            )
+            .unwrap(),
+            Some(ExecutionLocation {
+                machine_id: "hm_fixture".into(),
+                machine_name: None,
+            }),
         );
     }
 }
