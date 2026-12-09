@@ -1,7 +1,6 @@
 //! The reports a pull drain's run pages print: refused settlements, pending
 //! deliveries and a leaf's owner claim. The settle-only pass's per-admission
-//! entry and a drain's claimed leaves are contracts in
-//! `application::contracts`.
+//! entry and a drain's claimed leaves are contracts in `app::run`.
 
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{LocalPullAdmission, LocalPullPhase};
