@@ -248,9 +248,12 @@ the audit's first verified current-price observation, not a verified provider ch
 instant, and runs at the same rates to `2026-11-22T00:00:00Z`. That cutoff is the first
 instant after the changelog's promotion minimum (through November 21), chosen by
 reviewer decision 2026-12-08 [ORB-33998]. The last row is open from the cutoff. The
-periods are half-open and do not overlap, so no invocation from August 21 onward is
-unpriced. The former September 22 gap and the July row's post-August-21 estimates no
-longer apply.
+periods are half-open and do not overlap, so the base rows cover every instant from
+August 21 onward with no gap, and every invocation there has a base rate. A derived cost
+can still be unknown: when an active prompt tier could apply and per-request usage is
+missing, a total at or above the tier's `min_prompt_tokens` cannot show whether a request
+reached the tier, so `derived_cost_usd` is `None` (see the prompt-size tier rules above).
+The former September 22 gap and the July row's post-August-21 estimates no longer apply.
 
 The [Sol model page](https://developers.openai.com/api/docs/models/gpt-5.6-sol)
 and [pricing table](https://developers.openai.com/api/docs/pricing), rechecked
