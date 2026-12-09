@@ -3,7 +3,9 @@
 Why each rule in the [`rust`](rules.md) subgroup of [STD-12](../STD-12.md) exists, tied to the incident behind it where there was one.
 
 - **R11 (rustfmt at width 100).** 100 is rustfmt's default and Google's Rust style guide's width, so most Rust code already meets it. Only stable options, because CI builds on the stable toolchain and stable rustfmt ignores an unstable option with a warning.
-- **R12 (blank-line script).** `blank_lines_lower_bound` would do it, but on rustfmt 1.9.0-stable it warns "unstable features are only available in nightly channel" and is ignored.
+- **R12 (blank-line script).** `blank_lines_lower_bound` would do it, but on rustfmt 1.9.0-stable it warns "unstable features are only available in nightly channel" and is ignored (scribe standard-49).
+
+From version 10 a blank line inside a run of `mod x;` declarations fails. Version 5 allowed either form, so a file with a blank line after every `mod` and a file with none both passed, and the two styles stayed side by side: Orbit held 726 blank-separated pairs in 162 of its 706 files that declare modules (measured 2026-12-09 at b229dc4daf) (scribe standard-49).
 
 The script treated each `mod x;` line as a top-level item and forced a blank line after every one (orbit's routine/mod.rs and executor/automation/vcs/mod.rs), which cut across R20's one `mod` group; a run of declarations reads as one block, as a run of `use` lines does (scribe standard-34).
 - **R13 (line-width script).** `error_on_line_overflow` would make rustfmt fail on R5's case, but it is nightly-only on the same rustfmt.
