@@ -62,6 +62,11 @@ pub(super) fn create_build_dir(namespace_dir: &Path) -> Result<PluginBuildDir, O
         .canonicalize()
         .map_err(|error| OrbitError::Io(format!("resolve {}: {error}", global.display())))?;
     let mut namespace = global;
+    // Exclusive mkdir: fails on an existing path, so a planted link is never used.
+    let create = |path: &Path| {
+        orbit_common::fs::io::create_private_dir(path)
+            .map_err(|error| OrbitError::Io(format!("create {}: {error}", path.display())))
+    };
     for component in [plugins.file_name(), namespace_dir.file_name()] {
         let component = component.ok_or_else(|| {
             OrbitError::InvalidInput("a build needs named plugin directories".to_string())
@@ -75,7 +80,7 @@ pub(super) fn create_build_dir(namespace_dir: &Path) -> Result<PluginBuildDir, O
                     namespace.display()
                 )));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => private_dir(&namespace)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => create(&namespace)?,
             Err(error) => {
                 return Err(OrbitError::Io(format!(
                     "stat {}: {error}",
@@ -90,25 +95,12 @@ pub(super) fn create_build_dir(namespace_dir: &Path) -> Result<PluginBuildDir, O
         "{PLUGIN_BUILD_DIR_PREFIX}{}-{nonce}",
         std::process::id()
     ));
-    private_dir(&path)?;
+    create(&path)?;
     let dir = PluginBuildDir { path };
     for child in ["src", "home", "tmp"] {
-        private_dir(&dir.path.join(child))?;
+        create(&dir.path.join(child))?;
     }
     Ok(dir)
-}
-
-/// `mkdir` that fails on an existing path, so a planted link is never used.
-fn private_dir(path: &Path) -> Result<(), OrbitError> {
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder
-        .create(path)
-        .map_err(|error| OrbitError::Io(format!("create {}: {error}", path.display())))
 }
 
 /// Copy the pristine checkout into the build's `src/`: regular files with
