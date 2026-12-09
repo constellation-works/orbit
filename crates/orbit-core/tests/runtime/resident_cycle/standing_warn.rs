@@ -331,6 +331,17 @@ fn landing_stop(fx: &Fixture) -> (String, String) {
     (holder, request)
 }
 
+/// Gives the workspace the GitHub remote `org/repo`, the repository its own
+/// pull requests belong to.
+fn set_origin(fx: &Fixture) {
+    let status = crate::git_test_support::command()
+        .args(["remote", "add", "origin", "https://github.com/org/repo.git"])
+        .current_dir(&fx.repo)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git remote add");
+}
+
 /// Posts each `(key, evidence)` warn as the cycle's agent, restates all of
 /// them on three more checkpoints, optionally closes them, and returns the
 /// fourth brief's `standing_warns`. A null `evidence` posts none.
@@ -377,6 +388,7 @@ fn a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it() {
     let fx = fixture();
     let mandate = mandate(&fx);
     let (holder, request) = landing_stop(&fx);
+    set_origin(&fx);
     let prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
 
     // Every way to name pull request #13627 as evidence. A sub-page or a
@@ -440,4 +452,58 @@ fn a_closed_warn_is_not_covered_by_a_landing_stop_request() {
     let warns = [(warn_key(&mandate), Value::Null)];
     let fourth = restate_four_times(&fx, &mandate, &warns, true);
     assert_eq!(only(&fourth)["state"], "escalate", "{fourth}");
+}
+
+#[test]
+fn a_warn_naming_another_repository_is_not_covered_by_a_local_request_with_its_number() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::a_warn_naming_another_repository_is_not_covered_by_a_local_request_with_its_number",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (holder, request) = landing_stop(&fx);
+    set_origin(&fx);
+    let prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+
+    // Pull request #13627 of `org/repo` has the open request. The same number
+    // in another repository, however it is written, is a different pull
+    // request; the evidence wins over the `pr-13627` key of the last warn.
+    let foreign = "https://github.com/foreign/other/pull/13627";
+    let mut warns: Vec<(String, Value)> = [
+        "foreign/other#13627".to_string(),
+        foreign.to_string(),
+        format!("{foreign}/checks"),
+        format!("{foreign}#issuecomment-99999"),
+        "https://gitlab.com/org/repo/pull/13627".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, value)| (format!("{prefix}warn:foreign-{index}"), json!(value)))
+    .collect();
+    warns.push((warn_key(&mandate), json!("foreign/other#13627")));
+    // The same pull request as the local one, qualified in any case, and the
+    // unqualified `#13627`, stay covered.
+    let local: Vec<(String, Value)> = ["ORG/Repo#13627", "#13627", "13627"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| (format!("{prefix}warn:local-{index}"), json!(value)))
+        .collect();
+    warns.extend(local.clone());
+
+    let fourth = restate_four_times(&fx, &mandate, &warns, false);
+    let list = fourth.as_array().unwrap();
+    assert_eq!(list.len(), warns.len(), "{fourth}");
+    for entry in list {
+        let subject = entry["subject"].as_str().unwrap();
+        if local.iter().any(|(key, _)| key == subject) {
+            assert_eq!(entry["state"], "covered", "{entry}");
+            assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
+            assert_eq!(entry["detail"]["holder"], holder.as_str());
+        } else {
+            assert_eq!(entry["state"], "escalate", "{entry}");
+            assert!(entry["detail"].is_null(), "{entry}");
+        }
+    }
 }

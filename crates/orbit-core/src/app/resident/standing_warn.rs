@@ -12,7 +12,9 @@
 //! cycle's `incomplete` checkpoint is skipped, not a gap. A warn about a pull
 //! request that already has an open landing-stop request is
 //! [`State::Covered`]: the cycle cites that request in a `warn-covered`
-//! action instead of raising a second one.
+//! action instead of raising a second one. Evidence that names another
+//! repository than the workspace's own never matches a local request, whatever
+//! its number.
 
 use orbit_common::OrbitError;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeEvidence, NoticeKind};
@@ -20,6 +22,7 @@ use orbit_types::workflow::ResidentCheckpoint;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::run::JobAutomationPort as _;
 use crate::app::task;
 
 /// Action kind of a posted or re-posted warn.
@@ -75,6 +78,15 @@ impl Standing {
     }
 }
 
+/// A pull request a `pull_request` evidence value names.
+#[derive(Debug, PartialEq, Eq)]
+struct PullRequestRef {
+    /// The `owner/repo` it names; a repository on another host keeps its host
+    /// (`gitlab.com/o/r`). `None` for the unqualified `412` and `#412`.
+    repository: Option<String>,
+    number: u64,
+}
+
 /// Reads the standing asks of a mandate against the workspace.
 pub(super) struct StandingWarns<'a>(pub(super) &'a OrbitRuntime);
 
@@ -101,7 +113,7 @@ impl StandingWarns<'_> {
                             && notice.status == EffectiveStatus::Open
                             && notice.workspace.id == home
                     })
-                    .and_then(pull_request_number);
+                    .and_then(|notice| self.pull_request_number(notice));
             }
             let covering = match ask.pull_request {
                 Some(number) => task::LandingStops(self.0)
@@ -129,6 +141,46 @@ impl StandingWarns<'_> {
             }));
         }
         Ok(entries)
+    }
+
+    /// The local pull request a warn is about: the one its `pull_request`
+    /// evidence names, else the one its dedupe key ends in (`…:warn:pr-412`).
+    /// Evidence wins over the key, and evidence that names another repository than
+    /// the workspace's own is about no local pull request, so it never falls back
+    /// to the key.
+    fn pull_request_number(&self, notice: &Notice) -> Option<u64> {
+        match notice
+            .evidence
+            .iter()
+            .filter(|evidence: &&NoticeEvidence| evidence.kind == "pull_request")
+            .find_map(|evidence| parse_pull_request(&evidence.value))
+        {
+            Some(PullRequestRef {
+                repository: Some(named),
+                number,
+            }) => self
+                .home_repository()
+                .is_some_and(|home| home.eq_ignore_ascii_case(&named))
+                .then_some(number),
+            Some(PullRequestRef {
+                repository: None,
+                number,
+            }) => Some(number),
+            None => key_pull_number(&notice.dedupe_key),
+        }
+    }
+
+    /// The workspace's own GitHub repository as `owner/repo`; `None` when it has
+    /// no GitHub remote or its identity cannot be read, so no qualified evidence
+    /// is local.
+    fn home_repository(&self) -> Option<String> {
+        let identity = crate::app::port::JobAutomation(self.0)
+            .source_repository()
+            .inspect_err(|error| {
+                tracing::debug!(%error, "standing warns: workspace repository unreadable");
+            })
+            .ok()?;
+        (!identity.starts_with("git:")).then_some(identity)
     }
 }
 
@@ -212,30 +264,46 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
     found
 }
 
-/// The pull request a warn is about: the one its `pull_request` evidence
-/// names, else the one its dedupe key ends in (`…:warn:pr-412`).
-fn pull_request_number(notice: &Notice) -> Option<u64> {
-    notice
-        .evidence
-        .iter()
-        .filter(|evidence: &&NoticeEvidence| evidence.kind == "pull_request")
-        .find_map(|evidence| evidence_pull_number(&evidence.value))
-        .or_else(|| key_pull_number(&notice.dedupe_key))
+/// A `pull_request` evidence value: `412`, `#412`, `owner/repo#412`, or a
+/// `.../pull/412` URL with an optional sub-page (`/checks`, `/files`), query or
+/// fragment.
+fn parse_pull_request(value: &str) -> Option<PullRequestRef> {
+    let value = value.trim();
+    let (qualifier, number) = match value.rsplit_once("/pull/") {
+        Some((qualifier, rest)) => (
+            qualifier,
+            rest.split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or_default(),
+        ),
+        None => value.rsplit_once('#').unwrap_or(("", value)),
+    };
+    Some(PullRequestRef {
+        repository: named_repository(qualifier),
+        number: number.parse().ok()?,
+    })
 }
 
-/// The number in a `pull_request` evidence value: `412`, `#412`,
-/// `owner/repo#412`, or a `.../pull/412` URL with an optional sub-page
-/// (`/checks`, `/files`), query or fragment.
-fn evidence_pull_number(value: &str) -> Option<u64> {
-    let value = value.trim();
-    let number = match value.rsplit_once("/pull/") {
-        Some((_, rest)) => rest
-            .split(|c: char| !c.is_ascii_digit())
-            .next()
-            .unwrap_or_default(),
-        None => value.rsplit_once('#').map_or(value, |(_, number)| number),
-    };
-    number.parse().ok()
+/// The repository a qualifier names, lowercase: `owner/repo`, optionally
+/// behind `github.com/` or a URL scheme. A qualifier that is not empty always
+/// names a repository, so one that cannot be read is never the local one.
+fn named_repository(qualifier: &str) -> Option<String> {
+    let qualifier = qualifier.trim().trim_end_matches('/');
+    if qualifier.is_empty() {
+        return None;
+    }
+    let qualifier = qualifier.to_ascii_lowercase();
+    let host_path = qualifier
+        .strip_prefix("https://")
+        .or_else(|| qualifier.strip_prefix("http://"))
+        .unwrap_or(&qualifier);
+    let host_path = host_path.strip_prefix("www.").unwrap_or(host_path);
+    Some(
+        host_path
+            .strip_prefix("github.com/")
+            .unwrap_or(host_path)
+            .to_string(),
+    )
 }
 
 /// The number in a dedupe key whose last segment is `pr-<number>`.
