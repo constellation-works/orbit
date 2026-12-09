@@ -49,6 +49,18 @@ fn cycle_with(
     entries: &[(&str, &str, &str)],
     act: impl FnOnce(),
 ) -> Value {
+    cycle_recording(fx, mandate, index, entries, json!({}), act)
+}
+
+/// As [`cycle_with`], the checkpoint also carrying `overrides` (an outcome).
+fn cycle_recording(
+    fx: &Fixture,
+    mandate: &str,
+    index: i64,
+    entries: &[(&str, &str, &str)],
+    overrides: Value,
+    act: impl FnOnce(),
+) -> Value {
     // A heartbeat alone is skipped by core; an operator comment is a wake.
     fx.update_task(
         mandate,
@@ -70,11 +82,12 @@ fn cycle_with(
                    "subject": subject, "result": "ok", "ref": reference})
         })
         .collect();
-    fx.write_checkpoint(
-        &brief,
-        &run,
-        json!({"actions": actions, "outcome": "progress"}),
-    );
+    let mut record = json!({"actions": actions, "outcome": "progress"});
+    record
+        .as_object_mut()
+        .unwrap()
+        .extend(overrides.as_object().unwrap().clone());
+    fx.write_checkpoint(&brief, &run, record);
     fx.finish_cycle(&run);
     brief["standing_warns"].clone()
 }
@@ -266,6 +279,51 @@ fn an_incomplete_checkpoint_after_escalation_keeps_the_ask_escalated() {
     let after = cycle(&fx, &mandate, 11, &[reworded]);
     assert_eq!(only(&after)["state"], "restated", "{after}");
     assert_eq!(only(&after)["restated_checkpoints"], 1);
+}
+
+#[test]
+fn an_incomplete_checkpoint_the_agent_wrote_keeps_its_escalation() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_incomplete_checkpoint_the_agent_wrote_keeps_its_escalation",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    // The agent escalates, then records work it left unfinished. Unlike a
+    // synthesized checkpoint, this one is an accepted observation.
+    let fourth = cycle_recording(
+        &fx,
+        &mandate,
+        4,
+        &[warn, ("warn-escalation", key.as_str(), "DR-example")],
+        json!({"outcome": "incomplete", "error": "ran out of time before the rerun"}),
+        || {},
+    );
+    assert_eq!(only(&fourth)["state"], "escalate", "{fourth}");
+
+    // The escalation survives it, so no second one is asked for.
+    let fifth = cycle(&fx, &mandate, 5, &[warn]);
+    assert_eq!(only(&fifth)["state"], "escalated", "{fifth}");
+    assert_eq!(only(&fifth)["restated_checkpoints"], 4);
+
+    // An agent-written incomplete checkpoint that does not restate the ask
+    // ends the streak, as any other observation does; a crash does not.
+    cycle_recording(
+        &fx,
+        &mandate,
+        6,
+        &[],
+        json!({"outcome": "incomplete", "error": "stopped early"}),
+        || {},
+    );
+    assert_eq!(cycle(&fx, &mandate, 7, &[warn]), json!([]));
 }
 
 #[test]

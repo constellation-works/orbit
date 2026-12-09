@@ -9,7 +9,8 @@
 //! it once. The cycle records that as a [`ESCALATION_KIND`] action on the same
 //! subject, with or without repeating the warn, which ends the duty while the
 //! wording stands; a changed wording is a new ask and starts again. A crashed
-//! cycle's `incomplete` checkpoint is skipped, not a gap. A warn about a pull
+//! cycle's synthesized `incomplete` checkpoint is skipped, not a gap; an
+//! `incomplete` one the agent wrote counts like any other. A warn about a pull
 //! request that already has an open landing-stop request is
 //! [`State::Covered`]: the cycle cites that request in a `warn-covered`
 //! action instead of raising a second one. Evidence that names another
@@ -181,19 +182,16 @@ impl StandingWarns<'_> {
 /// The asks the newest checkpoint restates and how many checkpoints in a row
 /// have carried each with the same wording. `checkpoints` is oldest first.
 ///
-/// A synthesized `incomplete` checkpoint (a crashed or timed-out cycle) says
-/// nothing about any ask, so it neither counts nor ends a streak. A checkpoint
+/// The caller leaves out the `incomplete` checkpoint core synthesized for a
+/// crashed or timed-out cycle: it says nothing about any ask, so it neither
+/// counts nor ends a streak. An `incomplete` checkpoint the agent wrote is an
+/// observation like any other and stays in `checkpoints`. A checkpoint
 /// that records [`ESCALATION_KIND`] for a subject without repeating the
 /// `warn`/`blocked` entry is the escalation cycle: it neither counts nor ends
 /// the streak either, and it marks the ask escalated when the checkpoints
 /// before it carry the same wording.
 fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
-    let observed: Vec<&ResidentCheckpoint> = checkpoints
-        .iter()
-        .copied()
-        .filter(|checkpoint| checkpoint.outcome != "incomplete")
-        .collect();
-    let Some((newest, earlier)) = observed.split_last() else {
+    let Some((newest, earlier)) = checkpoints.split_last() else {
         return Vec::new();
     };
     let mut found: Vec<Standing> = Vec::new();
