@@ -619,6 +619,19 @@
   background-repeat: no-repeat;
   background-position: right 10px center;
 }
+/* A read-only scope keeps the status pill's look without a control. */
+.task-levers .task-status-readout {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--space-24);
+  border: 1px solid color-mix(in srgb, var(--dot) 40%, transparent);
+  border-radius: var(--radius-pill);
+  background-color: color-mix(in srgb, var(--dot) 12%, transparent);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg-strong);
+}
 .task-levers .task-complexity-select,
 .task-crew-control .task-crew-select {
   text-transform: capitalize;

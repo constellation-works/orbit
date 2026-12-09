@@ -5,10 +5,11 @@
 // sits in the sticky action footer.
 
 import {
-  captureWorkspaceVisit, el, formatDateTime, makeCopyButton, patchJson, postJson, syncNodes, workspaceDisplayName,
+  captureWorkspaceVisit, el, formatDateTime, hostWriteRefusal, makeCopyButton, patchJson, postJson, syncNodes, workspaceDisplayName,
 } from './common.js';
 import { buildInlineFieldEditor } from './field-editor.js';
 import { TASK_FIELD_EDITORS, markdownView, taskMarkdownPanel } from './task-fields.js';
+import { STATUS_LABELS } from './task-shared.js';
 import { buildStatusSelectCell } from './task-status-controls.js';
 
 // A friction's status set. `open` and `triaged` are the work in flight;
@@ -85,7 +86,7 @@ export function paintFrictionDetail(detail, friction, ctx) {
   content.append(
     buildMetaCard(friction, ctx),
     taskMarkdownPanel(markdownView(friction.body || friction.title || "_No body._")),
-    buildResolveFooter(friction, write),
+    ...[buildResolveFooter(friction, write)].filter(Boolean),
   );
   syncNodes(detail, [head, content]);
 }
@@ -103,8 +104,21 @@ function frictionWrite(content, friction, ctx) {
   return (request, failure) => runFrictionWrite(content, friction, ctx, request, failure);
 }
 
+// A selected host that refuses forwarded writes (a read-only session) cannot
+// take any of the three friction edits, so their controls are not drawn.
+function readOnlyScope() {
+  return Boolean(hostWriteRefusal());
+}
+
 function frictionStatusCell(friction, write) {
   const status = friction.status || "open";
+  if (readOnlyScope()) {
+    const cell = el("span", { class: "status-cell" }, [
+      el("span", { class: "task-status-readout mono", text: STATUS_LABELS[status] || status }),
+    ]);
+    cell.dataset.status = status;
+    return cell;
+  }
   const targets = FRICTION_STATUSES.filter((value) => value !== status);
   const label = `Update status for ${frictionDisplayId(friction)}`;
   return buildStatusSelectCell({
@@ -129,7 +143,7 @@ function repaintFrictionAroundTagsDraft(detail, friction, ctx) {
   const oldCard = content && content.querySelector(":scope > .task-delivery-card");
   const oldPanel = content && content.querySelector(":scope > .task-markdown-panel");
   const oldFooter = content && content.querySelector(":scope > .task-action-footer");
-  if (!content || !title || !oldStatus || !oldCard || !oldPanel || !oldFooter) return false;
+  if (!content || !title || !oldStatus || !oldCard || !oldPanel) return false;
 
   const write = frictionWrite(content, friction, ctx);
   for (const node of content.querySelectorAll(".action-error")) node.remove();
@@ -137,7 +151,10 @@ function repaintFrictionAroundTagsDraft(detail, friction, ctx) {
   oldStatus.replaceWith(frictionStatusCell(friction, write));
   oldCard.replaceWith(buildMetaCard(friction, ctx));
   oldPanel.replaceWith(taskMarkdownPanel(markdownView(friction.body || friction.title || "_No body._")));
-  oldFooter.replaceWith(buildResolveFooter(friction, write));
+  const footer = buildResolveFooter(friction, write);
+  if (oldFooter && footer) oldFooter.replaceWith(footer);
+  else if (oldFooter) oldFooter.remove();
+  else if (footer) content.append(footer);
   return true;
 }
 
@@ -155,6 +172,10 @@ function buildFrictionTagsEditor(friction, ctx) {
     currentFriction = nextFriction;
     currentCtx = nextCtx;
   };
+  if (readOnlyScope()) {
+    wrap.appendChild(el("div", { class: "field-editor" }, [TAGS_SPEC.renderView(friction)]));
+    return wrap;
+  }
   wrap.appendChild(buildInlineFieldEditor({
     label: "tags",
     value: () => TAGS_SPEC.toText(currentFriction),
@@ -209,14 +230,16 @@ function buildMetaCard(friction, ctx) {
   return el("div", { class: "card card-flush card-raised task-delivery-card" }, rows);
 }
 
+// Null when there is nothing to offer: a read-only scope cannot resolve, and a
+// resolved friction has nothing left to resolve.
 function buildResolveFooter(friction, write) {
+  if (readOnlyScope() || friction.status === "resolved") return null;
   const resolve = el("button", {
     class: "action approve",
     text: "resolve",
     "aria-description": `Resolve ${frictionDisplayId(friction)}`,
   });
   resolve.type = "button";
-  resolve.disabled = friction.status === "resolved";
   resolve.addEventListener("click", (event) => {
     event.stopPropagation();
     resolve.disabled = true;
