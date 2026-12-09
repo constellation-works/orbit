@@ -510,9 +510,6 @@ pub(crate) fn unbound_publication_on_record_with(
             return Ok(false);
         }
     }
-    if task.github_pr_number().is_some() {
-        return Ok(true);
-    }
     let loaded_entries;
     let entries = match history {
         Some(history) => history,
@@ -521,7 +518,46 @@ pub(crate) fn unbound_publication_on_record_with(
             &loaded_entries
         }
     };
-    Ok(entries.iter().any(|entry| entry.event == PRESERVED))
+    let discarded_at = entries
+        .iter()
+        .rev()
+        .find(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
+        .map(|entry| entry.at);
+    if entries
+        .iter()
+        .any(|entry| entry.event == PRESERVED && discarded_at.is_none_or(|at| entry.at > at))
+    {
+        return Ok(true);
+    }
+    let Some(pr) = task.github_pr_number() else {
+        return Ok(false);
+    };
+    let Some(discarded_at) = discarded_at else {
+        return Ok(true);
+    };
+    // A retained reference is retired only when a pre-discard run's own
+    // checkpoint identifies that exact PR. Unknown links remain conservative.
+    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+        task_id: Some(task.id.clone()),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    for run in runs
+        .into_iter()
+        .filter(|run| run.created_at <= discarded_at)
+    {
+        if crate::app::run::read_run_state(rt, &run.run_id)?.is_some_and(|state| {
+            state
+                .pipeline
+                .get("pr_open")
+                .and_then(|pr| pr["pr_number"].as_str())
+                == Some(pr)
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Resolve `task`'s bound run, using the caller's nonlocal/missing messages.
