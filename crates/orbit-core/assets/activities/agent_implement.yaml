@@ -413,10 +413,8 @@ spec:
       handoff. In the task execution summary, name the pre-handoff phase and
       record each pre-handoff command with its actual outcome, and name the
       pipeline final-validation phase and record each listed command as
-      `not_run`. The same command can appear in both phases: a pre-handoff
-      pass does not count as a committed-candidate validation pass, and the
-      pipeline's required receipts stay the record of that validation. A
-      clean no-op or already-landed handoff skips pipeline validation, so
+      `not_run`. A pre-handoff pass is not pipeline validation. A clean
+      no-op or already-landed handoff skips pipeline validation, so
       there you run and record every required check.
     - When the workspace requires an affected-test gate, run the full test
       targets of the changed packages and their transitive workspace
@@ -447,10 +445,9 @@ spec:
       command at the base commit, or with your diff reverted). If it fails
       there too, it is pre-existing: record the command, case and base
       result, keep the checks your change touches green, and hand off as
-      success. Orbit reruns network-inconclusive failures and holds the task
-      while the base is red, so never weaken, skip or work around a required
-      command to get past a red base, and never set `blocked` or return a
-      blocker for one. A failure the base does not share is yours to fix.
+      success. Never weaken, skip or work around a required command to get
+      past a red base, and never set `blocked` or return a blocker for one.
+      A failure the base does not share is yours to fix.
 
     Sanctioned sandbox deferral
 
@@ -596,10 +593,7 @@ spec:
     `error.code: "implementation_incomplete"`, a short `error.message`, and
     `result.remaining_work`: a list of the concrete items still to do. Never
     pair that code with `result.blocker`; a real blocker returns the blocker
-    alone. Orbit may then start a fresh session in the same worktree while
-    enough of this activity's wall-clock budget remains; otherwise the run
-    fails as declared. No other
-    code or wording asks for this.
+    alone. No other code or wording asks for this.
 
     When `input.implementation_continuation` is set, you are that fresh
     session: the worktree holds your earlier partial candidate as
