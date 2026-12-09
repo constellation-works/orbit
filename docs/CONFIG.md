@@ -7,8 +7,8 @@ last_validated: 2026-12-09
 # Orbit configuration
 
 Orbit reads TOML settings from `~/.orbit/config.toml` (this machine) and `<workspace>/.orbit/config.toml` (one workspace).
-Workspace keys override global ones, and built-in defaults fill the rest.
-`orbit config keys` lists every settable key, `orbit config get <key>` shows one value, and `orbit config set <key> <value>` changes it (`--global` for the machine file).
+For an ordinary key, a workspace value overrides the global one, and built-in defaults fill the rest. Some rules qualify this: the replace-only security keys (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) take their built-in default rather than the global value once a workspace policy layer exists; named crews layer field by field; `[machine]` and crew `env` are global-only, and `[plugin_enablement]` is workspace-only; and the environment default `CONSTELLATION_DEFAULT_PROVIDER` supplies the default crew below both files. [Where config lives](config/README.md#where-config-lives) and [Resolution precedence](config/08-providers.md#resolution-precedence) give the full rules.
+`orbit config keys` lists every fixed settable key, `orbit config get <key>` shows one value, and `orbit config set <key> <value>` changes it (`--global` for the machine file). It does not list named crew fields (`crews.<name>.<field>`) or plugin settings (`plugins.<ns>.<key>`), which are settable too; see [Crews](config/06-crews.md#crewsname--which-provider-model-runs-the-task) and [Extensions](config/14-extensions.md).
 
 | Topic | Covers |
 |---|---|
