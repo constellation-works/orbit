@@ -298,7 +298,7 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
           install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
           docs/agents/records/qa/path-leases-listener-sudo.md | \
           docs/standards/* | AGENTS.md | CLAUDE.md | \
-          plugin/* | npm/* | .agents/* | .claude-plugin/* | tools/pilot-fixtures/* | \
+          plugin/* | npm/* | .agents/* | .claude-plugin/* | scripts/pilot-fixtures/* | \
           crates/orbit-core/assets/activities/task_pilot.yaml | \
           docs/design/task-pilot/specs/instruction-core.md | \
           server.json | docs/development/examples/release-readiness/scripts/release-readiness.yaml)
@@ -746,7 +746,7 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/rust-style/test-check-parent-module-imports.py"
   run_guard "$repo_root/scripts/architecture/test-check-unused-dependencies.py"
   run_guard "$repo_root/scripts/release/test-release-workflow.py"
-  run_guard "$repo_root/tools/pilot-fixtures/test-pilot-fixtures.py"
+  run_guard "$repo_root/scripts/pilot-fixtures/test-pilot-fixtures.py"
   run_guard "$repo_root/scripts/release/test-release-promotion.py"
   run_guard "$repo_root/scripts/release/test-release-readiness-adapter.py"
   run_guard "$repo_root/scripts/release/test-release-breaking-changes.py"

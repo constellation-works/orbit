@@ -157,8 +157,8 @@ class ProductionPathsTests(unittest.TestCase):
         shutil.copy2(ROOT / "scripts/ci/ci-guardrails.sh", self.root / "scripts/ci/ci-guardrails.sh")
         # CI guardrails run the task-pilot offline suite, so its isolated copy
         # must include the fixture inputs and imported runner modules.
-        shutil.copytree(ROOT / "tools/pilot-fixtures",
-                        self.root / "tools/pilot-fixtures")
+        shutil.copytree(ROOT / "scripts/pilot-fixtures",
+                        self.root / "scripts/pilot-fixtures", dirs_exist_ok=True)
         activity = self.root / "crates/orbit-core/assets/activities/task_pilot.yaml"
         activity.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "crates/orbit-core/assets/activities/task_pilot.yaml", activity)
