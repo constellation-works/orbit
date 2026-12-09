@@ -146,6 +146,7 @@ impl TriageTarget {
 /// `Requeued` is the only outcome handled-by treats as a recovery. Any other
 /// spelled value is `Other`; a marker that names no outcome is `Missing`.
 /// A missing outcome does not discard a decision disposition on the same marker.
+// compat-until: 2026-12-13 (e9e6983a185b, ORB-24354)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LegacyBlockedTriageOutcome {
     /// The marker's note contains the token `outcome=requeued`.

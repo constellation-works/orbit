@@ -311,6 +311,7 @@ pub(crate) fn provider_limit_reassignment_overridden(
 /// Legacy fallback for tasks whose provider-limit reassignment predates
 /// [`CrewAssignmentCause`]: recover the latest reassignment timestamp from
 /// the prefixed warning comment.
+// compat-until: 2027-01-02 (744f63b38bc0, ORB-31422)
 fn legacy_provider_limit_reassignment_at(comments: &[TaskComment]) -> Option<DateTime<Utc>> {
     comments
         .iter()

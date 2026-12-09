@@ -625,6 +625,7 @@ where
 /// LEGACY READER — comment-only duplicate verdicts written before typed
 /// ownership, including operator comments. Never called when an inbound
 /// Supersedes relation exists, even if its owner has become terminal.
+// compat-until: 2026-11-25 (04dc578243de, ORB-18752)
 fn legacy_covering_owner_from_comments(
     rejected_id: &str,
     comments: &[TaskComment],
@@ -768,6 +769,7 @@ fn rejected_owner_fingerprint_matches(
 /// member of a group, or the one alert of a per-alert task. `Ok(None)` when
 /// the task was filed before its identity was typed, so the legacy ledger
 /// reader decides.
+// compat-until: 2026-12-28 (d3e01746acf9, ORB-30147)
 fn recorded_alerts(
     history: &[TaskHistoryEntry],
 ) -> Result<Option<Vec<ColocatedAlert>>, MismatchedDecision> {

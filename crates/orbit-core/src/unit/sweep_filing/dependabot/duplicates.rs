@@ -596,6 +596,7 @@ fn first_backtick(value: &str) -> Option<String> {
 }
 
 /// Compatibility reader for completed repairs recorded before the report existed.
+// compat-until: 2027-01-02 (353a801bca92)
 fn parse_legacy_summary_dispositions(
     summary: &str,
 ) -> BTreeMap<u64, Option<CodeScanningAlertDisposition>> {

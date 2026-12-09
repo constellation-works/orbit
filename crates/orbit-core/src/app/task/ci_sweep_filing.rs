@@ -21,6 +21,7 @@ pub(crate) struct CiSweepFilingSource {
 
 impl CiSweepFilingSource {
     /// Project a legacy run snapshot into its fixed filing row, including nulls.
+    // compat-until: 2026-11-28 (7fde8f7b3e58, ORB-19994)
     pub(crate) fn decode_legacy(run: &Value) -> Self {
         Self {
             run_id: CiSweepFilingScalar::decode_legacy(&run["run_id"]),

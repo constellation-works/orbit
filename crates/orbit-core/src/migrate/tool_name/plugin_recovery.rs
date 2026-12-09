@@ -32,6 +32,7 @@ use super::plugin_manifest::plugin_manifest_tool_rewrite;
 
 /// Bound compatibility work for writes made before originals were retained.
 /// New writes recover from retained bytes regardless of the list's length.
+// compat-until: 2026-12-15 (53c282bbe790, ORB-25109)
 const MAX_LEGACY_MIXED_ITEMS: usize = 10;
 
 const PLUGIN_ORIGINALS_SUBDIR: &str = "plugin-tool-name-originals";

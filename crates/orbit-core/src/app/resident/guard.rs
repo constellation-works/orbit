@@ -1054,6 +1054,7 @@ pub(super) fn input_digest(tool: &str, input: &Value) -> String {
 
 /// Pre-canonicalisation digest (`sha256:<hex>` over the input as
 /// serialised). Only used to recognise byte-identical legacy rows.
+// compat-until: 2026-12-08 (ceddcf70d0b1, ORB-23262)
 fn legacy_input_digest(tool: &str, input: &Value) -> String {
     let bytes = serde_json::to_vec(&json!([tool, input])).unwrap_or_default();
     format!("sha256:{}", digest_of(&bytes))

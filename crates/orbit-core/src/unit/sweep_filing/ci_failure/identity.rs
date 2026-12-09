@@ -152,6 +152,7 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
 /// The only compatibility reader for pre-decision CI tasks. Keep the old
 /// distinction between a rendered complete cause and its retained log subset,
 /// and the old whole-description provenance membership semantics.
+// compat-until: 2026-12-28 (44c39744c7e8, ORB-30148)
 fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
     let description = &task.description;
     let identity_line = |prefix| {

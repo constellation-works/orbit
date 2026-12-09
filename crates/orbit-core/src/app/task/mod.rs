@@ -68,6 +68,7 @@ mod job_name;
 mod job_publication_port;
 mod job_run_read_port;
 mod json;
+// compat-until: 2026-11-11 (cbece167592f, ORB-15717)
 mod legacy_decision;
 mod lifecycle;
 mod light_delivery;
