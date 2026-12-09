@@ -162,40 +162,48 @@ fn try_append_resident_checkpoint(
         let history = task::get_task_history(rt, task_id)?;
         let comments = task::get_task_comments(rt, task_id)?;
         let prior = super::due::checkpoints(task_id, &comments);
-        let forced_continuity = match mandate.continuity {
-            orbit_types::workflow::ResidentContinuity::Off => Some("off"),
+        let mut forced_continuity = None;
+        let mut reason = None;
+        match mandate.continuity {
+            orbit_types::workflow::ResidentContinuity::Off => forced_continuity = Some("off"),
             orbit_types::workflow::ResidentContinuity::Prefer => {
-                let rebuilt_by_fallback =
-                    super::due::continuity_rebuilt(&history, &checkpoint.cycle)
-                        || rt
-                            .execution_env_policy()
-                            .process_env()
-                            .orbit_activity_resident_continuity()
-                            .and_then(OsStr::to_str)
-                            == Some("rebuilt");
-                // Heartbeat skips schedule another check but do not
-                // replace the provider's last real checkpoint.
-                let had_resumable_ref = prior
-                    .iter()
-                    .rev()
-                    .find(|checkpoint| checkpoint.outcome != "unchanged")
-                    .filter(|last| last.crew == mandate.crew)
-                    .and_then(|last| last.conversation_ref.as_deref())
-                    .map(str::trim)
-                    .is_some_and(|value| !value.is_empty())
-                    && super::step::crew_supports_continuity(rt, &mandate.crew);
-                if rebuilt_by_fallback || (checkpoint.continuity == "resumed" && !had_resumable_ref)
-                {
-                    Some("rebuilt")
-                } else {
-                    None
+                let resumable = super::due::resumable_conversation(
+                    &mandate,
+                    super::step::crew_supports_continuity(rt, &mandate.crew),
+                    &history,
+                    &prior,
+                    &checkpoint.cycle,
+                );
+                let env_rebuilt = rt
+                    .execution_env_policy()
+                    .process_env()
+                    .orbit_activity_resident_continuity()
+                    .and_then(OsStr::to_str)
+                    == Some("rebuilt");
+                let fell_back =
+                    super::due::continuity_rebuilt(&history, &checkpoint.cycle) || env_rebuilt;
+                if fell_back || (checkpoint.continuity == "resumed" && resumable.is_err()) {
+                    forced_continuity = Some("rebuilt");
+                }
+                if forced_continuity.unwrap_or(checkpoint.continuity.as_str()) == "rebuilt" {
+                    reason = Some(match resumable {
+                        Err(reason) => reason,
+                        Ok(_) if env_rebuilt => {
+                            orbit_types::workflow::CONTINUITY_REASON_RESUME_FAILED.into()
+                        }
+                        Ok(_) => "not_resumed".into(),
+                    });
                 }
             }
-        };
-        if let Some(continuity) = forced_continuity
-            && let Some(object) = record.as_object_mut()
-        {
-            object.insert("continuity".into(), json!(continuity));
+        }
+        if let Some(object) = record.as_object_mut() {
+            if let Some(continuity) = forced_continuity {
+                object.insert("continuity".into(), json!(continuity));
+            }
+            match reason {
+                Some(reason) => object.insert("continuity_reason".into(), json!(reason)),
+                None => object.remove("continuity_reason"),
+            };
         }
     }
     let decisions =

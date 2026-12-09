@@ -88,6 +88,10 @@ impl AgentRuntime for ClaudeRuntime {
         true
     }
 
+    fn conversation_ref(&self, stdout: &[u8]) -> Option<String> {
+        crate::providers::usage_window::stream_session_id(stdout)
+    }
+
     fn resume_failed(&self, exit_code: Option<i32>, stdout: &[u8], _stderr: &[u8]) -> bool {
         if exit_code != Some(0) {
             return true;

@@ -456,3 +456,40 @@ fn continuity_resume_is_emitted_only_by_supporting_provider_adapters() {
         );
     }
 }
+
+#[test]
+fn conversation_ref_is_read_from_the_provider_stream() {
+    let agent = |provider: &str| {
+        let cfg = AgentConfig::from_provider_and_cli_config(
+            provider,
+            provider,
+            Some("test-model"),
+            &std::collections::HashMap::new(),
+        )
+        .unwrap();
+        Agent::new(&cfg).unwrap()
+    };
+    let claude = agent("claude");
+    let stream = concat!(
+        "{\"type\":\"system\",\"session_id\":\"3f0c-aa\"}\n",
+        "not json\n",
+        "{\"type\":\"result\",\"session_id\":\"3f0c-aa\"}\n",
+    )
+    .as_bytes();
+    assert_eq!(claude.conversation_ref(stream).as_deref(), Some("3f0c-aa"));
+    let disagree = b"{\"session_id\":\"a\"}\n{\"session_id\":\"b\"}\n";
+    assert_eq!(claude.conversation_ref(disagree), None);
+    assert_eq!(claude.conversation_ref(b"{\"type\":\"result\"}\n"), None);
+    assert_eq!(claude.conversation_ref(b"{\"session_id\":\"a b\"}\n"), None);
+
+    let codex = agent("codex");
+    let stream =
+        b"{\"type\":\"thread.started\",\"thread_id\":\"th-1\"}\n{\"type\":\"turn.completed\"}\n";
+    assert_eq!(codex.conversation_ref(stream).as_deref(), Some("th-1"));
+    assert_eq!(
+        codex.conversation_ref(b"{\"type\":\"turn.completed\"}\n"),
+        None
+    );
+
+    assert_eq!(agent("gemini").conversation_ref(stream), None);
+}

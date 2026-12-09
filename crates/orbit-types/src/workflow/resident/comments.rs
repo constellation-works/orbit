@@ -67,6 +67,11 @@ pub struct ResidentCheckpoint {
     pub notes: String,
     pub next_wake: ResidentNextWake,
     pub continuity: String,
+    /// Why a `prefer` mandate's cycle rebuilt: `no_saved_conversation`,
+    /// `crew_changed`, `provider_cannot_resume` or `resume_failed`. Core sets
+    /// it when it admits the checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity_reason: Option<String>,
     pub outcome: String,
     pub probe: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

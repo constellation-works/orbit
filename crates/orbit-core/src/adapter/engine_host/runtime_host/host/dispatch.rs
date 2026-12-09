@@ -165,11 +165,31 @@ impl Dispatch for EngineHost<'_> {
         self.runtime.mid_run_steering().enabled
     }
 
-    fn record_resident_continuity_rebuilt(&self, run_id: &str) -> Result<(), OrbitError> {
+    fn record_resident_continuity_rebuilt(
+        &self,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<(), OrbitError> {
         resident::record_resident_cycle_event_for_run(
             self.runtime,
             run_id,
-            resident::ResidentCycleEvent::ContinuityRebuilt,
+            resident::ResidentCycleEvent::ContinuityRebuilt {
+                reason: reason.to_string(),
+            },
+        )
+    }
+
+    fn record_resident_conversation_ref(
+        &self,
+        run_id: &str,
+        reference: &str,
+    ) -> Result<(), OrbitError> {
+        resident::record_resident_cycle_event_for_run(
+            self.runtime,
+            run_id,
+            resident::ResidentCycleEvent::ConversationCaptured {
+                reference: reference.to_string(),
+            },
         )
     }
 

@@ -2920,6 +2920,11 @@ PY
             .next_back()
             .unwrap();
         assert_eq!(stored.continuity, continuity, "{case}: {stored:?}");
+        assert_eq!(
+            stored.continuity_reason.as_deref(),
+            (case == "expired").then_some("resume_failed"),
+            "{case}: {stored:?}"
+        );
         fx.finish_cycle(&run);
     }
 
@@ -2957,6 +2962,91 @@ PY
     );
     assert_eq!(logged[2]["continuity"], "rebuilt");
     assert_eq!(logged[2]["conversation_ref"], Value::Null);
+}
+
+#[cfg(unix)]
+#[test]
+fn prefer_resumes_the_conversation_the_previous_run_recorded() {
+    let fx = isolated_fixture!(prefer_resumes_the_conversation_the_previous_run_recorded);
+    let bin_dir = tempfile::tempdir().unwrap();
+    let program = bin_dir.path().join("codex");
+    let invocations_log = bin_dir.path().join("invocations.jsonl");
+    let script = format!(
+        r#"#!/bin/sh
+cat >/dev/null
+python3 - '{log}' "$@" <<'PY'
+import json, pathlib, sys
+with pathlib.Path(sys.argv[1]).open('a') as f:
+    f.write(json.dumps(sys.argv[2:]) + '\n')
+envelope = {{"schemaVersion": 1, "status": "success", "result": {{"outcome": "idle", "summary": "ok"}}, "error": None}}
+print(json.dumps({{"type": "thread.started", "thread_id": "th-recorded"}}))
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": json.dumps(envelope)}}}}))
+print(json.dumps({{"type": "turn.completed", "usage": {{}}}}))
+PY
+"#,
+        log = invocations_log.display()
+    );
+    fx.install_codex(&program, script);
+    let (watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
+    let now = Utc::now();
+
+    // The agent's checkpoints below never carry a `conversation_ref`: the
+    // provider's own session id is the only source.
+    for (index, key) in ["resident-recorded-1", "resident-recorded-2"]
+        .into_iter()
+        .enumerate()
+    {
+        let run = fx.cycle_run(&mandate, key);
+        fx.update_task(
+            &watched,
+            TaskUpdateParams {
+                status: Some(if index == 0 {
+                    TaskStatus::Blocked
+                } else {
+                    TaskStatus::Backlog
+                }),
+                ..Default::default()
+            },
+        );
+        let brief = fx.begin_cycle(&run, now + Duration::minutes(130 * index as i64));
+        let (continuity, reference, reason) = if index == 0 {
+            ("rebuilt", Value::Null, json!("no_saved_conversation"))
+        } else {
+            ("resumed", json!("th-recorded"), Value::Null)
+        };
+        assert_eq!(brief["continuity"], continuity, "cycle {index}: {brief}");
+        assert_eq!(brief["conversation_ref"], reference, "cycle {index}");
+        assert_eq!(brief["continuity_reason"], reason, "cycle {index}");
+        assert!(fx.dispatch_cycle(&run, &brief).unwrap(), "cycle {index}");
+        let written = fx.write_checkpoint(
+            &brief,
+            &run,
+            json!({"continuity": continuity, "conversation_ref": null}),
+        );
+        assert_eq!(written["checkpoint"]["continuity"], continuity);
+        assert_eq!(
+            written["checkpoint"]
+                .get("continuity_reason")
+                .unwrap_or(&Value::Null),
+            &reason,
+            "cycle {index}: {written}"
+        );
+        fx.finish_cycle(&run);
+    }
+
+    let calls: Vec<Vec<String>> = std::fs::read_to_string(&invocations_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(!calls[0].iter().any(|arg| arg == "resume"), "{calls:?}");
+    assert!(
+        calls[1]
+            .windows(2)
+            .any(|pair| pair == ["resume", "th-recorded"]),
+        "cycle 2 did not resume the recorded conversation: {calls:?}"
+    );
 }
 
 #[cfg(unix)]

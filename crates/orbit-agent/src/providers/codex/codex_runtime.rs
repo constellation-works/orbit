@@ -127,6 +127,10 @@ impl AgentRuntime for CodexRuntime {
         true
     }
 
+    fn conversation_ref(&self, stdout: &[u8]) -> Option<String> {
+        super::codex_rollout::run_thread_id(stdout)
+    }
+
     /// A resume failed only when Codex could not use the stored session: the
     /// run did not complete, and its diagnostics name a missing, unknown or
     /// expired session. A `type:error` frame alone is a transient notice (for

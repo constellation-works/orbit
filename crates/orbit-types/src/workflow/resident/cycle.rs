@@ -12,6 +12,22 @@ pub const RESIDENT_CYCLE_GRANTED_EVENT: &str = "resident_cycle_granted";
 /// could not be resumed, so the cycle fell back to `continuity: rebuilt`.
 pub const RESIDENT_CONTINUITY_REBUILT_EVENT: &str = "resident_continuity_rebuilt";
 
+/// History event recording the provider conversation a cycle's run ended
+/// with, as a [`ResidentConversationNote`] note.
+pub const RESIDENT_CONVERSATION_REF_EVENT: &str = "resident_conversation_ref";
+
+/// Why a `prefer` cycle rebuilt: the mandate had no saved conversation.
+pub const CONTINUITY_REASON_NO_SAVED_CONVERSATION: &str = "no_saved_conversation";
+
+/// Why a `prefer` cycle rebuilt: the saved conversation belongs to another crew.
+pub const CONTINUITY_REASON_CREW_CHANGED: &str = "crew_changed";
+
+/// Why a `prefer` cycle rebuilt: the crew's provider adapter cannot resume.
+pub const CONTINUITY_REASON_PROVIDER_CANNOT_RESUME: &str = "provider_cannot_resume";
+
+/// Why a `prefer` cycle rebuilt: the provider refused the saved conversation.
+pub const CONTINUITY_REASON_RESUME_FAILED: &str = "resume_failed";
+
 /// History event recording one mutating tool call a cycle made.
 pub const RESIDENT_ACTION_EVENT: &str = "resident_action";
 
@@ -25,6 +41,33 @@ pub const RESIDENT_BRIEF_CHECKPOINTS: usize = 5;
 /// History event finalize appends with the state of the tasks a finished
 /// cycle acted on ([`ResidentWakeSettled`]).
 pub const RESIDENT_WAKE_SETTLED_EVENT: &str = "resident_wake_settled";
+
+/// Note of a [`RESIDENT_CONVERSATION_REF_EVENT`] entry.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ResidentConversationNote {
+    pub cycle: String,
+    /// The crew whose provider holds the conversation.
+    pub crew: String,
+    pub reference: String,
+}
+
+/// Note of a [`RESIDENT_CONTINUITY_REBUILT_EVENT`] entry. An entry written
+/// before reasons were recorded carries the bare cycle id.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ResidentContinuityNote {
+    pub cycle: String,
+    pub reason: String,
+}
+
+impl ResidentContinuityNote {
+    /// Read an entry's note, bare or structured.
+    pub fn parse(note: &str) -> Self {
+        serde_json::from_str(note).unwrap_or_else(|_| Self {
+            cycle: note.to_string(),
+            reason: CONTINUITY_REASON_RESUME_FAILED.to_string(),
+        })
+    }
+}
 
 /// A live cycle published by the deterministic observer after taking its lease.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]

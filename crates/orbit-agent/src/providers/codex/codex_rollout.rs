@@ -30,7 +30,7 @@ const ROLLOUT_TAIL_BYTES: u64 = 1024 * 1024;
 
 /// The thread the run's own `thread.started` frame names. Frames that name
 /// two threads name none.
-fn run_thread_id(stdout: &[u8]) -> Option<String> {
+pub(super) fn run_thread_id(stdout: &[u8]) -> Option<String> {
     let mut thread_ids = top_level_frames(stdout)
         .filter(|(_, frame)| frame.get("type").and_then(Value::as_str) == Some("thread.started"))
         .filter_map(|(_, frame)| Some(frame.get("thread_id")?.as_str()?.to_string()));

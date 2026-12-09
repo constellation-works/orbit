@@ -1338,7 +1338,11 @@ fn null_runtime_host_forwards_capability_overrides() {
                 true
             }
 
-            fn record_resident_continuity_rebuilt(&self, _: &str) -> Result<(), OrbitError> {
+            fn record_resident_continuity_rebuilt(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<(), OrbitError> {
                 Err(OrbitError::Execution("override".into()))
             }
         }
@@ -1391,7 +1395,7 @@ fn null_runtime_host_forwards_capability_overrides() {
         ["override"]
     );
     assert!(Dispatch::mid_run_steering_enabled(&host));
-    assert!(Dispatch::record_resident_continuity_rebuilt(&host, "run").is_err());
+    assert!(Dispatch::record_resident_continuity_rebuilt(&host, "run", "resume_failed").is_err());
     assert_eq!(
         Recovery::completion_deadline(&host, "run", "pr", 1).unwrap(),
         42
