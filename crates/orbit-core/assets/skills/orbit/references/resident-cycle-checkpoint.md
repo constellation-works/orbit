@@ -104,6 +104,11 @@ record. Submit the complete checkpoint record:
     mandate is the human's call.
   - `ended` — the mandate was stopped or taken over for good.
 
+Core, not you, writes an `unchanged` checkpoint when the wake was the
+heartbeat alone, or the heartbeat with a sweep due in the same check, nothing
+you act on changed and no request or maintenance notice is open; no model cycle
+starts, so you never write that outcome. A sweep due alone still starts a cycle.
+
 The cycle's instruction says how to carry standing state, `open-request-cap`
 entries and operator asks. Notes are the cycle's delta, not a recurring status
 report. The brief has no older-notes tail; read task state when you need older
