@@ -803,6 +803,8 @@ fn blob_scan_reads_compressed_terminal_pipeline() {
 /// Pruning keeps each model version's newest mature rows beside the newest
 /// rows overall, so calibration's per-version mature read survives a sweep
 /// that finds more than 60 younger rows; another workspace stays untouched.
+/// A row exactly at the cutoff is mature, so it takes a version-25 slot: the
+/// mature boundary is inclusive.
 #[test]
 fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
     const TEST: &str = "backlog_forecast_retention_keeps_mature_cohort_per_version";
@@ -816,10 +818,14 @@ fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
         mature_per_version: 60,
     };
     // 60 young rows, then 122 older ones split over versions 24 and 25
-    // (61 each), one row of version 8 and one exactly at the cutoff.
+    // (61 each), one row of version 8 and one of version 25 exactly at the
+    // cutoff. The cutoff row is past the newest-60 protection and never a
+    // candidate (candidates are strictly older than the cutoff), but it
+    // counts toward version 25's mature rank.
     for i in 1..=60 {
         insert_versioned_forecast(&store, "ws_a", cutoff + TimeDelta::hours(i), 25);
     }
+    insert_versioned_forecast(&store, "ws_a", cutoff, 25);
     for i in 1..=61 {
         insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::hours(2 * i), 25);
         insert_versioned_forecast(&store, "ws_a", cutoff - TimeDelta::hours(2 * i + 1), 24);
@@ -837,22 +843,62 @@ fn backlog_forecast_retention_keeps_mature_cohort_per_version() {
         )
     };
 
+    // Version-25 mature rows: the cutoff row, then 61 older ones. Keeping 60
+    // leaves the two oldest to plan. Version 24 has 61 and no cutoff row, so
+    // its oldest is planned. Version 8 has no cohort and is planned whole.
+    let mature_v25 = || {
+        store
+            .read()
+            .unwrap()
+            .backlog_forecast()
+            .list_mature(
+                "ws_a",
+                cutoff,
+                orbit_store::contract::MATURE_MIN_MODEL_VERSION,
+                60,
+            )
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.model_version == 25)
+            .map(|row| row.forecast_at)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        mature_v25().contains(&cutoff),
+        "the cutoff row is in version 25's mature cohort"
+    );
+
     let plan = store
         .read()
         .unwrap()
         .retention()
         .backlog_forecast_candidates(workspace_only("ws_a"), cutoff, keep)
         .unwrap();
-    // One oldest row per mature version plus the version-8 row.
+    let micros = |at: DateTime<Utc>| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let mut planned = plan.keys.clone();
+    planned.sort();
+    let mut expected = vec![
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::days(200))),
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::hours(123))),
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::hours(122))),
+        ("ws_a".to_string(), micros(cutoff - TimeDelta::hours(120))),
+    ];
+    expected.sort();
     assert_eq!(
-        plan.keys.len(),
-        3,
-        "only rows outside every cohort are planned"
+        planned, expected,
+        "the cutoff row takes a version-25 slot, so two version-25 rows are planned"
     );
-    assert!(plan.bytes > 3 * 64);
+    // Every fixture row is the same size: the 64-byte pad inside inputs_json
+    // with its JSON (74), then result_json (9) and tasks_json (2).
+    const ROW_BYTES: u64 = 74 + 9 + 2;
+    assert_eq!(plan.bytes, 4 * ROW_BYTES, "bytes cover the planned rows");
 
     let removed = delete_in_batches(&store, &plan.keys, 2);
-    assert_eq!(removed, 3, "apply removes what the dry run planned");
+    assert_eq!(removed, 4, "apply removes what the dry run planned");
+    assert!(
+        mature_v25().contains(&cutoff),
+        "the cutoff row survives in its cohort"
+    );
     assert_eq!(mature_per_version(25), 60);
     assert_eq!(mature_per_version(24), 60);
     assert_eq!(mature_per_version(8), 0);
