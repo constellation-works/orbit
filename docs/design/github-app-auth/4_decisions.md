@@ -2,7 +2,7 @@
 title: GitHub App Auth — Decisions
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-09
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
@@ -100,8 +100,49 @@ refreshed under a file lock. Processes read it without a lock.
 - Cost: a process running as the operator can read a live token from a known path; and the token
   store is a second place, after the key file, that a host backup must exclude.
 
+## Classify GitHub refusals from `gh` diagnostic text
+
+**Recorded:** 2026-12-09 · [ORB-34466]
+**Paths:** `crates/orbit-tools/src/github_auth/refusal.rs` (`classify_github_refusal`)
+
+### Context
+
+`gh` reports a refused call as plain text on stderr. For its high-level commands it does not
+show GitHub's `X-Accepted-GitHub-Permissions` header or any other typed cause, so the wording of
+the diagnostic is the only signal that tells a missing credential or permission apart from other
+failures. The alternative was to drop that mapping and report every `gh` failure as ordinary;
+`doctor` and the delivery lane could then no longer name the credential or permission that is
+missing. The design kept the mapping ([2_design.md, Naming a missing permission](2_design.md#naming-a-missing-permission)).
+STD-02@14 §R10 forbids classifying a failure from the text of a message, so this entry records the
+deviation. It follows the scoped billing-text deviation in
+[activity-job](../activity-job/4_decisions.md#preserve-usage-limit-resets-when-quota-diagnostics-overlap)
+(ORB-24744).
+
+### Decision
+
+`classify_github_refusal` may map a `gh` diagnostic by substring to `GithubRefusal::Credential`
+or `GithubRefusal::Permission`. This is a scoped deviation from STD-02@14 §R10 and covers that
+function only. Under it:
+
+- Callers branch on `GithubRefusal` and never on the text.
+- Text the classifier does not recognise returns `None`. That is an ordinary failure, never a
+  credential or permission refusal.
+- `app`-mode permission reporting uses the granted-permission set, not the diagnostic text.
+- No other module may match `gh` or GitHub message text under this decision. A new refusal
+  class needs a structured cause from `gh` or its own decision.
+- A change in upstream wording stops the substrings from matching, so the refusal falls back to
+  `None`.
+
+### Consequences
+
+- A credential or permission refusal whose wording changes is reported as an ordinary failure
+  until the substrings in `refusal.rs` are updated.
+- Cost: the mapping is only as current as its substrings. A `gh` wording change silently turns a
+  named credential or permission refusal into an unnamed failure.
+
 ## Task References
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
+- [ORB-34466] — record the STD-02@14 §R10 deviation for `classify_github_refusal`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

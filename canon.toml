@@ -67,6 +67,10 @@ rule = "STD-02@10 §R51"
 decision = "docs/design/orbit-core/4_decisions.md"
 
 [[adopt.deviation]]
+rule = "STD-02@14 §R10"
+decision = "docs/design/github-app-auth/4_decisions.md"
+
+[[adopt.deviation]]
 rule = "STD-05@1 §R7"
 decision = "docs/design/plugins/4_decisions.md"
 
