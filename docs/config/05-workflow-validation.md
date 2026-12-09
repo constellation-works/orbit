@@ -333,8 +333,10 @@ A rebase onto new base commits can merge without a conflict and still leave a tr
 
 ```toml
 [workflow]
-post_sync_check_commands = ["cargo check --workspace --all-targets"]
+post_sync_check_commands = ["scripts/build-budget.py -- cargo check --workspace --all-targets"]
 ```
+
+The command runs through a plain shell, which does not enter the host-wide build budget on its own. This repository wraps its check in `scripts/build-budget.py --`, so the compile waits for a shared slot and still returns Cargo's exit status. A workspace without such a wrapper names its own admission command here.
 
 When `sync_base` rewrote the branch onto new base commits (`rewritten` in its output, also on a recovery or resumed run and on a completion-time rebase that is re-reviewed), the `validate` step runs these commands before `workflow.required_validation_commands`, under the same runner, environment and build output bindings. A failing check fails the step with its output and the attached log, so it goes to step recovery and nothing is pushed; a failure the base shares is a [`baseline_red` hold](#a-red-base-is-held-not-blocked). A check the required list also names runs once, at its post-sync position ahead of the required-only commands.
 

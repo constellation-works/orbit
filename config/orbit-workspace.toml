@@ -3,8 +3,10 @@
 [workflow]
 required_validation_commands = []
 # After sync_base rebases onto new base commits, type-check before the required
-# list runs, so a clean rebase that no longer compiles is never pushed.
-post_sync_check_commands = ["cargo check --workspace --all-targets"]
+# list runs, so a clean rebase that no longer compiles is never pushed. The
+# command runs through the host-wide build budget: bare Cargo would bypass
+# slot admission on a shared host.
+post_sync_check_commands = ["scripts/build-budget.py -- cargo check --workspace --all-targets"]
 # A repair whose tree differs from the last fully validated one only in
 # workflow.unlocked_context_paths (Markdown by default) reruns only these.
 unlocked_path_validation_commands = ["make ci-fast"]
