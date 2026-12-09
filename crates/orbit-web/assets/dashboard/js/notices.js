@@ -40,13 +40,15 @@ let noticesRead = null;
 // workspace it read. A paint never goes back to an older read than the last
 // one painted, and a post or close retires every read of an overlapping scope
 // started before it, so a response captured before the write cannot restore
-// what the write changed even when it arrives last. A write fences only the
-// scopes it changed: its own host and workspace, and that host's aggregate
-// read. A write on one host never rejects a read of another, and a write
-// whose visit the operator has left still fences the scope it wrote.
+// what the write changed even when it arrives last. A workspace notice's write
+// fences only the scopes it changed: its own host and workspace, and that
+// host's aggregate read. A global notice is visible in every workspace of its
+// host, so its write fences that host's aggregate and every workspace read.
+// A write on one host never rejects a read of another, and a write whose visit
+// the operator has left still fences the scope it wrote.
 let noticeReadSeq = 0;
 let paintedNoticeSeq = 0;
-// `host\0workspace` of each written scope -> the first read number it admits.
+// Scope key (see noticeScopeKey) -> { scope, floor }: the first read number the scope admits.
 const noticeWriteFloors = new Map();
 const noticeReads = new WeakMap();
 
@@ -66,18 +68,28 @@ function noticeScopesOverlap(a, b) {
   return a.host === b.host && (a.workspace === null || b.workspace === null || a.workspace === b.workspace);
 }
 
-// A post or close for `visit` stands whether or not that visit is still shown:
-// drop the shared read if it overlaps, and refuse every earlier read of the
-// scope it wrote.
-function retireNoticeReads(visit) {
-  const written = noticeScope(visit.host, visit.workspace);
+// The scope a post or close changed: its visit's workspace, or every workspace
+// of the host when the notice is global (the aggregate scope of that host).
+function writtenNoticeScope(visit, isGlobal) {
+  return noticeScope(visit.host, visit.workspace, isGlobal);
+}
+
+// JSON keeps the aggregate's null workspace distinct from any workspace name.
+function noticeScopeKey(scope) {
+  return JSON.stringify([scope.host, scope.workspace]);
+}
+
+// A post or close of `written` stands whether or not the visit that sent it is
+// still shown: drop the shared read if it overlaps, and refuse every earlier read
+// of the scope it wrote.
+function retireNoticeReads(written) {
   if (noticesRead && noticeScopesOverlap(noticesRead.scope, written)) noticesRead = null;
-  noticeWriteFloors.set(`${written.host}\0${written.workspace}`, noticeReadSeq + 1);
+  noticeWriteFloors.set(noticeScopeKey(written), { scope: written, floor: noticeReadSeq + 1 });
 }
 
 // Whether the page now shows the scope a write changed, even in a later visit.
-function showsWrittenScope(visit) {
-  return noticeScopesOverlap(currentNoticeScope(), noticeScope(visit.host, visit.workspace));
+function showsWrittenScope(written) {
+  return noticeScopesOverlap(currentNoticeScope(), written);
 }
 
 // Whether a payload may paint the banner and count; records it when it may.
@@ -86,9 +98,8 @@ function admitBannerPaint(payload) {
   const read = payload && typeof payload === "object" ? noticeReads.get(payload) : undefined;
   if (read === undefined) return true;
   if (read.seq < paintedNoticeSeq) return false;
-  for (const [key, floor] of noticeWriteFloors) {
-    const [host, workspace] = key.split("\0");
-    if (read.seq < floor && noticeScopesOverlap({ host, workspace }, read.scope)) return false;
+  for (const { scope, floor } of noticeWriteFloors.values()) {
+    if (read.seq < floor && noticeScopesOverlap(scope, read.scope)) return false;
   }
   paintedNoticeSeq = read.seq;
   return true;
@@ -251,7 +262,7 @@ const SEVERITY_ORDER = ["warn", "incident", "maintenance", "info"];
 // keeps them, a half-typed close reason included. A scope switch starts over.
 let lastPayload = null;
 const openedNotices = new Set();
-// The row asking for its reason: { id, draft, error, pending, visit }. The object
+// The row asking for its reason: { id, isGlobal, draft, error, pending, visit }. The object
 // is the close session. A write's completion touches the page only while the
 // same object is still `closing` and its visit is current, so a reply for a
 // session that was replaced or left (a workspace switch, A -> B -> A) can never
@@ -387,9 +398,9 @@ function toggleNotice(id) {
   repaintNoticeList();
 }
 
-function chooseClose(id) {
+function chooseClose(id, isGlobal) {
   if (closing?.pending) return;
-  closing = { id, draft: "", error: "", pending: false, visit: captureWorkspaceVisit() };
+  closing = { id, isGlobal, draft: "", error: "", pending: false, visit: captureWorkspaceVisit() };
   repaintNoticeList();
   focusRowControl(id, ".notice-close-reason");
   // Focus alone would stop at the input, leaving its actions below the fold.
@@ -417,6 +428,7 @@ async function closeChosenNotice(session) {
   session.error = "";
   repaintNoticeList();
   const isCurrentSession = () => closing === session && session.visit.isCurrent();
+  const written = writtenNoticeScope(session.visit, session.isGlobal);
   try {
     await requestJson(`/api/notices/${encodeURIComponent(id)}/close`, "POST", { reason }, session.visit);
   } catch (error) {
@@ -430,11 +442,11 @@ async function closeChosenNotice(session) {
   // The write stands whichever session asked, so the shared read is dropped. A
   // reply for a session that has been replaced or left leaves the page alone: the
   // newer session owns the draft, the open rows and the focus.
-  retireNoticeReads(session.visit);
+  retireNoticeReads(written);
   if (!isCurrentSession()) {
     // A later visit of the written scope read before the write finished, so
     // its banner was refused above: read it again.
-    if (session.visit.isCurrent() || showsWrittenScope(session.visit)) await refreshNoticesAfterWrite();
+    if (session.visit.isCurrent() || showsWrittenScope(written)) await refreshNoticesAfterWrite();
     return;
   }
   // Only replace focus lost with this form. A control the operator has already
@@ -532,7 +544,7 @@ function noticeRow(notice, canWrite, now) {
     close.setAttribute("aria-label", `Close ${text(notice.title)}`);
     close.addEventListener("click", (event) => {
       event.stopPropagation();
-      chooseClose(id);
+      chooseClose(id, text(notice.scope) === "global");
     });
     main.append(close);
   }
@@ -689,7 +701,8 @@ function wirePostDialog() {
       if (session) syncSubmit();
     }
     // The post stands whichever session sent it, so the shared read is dropped.
-    retireNoticeReads(mine.visit);
+    const written = writtenNoticeScope(mine.visit, input.scope === "global");
+    retireNoticeReads(written);
     if (isCurrentSession()) {
       resetDraft();
       dialog.close();
@@ -699,7 +712,7 @@ function wirePostDialog() {
     // A dismissed or replaced session leaves the page alone: the sent draft is
     // cleared only when no dialog is open and nothing was typed over it since.
     if (mine.visit.isCurrent() && !session && JSON.stringify(readDraft()) === sent) resetDraft();
-    if (mine.visit.isCurrent() || showsWrittenScope(mine.visit)) await refreshNoticesAfterWrite();
+    if (mine.visit.isCurrent() || showsWrittenScope(written)) await refreshNoticesAfterWrite();
   });
 }
 
