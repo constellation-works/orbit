@@ -769,7 +769,6 @@ fn rejected_owner_fingerprint_matches(
 /// member of a group, or the one alert of a per-alert task. `Ok(None)` when
 /// the task was filed before its identity was typed, so the legacy ledger
 /// reader decides.
-// compat-until: 2026-12-28 (d3e01746acf9, ORB-30147)
 fn recorded_alerts(
     history: &[TaskHistoryEntry],
 ) -> Result<Option<Vec<ColocatedAlert>>, MismatchedDecision> {
@@ -828,6 +827,7 @@ fn exact_anchors_match<'a>(
 /// under the per-alert ledger, or `None` when the description has no such
 /// section. `Some` of an empty list means the heading was present and
 /// nothing may satisfy a colocated binding.
+// compat-until: 2026-12-28 (d3e01746acf9, ORB-30147)
 fn per_alert_ledger_bullets(description: &str) -> Option<Vec<&str>> {
     let mut bullets = None;
     for line in description.lines() {
