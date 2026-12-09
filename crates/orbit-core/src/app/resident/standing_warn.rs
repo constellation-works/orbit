@@ -263,7 +263,8 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
 /// fragment.
 fn parse_pull_request(value: &str) -> Option<PullRequestRef> {
     let value = value.trim();
-    let (qualifier, number) = match value.rsplit_once("/pull/") {
+    let url_path = value.split(['?', '#']).next().unwrap_or(value);
+    let (qualifier, number) = match url_path.rsplit_once("/pull/") {
         Some((qualifier, rest)) => (
             qualifier,
             rest.split(|c: char| !c.is_ascii_digit())
