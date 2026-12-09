@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Fail closed when CodeQL exclusions hide a production Rust source.
 
-This is a naming guard, not a Rust compiler: only direct cfg(test) and
-cfg(feature = "test-support") declarations prove a module is test-only.
-Indirect/composite gates must use a non-excluded filename instead.
+This is a naming guard, not a Rust compiler. A path that a paths-ignore
+pattern hides passes only when it is a Cargo test, example or bench target (a
+`tests`, `examples` or `benches` directory directly under a directory holding a
+Cargo.toml), or when a `mod` declaration proves it test-only: a direct
+cfg(test) or cfg(feature = "test-support"), or a composite such as
+cfg(all(test, unix)) in which that predicate is a required conjunct. A module
+declared inside a test-only module inherits the proof. A directory named
+`tests` inside `src/` proves nothing by its name. Any other gate must use a
+non-excluded filename instead.
 """
 
 from pathlib import Path
@@ -128,7 +134,45 @@ def declarations(source):
         index += 1
 
 
-def test_only(root, path):
+def requires_test(predicate):
+    """Whether a cfg predicate (token list) holds only when the crate builds tests."""
+    if predicate in (["test"], ["feature", "=", '"test-support"']):
+        return True
+    if len(predicate) < 3 or predicate[1] != "(" or predicate[-1] != ")":
+        return False
+    if predicate[0] not in ("all", "any"):
+        return False
+    arguments, depth, start = [], 0, 2
+    for index in range(2, len(predicate) - 1):
+        if predicate[index] == "(":
+            depth += 1
+        elif predicate[index] == ")":
+            depth -= 1
+        elif predicate[index] == "," and depth == 0:
+            arguments.append(predicate[start:index])
+            start = index + 1
+    arguments.append(predicate[start:len(predicate) - 1])
+    arguments = [argument for argument in arguments if argument]
+    if not arguments:
+        return False
+    check_arguments = any if predicate[0] == "all" else all
+    return check_arguments(requires_test(argument) for argument in arguments)
+
+
+def proves_test_only(attributes):
+    return any(a[:2] == ["cfg", "("] and a[-1] == ")" and requires_test(a[2:-1]) for a in attributes)
+
+
+def cargo_target(root, path):
+    """Whether `path` lies in a crate's top-level tests/, examples/ or benches/."""
+    for index, part in enumerate(path.parts[:-1]):
+        if part in ("tests", "examples", "benches") and (root / Path(*path.parts[:index]) / "Cargo.toml").is_file():
+            return True
+    return False
+
+
+def test_only(root, path, visited=frozenset()):
+    visited = visited | {path}
     directory = path.parent
     owners = {directory / name for name in ("mod.rs", "lib.rs", "main.rs")}
     if directory.name:
@@ -139,7 +183,7 @@ def test_only(root, path):
             owners.add(directory.parent.with_suffix(".rs"))
     gates = []
     for owner in sorted(owners):
-        if owner == path or not (root / owner).is_file():
+        if owner in visited or not (root / owner).is_file():
             continue
         for name, attributes in declarations((root / owner).read_text()):
             explicit = [a[2] for a in attributes if len(a) == 3 and a[:2] == ["path", "="]]
@@ -150,10 +194,8 @@ def test_only(root, path):
                 base = owner.parent if owner.name in ("mod.rs", "lib.rs", "main.rs") else owner.with_suffix("")
                 relevant = path in (base / f"{name}.rs", base / name / "mod.rs")
             if relevant:
-                gates.append(any(a in (
-                    ["cfg", "(", "test", ")"],
-                    ["cfg", "(", "feature", "=", '"test-support"', ")"],
-                ) for a in attributes))
+                # A module declared inside a test-only module is test-only too.
+                gates.append(proves_test_only(attributes) or test_only(root, owner, visited))
     # An unrecognized owner or any production declaration fails closed.
     return bool(gates) and all(gates)
 
@@ -167,7 +209,7 @@ def check(root):
     errors = []
     for name in sorted(set(listing.stdout.decode().split("\0")) - {""}):
         path = Path(name)
-        if not (root / path).is_file() or any(part in ("tests", "examples", "benches") for part in path.parts):
+        if not (root / path).is_file() or cargo_target(root, path):
             continue
         excluded = [pattern for pattern in patterns if matches(path, pattern)]
         if excluded and not test_only(root, path):

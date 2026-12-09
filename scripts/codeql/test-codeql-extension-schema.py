@@ -187,10 +187,11 @@ class CodeqlExtensionSchemaTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-    def write_pack(self, data_yaml, pack_yml=None, data_filename="path-validation.yaml"):
+    def write_pack(self, data_yaml, pack_yml=None, data_filename="path-validation.yaml",
+                   pack_filename="codeql-pack.yml"):
         pack_dir = self.root / ".github/codeql/extensions/orbit-rust-path-validation"
         pack_dir.mkdir(parents=True)
-        (pack_dir / "codeql-pack.yml").write_text(pack_yml or PACK_YML, encoding="utf-8")
+        (pack_dir / pack_filename).write_text(pack_yml or PACK_YML, encoding="utf-8")
         data_file = pack_dir / data_filename
         data_file.write_text(data_yaml, encoding="utf-8")
         return data_file
@@ -251,6 +252,17 @@ class CodeqlExtensionSchemaTests(unittest.TestCase):
         self.assertIn("row 1", message)
         self.assertIn("expected 4 fields", message)
         self.assertIn("found 5", message)
+
+    def test_qlpack_manifest_is_discovered_and_validated(self):
+        invalid_row = TWO_VALID_ROWS.replace("barrierModel", "noSuchModel", 1)
+        data_file = self.write_pack(invalid_row, pack_filename="qlpack.yml")
+        self.assertEqual([path.name for path in CHECK.discover_packs(self.root)], ["qlpack.yml"])
+        errors = self.errors()
+        self.assertTrue(errors, "a pack declared by qlpack.yml must be validated, not skipped")
+        self.assertTrue(any(data_file.relative_to(self.root).as_posix() in error for error in errors), errors)
+        valid = self.root / ".github/codeql/extensions/orbit-rust-path-validation/path-validation.yaml"
+        valid.write_text(TWO_VALID_ROWS, encoding="utf-8")
+        self.assertEqual(self.errors(), [])
 
     def test_malformed_yaml_fails_clearly(self):
         data_file = self.write_pack(MALFORMED_YAML)
@@ -365,7 +377,7 @@ class CodeqlExtensionSchemaTests(unittest.TestCase):
     def test_generated_style_yaml_discovery_includes_extension(self):
         data_file = self.write_pack(TWO_VALID_ROWS)
         discovered = CHECK.discover_packs(self.root)
-        self.assertEqual(discovered, [data_file.parent / CHECK.PACK_FILENAME])
+        self.assertEqual(discovered, [data_file.parent / CHECK.PACK_FILENAMES[0]])
         self.assertEqual(self.errors(), [])
 
     def test_yml_extension_fails_generated_discovery_gate(self):

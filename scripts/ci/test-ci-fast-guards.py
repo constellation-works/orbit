@@ -4687,6 +4687,31 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.assertIn(self.PANEL, result.stderr)
         self.assertIn(f"{self.DOC}:3", result.stderr)
 
+    def test_binary_dashboard_assets_are_skipped_not_decoded(self):
+        fonts = self.root / "crates/orbit-web/assets/dashboard/fonts"
+        fonts.mkdir(parents=True)
+        # Not valid UTF-8, and a quoted multi-word run a text reader would take as a label.
+        kept = fonts / "kept.woff2"
+        gone = fonts / "gone.woff2"
+        kept.write_bytes(b'wOF2\x00\x01\xff\xfe\x80"Hidden Font Label"\x00')
+        gone.write_bytes(b'wOF2\x00\x02\xff\xfe\x80"Gone Font Label"\x00')
+        self.git("add", ".")
+        self.git("commit", "-qm", "add fonts")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        # Modify one binary asset and delete the other: neither may crash the guard.
+        kept.write_bytes(b'wOF2\x00\x03\xff\xfe\x80\x00')
+        gone.unlink()
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Font Label", result.stdout + result.stderr)
+        # A text label removal in the same diff is still reported.
+        self.panel.write_text("export const title = 'New Panel';\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f'"{self.LABEL}"', result.stderr)
+        self.assertIn(f"{self.DOC}:3", result.stderr)
+        self.assertNotIn("Font Label", result.stderr)
+
     def test_removed_label_with_doc_updated_passes(self):
         self.panel.write_text("export const title = 'New Panel';\n")
         self.doc.write_text("# Overview\n\nThe New Panel lists things.\n")

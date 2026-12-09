@@ -1463,6 +1463,10 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertEqual(self.pull_request("npm/README.md"), "full")
         self.assertEqual(self.pull_request("docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
         self.assertEqual(self.pull_request("docs/agents/records/qa/path-leases-listener-sudo.md", "README.md"), "full")
+        # test-pilot-fixtures.py reads the task-pilot instruction-core spec.
+        spec = "docs/design/task-pilot/specs/instruction-core.md"
+        self.assertEqual(self.pull_request(spec), "full")
+        self.assertEqual(self.pull_request(spec, "README.md"), "full")
         # ci-guardrails.sh selects its self-tests for the vendored standards and the
         # root agent guides, so a docs-only run would never execute them.
         for path in ("docs/standards/STD-01-cli-surface/STD-01.md", "AGENTS.md", "CLAUDE.md"):
@@ -1535,6 +1539,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertEqual(self.push("npm/README.md"), "full")
         self.assertEqual(self.push("docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
         self.assertEqual(self.push("README.md", "docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
+        self.assertEqual(self.push("docs/design/task-pilot/specs/instruction-core.md"), "full")
         for path in ("docs/standards/STD-01-cli-surface/STD-01.md", "AGENTS.md", "CLAUDE.md"):
             self.assertEqual(self.push(path), "full", path)
         self.assertEqual(self.classify("push", {}, SHA=self.SHA, BEFORE=self.BEFORE), "full")
@@ -1572,6 +1577,34 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                 self.assertEqual(self.pull_request(text), core_scope)
                 self.assertEqual(self.push(text), "full")
         self.assertTrue(saw_overview, "FILE_READERS no longer names the auto-task overview")
+
+    def test_markdown_self_test_inputs_are_not_docs_only(self):
+        """Every Markdown path ci-guardrails.sh runs its self-tests for stays
+        out of docs mode, so the two path lists cannot drift apart.
+
+        The guardrails list is the `case "$path"` arm that sets
+        run_self_tests=true. An exact `.md` entry is probed as written; a glob
+        over a content tree (docs/standards/*, npm/*, plugin/*) is probed with a
+        Markdown file beneath it. Globs over code and tooling trees hold no
+        self-test Markdown input and are not probed.
+        """
+        text = (ROOT / "scripts/ci/ci-guardrails.sh").read_text()
+        start = text.index("scripts/* | .github/*")
+        arm = text[start:text.index(")", start)]
+        patterns = [item.strip() for item in arm.replace("\\\n", " ").split("|")]
+        code_trees = ("scripts/", ".github/", ".cargo/", ".agents/", ".claude-plugin/")
+        candidates = []
+        for pattern in patterns:
+            if pattern.endswith(".md"):
+                candidates.append(pattern)
+            elif pattern.endswith("/*") and not pattern.startswith(code_trees):
+                candidates.append(pattern[:-1] + "probe.md")
+        self.assertIn("docs/design/task-pilot/specs/instruction-core.md", candidates)
+        self.assertIn("docs/standards/probe.md", candidates)
+        for candidate in candidates:
+            with self.subTest(path=candidate):
+                self.assertNotEqual(self.pull_request(candidate), "docs")
+                self.assertNotEqual(self.push(candidate), "docs")
 
     def test_docs_push_after_untested_before_runs_full_gate(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]

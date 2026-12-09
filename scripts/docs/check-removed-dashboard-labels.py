@@ -84,6 +84,26 @@ def git(*arguments):
         capture_output=True, text=True)
 
 
+def text_or_none(text):
+    """`text`, or None for a binary dashboard asset (a font, an image).
+
+    Binary assets hold no labels. A NUL character marks one, as in Git's own
+    check; the lenient decode keeps a stray invalid sequence from aborting a run.
+    """
+    return None if "\0" in text else text
+
+
+def base_text(base, path):
+    """The text of `path` at `base`, or None for a binary file."""
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "show", f"{base}:{path}"],
+        env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"), capture_output=True)
+    if result.returncode:
+        message = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"failed to read base path {path}: {message}")
+    return text_or_none(result.stdout.decode("utf-8", errors="replace"))
+
+
 def top_level_clause(text):
     # Text since the nearest `,` `;` or opening bracket outside any nested brackets.
     depth = 0
@@ -154,16 +174,16 @@ def removed_and_added_labels(base):
         if entry.returncode:
             raise ValueError(f"failed to inspect base path {current_file}: {entry.stderr.strip()}")
         if current_file in entry.stdout.split("\0"):
-            old = git("show", f"{base}:{current_file}")
-            if old.returncode:
-                raise ValueError(f"failed to read base path {current_file}: {old.stderr.strip()}")
-            for label in file_labels(old.stdout, current_file):
-                removed.setdefault(label, set()).add(current_file)
+            old = base_text(base, current_file)
+            if old is not None:
+                for label in file_labels(old, current_file):
+                    removed.setdefault(label, set()).add(current_file)
         try:
-            current = (ROOT / current_file).read_text(errors="replace")
+            current = text_or_none((ROOT / current_file).read_text(errors="replace"))
         except FileNotFoundError:
             continue
-        added.update(file_labels(current, current_file))
+        if current is not None:
+            added.update(file_labels(current, current_file))
     return {label: files for label, files in removed.items() if label not in added}
 
 
@@ -410,7 +430,9 @@ def filter_still_present(removed):
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
-        text = path.read_text(errors="replace")
+        text = text_or_none(path.read_text(errors="replace"))
+        if text is None:
+            continue
         remaining |= file_labels(text, path.relative_to(ROOT).as_posix())
     return {label: files for label, files in removed.items() if label not in remaining}
 

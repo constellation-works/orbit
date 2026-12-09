@@ -49,6 +49,7 @@ GRID_STACKS = (
 
 RULE = re.compile(r"([^{}]+)\{([^{}]*)\}", re.DOTALL)
 CLASS_TOKEN = re.compile(r"\.((?:[^\W\d]|-)[\w-]*)(?![\w-])")
+END_ITEM = re.compile(r":(?:last-(?:child|of-type)\b|nth-last-(?:child|of-type)\()")
 NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 
 
@@ -195,10 +196,7 @@ def compound_matches_item(compound, stack):
                 return False
         element = re.match(r"[A-Za-z][\w-]*", compound)
         return element is None or element.group().lower() in stack.child_tags
-    end_item = re.search(
-        r":(?:last-(?:child|of-type)\b|nth-last-(?:child|of-type)\()",
-        strip_not_blocks(compound),
-    )
+    end_item = END_ITEM.search(strip_not_blocks(compound))
     if stack.child == "li":
         return compound == "*" or re.match(r"li(?![\w-])", compound) is not None or bool(end_item)
     child_class = stack.child.removeprefix(".")
@@ -306,9 +304,33 @@ def matches_item(selector, stack):
     aliases = {stack.child.removeprefix("."), *(name.removeprefix(".") for name in stack.child_aliases)}
     if "::" in compound:
         return False
+    if is_bare_item_compound(compound) and descendant_of_stack(selector, stack):
+        return True
     if stack.child == "li":
         return re.match(r"li(?![\w-])", compound) is not None
     return bool(positive_class_names(compound) & aliases)
+
+
+def is_bare_item_compound(compound):
+    """Whether a compound names no element or class, only `*` or an end-item pseudo.
+
+    `*`, `:last-child` and `*:last-child` match the stack's items, but also
+    anything deeper, so a descendant selector ending in one can grow the last
+    item just as its `>` form does.
+    """
+    if re.fullmatch(r"\*?(?::[\w-]+(?:\([^)]*\))?)*", compound) is None or not compound:
+        return False
+    return compound.startswith("*") or END_ITEM.search(strip_not_blocks(compound)) is not None
+
+
+def descendant_of_stack(selector, stack):
+    """Whether the stack parent is followed by one descendant combinator and the
+    final compound, with nothing between that could put the target inside an item."""
+    match = parent_pattern(stack.parent).search(selector)
+    if match is None:
+        return False
+    tail = selector[match.end():]
+    return re.fullmatch(r"\s+" + re.escape(last_compound(selector)), tail) is not None
 
 
 def matches_container(selector, stack):

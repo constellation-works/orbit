@@ -302,6 +302,28 @@ class DashboardLastItemStretchTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(f"{selector} lets a stacked item", result.stderr)
 
+    def test_descendant_end_item_selectors_do_not_bypass_the_growth_guard(self):
+        original = self.task_detail.read_text(encoding="utf-8")
+        stacks = (".comments-panel .comment-thread", ".row-detail .ac-list", ".row-detail .file-list",
+                  ".task-run-list", ".readiness-list", ".history-kv-list", ".comment-outline")
+        for stack in stacks:
+            for end in (":last-child", "*:last-child", ":nth-last-child(1)", "*:last-of-type", "*"):
+                selector = f"{stack} {end}"
+                with self.subTest(selector=selector):
+                    self.task_detail.write_text(original + f"{selector} {{ flex: 1; }}\n", encoding="utf-8")
+                    result = self.run_guard()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{selector} lets a stacked item", result.stderr)
+        # Below an item, or past an intervening element, the target is not a stack item.
+        for selector in (".task-run-list > .task-run :last-child",
+                         ".task-run-list .task-run-note :last-child",
+                         ".comments-panel .comment-thread > .comment-card *:last-child"):
+            with self.subTest(selector=selector):
+                self.task_detail.write_text(original + f"{selector} {{ flex: 1; }}\n", encoding="utf-8")
+                result = self.run_guard()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.task_detail.write_text(original, encoding="utf-8")
+
     def test_negated_grid_class_does_not_provide_alignment(self):
         original = self.task_detail.read_text(encoding="utf-8")
         original = original.replace(".artifacts-list { display: grid; align-content: start; }",

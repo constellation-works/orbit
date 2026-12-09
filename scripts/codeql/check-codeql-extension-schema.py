@@ -29,7 +29,8 @@ RUST_ALL_PREDICATES = {
 }
 SUPPORTED_PACKS = {RUST_ALL_PACK: RUST_ALL_PREDICATES}
 EXTENSIONS_ROOT = Path(".github/codeql/extensions")
-PACK_FILENAME = "codeql-pack.yml"
+# CodeQL reads either manifest name; codeql-pack.yml wins when a directory has both.
+PACK_FILENAMES = ("codeql-pack.yml", "qlpack.yml")
 GENERATED_EXTENSION_GLOB = "extensions/**/*.yaml"
 CANONICAL_CALLABLE = re.compile(r"^orbit_[a-z0-9_]+(?:::[A-Za-z_][A-Za-z0-9_]*)+$")
 # CodeQL's rust/cleartext-transmission query reads barrier kind "transmission"
@@ -681,8 +682,8 @@ def discover_packs(root: Path) -> list[Path]:
         return []
     packs = []
     for child in sorted(path for path in base.iterdir() if path.is_dir()):
-        pack = child / PACK_FILENAME
-        if pack.is_file():
+        pack = next((child / name for name in PACK_FILENAMES if (child / name).is_file()), None)
+        if pack is not None:
             packs.append(pack)
     return packs
 
