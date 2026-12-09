@@ -137,6 +137,7 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     orbit_core::runtime::stored::friction::store_for(&runtime)
         .unwrap()
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Wait delta".into()),
             body: "Appears after the cursor.".into(),

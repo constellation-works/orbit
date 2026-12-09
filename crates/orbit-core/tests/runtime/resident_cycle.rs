@@ -486,6 +486,7 @@ impl Fixture {
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: RESIDENT_ACTION_EVENT.into(),
@@ -622,6 +623,7 @@ impl Fixture {
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![orbit_types::task::TaskHistoryEntry {
+                        actor: None,
                         at,
                         by: "system".into(),
                         event: event.into(),

@@ -290,6 +290,7 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
                     &f.task,
                     TaskAutomationUpdate {
                         append_history: vec![TaskHistoryEntry {
+                            actor: None,
                             at: Utc::now(),
                             by: "system".into(),
                             event: orbit_types::task::CANDIDATE_DISCARDED_EVENT.into(),

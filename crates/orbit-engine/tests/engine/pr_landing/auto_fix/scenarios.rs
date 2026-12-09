@@ -988,6 +988,7 @@ fn seed_auto_fix_history_decision(
         .entry(TASK_ID.into())
         .or_default()
         .push(TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: event.into(),

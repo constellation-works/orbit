@@ -120,6 +120,7 @@ pub(crate) fn record_unmet_criteria_hold<H: RunLifecycle + ?Sized>(
         task_id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: now,
                 by: SYSTEM_ACTOR.to_string(),
                 message: unmet_criteria_hold_comment(reason, run_id),

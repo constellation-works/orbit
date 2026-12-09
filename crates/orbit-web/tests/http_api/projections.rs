@@ -458,6 +458,7 @@ fn record_pilot_receipt(
         .join(TASK_EVENTS_FILE_NAME);
     let count = fs::read_to_string(&path).unwrap().lines().count();
     let event = TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", count + 1),
         at: Utc::now(),

@@ -200,13 +200,20 @@ fn run_job_v2_from_yaml_with_retry_source(
         resume.is_some() || retry_source_run_id.is_some(),
     )?;
     let scheduled_at = chrono::Utc::now();
-    let run = rt.stores().jobs().insert_job_run(
-        &job_name,
-        attempt,
-        scheduled_at,
-        Some(input.clone()),
-        retry_source_run_id.clone(),
-    )?;
+    rt.ensure_registered_record_workspace()?;
+    let mut trigger = JobRunTrigger::cli();
+    crate::app::run::stamp_run_starter(&mut trigger, || rt.local_record_actor());
+    let run = rt
+        .stores()
+        .jobs()
+        .with_submission_trigger(trigger.clone())
+        .insert_job_run(
+            &job_name,
+            attempt,
+            scheduled_at,
+            Some(input.clone()),
+            retry_source_run_id.clone(),
+        )?;
     // [ORB-19485] The run is durably inserted, so the draw's task writes
     // may land. A failure before this point wrote nothing to the task.
     if let Some(writes) = admission_task_writes {
@@ -216,26 +223,25 @@ fn run_job_v2_from_yaml_with_retry_source(
     // failure must terminalize it: no worker exists to ever pick it up, and
     // a stranded pending run would hold its concurrency slot and retry key.
     let started_at = chrono::Utc::now();
-    let start =
-        crate::app::run::seed_v2_pipeline_run(rt, &run, &input, resume, JobRunTrigger::cli())
-            .and_then(|()| {
-                rt.stores()
-                    .jobs()
-                    .mark_job_run_running(&run.run_id, started_at, std::process::id())
-            })
-            .inspect_err(|error| {
-                log_best_effort(
-                    "finalize startup failure",
-                    &run.run_id,
-                    crate::app::run::finalize_pipeline_worker_startup_failure(
-                        rt,
-                        &run,
-                        &error.to_string(),
-                        None,
-                        None,
-                    ),
-                );
-            })?;
+    let start = crate::app::run::seed_v2_pipeline_run(rt, &run, &input, resume, trigger)
+        .and_then(|()| {
+            rt.stores()
+                .jobs()
+                .mark_job_run_running(&run.run_id, started_at, std::process::id())
+        })
+        .inspect_err(|error| {
+            log_best_effort(
+                "finalize startup failure",
+                &run.run_id,
+                crate::app::run::finalize_pipeline_worker_startup_failure(
+                    rt,
+                    &run,
+                    &error.to_string(),
+                    None,
+                    None,
+                ),
+            );
+        })?;
     // [ORB-10965] This run was inserted moments ago by this very process,
     // so it must win its own Start. Anything else means another owner
     // reached it first, and running it here would duplicate execution.

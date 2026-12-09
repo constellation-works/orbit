@@ -475,6 +475,7 @@ fn a_candidate_changed_after_selection_is_never_admitted_from_the_selection() {
                     &TaskHistoryUpdateParams {
                         actor,
                         append_comments: vec![TaskComment {
+                            actor: None,
                             at: Utc::now(),
                             by: "task-pilot".into(),
                             message: "held".into(),

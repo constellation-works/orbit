@@ -4,6 +4,7 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::fixture_store;
+use orbit_types::identity::{RecordActor, RecordActorKind};
 use orbit_types::task::TaskPriority::{High, Low, Medium};
 use orbit_types::task::TaskStatus::{Backlog, InProgress, Proposed};
 use orbit_types::task::{Task, TaskComplexity, TaskPriority, TaskStatus};
@@ -11,7 +12,7 @@ use orbit_types::workflow::JobRunState::{Cancelled, Failed, Pending, Running, Su
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedHold, ChildDispatch, PipelineState,
 };
-use orbit_types::workflow::{JobRun, JobRunState};
+use orbit_types::workflow::{JobRun, JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -752,7 +753,11 @@ wf_test!(
         }
         eq!(wait_terminal(&fixture, run_id, 15).state => Success, "worker did not finish");
         let replay_state = saved_state(&fixture, run_id).unwrap();
-        eq!(replay_state.trigger => Some(orbit_types::workflow::JobRunTrigger::dashboard()));
+        let mut starter = RecordActor::new(RecordActorKind::AgentSession, "agent");
+        starter.model = Some("http-fixture".into());
+        let mut trigger = JobRunTrigger::dashboard();
+        trigger.actor = Some(Box::new(starter));
+        eq!(replay_state.trigger => Some(trigger));
         chk!(replay_state.pipeline["nap"]["slept_seconds"] .as_f64() .unwrap() >= 2.0 => "replay must execute even a checkpointed source step");
         eq!(show_run(&fixture, &source.run_id) => source_before);
         eq!(saved_state(&fixture, &source.run_id).unwrap() => source_state);

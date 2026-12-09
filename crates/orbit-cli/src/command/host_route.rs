@@ -807,16 +807,13 @@ fn deliver(
     {
         object.insert("workspace".into(), Value::String(selector));
     }
-    let answer = orbit_mcp::McpHost::call_tool(
-        &client,
-        &call.name,
-        input,
-        ToolSessionContext {
-            write_surface: Some(orbit_types::task::TaskWriteSurface::Cli),
-            write_caller: Some(caller),
-            ..ToolSessionContext::default()
-        },
-    );
+    let mut session = ToolSessionContext {
+        write_surface: Some(orbit_types::task::TaskWriteSurface::Cli),
+        write_caller: Some(caller),
+        ..ToolSessionContext::default()
+    };
+    orbit_core::app::tool::stamp_native_record_session(env, &mut session);
+    let answer = orbit_mcp::McpHost::call_tool(&client, &call.name, input, session);
     Ok(Preflight::Remote(
         answer.and_then(|value| render(call.render, value, holder)),
     ))

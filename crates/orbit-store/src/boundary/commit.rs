@@ -448,6 +448,7 @@ impl TaskCommitBoundary {
             .filter(|tags| *tags != bundle.envelope.tags);
         if let Some(tags) = &tags {
             events.push(TaskEventRowV2 {
+                actor: None,
                 event_id: format!("EV-{next_event:04}"),
                 ..tags_changed_event(
                     bundle,
@@ -465,6 +466,7 @@ impl TaskCommitBoundary {
             .or_else(|| transition.map(|_| "status_changed".to_string()));
         if let Some(event_type) = event_type {
             events.push(TaskEventRowV2 {
+                actor: None,
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                 event_id: format!("EV-{next_event:04}"),
                 at: now,

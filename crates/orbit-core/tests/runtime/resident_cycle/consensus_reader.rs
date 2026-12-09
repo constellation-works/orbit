@@ -77,6 +77,7 @@ pub(super) fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
 
 fn record_operator_answer(fx: &Fixture, task_id: &str, request_id: &str, answer: &str) {
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request_id.into(),
         answer_id: answer.into(),
         answered_by: "human:fixture".into(),

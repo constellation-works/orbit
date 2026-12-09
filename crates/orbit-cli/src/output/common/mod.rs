@@ -5,6 +5,7 @@ pub mod color;
 pub mod json;
 pub mod payload;
 pub mod pipe;
+pub(crate) mod record_actor;
 pub mod render;
 pub mod sink;
 pub mod table;

@@ -43,6 +43,7 @@ fn record_admitted_attempt(f: &Fixture, attempt: u32, head: &str) {
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![orbit_types::task::TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: PR_AUTO_FIX_ADMITTED_EVENT.into(),

@@ -24,6 +24,7 @@ pub use crate::adapter::command::{
     execute_global_in_process_tool_dispatch_with_audit_writer, owner_route_unavailable,
     tool_suggestion_context,
 };
+pub use crate::composition::stamp_native_record_session;
 
 const LOCAL_MACHINE_ID_FALLBACK: &str = "host/local";
 

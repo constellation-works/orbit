@@ -18,7 +18,8 @@ use orbit_core::app::task::{self, OperatorRequeueDisposition, TaskAddParams, Tas
 use orbit_core::runtime::{JobRuns, OrbitRuntime};
 use orbit_core::test_support::{EngineHost, with_runtime_env};
 use orbit_engine::{
-    HostEnvironment, RunLifecycle, TaskAutomationUpdate, execute_deterministic_action,
+    HostEnvironment, RunLifecycle, TaskActivityUpdate, TaskAutomationUpdate,
+    execute_deterministic_action,
 };
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
@@ -697,6 +698,40 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 },
             )
             .unwrap();
+        let history = task::get_task_history(&fx.runtime, &fx.task_id).unwrap();
+        let actor = history
+            .iter()
+            .find(|entry| entry.event == "started")
+            .and_then(|entry| entry.actor.as_deref())
+            .expect("the run's startup write records its actor");
+        assert_eq!(
+            actor.actor_kind,
+            orbit_types::identity::RecordActorKind::JobRun
+        );
+        assert_eq!(actor.job_run_id.as_deref(), Some(run.run_id.as_str()));
+        assert_eq!(actor.task_id.as_deref(), Some(fx.task_id.as_str()));
+        live_host
+            .update_task_from_activity(
+                &fx.task_id,
+                TaskActivityUpdate {
+                    status: TaskStatus::InProgress,
+                    expected_status: TaskStatus::InProgress,
+                    comment: Some("Live activity recorded its progress.".into()),
+                    execution_summary: None,
+                    note: None,
+                    agent: None,
+                    model: None,
+                    calling_run_id: None,
+                },
+            )
+            .unwrap();
+        let comments = task::get_task_comments(&fx.runtime, &fx.task_id).unwrap();
+        let activity_actor = comments
+            .iter()
+            .find(|comment| comment.message == "Live activity recorded its progress.")
+            .and_then(|comment| comment.actor.as_deref())
+            .expect("the activity comment records its actor");
+        assert_eq!(activity_actor, actor);
 
         let branch = format!("orbit/{}", run.run_id);
         git(&fx.repo, &["checkout", "-qb", &branch]);

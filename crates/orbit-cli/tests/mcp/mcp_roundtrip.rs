@@ -9,6 +9,7 @@ mod desktop;
 mod internal_drain;
 mod permalink_url;
 mod plugins;
+mod provenance;
 mod repilot;
 mod resident_control;
 mod roles;

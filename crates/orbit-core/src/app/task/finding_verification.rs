@@ -535,6 +535,7 @@ pub(crate) fn record_finding_verification(
                         .with_note(Some(note.clone())),
                 ],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: now,
                     by: FINDING_VERIFICATION_ACTOR.to_string(),
                     message: comment.clone(),

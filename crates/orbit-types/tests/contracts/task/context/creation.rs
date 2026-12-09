@@ -118,6 +118,7 @@ fn only_the_latest_grant_bound_to_this_task_and_scope_is_current() {
 
     // Bundle event rows (`TaskEventRowV2`) resolve through the same boundary.
     let row = TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: "EV-0002".to_string(),
         at: revision(),

@@ -101,6 +101,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
         .map(|status| {
             store
                 .add(FrictionAddParams {
+                    actor: None,
                     model: "codex".into(),
                     title: Some("Landing fixture".into()),
                     body: "Original report with trailing whitespace.  \n".into(),
@@ -189,6 +190,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
     let store = frictions(owner);
     let friction = store
         .add(FrictionAddParams {
+            actor: None,
             model: "codex".into(),
             title: None,
             body: "Original report".into(),

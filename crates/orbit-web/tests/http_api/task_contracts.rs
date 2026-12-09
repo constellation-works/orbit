@@ -1396,6 +1396,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                 hours_ago(4),
             );
             let entry = |at, event: &str, note: Value| TaskHistoryEntry {
+                actor: None,
                 at,
                 by: "system".to_string(),
                 event: event.to_string(),

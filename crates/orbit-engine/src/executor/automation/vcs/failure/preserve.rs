@@ -192,6 +192,7 @@ pub(super) fn preserve_agent_blocked_candidate<
             status_decision: blocker
                 .map(|blocker| orbit_types::task::TaskDecision::AgentBlocked { blocker }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -272,6 +273,7 @@ pub(super) fn preserve_owner_signoff_candidate<
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -358,6 +360,7 @@ pub(super) fn preserve_validation_environment_candidate<
                 run_id: run_id.to_string(),
             }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -438,6 +441,7 @@ pub(super) fn hold_provider_failure_candidate<
                 .carry_failure
                 .is_some()
                 .then(|| TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".to_string(),
                     message: format!(
@@ -517,6 +521,7 @@ pub(super) fn hold_upgrade_pending_candidate<
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -605,6 +610,7 @@ pub(super) fn hold_child_timeout_candidate<
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
@@ -710,6 +716,7 @@ pub(super) fn hold_baseline_red_candidate<
             status_note: Some(note),
             status_decision: Some(TaskDecision::BaselineRedHold(hold.clone())),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(

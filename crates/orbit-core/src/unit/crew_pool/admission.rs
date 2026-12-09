@@ -663,6 +663,7 @@ fn persist_provider_limit_reassignment(
                         ))),
                 ],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: now,
                     by: SYSTEM_ACTOR_LABEL.to_string(),
                     message: warning.clone(),

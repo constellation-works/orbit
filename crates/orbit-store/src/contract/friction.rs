@@ -7,6 +7,7 @@ use std::path::PathBuf;
 /// Everything `orbit.friction` action `add` needs to allocate and persist a record.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FrictionAddParams {
+    pub actor: Option<Box<orbit_types::identity::RecordActor>>,
     pub model: String,
     /// The record's handle. Pass the author's title or `None` to derive one
     /// from the body.

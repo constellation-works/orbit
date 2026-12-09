@@ -503,6 +503,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     let req_timeout_id = extract_request_id(&timeout_err);
     let old_answered_at = Utc::now() - Duration::hours(7);
     let old_resolution = DecisionResolution {
+        actor: None,
         request_id: req_timeout_id.clone(),
         answer_id: CONSENSUS_CALL_APPROVE.into(),
         answered_by: "human:daniel".into(),

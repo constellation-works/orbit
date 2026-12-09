@@ -406,6 +406,8 @@ impl Display for JobRunTriggerKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct JobRunTrigger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub kind: JobRunTriggerKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
@@ -424,6 +426,7 @@ pub struct JobRunTrigger {
 impl JobRunTrigger {
     fn of_kind(kind: JobRunTriggerKind) -> Self {
         Self {
+            actor: None,
             kind,
             routine: None,
             slot: None,

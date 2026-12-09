@@ -291,6 +291,7 @@ impl ResidentRead<'_> {
                     if let Some(by) = fields.get_mut("by") {
                         *by = json!(HIDDEN);
                     }
+                    fields.remove("actor");
                 }
                 fields
                     .values_mut()
@@ -325,6 +326,9 @@ impl ResidentRead<'_> {
             shown["content"] = json!(content);
         } else {
             shown["content_base64"] = json!(STANDARD.encode(content));
+        }
+        if let Some(fields) = shown.as_object_mut() {
+            fields.remove("actor");
         }
         if let Some(created_by) = shown.get_mut("created_by") {
             *created_by = json!(HIDDEN);
@@ -375,6 +379,7 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
     if let Some(answered_by) = fields.get_mut("answered_by") {
         let reader = if *answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR {
             let source = DecisionResolution {
+                actor: None,
                 request_id: String::new(),
                 answer_id: String::new(),
                 answered_by: orbit_types::workflow::CONSENSUS_PEER_ACTOR.to_string(),
@@ -430,7 +435,8 @@ fn parse_json_text(value: &Value) -> Option<Value> {
 fn identity_field(field: &str) -> bool {
     matches!(
         field,
-        "crew"
+        "actor"
+            | "crew"
             | "model"
             | "provider"
             | "effort"

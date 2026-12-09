@@ -968,6 +968,7 @@ fn seed_pending_apply(
         requested_by: None,
     });
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request.id.clone(),
         answer_id: "accept".into(),
         answered_by: "human:operator".into(),

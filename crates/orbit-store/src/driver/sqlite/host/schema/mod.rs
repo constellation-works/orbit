@@ -1000,6 +1000,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: audit_events::apply_prune_unused_command_audit_indexes,
     },
+    Migration {
+        version: 110,
+        name: "friction_actor",
+        compat: MigrationCompatibility::Additive,
+        apply: friction_records::apply_friction_actor,
+    },
 ];
 
 #[cfg(test)]

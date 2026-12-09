@@ -28,6 +28,7 @@ mod audit;
 mod create;
 mod mutation_audit;
 mod mutation_proposal;
+pub(crate) mod record_actor;
 mod screened;
 mod transition;
 mod update;

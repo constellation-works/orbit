@@ -110,7 +110,7 @@ impl TaskRecordService<'_> {
 
     pub(crate) fn create(&self, mut params: TaskCreateParams) -> Result<Task, OrbitError> {
         if params.write_provenance.is_none() {
-            params.write_provenance = crate::app::task::current_task_write_provenance();
+            params.write_provenance = Some(super::record_actor::write_provenance(&params.actor));
         }
         let task = self.store.create_task(params)?;
         self.index_task(&task);
@@ -123,7 +123,7 @@ impl TaskRecordService<'_> {
         key: Option<&str>,
     ) -> Result<(Task, bool), OrbitError> {
         if params.write_provenance.is_none() {
-            params.write_provenance = crate::app::task::current_task_write_provenance();
+            params.write_provenance = Some(super::record_actor::write_provenance(&params.actor));
         }
         let (task, replayed) = match key {
             Some(key) => self.store.create_task_idempotent(params, key)?,
@@ -140,7 +140,7 @@ impl TaskRecordService<'_> {
         digest: Option<&str>,
     ) -> Result<(Task, bool), OrbitError> {
         if params.write_provenance.is_none() {
-            params.write_provenance = crate::app::task::current_task_write_provenance();
+            params.write_provenance = Some(super::record_actor::write_provenance(&params.actor));
         }
         if let (Some(key), Some(digest)) = (key, digest) {
             let result = self.store.create_desktop_task(params, key, digest)?;
@@ -252,7 +252,7 @@ impl TaskRecordService<'_> {
             )?;
         }
 
-        let write_provenance = crate::app::task::current_task_write_provenance();
+        let write_provenance = Some(super::record_actor::write_provenance(&params.actor));
 
         // Let the artifact store finish its rejection checks before publishing
         // document or status/history edits. Keeping those checks in the store

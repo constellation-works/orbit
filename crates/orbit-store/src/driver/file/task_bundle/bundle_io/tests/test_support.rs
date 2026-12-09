@@ -53,6 +53,7 @@ pub(crate) fn sample_bundle(id: &str) -> TaskBundleV2 {
         plan: "1. Write bundle".to_string(),
         execution_summary: String::new(),
         events: vec![TaskEventRowV2 {
+            actor: None,
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
             event_id: "EV-0001".to_string(),
             at: now,
@@ -67,6 +68,7 @@ pub(crate) fn sample_bundle(id: &str) -> TaskBundleV2 {
             caller: None,
         }],
         comments: vec![TaskCommentRowV2 {
+            actor: None,
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
             comment_id: "C-0001".to_string(),
             at: now,

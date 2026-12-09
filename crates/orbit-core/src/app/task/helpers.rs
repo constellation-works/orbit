@@ -138,6 +138,7 @@ pub(crate) fn build_task_comments(
     }
 
     Ok(vec![TaskComment {
+        actor: None,
         at: Utc::now(),
         by: by.to_string(),
         message: message.to_string(),
@@ -158,7 +159,15 @@ pub(crate) fn effective_actor_label(
     agent: Option<&str>,
     model: Option<&str>,
 ) -> Result<String, OrbitError> {
-    resolve_write_actor_label(default_label, agent, model)
+    let actor = super::current_task_write_provenance().and_then(|provenance| provenance.actor);
+    let label = actor
+        .as_ref()
+        .filter(|actor| {
+            !orbit_types::identity::is_automation_actor(default_label)
+                && actor.actor_kind != orbit_types::identity::RecordActorKind::Human
+        })
+        .map_or(default_label, |actor| actor.label.as_str());
+    resolve_write_actor_label(label, agent, model)
 }
 
 pub(crate) fn implementation_label(

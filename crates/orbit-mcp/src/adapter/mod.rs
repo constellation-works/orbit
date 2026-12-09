@@ -53,6 +53,7 @@ pub struct OrbitToolServer {
     /// the selector, while a re-initialize still resets to the launch value
     /// rather than inheriting the previous client's claim.
     launch_workspace: Option<String>,
+    launch_agent_session: orbit_types::tool::AgentSessionMetadata,
     session_context: RwLock<ToolSessionContext>,
     tool_surface: Mutex<Option<Arc<ToolSurface>>>,
 }
@@ -75,6 +76,7 @@ impl OrbitToolServer {
             host,
             internal_drain: false,
             launch_workspace: trusted_context.workspace.clone(),
+            launch_agent_session: trusted_context.agent_session.clone(),
             session_context: RwLock::new(trusted_context),
             tool_surface: Mutex::new(None),
         }

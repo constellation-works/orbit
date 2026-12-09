@@ -255,6 +255,10 @@ impl TaskV2Store {
                 by_path.insert(
                     path.clone(),
                     ArtifactManifestFileV2 {
+                        actor: fields
+                            .write_provenance
+                            .as_ref()
+                            .and_then(|write| write.actor.clone()),
                         origin: fields.origin.clone(),
                         writer: fields.writer,
                         path: path.clone(),

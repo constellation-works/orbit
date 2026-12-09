@@ -2,4 +2,5 @@
 //! never coordinate another driver.
 
 pub(crate) mod file;
+pub(crate) mod formation;
 pub(crate) mod sqlite;

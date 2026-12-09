@@ -895,6 +895,7 @@ fn transient_prerequisite_read_resumes_only_before_any_mutation() {
                             TASK_ID,
                             TaskAutomationUpdate {
                                 append_history: vec![TaskHistoryEntry {
+                                    actor: None,
                                     at: Utc::now(),
                                     by: "system".into(),
                                     event:

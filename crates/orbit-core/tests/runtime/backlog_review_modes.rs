@@ -123,7 +123,10 @@ fn record_admitted(
     activity: &str,
 ) -> String {
     let now = Utc::now();
-    let run = orbit_core::test_support::EngineHost::new(runtime)
+    // These synthetic rows model historical runs without submission checkpoints.
+    let run = runtime
+        .stores()
+        .jobs()
         .insert_job_run(
             "task_pr_pipeline",
             1,

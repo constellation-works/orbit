@@ -161,6 +161,21 @@ pub fn with_opened_registered_workspace(
     crate::runtime::from_kernel(rt.kernel.with_opened_registered_workspace(identity))
 }
 
+pub(crate) fn with_native_record_session(
+    rt: OrbitRuntime,
+    session_id: String,
+    metadata: orbit_types::tool::AgentSessionMetadata,
+) -> OrbitRuntime {
+    crate::runtime::from_kernel(rt.kernel.with_native_record_session(session_id, metadata))
+}
+
+pub(crate) fn with_unregistered_write_owner(
+    rt: OrbitRuntime,
+    owner: Option<String>,
+) -> OrbitRuntime {
+    crate::runtime::from_kernel(rt.kernel.with_unregistered_write_owner(owner))
+}
+
 pub fn with_workspace_forward_warning(rt: OrbitRuntime, warning: Option<String>) -> OrbitRuntime {
     crate::runtime::from_kernel(rt.kernel.with_workspace_forward_warning(warning))
 }

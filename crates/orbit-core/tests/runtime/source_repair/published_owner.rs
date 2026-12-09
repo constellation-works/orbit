@@ -1519,6 +1519,7 @@ pub(super) fn record_auto_fix_push(f: &Fixture, by: &str, from: &str, to: &str, 
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![orbit_types::task::TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: by.into(),
                     event: orbit_types::workflow::PR_AUTO_FIX_PUSHED_EVENT.into(),

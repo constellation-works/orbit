@@ -150,6 +150,7 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
                     TaskHistoryUpdateParams {
                         actor: "fixture".into(),
                         append_comments: vec![TaskComment {
+                            actor: None,
                             at: checkpoint_at,
                             by: "fixture".into(),
                             message: checkpoint.to_string(),

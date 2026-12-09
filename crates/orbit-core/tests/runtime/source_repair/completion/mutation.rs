@@ -61,6 +61,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
                 &f.task,
                 TaskAutomationUpdate {
                     append_history: vec![TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: event.into(),

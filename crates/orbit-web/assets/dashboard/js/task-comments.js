@@ -1,5 +1,6 @@
 // Orbit dashboard task comment thread: expansion, raw/rendered toggle and thread order.
 
+import { recordActorDetails, recordActorName } from './record-actor.js';
 import { el, makeDisclosure, copyWithFeedback, clockStamp, formatDateTime, runHref, taskHref } from './common.js';
 import { taskState, absTimeNode, taskDispatchIdentity } from './task-shared.js';
 import { explicitCrewValue, isConfiguredCrewValue } from './task-crew.js';
@@ -352,7 +353,7 @@ function buildCommentCard(task, comment, index) {
     el("span", { class: "comment-initial", text: commentInitial(writer) }),
     el("span", {
       class: isAgentComment(writer, task) ? "comment-by agent" : "comment-by",
-      text: writer,
+      text: recordActorName(comment?.actor, writer),
     }),
     isAgentComment(writer, task) ? el("span", { class: "badge", "data-tone": "accent", text: "agent" }) : null,
     absTimeNode(comment && comment.at, { class: "comment-at" }),
@@ -364,6 +365,9 @@ function buildCommentCard(task, comment, index) {
     size,
     actions,
   ]);
+
+  const actorDetails = recordActorDetails(comment?.actor);
+  if (actorDetails) head.append(el("span", { class: "comment-attribution", text: actorDetails }));
 
   let view;
   if (pilotLine && notes.length > 0) {

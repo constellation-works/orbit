@@ -31,6 +31,7 @@ fn append(f: &Fixture, event: &str, value: Value) {
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: event.into(),

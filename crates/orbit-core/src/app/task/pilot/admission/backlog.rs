@@ -466,6 +466,7 @@ fn record_pilot_operator_handoff(
         }
         event.by = "system".into();
         let append_comments = vec![TaskComment {
+            actor: None,
             at: event.at,
             by: event.by.clone(),
             message: format!("{header}\n{}", event.note.as_deref().unwrap_or_default()),

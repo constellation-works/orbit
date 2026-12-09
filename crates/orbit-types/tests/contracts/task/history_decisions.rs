@@ -64,6 +64,7 @@ impl<T: PartialEq + std::fmt::Debug> Shapes<T> {
 
 fn entry(event: &str, note: String, decision: Option<TaskDecision>) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: event.into(),
@@ -375,6 +376,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         DecisionRequestState::Superseded
     );
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request.id.clone(),
         answer_id: "clear".into(),
         answered_by: "human:fixture".into(),
@@ -716,6 +718,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
         now,
     );
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request.id.clone(),
         answer_id: "accept".into(),
         answered_by: "daniel".into(),
@@ -845,6 +848,7 @@ fn external_merge_settlement_evidence_reads_typed_decision_and_legacy_notes() {
     assert_eq!(restored, typed);
 
     let typed_without_note = TaskHistoryEntry {
+        actor: None,
         note: None,
         ..typed.clone()
     };
@@ -913,6 +917,7 @@ fn external_merge_settlement_evidence_reads_typed_decision_and_legacy_notes() {
         ),
     ] {
         let wrong_typed = TaskHistoryEntry {
+            actor: None,
             event: event.into(),
             to_status,
             ..typed.clone()
@@ -1225,6 +1230,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
 
     // Non-consensus resolution omits `consensus_source` on serialization.
     let operator = DecisionResolution {
+        actor: None,
         request_id: "dr-op".into(),
         answer_id: "approve".into(),
         answered_by: "human:daniel".into(),

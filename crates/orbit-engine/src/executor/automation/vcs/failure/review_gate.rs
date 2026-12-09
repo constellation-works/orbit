@@ -248,6 +248,7 @@ pub(super) fn preserve_review_gate_candidate<
                 run_id: run_id.to_string(),
             }),
             append_comments: vec![TaskComment {
+                actor: None,
                 at,
                 by: "system".to_string(),
                 message: format!(

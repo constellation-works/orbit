@@ -13,6 +13,7 @@ fn append_unscoped_history(owner: &Coordinated, task_id: &str) -> Result<(), Orb
             task_id: task_id.into(),
             actor: "test".into(),
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "test".into(),
                 event: "unscoped_claim_guard_probe".into(),
@@ -434,6 +435,7 @@ fn landing_completion_hold_is_claim_scoped_while_handed_off() {
     );
 
     let hold = orbit_types::task::TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: orbit_types::workflow::COMPLETION_HELD_EVENT.into(),
