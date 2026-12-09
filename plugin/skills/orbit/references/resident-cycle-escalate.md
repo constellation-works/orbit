@@ -160,9 +160,11 @@ On `escalate`, in this order:
    whoever can clear it, or comment on the blocking task.
 3. Record it in this cycle's checkpoint as an `actions[]` entry of kind
    `warn-escalation`, `subject` the same key (or task id) as the `warn` or
-   `blocked` entry, `ref` the decision id or the escalated notice's key. The
-   entry is what keeps the next cycles from escalating again. A reworded ask
-   is a new ask and counts from one.
+   `blocked` entry, `ref` the decision id or the escalated notice's key. Keep
+   the `warn` or `blocked` entry in that checkpoint too, as in every cycle the
+   ask stands. The entry is what keeps the next cycles from escalating again;
+   an `incomplete` checkpoint between them does not end the count. A reworded
+   ask is a new ask and counts from one.
 
 ### Request comment shape
 
