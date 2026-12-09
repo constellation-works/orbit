@@ -223,7 +223,9 @@ FURTHER_ATTRIBUTE = re.compile(r"\s*#\s*\[")
 VISIBILITY = re.compile(r"\s*(?:pub\b\s*(?:\([^()]*\))?\s*)?")
 ELEMENT_DELIMITER = re.compile(r"[;,{(\[)}\]<>]")
 CLOSURE_START = re.compile(r"\s*(?:(?:async|move|static)\b\s*)*\|")
-CLOSURE_PARAM_DELIMITER = re.compile(r"[|(\[{]")
+# A parameter list never holds `=>`, `;` or an unmatched closer: a leading `|`
+# that reaches one is a match-arm pattern, not a closure.
+CLOSURE_PARAM_DELIMITER = re.compile(r"[|(\[{;)}\]]|=>")
 CONTINUES_AFTER_BLOCK =re.compile(r"[,;)}\]?.]|else\b")
 
 
@@ -267,7 +269,9 @@ def _closure_params_end(masked, start):
     """Offset just past the `|...|` parameter list of a closure starting at start, else start.
 
     Commas inside the list do not separate elements, so an element that is a
-    closure must skip it before looking for its boundary.
+    closure must skip it before looking for its boundary. A leading `|` that
+    reaches `=>`, `;` or an unmatched closer starts a match-arm pattern, not a
+    closure, so the element start is returned.
     """
     match = CLOSURE_START.match(masked, start)
     if match is None:
@@ -281,6 +285,8 @@ def _closure_params_end(masked, start):
             return start
         if found.group() == "|":
             return found.end()
+        if found.group() in ("=>", ";", ")", "}", "]"):
+            return start
         index = closing(masked, found.start()) + 1
 
 

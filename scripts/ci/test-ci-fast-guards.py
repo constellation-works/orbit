@@ -5865,6 +5865,22 @@ class RustSourceTestItemTests(unittest.TestCase):
                 self.assertIn("PROD_B()", stripped)
                 self.assertEqual(len(stripped), len(source))
 
+    def test_gated_leading_pipe_match_arm_keeps_following_production_code(self):
+        cases = {
+            "or-pattern arm": "fn f(e: E) { match e { #[cfg(test)] | E::A => HIDDEN(), E::B | E::C => PROD_A(), } PROD_B(); }",
+            "guarded arm": "fn f(e: E) { match e { #[cfg(test)] | E::A => HIDDEN(), E::B if a | b => PROD_A(), _ => {} } PROD_B(); }",
+            "bitwise or after match": "fn f(e: E) -> u8 { match e { #[cfg(test)] | E::A => HIDDEN(), _ => PROD_A() } PROD_B(); flags | 1 }",
+            "block arm": "fn f(e: E) { match e { #[cfg(test)] | E::A => { HIDDEN(); } E::B | E::C => PROD_A(), } PROD_B(); }",
+            "or-pattern gated arm": "fn f(e: E) { match e { #[cfg(test)] | E::A | E::B => HIDDEN(), E::C | E::D => PROD_A(), } PROD_B(); }",
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                stripped = self.strip(source)
+                self.assertNotIn("HIDDEN", stripped)
+                self.assertIn("PROD_A()", stripped)
+                self.assertIn("PROD_B()", stripped)
+                self.assertEqual(len(stripped), len(source))
+
     def test_gated_item_runs_to_its_block_or_semicolon(self):
         stripped = self.strip(
             "#[cfg(test)] fn f<A, B>(a: A) where A: X, B: Y { HIDDEN(); }\n"
