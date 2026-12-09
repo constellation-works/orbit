@@ -119,5 +119,10 @@ opt-in field, so it gets no `fleet_notices` block. Its brief quotes its own
 notices instead: up to 20 notices in the mandate's scope, in every state. Open
 notices come first, then the retained closed and expired ones, and every kind
 is included, status lines too. Each body is cut to 600 characters, and each
-entry shows its `status`. Notices not quoted are counted in `notices_omitted`;
-read one by id with `orbit notice show`.
+entry shows its `status`. Notices not quoted are counted in `notices_omitted`,
+but the brief gives no ID for any of them. Find one with a targeted list:
+`orbit notice list --status all`, or `--status closed` or `--status expired`,
+because the default `open` leaves out ended notices. Then read its full body
+with `orbit notice show <notice-id>` in the notice's home workspace (the one
+you posted it from). Over MCP, the same steps use `orbit.notice.list` and
+`orbit.notice.show`.
