@@ -4,7 +4,6 @@
 use orbit_config::ConfigRoots;
 use orbit_config::OperationLayerSource;
 use orbit_config::ResolvedConfig;
-use orbit_config::admit_config_key;
 use orbit_config::admit_settable_config_key;
 use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
@@ -183,39 +182,6 @@ review_minutes = 120
     ] {
         assert!(warned_deprecated(&logs, key), "{key} warned: {logs}");
     }
-}
-
-/// `workflow.regression_risk.record_sites` was retired once sites became
-/// always recorded: a config that still sets it loads with a deprecation
-/// warning, and edits are refused with the retirement note.
-#[test]
-fn retired_record_sites_loads_with_a_warning_and_refuses_edits() {
-    let (_config, logs) = load_workspace("[workflow.regression_risk]\nrecord_sites = true\n");
-    assert!(
-        warned_deprecated(&logs, "workflow.regression_risk.record_sites"),
-        "record_sites ignored with a deprecation warning: {logs}"
-    );
-    let error = admit_settable_config_key("workflow.regression_risk.record_sites")
-        .expect_err("retired key refused");
-    assert!(
-        error.to_string().contains("always recorded"),
-        "the refusal says sites are always recorded: {error}"
-    );
-}
-
-#[test]
-fn retired_evolution_key_warns_and_is_not_settable() {
-    let (_config, logs) = load_workspace("[resident.evolution]\nmin_occurrences = 5\n");
-    assert!(
-        warned_deprecated(&logs, "resident.evolution.min_occurrences"),
-        "the retired evolution key warns: {logs}"
-    );
-    assert!(
-        logs.contains("evolution ledger and its weekly pass were removed"),
-        "the warning says the ledger is gone: {logs}"
-    );
-    admit_config_key("resident.evolution.min_occurrences")
-        .expect_err("the retired evolution key is not settable");
 }
 
 #[test]

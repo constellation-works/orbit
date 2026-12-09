@@ -39,8 +39,8 @@ before-landing review; set `review.timing` separately for that.
 ### Set the policy
 
 `review.verify_findings` was removed with the finding-verification routine in
-this release. It loads with a deprecation warning and is ignored until
-2026-12-07; nothing holds a review-filed bug as `unverified_review_finding`.
+this release. Its window closed on 2026-12-07, so it is now an unknown
+setting; nothing holds a review-filed bug as `unverified_review_finding`.
 An invalid finding is still rejected by the task pilot's `finding_invalid`
 result or an implementer's `finding-invalid.json`, which record a REJECTED
 verdict.
