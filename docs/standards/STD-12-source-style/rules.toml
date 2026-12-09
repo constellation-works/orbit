@@ -99,8 +99,9 @@ realizes = ["R3", "R5"]
 state = "live"
 cluster = "Rust profile"
 added = { version = 1, date = "2026-11-25" }
-changed = { version = 5, date = "2026-11-29" }
+changed = { version = 10, date = "2026-12-09" }
 origin = "unrecorded"
+refs = ["scribe standard-49"]
 check = "local"
 subgroup = "rust"
 realizes = ["R4"]

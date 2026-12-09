@@ -3,11 +3,11 @@ id: STD-12-source-style
 title: Language and source style — names, layout and idiom, as a common core with one subgroup per language
 summary: Normative rules for how source code reads on the page — singular module and file names, blank lines between items, a line-width limit, named bindings, file order and the formatter as the CI gate plus checks for what it misses — as a core every language follows and a subgroup per language (Rust first) that names its formatter, lints and checks; follow them in every constellation code repository.
 tags: [standard, style, naming, formatting]
-version: 9
+version: 10
 status: active
 concern: "Does the source read the same way everywhere: names, layout and idiom?"
 created_date: 2026-11-25
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 last_validated: 2026-11-25
 related: [STD-02-architecture-and-errors, STD-09-project-docs]
 binds:
