@@ -662,6 +662,19 @@ impl Fixture {
     /// Common checkpoint fields; overrides keep scenario-specific authority,
     /// timestamps and continuity visible at each call site.
     fn write_checkpoint(&self, brief: &Value, run: &str, overrides: Value) -> Value {
+        self.write_checkpoint_as(&self.runtime, Some("codex".into()), brief, run, overrides)
+    }
+
+    /// [`Self::write_checkpoint`] through `runtime`, under `agent`'s
+    /// attribution; none lets the runtime's own actor label the comment.
+    fn write_checkpoint_as(
+        &self,
+        runtime: &OrbitRuntime,
+        agent: Option<String>,
+        brief: &Value,
+        run: &str,
+        overrides: Value,
+    ) -> Value {
         let mandate = brief["task_id"].as_str().unwrap();
         let mut checkpoint = json!({
             "kind": "resident.checkpoint", "schema": 1, "mandate": mandate,
@@ -679,14 +692,7 @@ impl Fixture {
             .as_object_mut()
             .unwrap()
             .extend(overrides.as_object().unwrap().clone());
-        resident::append_resident_checkpoint(
-            &self.runtime,
-            mandate,
-            checkpoint,
-            Some("codex".into()),
-            None,
-        )
-        .unwrap()
+        resident::append_resident_checkpoint(runtime, mandate, checkpoint, agent, None).unwrap()
     }
 
     fn checkpoint(&self, brief: &Value, run: &str) {
