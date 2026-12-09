@@ -49,4 +49,4 @@ see [Back up and move state](/how-to/state-and-backup/).
 | Audit | Machine | One event trail for the machine. |
 | Activities and jobs | Merged by name | A workspace file adds a new name. A file that reuses a shipped name is ignored, so give your own a new name. |
 | Policies | Merged by name | A workspace profile replaces the machine profile of the same name. Deny rules accumulate. |
-| Skills | Merged by name | Machine defaults live in `~/.orbit/skills`; a workspace skill of the same name replaces one. |
+| Skills | Machine | One set lives in `~/.orbit/skills` and is linked into each agent's skills folder. A workspace has no skills of its own to override it. |

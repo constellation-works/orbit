@@ -72,6 +72,11 @@ ticks stop while `orbit clock status` can still report the clock as enabled.
 | `resident-cycle` | Disabled | Runs a cycle for each resident that is due. |
 | `task-publication` | Disabled | [Publishes task snapshots](/how-to/task-publication/#scheduled-publication) weekly, Sunday at 04:47 host-local time. Leave it off until you opt into publishing task prose. |
 
+Seeding appends the workspace name to each routine's name, so the routines of
+a workspace called `my-project` are `worktree-gc-my-project`,
+`task-pilot-my-project` and so on. Use that full name in the commands below;
+`orbit routine list` shows it.
+
 Turn a routine on or off with its switch in **Automation → Routines**, or from
 the CLI as an operator:
 
