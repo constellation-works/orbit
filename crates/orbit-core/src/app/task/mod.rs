@@ -370,6 +370,7 @@ pub(crate) use provider_limit::{
 pub(crate) use provider_limit::{provider_limits_view, short_time};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pull_request_links::PullRequestLinks;
+pub(crate) use pull_request_links::origin_repository;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use query::{
     browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,

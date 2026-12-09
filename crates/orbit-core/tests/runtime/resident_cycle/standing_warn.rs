@@ -334,8 +334,13 @@ fn landing_stop(fx: &Fixture) -> (String, String) {
 /// Gives the workspace the GitHub remote `org/repo`, the repository its own
 /// pull requests belong to.
 fn set_origin(fx: &Fixture) {
+    set_origin_url(fx, "https://github.com/org/repo.git");
+}
+
+/// Gives the workspace `url` as its `origin` remote.
+fn set_origin_url(fx: &Fixture, url: &str) {
     let status = crate::git_test_support::command()
-        .args(["remote", "add", "origin", "https://github.com/org/repo.git"])
+        .args(["remote", "add", "origin", url])
         .current_dir(&fx.repo)
         .status()
         .unwrap();
@@ -498,6 +503,52 @@ fn a_warn_naming_another_repository_is_not_covered_by_a_local_request_with_its_n
     for entry in list {
         let subject = entry["subject"].as_str().unwrap();
         if local.iter().any(|(key, _)| key == subject) {
+            assert_eq!(entry["state"], "covered", "{entry}");
+            assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
+            assert_eq!(entry["detail"]["holder"], holder.as_str());
+        } else {
+            assert_eq!(entry["state"], "escalate", "{entry}");
+            assert!(entry["detail"].is_null(), "{entry}");
+        }
+    }
+}
+
+#[test]
+fn an_ssh_url_origin_still_covers_qualified_local_evidence_and_not_foreign() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_ssh_url_origin_still_covers_qualified_local_evidence_and_not_foreign",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (holder, request) = landing_stop(&fx);
+    set_origin_url(&fx, "ssh://git@github.com/org/repo.git");
+    let prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+
+    let local = [
+        "org/repo#13627",
+        "ORG/Repo#13627",
+        "https://github.com/org/repo/pull/13627",
+    ];
+    let foreign = [
+        "foreign/other#13627",
+        "https://github.com/foreign/other/pull/13627",
+    ];
+    let warns: Vec<(String, Value)> = local
+        .iter()
+        .map(|value| ("local", value))
+        .chain(foreign.iter().map(|value| ("foreign", value)))
+        .enumerate()
+        .map(|(index, (label, value))| (format!("{prefix}warn:{label}-{index}"), json!(value)))
+        .collect();
+
+    let fourth = restate_four_times(&fx, &mandate, &warns, false);
+    let list = fourth.as_array().unwrap();
+    assert_eq!(list.len(), warns.len(), "{fourth}");
+    for entry in list {
+        let subject = entry["subject"].as_str().unwrap();
+        if subject.contains("warn:local-") {
             assert_eq!(entry["state"], "covered", "{entry}");
             assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
             assert_eq!(entry["detail"]["holder"], holder.as_str());

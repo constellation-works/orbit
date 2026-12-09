@@ -51,6 +51,14 @@ fn is_pull_request_number(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// The workspace's own GitHub repository as `owner/repo`, read from `origin`
+/// in any form [`github_repository_url`] accepts; `None` for another host, no
+/// `origin`, or an unreadable remote.
+pub(crate) fn origin_repository(repo_root: &std::path::Path) -> Option<String> {
+    let url = origin_repository_url(repo_root)?;
+    url.strip_prefix("https://github.com/").map(str::to_owned)
+}
+
 fn origin_repository_url(repo_root: &std::path::Path) -> Option<String> {
     let output = run_git(
         &orbit_common::Env::capture(),
