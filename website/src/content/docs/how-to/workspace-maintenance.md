@@ -114,10 +114,10 @@ orbit migrate --confirm    # apply them
 
 ```text
 COMPONENT         CURRENT  SUPPORTED
-workspace layout  9        9
-store schema      98       98
+workspace layout  10       10
+store schema      108      108
 
-workspace: /path/to/repo/.orbit (orbit 0.56.0)
+workspace: /path/to/repo/.orbit (orbit 0.60.0)
 
 Workspace is up to date.
 ```

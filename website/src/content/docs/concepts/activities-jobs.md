@@ -45,6 +45,8 @@ invokes it: `orbit run`, a task ship, or a
 Each step has exactly one body:
 
 - `target: activity:<name>` runs a catalog activity.
+- `target: script:<name>` runs a granted workspace script, and
+  `target: auto-task:<name>` files one task from an auto-task definition.
 - `spec` inlines an activity.
 - `parallel`, `fan_out` with `fan_in`, or `loop` controls other steps.
 
