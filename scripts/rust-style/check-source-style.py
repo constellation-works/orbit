@@ -5,9 +5,10 @@ Run in `style` mode (R12, R13, R16, R19, R21, R22, R26, R27) or `names` mode (R1
 given as the first argument; in Orbit, `scripts/rust-style/check-source-style-diff.py`
 runs both and gates the findings a change adds. `--fix [--mod-block] [PATH...]`
 rewrites each file's use block into the R27 groups, inserts each missing R12 blank
-line and, with `--mod-block`, closes the blank lines inside each run of `mod x;`
-declarations; see Fixes. Every tracked or new `.rs` file is read, apart from a file whose
-leading comment block says `@generated`, which STD-12 exempts. Each breach is
+line that would not split a comment or part a doc comment from its item and, with
+`--mod-block`, closes the blank lines inside each run of `mod x;` declarations; see
+Fixes. Every tracked or new `.rs` file is read, apart from a file whose leading comment
+block says `@generated`, which STD-12 exempts. Each breach is
 printed as file:line: rule: message, and any breach exits 1.
 
 - R1 (`names`): a module, source directory or source file name ending in `s`
@@ -74,16 +75,20 @@ the R27 groups, in order, one blank line apart, each group sorted as rustfmt
 A rewritten block with a non-blank line directly above it (an item, a `mod x;`
 line or module documentation) gets one blank line between them, so the regroup
 leaves no R12 finding on the block's first line. Then each item that R12 finds with no
-blank line before it gets one, above its doc comments and attributes; a row below a line
-that ends in a trailing outer doc comment is left and named on stderr. A block with a
-comment that a blank line parts from every item is left alone and named on stderr. A block
-with a shared declaration line, an outer doc comment that trails a declaration (it
-documents the item after it) or a multiline comment crossing a declaration boundary is
-also left intact and named on stderr; a multiline comment within one item is not such a
-crossing. With `--mod-block`, each run of `mod x;` declarations that only blank lines part
-is closed up and sorted by name, as rustfmt sorts it, except that a test-only
-module rustfmt would sort before another module moves to the file's end, where R20 puts
-it; a run with a `#[macro_use]` module is left alone, and only a file-scope run is read.
+blank line before it gets one, above its doc comments and attributes. A row is left and
+named on stderr as `R12: not fixed` instead when it sits below a line that ends in a
+trailing outer doc comment (the blank line would part that comment from its item), or when
+it starts inside a multiline comment that opened on an earlier line (the blank line would
+land inside that comment). Only that row is skipped: the run still exits 0, so the finding
+remains for a hand fix. Use blocks and `mod x;` runs take their own skips, which leave the
+whole block intact and name it on stderr: a use block with a comment that a blank line parts
+from every item, and a use block or `mod x;` run with a shared declaration line, an outer doc
+comment that trails a declaration (it documents the item after it) or a multiline comment
+crossing a declaration boundary. A multiline comment within one item is not such a crossing.
+With `--mod-block`, each run of `mod x;` declarations that only blank lines part is closed
+up and sorted by name, as rustfmt sorts it, except that a test-only module rustfmt would
+sort before another module moves to the file's end, where R20 puts it; a run with a
+`#[macro_use]` module is left alone, and only a file-scope run is read.
 Apart from blank lines, that sort and that move, nothing else changes: a second run changes
 nothing, and a file that says @generated is skipped. A file is replaced only after its fixed text is written in full, with its
 permissions kept; when the write fails the file is unchanged and the run exits 1.
