@@ -41,11 +41,11 @@ for an act that needs a right this cycle lacks:
   example `…:warn:pr-412`). Posting the same key again updates that warn, so a
   repeat cycle never opens a duplicate.
 - A warn about a pull request names it so core can see an open landing-stop
-  request already covers it: end the key in `pr-<number>`, or cite
-  `{"type": "pull_request", "value": "#412"}` in `evidence` (also
-  `owner/repo#412` or a `…/pull/412` URL, with or without `/checks` or a
-  fragment). Evidence wins over the key. Only an open `warn` of the mandate's
-  own workspace counts; a closed or expired one never covers.
+  request covers it: end the key in `pr-<number>`, or cite
+  `{"type": "pull_request", "value": "#412"}` in `evidence` (or `owner/repo#412`
+  or a `…/pull/412` URL). Evidence wins over the key; one naming another
+  repository than the workspace's own is never covered. Only an open `warn` of
+  the mandate's own workspace counts.
 - When the ask is a choice between options, raise it with `orbit.decision`
   action `raise` as in step 4 and cite it in the warn's `evidence` as
   `{"type": "decision", "value": "<decision request id>"}` only when that
