@@ -11,9 +11,13 @@ use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
-use orbit_types::workflow::{DeliveryRefusal, JobRun, JobTargetType, source_repair_reservations};
+use orbit_types::workflow::{
+    DeliveryRefusal, JobRun, JobTargetType, PipelineState, source_repair_reservations,
+};
 
 use super::*;
+
+const REQUEUE_ROUTE: &str = "`orbit.task.recover` action `requeue`";
 
 fn held_completion_fixture() -> Fixture {
     held_completion_fixture_with(DeliveryRefusal::CheckEvidenceInconclusive)
@@ -183,6 +187,103 @@ fn blocked_unpushed_run_refusal_names_the_requeue_route() {
         format!("{refused:?}").contains("`orbit.task.recover` action `requeue`"),
         "{refused:?}"
     );
+}
+
+/// Leave the held fixture run without push or pull request evidence, as a
+/// run that stopped before publishing.
+fn strip_publication_evidence(f: &Fixture) -> PipelineState {
+    git(&f.repo, &["push", "origin", "--delete", &f.branch]);
+    let mut state = f.state.clone();
+    let outputs = state.pipeline.as_object_mut().unwrap();
+    outputs.remove("push");
+    outputs.remove("pr_open");
+    f.replace_refs(Vec::new());
+    state
+}
+
+fn operator_resume_delivery_refusal(f: &Fixture) -> String {
+    orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        json!({
+            "id": f.task, "run_id": f.source.run_id,
+            "diagnosis": "Publish the unpushed change",
+        }),
+    )
+    .unwrap_err()
+    .to_string()
+}
+
+/// A run whose failure handoff published a `[BLOCKED]` pull request has a
+/// published candidate even though its pipeline never pushed, so a refusal of
+/// its recovery does not send the caller to requeue.
+fn blocked_handoff_publication_refusal_does_not_name_the_requeue_route() {
+    let f = held_completion_fixture();
+    let mut state = strip_publication_evidence(&f);
+    state.record_failure_activity(
+        "pr_failure_handoff".into(),
+        "implement".into(),
+        json!({"phase": "failure_handoff", "decision": "blocked_failure_pr", "pr_number": "17"}),
+    );
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    block_fixture_task(&f);
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+
+    let message = operator_resume_delivery_refusal(&f);
+    assert!(message.contains("source repair refused"), "{message}");
+    assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+
+    let (_, broker) = resident_recovery_cycle(&f);
+    let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
+    assert!(refused.contains("source repair refused"), "{refused}");
+    assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(
+        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        history
+    );
+}
+
+/// The unpublished run's refusal names the requeue route only when requeue is
+/// the way forward: another delivery run for the task keeps the original
+/// refusal, as does a source that is not the task's own run.
+fn unrelated_source_repair_refusal_does_not_name_the_requeue_route() {
+    let f = held_completion_fixture();
+    let state = strip_publication_evidence(&f);
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    block_fixture_task(&f);
+    assert!(operator_resume_delivery_refusal(&f).contains(REQUEUE_ROUTE));
+
+    // The same unpublished run, now with an active delivery for the task.
+    let active = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .insert_job_run(
+            "task_pr_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [f.task]})),
+            None,
+        )
+        .unwrap();
+    let message = operator_resume_delivery_refusal(&f);
+    assert!(message.contains("source repair refused"), "{message}");
+    assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+    let (_, broker) = resident_recovery_cycle(&f);
+    let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
+    assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+
+    // A source that is not a delivery run of this task.
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        json!({
+            "id": f.task, "run_id": active.run_id,
+            "diagnosis": "Publish the unpushed change",
+        }),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(!error.contains(REQUEUE_ROUTE), "{error}");
 }
 
 fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::path::Path) {
@@ -1432,6 +1533,8 @@ crate::scenario_table!(
     published_completion_hold_starts_repair_at_published_head,
     unpublished_held_run_cannot_authorize_repair,
     blocked_unpushed_run_refusal_names_the_requeue_route,
+    blocked_handoff_publication_refusal_does_not_name_the_requeue_route,
+    unrelated_source_repair_refusal_does_not_name_the_requeue_route,
     held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget,
     held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_head,
     held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call,

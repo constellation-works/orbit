@@ -14,6 +14,7 @@ mod proof;
 mod publication;
 mod published_owner;
 mod reconciliation;
+mod requeue_route;
 mod resident;
 mod resumed_recovery;
 mod successor;
@@ -58,6 +59,7 @@ use published_owner::{
     stopped_failed_requeue_source_with,
 };
 use reconciliation::{source_repair_linked_run, source_repair_reservation_digests};
+use requeue_route::RefusedRecovery;
 use resident::{
     check_resident_delivery_recovery, require_resident_review_conflict,
     submit_resident_quota_completion,
