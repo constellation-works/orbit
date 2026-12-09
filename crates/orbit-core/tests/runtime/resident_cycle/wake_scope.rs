@@ -426,6 +426,14 @@ fn a_sweep_due_alone_starts_a_model_when_nothing_changed() {
 /// The incident shape: heartbeat and sweep on the same cadence, so every
 /// wake carries both reasons.
 fn coincident_mandate(fx: &Fixture) -> (String, String, DateTime<Utc>) {
+    coincident_mandate_with_rights(fx, &[])
+}
+
+/// [`coincident_mandate`] holding `rights`, so the attention its rights can act on qualifies.
+fn coincident_mandate_with_rights(
+    fx: &Fixture,
+    rights: &[&str],
+) -> (String, String, DateTime<Utc>) {
     let subject = fx.add_task(TaskAddParams {
         title: "Keep the export green".into(),
         description: "An acted-on subject".into(),
@@ -437,6 +445,9 @@ fn coincident_mandate(fx: &Fixture) -> (String, String, DateTime<Utc>) {
         fx,
         json!({"floor_minutes": 5, "heartbeat_minutes": 60, "sweep_minutes": 60}),
     );
+    if !rights.is_empty() {
+        fx.grant(&mandate, rights);
+    }
     let now = Utc::now();
     acting_cycle(
         fx,
@@ -501,6 +512,105 @@ fn a_coinciding_sweep_that_finds_a_change_still_starts_a_model() {
     let reasons = result["wake"]["reasons"].as_array().unwrap();
     for reason in ["digest_changed", "heartbeat", "sweep"] {
         assert!(reasons.contains(&json!(reason)), "{result}");
+    }
+}
+
+#[test]
+fn a_coinciding_sweep_that_finds_new_attention_starts_a_model_once() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_that_finds_new_attention_starts_a_model_once",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate_with_rights(&fx, &["dispatch"]);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A task nothing watches or acted on blocks: the ordinary wake baseline
+    // does not move, but the sweep's attention read finds a new item.
+    let blocked = fx.task("Blocked delivery task");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &blocked,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    let at = now + Duration::minutes(122);
+    let run = fx.cycle_run(&mandate, "hourly-2");
+    let brief = fx.begin_cycle(&run, at);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    let reasons = brief["wake"]["reasons"].as_array().unwrap();
+    for reason in ["heartbeat", "sweep"] {
+        assert!(reasons.contains(&json!(reason)), "{brief}");
+    }
+    assert!(!reasons.contains(&json!("digest_changed")), "{brief}");
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        at,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+
+    // The read is recorded, so the same attention no longer forces a model.
+    let run = fx.cycle_run(&mandate, "hourly-3");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(183));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A further item is new again.
+    let second = fx.task("Second blocked task");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &second,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    let run = fx.cycle_run(&mandate, "hourly-4");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(244));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+}
+
+#[test]
+fn a_coinciding_sweep_skips_when_unchanged_attention_is_already_present() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_skips_when_unchanged_attention_is_already_present",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate_with_rights(&fx, &["dispatch"]);
+    let blocked = fx.task("Blocked delivery task");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &blocked,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    // The first read of standing attention starts one model; a later one with
+    // the same item and the same wake baseline skips.
+    let at = now + Duration::minutes(61);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let brief = fx.begin_cycle(&run, at);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        at,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+    for hour in 2..=3 {
+        let run = fx.cycle_run(&mandate, &format!("hourly-{hour}"));
+        let result = fx.begin_cycle(&run, at + Duration::minutes(61 * (hour - 1)));
+        assert_eq!(result["skip_reason"], "unchanged", "{result}");
+        fx.stop_run(&run, JobRunState::Success);
     }
 }
 

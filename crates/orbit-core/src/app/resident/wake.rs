@@ -14,6 +14,9 @@ pub(super) enum ResidentWakeItemKey {
     Watch,
     Comments,
     Notices,
+    /// Qualifying attention at the last sweep read. Never a wake item on its
+    /// own: only a sweep coinciding with the heartbeat compares it.
+    Attention,
     Notice(OrbitId),
     ShiftAnswers(String),
     AddressedDecisions(String),
@@ -30,6 +33,7 @@ impl ResidentWakeItemKey {
             "watch" => Self::Watch,
             "comments" => Self::Comments,
             "notices" => Self::Notices,
+            "attention" => Self::Attention,
             _ => {
                 if let Some(id) = key.strip_prefix("task:") {
                     Self::Task(id.to_owned())
@@ -54,6 +58,7 @@ impl ResidentWakeItemKey {
             Self::Watch => "watch".into(),
             Self::Comments => "comments".into(),
             Self::Notices => "notices".into(),
+            Self::Attention => "attention".into(),
             Self::Notice(id) => format!("notice:{id}"),
             Self::ShiftAnswers(seat) => format!("shift_answers:{seat}"),
             Self::AddressedDecisions(seat) => format!("addressed_decisions:{seat}"),
@@ -222,21 +227,53 @@ impl ResidentWakeObservation {
     }
 
     /// Existing item changes always count. Tasks joining or leaving the set
-    /// of subjects count only when a new one is blocked or in review.
+    /// of subjects count only when a new one is blocked or in review. The
+    /// sweep's attention digest is not an item: see [`Self::attention`].
     pub(super) fn changed_since(&self, baseline: &Self) -> bool {
-        self.0.iter().any(|(key, item)| match baseline.0.get(key) {
-            Some(before) => before != item,
-            None => match item {
-                ResidentWakeItem::Task(task) => matches!(
-                    task.class,
-                    ResidentTaskWakeClass::Blocked | ResidentTaskWakeClass::Review
-                ),
-                ResidentWakeItem::Opaque(_) => true,
-            },
-        }) || baseline
-            .0
-            .keys()
-            .any(|key| !matches!(key, ResidentWakeItemKey::Task(_)) && !self.0.contains_key(key))
+        let wake_key = |key: &&ResidentWakeItemKey| **key != ResidentWakeItemKey::Attention;
+        self.0
+            .iter()
+            .filter(|(key, _)| wake_key(key))
+            .any(|(key, item)| match baseline.0.get(key) {
+                Some(before) => before != item,
+                None => match item {
+                    ResidentWakeItem::Task(task) => matches!(
+                        task.class,
+                        ResidentTaskWakeClass::Blocked | ResidentTaskWakeClass::Review
+                    ),
+                    ResidentWakeItem::Opaque(_) => true,
+                },
+            })
+            || baseline.0.keys().filter(wake_key).any(|key| {
+                !matches!(key, ResidentWakeItemKey::Task(_)) && !self.0.contains_key(key)
+            })
+    }
+
+    /// Exact equality of the wake items, leaving out the sweep's attention digest.
+    pub(super) fn same_items_as(&self, other: &Self) -> bool {
+        let items = |observation: &Self| {
+            observation
+                .0
+                .iter()
+                .filter(|(key, _)| **key != ResidentWakeItemKey::Attention)
+                .map(|(key, item)| (key.clone(), item.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        items(self) == items(other)
+    }
+
+    /// The digest of the qualifying attention the last sweep read saw, when
+    /// one was recorded.
+    pub(super) fn attention(&self) -> Option<&str> {
+        match self.0.get(&ResidentWakeItemKey::Attention)? {
+            ResidentWakeItem::Opaque(digest) => Some(digest),
+            ResidentWakeItem::Task(_) => None,
+        }
+    }
+
+    /// Record the attention digest a sweep read saw, as the next sweep's baseline.
+    pub(super) fn set_attention(&mut self, digest: String) {
+        self.insert(ResidentWakeItemKey::Attention, digest);
     }
 
     pub(super) fn insert(&mut self, key: ResidentWakeItemKey, value: String) {

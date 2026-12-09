@@ -91,7 +91,7 @@ impl WorkspaceCatalog for TwoWorkspaces {
     }
 }
 
-fn block_with_final_recovery(
+pub(super) fn block_with_final_recovery(
     runtime: &OrbitRuntime,
     repo: &Path,
     task_id: &str,
@@ -151,7 +151,7 @@ fn triage_decision() -> Value {
     })
 }
 
-fn escalate_without_options() -> Value {
+pub(super) fn escalate_without_options() -> Value {
     json!({
         "decision": "escalate",
         "summary": "Blocked with no automatic recovery option."

@@ -97,13 +97,19 @@ pub fn begin_resident_cycle(
         record_resident_cycle_run_crew(rt, run_id, &mandate)?;
         return launch_resident_cycle_brief(rt, &task_id, run_id, &mandate, &grant, &history, None);
     }
-    let due = super::due::resident_due(rt, &task, mandate.clone(), &history, now)?;
+    let mut due = super::due::resident_due(rt, &task, mandate.clone(), &history, now)?;
     if let Some(skip) =
         try_skip_resident_cycle_before_start(rt, &task_id, run_id, live.as_ref(), &due, now)?
     {
         return Ok(skip);
     }
-    let may_skip = may_skip_unchanged_heartbeat(rt, &task_id, &mandate, &due, now)?;
+    // A sweep is the one wake that reads workspace attention: a heartbeat
+    // coinciding with it skips only while that read is unchanged.
+    let attention_moved = due.reasons.iter().any(|reason| reason == "sweep")
+        && super::would_wake::ResidentWouldWake(rt)
+            .sweep_moved(&effective, &mut due.wake_observation);
+    let may_skip =
+        !attention_moved && may_skip_unchanged_heartbeat(rt, &task_id, &mandate, &due, now)?;
     record_resident_cycle_run_crew(rt, run_id, &mandate)?;
     let worktree_removal_error =
         recover_dead_resident_cycle(rt, &task_id, run_id, due.dead_cycle.as_ref())?;
@@ -229,10 +235,10 @@ fn try_skip_resident_cycle_before_start(
 }
 
 /// Whether `reasons` are the heartbeat alone or the heartbeat with a sweep
-/// due in the same check. The sweep has no read of its own: its findings are
-/// the wake baseline, which `baseline_unchanged` already compares, so a
-/// coincident sweep does not force a model. A sweep due alone, or with any
-/// other reason, still runs one.
+/// due in the same check. The sweep's findings are the wake baseline, which
+/// `baseline_unchanged` compares, plus the qualifying attention its read
+/// compares (`ResidentWouldWake::sweep_moved`). A sweep due alone, or with
+/// any other reason, still runs one.
 fn heartbeat_wake(reasons: &[String]) -> bool {
     reasons.iter().any(|reason| reason == "heartbeat")
         && reasons
