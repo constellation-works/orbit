@@ -4,7 +4,8 @@
 use isolated_cli_fixture::Fixture;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use crate::isolated_cli_fixture;
 
@@ -23,6 +24,154 @@ pub(crate) fn operator_json(fixture: &Fixture, args: &[&str]) -> serde_json::Val
         .stdout
         .clone();
     serde_json::from_slice(&output).unwrap_or_else(|error| panic!("JSON for {args:?}: {error}"))
+}
+
+fn tool_run_auto_task_mint(
+    fixture: &Fixture,
+    workspace: &str,
+    name: &str,
+    acknowledge_unconditional: bool,
+) -> Output {
+    let input = serde_json::json!({
+        "action": "mint",
+        "workspace": workspace,
+        "name": name,
+        "acknowledge_unconditional": acknowledge_unconditional,
+    })
+    .to_string();
+    fixture
+        .command(&[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input,
+            "--format",
+            "json",
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .unwrap()
+}
+
+fn tool_output_json(output: &Output) -> serde_json::Value {
+    for stream in [&output.stdout, &output.stderr] {
+        if let Ok(value) = serde_json::from_slice(stream) {
+            return value;
+        }
+    }
+    panic!(
+        "tool output must be JSON; stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn task_bundle_count(root: &Path, workspace_id: &str) -> i64 {
+    let registry = rusqlite::Connection::open_with_flags(
+        root.join("tasks/index.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    registry
+        .query_row(
+            "SELECT COUNT(*) FROM task_bundle_bindings WHERE workspace_id = ?1",
+            [workspace_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn tool_run_auto_task_mint_preserves_replica_refusal_precedence() {
+    const TEST: &str =
+        "auto_task_lifecycle_cli::tool_run_auto_task_mint_preserves_replica_refusal_precedence";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+
+    let owner = Fixture::new();
+    let name = "fixture-mint-refusal-precedence";
+    owner.json(&[
+        "auto-task",
+        "add",
+        "--name",
+        name,
+        "--every-minutes",
+        "60",
+        "--title",
+        "Mint refusal precedence",
+        "--json",
+    ]);
+    let owner_selector = owner.repo.to_string_lossy().into_owned();
+
+    let unacknowledged = tool_run_auto_task_mint(&owner, &owner_selector, name, false);
+    assert!(!unacknowledged.status.success());
+    let refusal = tool_output_json(&unacknowledged);
+    assert_eq!(refusal["code"], "invalid_input", "{refusal}");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .is_some_and(|message| message.contains(
+                "mint requires acknowledgement that schedule, enabled and dedupe are ignored"
+            )),
+        "{refusal}"
+    );
+
+    let minted = tool_run_auto_task_mint(&owner, &owner_selector, name, true);
+    assert!(
+        minted.status.success(),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&minted.stdout),
+        String::from_utf8_lossy(&minted.stderr)
+    );
+    let receipt = tool_output_json(&minted);
+    assert_eq!(receipt["workspace"], owner_selector, "{receipt}");
+    assert_eq!(receipt["action"], "mint", "{receipt}");
+    assert_eq!(receipt["kind"], "auto_task", "{receipt}");
+    assert_eq!(receipt["name"], name, "{receipt}");
+    assert_eq!(receipt["schema_version"], 1, "{receipt}");
+    let task_id = receipt["task_id"].as_str().expect("guarded task_id");
+    owner.json(&["task", "show", task_id, "--json"]);
+
+    let replica = Fixture::new_with_workspace_args(
+        &["--role", "replica", "--owner", "hm_fixture_owner"],
+        false,
+    );
+    let workspace = replica.json(&["workspace", "show", "--json"]);
+    let replica_id = workspace["workspace"]["id"]
+        .as_str()
+        .expect("replica workspace id");
+    assert!(
+        task_bundle_count(&replica.root, replica_id) == 0,
+        "replica fixture starts without task records"
+    );
+    replica.json(&["auto-task", "show", "friction-curation", "--json"]);
+    let replica_selector = replica.repo.to_string_lossy().into_owned();
+
+    for acknowledged in [false, true] {
+        let output = tool_run_auto_task_mint(
+            &replica,
+            &replica_selector,
+            "friction-curation",
+            acknowledged,
+        );
+        assert!(!output.status.success());
+        let refusal = tool_output_json(&output);
+        assert_eq!(refusal["code"], "capability_refused", "{refusal}");
+        assert!(
+            refusal["error"].as_str().is_some_and(|message| {
+                message.contains("replica checkout")
+                    && message.contains("workspace is owned by machine 'hm_fixture_owner'")
+            }),
+            "{refusal}"
+        );
+        assert_eq!(
+            task_bundle_count(&replica.root, replica_id),
+            0,
+            "acknowledged={acknowledged} must not create a task on a replica"
+        );
+    }
 }
 
 /// Settings failures must not publish a definition that blocks a repaired retry.
