@@ -100,6 +100,17 @@ impl_test_host! {
 
 impl_test_host! {
     impl HostEnvironment for DeliveryHost {
+        fn outstanding_owed_criteria(
+            &self,
+            task_id: &str,
+            _run_id: Option<&str>,
+        ) -> Res<Vec<usize>> {
+            Ok(locked(&self.owed_criteria)
+                .get(task_id)
+                .cloned()
+                .unwrap_or_default())
+        }
+
         fn required_validation_commands(&self) -> Vec<String> {
             locked(&self.required_commands).clone()
         }

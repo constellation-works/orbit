@@ -68,6 +68,8 @@ pub(super) struct DeliveryHost {
     pub(super) ship_mode: Mutex<String>,
     pub(super) status_events: Mutex<Vec<StatusEvent>>,
     pub(super) history: Mutex<BTreeMap<String, Vec<TaskHistoryEntry>>>,
+    /// Post-deploy criteria each task still owes.
+    pub(super) owed_criteria: Mutex<BTreeMap<String, Vec<usize>>>,
     recovery_attempts: Mutex<Vec<(String, String, RebaseRecoveryAttemptScope)>>,
     recovery_certificates: Mutex<Vec<(String, String, Value)>>,
     pub(super) run_states: Mutex<BTreeMap<String, PipelineState>>,
