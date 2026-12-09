@@ -2370,7 +2370,7 @@ Read-only history does not need the same dependencies as live execution: retired
 - [T20260505-22] — rewrite Claude's `--debug-file` static arg at dispatch time so the log lands at a sandbox-allowed absolute path.
 - [T20260508-3] — revise generated task PR bodies around the one-task-per-PR workflow.
 - [ORB-22350] — Re-poll mergeable state on a BLOCKED head with passed checks; never bypass it.
-- [ORB-22407] — End in a nothing-to-commit block when the defect is already fixed.
+- [ORB-22407] — Let claimed clean-base runs satisfy the no-diff check with admitted `already_resolved` selectors; the commit step settles them as `verified_already_resolved` and claim validation replays them.
 - [ORB-22486] — Extend the rollup-only BLOCKED wait to non-auto-fix pr_complete; owner landing only.
 - [ORB-22808] — Fix the run timeout ceiling at the smaller of time left and 45 minutes.
 - [ORB-22844] — Remove the verify_finding tool alongside the retired routines.
