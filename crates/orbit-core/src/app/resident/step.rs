@@ -545,6 +545,28 @@ pub fn record_resident_cycle_event_for_run(
     }
 }
 
+/// Cycles whose `incomplete` checkpoint core synthesized for a crashed or
+/// timed-out run: written by `system`, never by the cycle's agent.
+fn synthesized_cycles(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> std::collections::BTreeSet<String> {
+    comments
+        .iter()
+        .filter(|comment| comment.by == "system")
+        .filter_map(
+            |comment| match ResidentComment::parse(&comment.message).ok()? {
+                ResidentComment::Checkpoint(record)
+                    if record.mandate == task_id && record.outcome == "incomplete" =>
+                {
+                    Some(record.cycle)
+                }
+                _ => None,
+            },
+        )
+        .collect()
+}
+
 /// The brief a cycle's agent reads, in the checkpoint contract's order.
 fn resident_brief(
     rt: &OrbitRuntime,
@@ -687,8 +709,16 @@ fn resident_brief(
             })
         })
         .collect();
+    // Core's synthesized `incomplete` checkpoint says nothing about any ask;
+    // one the agent wrote itself is an observation and stays in the streak.
+    let synthesized = synthesized_cycles(task_id, &comments);
+    let observed: Vec<_> = real
+        .iter()
+        .copied()
+        .filter(|checkpoint| !synthesized.contains(checkpoint.cycle.as_str()))
+        .collect();
     let standing_warns =
-        super::standing_warn::StandingWarns(rt).brief_entries(&real, in_scope_notices)?;
+        super::standing_warn::StandingWarns(rt).brief_entries(&observed, in_scope_notices)?;
     let mut brief = json!({
         "task_id": task_id,
         "cycle_count": 1,
