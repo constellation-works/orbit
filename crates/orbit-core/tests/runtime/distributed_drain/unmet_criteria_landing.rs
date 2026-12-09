@@ -618,6 +618,52 @@ fn a_claimed_handoff_with_a_malformed_unmet_list_is_refused() {
     );
 }
 
+/// An owner-policy landing whose handoff owes one typed post-deploy criterion
+/// and also reports a different unmet criterion lands in `review` with both
+/// obligations recorded: the owed record and the unmet-criteria hold.
+fn a_handoff_owing_post_deploy_and_reporting_unmet_records_both_holds() {
+    let owner = OwnerLocal::new();
+    crate::distributed_drain::post_deploy::assess(&owner.pair, true);
+    let owed = crate::distributed_drain::post_deploy::owed();
+    let leaf = owner.handed_off_leaf_with(
+        json!({
+            "owed_criteria": [{
+                "criterion": owed.criterion,
+                "host": owed.host,
+                "command": owed.command,
+                "target": owed.target,
+            }],
+            "unmet_criteria": [
+                {"criterion": 2, "status": "partial", "reason": "docs missing"}
+            ],
+        }),
+        implement_first,
+    );
+    let task = owner.pair.claimed_task(&leaf);
+    let claim = owner.claim_of(&leaf);
+    let accepted = owner.accepted(&claim);
+    assert_eq!(accepted.handoff.owed_criteria.len(), 1);
+
+    owner
+        .land(&task)
+        .expect("the owner policy lands the candidate");
+    assert_eq!(owner.claim_phase(&claim), "landed");
+    let shown = owner.pair.owner_task(&task);
+    assert_eq!(shown["status"], "review", "{shown}");
+    assert_eq!(shown["owed_criteria"][0]["state"], "owed", "{shown}");
+    assert_eq!(shown["owed_criteria"][0]["criterion"], 1, "{shown}");
+    let held = notes(&shown, UNMET_CRITERIA_HELD_EVENT);
+    assert_eq!(held.len(), 1, "{shown}");
+    let reason = format!(
+        "held for review: the implementer of run {} handed off criterion 2 partial",
+        accepted.handoff.run_id
+    );
+    assert!(held[0].starts_with(&reason), "{held:?}");
+    assert!(!held[0].contains("criterion 1"), "{held:?}");
+    let comments = comments_of(&shown);
+    assert_eq!(comments.matches(&reason).count(), 1, "{comments}");
+}
+
 crate::scenario_table!(
     unmet_criteria_landing_scenarios,
     a_claimed_handoff_reporting_an_unmet_criterion_lands_held_in_review,
@@ -625,5 +671,6 @@ crate::scenario_table!(
     a_legacy_handoff_omitting_unmet_criteria_preserves_active_and_unreadable_reports,
     claim_handoff_distinguishes_missing_implementation_from_explicit_all_met,
     pending_handoffs_against_older_owner_settle_or_hold_for_recovery,
-    a_claimed_handoff_with_a_malformed_unmet_list_is_refused
+    a_claimed_handoff_with_a_malformed_unmet_list_is_refused,
+    a_handoff_owing_post_deploy_and_reporting_unmet_records_both_holds
 );
