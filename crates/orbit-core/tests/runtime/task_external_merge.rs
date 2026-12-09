@@ -1637,14 +1637,24 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
     // list on acceptance, so an all-met handoff clears any earlier report,
     // an unreadable one included.
     let reports = [
-        (None, partial_criterion(), Some("criterion 2 partial")),
-        (Some(partial_criterion_report().to_string()), vec![], None),
-        (Some("not json".to_string()), vec![], None),
+        (None, Some(partial_criterion()), Some("criterion 2 partial")),
         (
-            Some(json!({"run_id": "jrun-later", "criteria": []}).to_string()),
-            vec![],
+            Some(partial_criterion_report().to_string()),
+            Some(vec![]),
             None,
         ),
+        (Some("not json".to_string()), Some(vec![]), None),
+        (
+            Some(json!({"run_id": "jrun-later", "criteria": []}).to_string()),
+            Some(vec![]),
+            None,
+        ),
+        (
+            Some(partial_criterion_report().to_string()),
+            None,
+            Some("criterion 2 partial"),
+        ),
+        (Some("not json".to_string()), None, Some("unreadable")),
     ];
     for (index, (earlier, carried, held)) in reports.into_iter().enumerate() {
         let fx = Fixture::new();
@@ -1694,7 +1704,7 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
     {
         let fx = Fixture::new();
         let number = 4961 + index as u64;
-        *fx.handoff_unmet_criteria.borrow_mut() = partial_criterion();
+        *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
         let handoff = fx.handed_off(number, Authority::Revoked);
         let task = handoff.task.as_str();
         fx.merge(number, task, "alice", LANDING);

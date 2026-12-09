@@ -407,7 +407,7 @@ pub(crate) struct Fixture {
     pub(crate) report_before_claim: std::cell::RefCell<Option<String>>,
     /// The `unmet_criteria` every handoff this fixture builds carries, which
     /// the owner records as the task's report when it accepts the handoff.
-    pub(crate) handoff_unmet_criteria: std::cell::RefCell<Vec<UnmetCriterion>>,
+    pub(crate) handoff_unmet_criteria: std::cell::RefCell<Option<Vec<UnmetCriterion>>>,
 }
 
 impl Fixture {
@@ -439,7 +439,7 @@ impl Fixture {
             forge,
             base,
             report_before_claim: std::cell::RefCell::new(None),
-            handoff_unmet_criteria: std::cell::RefCell::default(),
+            handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
         }
     }
 

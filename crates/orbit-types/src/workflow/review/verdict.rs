@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 /// Evidence written before [ORB-13989] spells the same decisions
 /// `passed_without_repairs`, `passed_with_repairs` and `changes_required`;
 /// those labels still read, so stored ledgers and certificates stay readable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 // compat-until: 2026-11-03 (3a2332d4d427)
 pub enum ReviewVerdict {

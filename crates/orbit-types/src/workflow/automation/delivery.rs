@@ -83,7 +83,7 @@ impl DeliveryTrigger {
 }
 
 /// A commit and its resulting tree, verified by the source adapter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRevision {
     pub commit: String,

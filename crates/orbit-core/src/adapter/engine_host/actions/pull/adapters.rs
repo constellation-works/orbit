@@ -22,7 +22,7 @@
 //! bound run and phase against inside its own transaction, with the machine
 //! taken from the trusted session rather than from anything a follower sends.
 
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_store::contract::{
     AdmissionLookup, AdmissionReceipt, AdmissionRequest, ClaimMutation, ExecutionClaim,
     LocalPullAdmission, PullDestination,
@@ -181,7 +181,40 @@ impl PullPeer for RoutedPullPeer<'_> {
                 }
             }
         }
-        let response = self.call(&admission.destination, "orbit.drain.claim.settle", input)?;
+        let response = match self.call(
+            &admission.destination,
+            "orbit.drain.claim.settle",
+            input.clone(),
+        ) {
+            Ok(response) => response,
+            Err(error)
+                if is_unknown_unmet_criteria_field(&error)
+                    && matches!(settlement, ClaimMutation::AcceptHandoff(_)) =>
+            {
+                let ClaimMutation::AcceptHandoff(handoff) = settlement else {
+                    unreachable!("checked by match guard");
+                };
+                if handoff.unmet_criteria.as_deref() == Some(&[][..]) {
+                    let mut legacy = handoff.clone();
+                    legacy.unmet_criteria = None;
+                    input["settlement"] = encode(&ClaimMutation::AcceptHandoff(legacy))?;
+                    self.call(&admission.destination, "orbit.drain.claim.settle", input)?
+                } else if handoff
+                    .unmet_criteria
+                    .as_ref()
+                    .is_some_and(|criteria| !criteria.is_empty())
+                {
+                    return Err(OrbitError::ProtocolSkew(format!(
+                        "owner settlement contract predates `unmet_criteria` and cannot accept a \
+                         handoff reporting unmet criteria ({error}); deploy matching builds on \
+                         both hosts and retry, or recover the claim on the owner"
+                    )));
+                } else {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        };
         response
             .get("phase")
             .filter(|value| !value.is_null())
@@ -395,6 +428,19 @@ fn admitted_claim(admission: &LocalPullAdmission) -> Result<ExecutionClaim, Orbi
         .as_ref()
         .and_then(|receipt| receipt.claim.clone())
         .ok_or_else(|| refused("this admission holds no claim to act on"))
+}
+
+fn is_unknown_unmet_criteria_field(error: &OrbitError) -> bool {
+    let message = match error {
+        OrbitError::InvalidInput(message) => message.as_str(),
+        OrbitError::RemoteTool {
+            code: RemoteToolCode::InvalidInput,
+            message,
+            ..
+        } => message.as_str(),
+        _ => return false,
+    };
+    message.contains("unknown field `unmet_criteria`")
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, OrbitError> {

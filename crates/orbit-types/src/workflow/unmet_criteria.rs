@@ -26,7 +26,7 @@ pub const UNMET_CRITERIA_REPORTED_EVENT: &str = "unmet_criteria_reported";
 pub const UNMET_CRITERIA_HELD_EVENT: &str = "unmet_criteria_held";
 
 /// How far short of an acceptance criterion a handoff falls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CriterionShortfall {
     /// Nothing the criterion asks for is delivered.
@@ -45,7 +45,7 @@ impl CriterionShortfall {
 }
 
 /// One acceptance criterion a handoff does not fully meet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UnmetCriterion {
     /// 1-based index of the task's acceptance criteria.

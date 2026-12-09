@@ -243,6 +243,9 @@ struct Wire {
     prefix_hosts: Mutex<BTreeMap<String, (String, OrbitRuntime)>>,
     /// The id of every task read routed by prefix to a non-owner host.
     by_id_reads: Mutex<Vec<String>>,
+    /// An older owner fixture: its `TaskHandoff` decoder uses
+    /// `deny_unknown_fields` and rejects `unmet_criteria` as an unknown field.
+    reject_unknown_unmet_criteria: Mutex<bool>,
     /// Run once when the next settlement arrives, before the owner answers:
     /// an operator acting while a pass is delivering.
     before_settle: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -406,6 +409,23 @@ impl DrainOwnerTransport for Wire {
                 code: "policy_denied".into(),
                 message: message.clone(),
                 payload: json!({"code": "policy_denied", "message": message}),
+            });
+        }
+        if name == "orbit.drain.claim.settle"
+            && *self.reject_unknown_unmet_criteria.lock().unwrap()
+            && input["settlement"]
+                .get("AcceptHandoff")
+                .and_then(Value::as_object)
+                .is_some_and(|handoff| handoff.contains_key("unmet_criteria"))
+        {
+            let message = "`settlement`: unknown field `unmet_criteria`, expected one of \
+                           `schema_version`, `workspace_id`, `task_id`, `claim_id`, `machine_id`, \
+                           `run_id`, `candidate`, `review`, `execution_summary`, `validation`, \
+                           `footprint_widening`, `owed_criteria`, `regression_from`, `visual`";
+            return Err(OrbitError::RemoteTool {
+                code: orbit_common::RemoteToolCode::InvalidInput,
+                message: message.to_string(),
+                payload: json!({"code": "invalid_input", "message": message}),
             });
         }
         // The owner verifies a handoff against its published pull request,
@@ -798,6 +818,7 @@ impl Pair {
             local: Mutex::default(),
             prefix_hosts: Mutex::default(),
             by_id_reads: Mutex::default(),
+            reject_unknown_unmet_criteria: Mutex::default(),
             before_settle: Mutex::default(),
             before_pull: Mutex::default(),
         });
@@ -1376,7 +1397,7 @@ fn handoff(record: &LocalPullAdmission) -> TaskHandoff {
         validation: vec![],
         footprint_widening: vec![],
         owed_criteria: vec![],
-        unmet_criteria: vec![],
+        unmet_criteria: Some(vec![]),
         regression_from: vec![],
         visual: None,
     }

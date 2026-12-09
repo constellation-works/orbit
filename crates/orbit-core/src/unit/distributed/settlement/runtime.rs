@@ -699,6 +699,7 @@ pub(crate) fn owner_refusal_code(error: &OrbitError) -> Option<String> {
         OrbitError::DeliveryRefused { refusal, .. } => Some(refusal.error_code().to_string()),
         OrbitError::RemoteTool { code, .. } => Some(code.as_str().to_string()),
         OrbitError::ClaimRefused { kind, .. } => Some(kind.message().to_string()),
+        OrbitError::ProtocolSkew(_) => Some(RemoteToolCode::ProtocolSkew.as_str().to_string()),
         _ => None,
     }
 }

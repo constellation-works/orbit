@@ -151,15 +151,16 @@ pub(in crate::executor::automation) fn claim_handoff<
             OrbitError::InvalidInput(format!("invalid implementer output: {defect}"))
         })?
         .unwrap_or_default();
-    // The implement step checked these; the owner records them as the
-    // task's current report when it accepts the handoff.
+    // The implement step checked these when it ran; `None` means no
+    // implementer output was carried (such as a resumed candidate that skipped
+    // implementation), so the owner preserves any prior report instead of
+    // clearing it.
     let unmet_criteria = implementation_output(input)
         .map(orbit_types::workflow::UnmetCriterion::from_output)
         .transpose()
         .map_err(|defect| {
             OrbitError::InvalidInput(format!("invalid implementer output: {defect}"))
-        })?
-        .unwrap_or_default();
+        })?;
     let regression_from = implementation_output(input)
         .map(orbit_types::workflow::implementer_regression_from)
         .transpose()
@@ -196,12 +197,14 @@ pub(in crate::executor::automation) fn claim_handoff<
                 .join("; ")
         ));
     }
-    if !unmet_criteria.is_empty() {
+    if let Some(unmet) = &unmet_criteria
+        && !unmet.is_empty()
+    {
         execution_summary.push_str(&format!(
             "\n\nHanded off unmet: {}.",
             orbit_types::workflow::UnmetCriteriaReport {
                 run_id: context.run_id.clone(),
-                criteria: unmet_criteria.clone(),
+                criteria: unmet.clone(),
             }
             .summary()
         ));
