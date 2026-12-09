@@ -134,13 +134,13 @@ Every line was checked against the right's tools ([ORB-32065]), correcting the i
 
 ## 7. Floor, heartbeat and sweep
 
-Standing seats separate the minimum interval between published cycles, the liveness check, and the just-in-case attention sweep. The floor and heartbeat use the latest cycle publication as their time reference. For cycles with a tracked model launch, the sweep uses the recorded launch time instead; cycles without a launch record use the historical publication-time fallback.
+Standing seats separate the minimum interval between published cycles, the heartbeat due check, and the just-in-case attention sweep. The heartbeat becomes due from the latest cycle publication, or from task creation before the first cycle. The separate `resident_stalled` signal uses the latest checkpoint comment timestamp, or task creation before the first checkpoint, and reports a stall after twice the heartbeat without a checkpoint. It also reports a stall when the last three checkpoints are all `incomplete` or when the workspace's resident cycle routine is disabled. For tracked cycles with a matching model-launch event, the sweep uses the latest recorded launch time. A tracked cycle without a launch event is excluded, as is an untracked cycle with an unchanged checkpoint; only an untracked cycle without an unchanged checkpoint contributes its publication time as a historical fallback. If no eligible model-cycle time exists, the sweep clock falls back to task creation time.
 
 | Setting | Job and due reference | Starts a model | Seat keeper starting value |
 |---|---|---|---|
 | Floor | Minimum time between cycle publications; measured from the latest publication | — | 10 min |
 | Hold | How long a condition stands before it counts | — | 10 min |
-| Heartbeat | Liveness; `resident_stalled` is measured from the latest cycle publication | No, when nothing changed (as today) | 60 min |
+| Heartbeat | Liveness due check uses the latest cycle publication (task creation before the first cycle) | No, when nothing changed (as today) | 60 min |
 | Sweep | Just-in-case attention look; measured from the latest recorded model launch for tracked cycles | Yes when due alone; a coincident sweep can skip only with an unchanged watch baseline, a complete matching attention read and clear skip guards | 360 min (6 h) |
 
 - **None of the values is measured.** They are starting points for the would-wake log (§8) to correct.
