@@ -128,10 +128,22 @@ record. Submit the complete checkpoint record:
     mandate is the human's call.
   - `ended` — the mandate was stopped or taken over for good.
 
-Core, not you, writes an `unchanged` checkpoint when the wake was the
-heartbeat alone, or the heartbeat with a sweep due in the same check, nothing
-you act on changed, no new attention appeared and no request or maintenance notice is open; no model cycle
-starts, so you never write that outcome. A sweep due alone still starts a cycle.
+Core, not you, writes an `unchanged` checkpoint when the wake is the
+heartbeat alone, or the heartbeat with a sweep due in the same check, and every
+skip guard holds: the wake baseline is unchanged, no deadline passed, no
+maintenance notice is open, no request is open (including an open decision the
+baseline still carries), and the previous checkpoint allows a skip (not
+`incomplete` or `handoff`).
+
+For a coincident sweep the sweep's attention read must also be complete —
+neither degraded, truncated, nor missing a covered workspace — and its
+qualifying-item digest must match the last complete digest. A failed or
+incomplete sweep read starts a model cycle even when the visible items are
+identical, and leaves the last complete digest in place for the next complete
+read to compare against.
+
+No model cycle starts on a skip, so you never write that outcome. A sweep due
+alone still starts a cycle.
 
 The cycle's instruction says how to carry standing state, `open-request-cap`
 entries and operator asks. Notes are the cycle's delta, not a recurring status
