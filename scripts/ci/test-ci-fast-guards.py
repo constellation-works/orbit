@@ -327,7 +327,7 @@ jobs:
     def assert_self_tests(self, ran, mode="--guards"):
         expected = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
                     if path.is_file() and path.suffix in (".py", ".sh")
-                    and path.name not in self.NON_GUARD_TEST_FILES
+                    and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
                     and path.name != "test-qa-full-sweep.py"}
         actual = {path.name for path in self.guard_calls.iterdir()} & expected
         self.assertEqual(actual, expected if ran and mode != "--guards-qa" else set())
@@ -1218,8 +1218,8 @@ qa.main()
         inventory = self.scripts / "ci/self_test_inventory.py"
         original_inventory = inventory.read_text()
         inventory.write_text(original_inventory.replace(
-            '"test-visual-fixture-server.py",',
-            '"test-visual-fixture-server.py",\n    "test-example.py",',
+            '"dashboard/test-visual-fixture-server.py",',
+            '"dashboard/test-visual-fixture-server.py",\n    "test-example.py",',
         ))
         listed = subprocess.run(["make", "ci-guards"], cwd=self.root,
                                 env=self.env, text=True, capture_output=True)
@@ -1244,6 +1244,51 @@ qa.main()
         invoked = subprocess.run(["make", "ci-guards"], cwd=self.root,
                                  env=self.env, text=True, capture_output=True)
         self.assertEqual(invoked.returncode, 0, invoked.stdout + invoked.stderr)
+
+    def test_static_self_test_registration_tracks_same_named_suites_by_path(self):
+        """A shared basename in two groups is accounted for per path, for runs and exemptions."""
+        self.prepare_ci()
+        shutil.copy2(SCRIPTS.parents[1] / "Makefile", self.root / "Makefile")
+        for name in ("check-self-test-registration.py", "self_test_inventory.py"):
+            shutil.copy2(SCRIPTS_ROOT / script_path(name), self.scripts / script_path(name))
+        for group in ("ci", "qa"):
+            self.write_executable(self.scripts / group / "test-example.py", "#!/usr/bin/env python3\n")
+
+        guardrails = self.scripts / "ci/ci-guardrails.sh"
+        original_guardrails = guardrails.read_text()
+        inventory = self.scripts / "ci/self_test_inventory.py"
+        original_inventory = inventory.read_text()
+        anchor = 'run_guard "$repo_root/scripts/ci/check-self-test-registration.py"'
+
+        def ci_guards(registered=(), exempt=()):
+            guardrails.write_text(original_guardrails.replace(
+                anchor, anchor + "".join(
+                    f'\n  run_guard "$repo_root/scripts/{group}/test-example.py"' for group in registered)))
+            inventory.write_text(original_inventory.replace(
+                '"dashboard/test-visual-fixture-server.py",',
+                '"dashboard/test-visual-fixture-server.py",' + "".join(
+                    f'\n    "{group}/test-example.py",' for group in exempt)))
+            return subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                  env=self.env, text=True, capture_output=True)
+
+        neither = ci_guards()
+        self.assertNotEqual(neither.returncode, 0, neither.stdout + neither.stderr)
+        self.assertIn("scripts/ci/test-example.py", neither.stderr)
+        self.assertIn("scripts/qa/test-example.py", neither.stderr)
+
+        for registered, missing in (("ci", "qa"), ("qa", "ci")):
+            partial = ci_guards(registered=(registered,))
+            self.assertNotEqual(partial.returncode, 0, partial.stdout + partial.stderr)
+            self.assertIn(f"scripts/{missing}/test-example.py", partial.stderr)
+            self.assertNotIn(f"scripts/{registered}/test-example.py", partial.stderr)
+
+            exempted = ci_guards(exempt=(registered,))
+            self.assertNotEqual(exempted.returncode, 0, exempted.stdout + exempted.stderr)
+            self.assertIn(f"scripts/{missing}/test-example.py", exempted.stderr)
+            self.assertNotIn(f"scripts/{registered}/test-example.py", exempted.stderr)
+
+        both = ci_guards(registered=("ci",), exempt=("qa",))
+        self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
 
     def test_fast_does_not_enumerate_or_compile_tests(self):
         self.prepare_ci()
