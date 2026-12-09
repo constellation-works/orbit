@@ -43,7 +43,8 @@ pub const DEFAULT_LIGHT_DELIVERY_PATHS: &[&str] = &[
     "!plugin/**",
     ".github/**",
     "scripts/ci-*",
-    "scripts/test-*-workflow*.py",
+    "scripts/ci/ci-*",
+    "scripts/**/test-*-workflow*.py",
 ];
 
 /// Task history event: a light-delivery tag applied to a candidate.
