@@ -143,9 +143,10 @@ observed checkpoint restated: `kind`, `subject`, `reason`,
   the same subject. A reworded ask is a new ask and counts from one.
 
 - `restated`: fewer than three. Carry on.
-- `escalate`: do this cycle's one escalation, below.
-- `escalated`: an earlier checkpoint of the run already escalated it. Do not
-  repeat it; wait for the answer.
+- `escalate`: do this cycle's one escalation, below. A `failed` or `refused`
+  escalation leaves the ask here.
+- `escalated`: an earlier checkpoint escalated it with result `ok` or
+  `already_done`. Do not repeat it; wait for the answer.
 - `covered`: an open landing-stop request already asks for the pull request
   an open warn names by a key ending in `pr-<number>` or by `pull_request`
   evidence (`detail.landing_stop_request`; see [step 6](resident-cycle-checkpoint.md#6-status-line-and-warns)). Do not raise another request or post a
@@ -171,9 +172,9 @@ On `escalate`, in this order:
    `blocked` entry, `ref` the decision id or the escalated notice's key. Keep
    the `warn` or `blocked` entry in that checkpoint too, as in every cycle the
    ask stands.
-   - The entries are what keep the next cycles from escalating again, under
-     the counting rules above: only an ordinary observed gap restarts the
-     count, and a reworded ask counts from one.
+   - Only `ok` or `already_done` entries keep the next cycles from escalating
+     again, under the counting rules above: only an ordinary observed gap
+     restarts the count, and a reworded ask counts from one.
 
 ### Request comment shape
 
