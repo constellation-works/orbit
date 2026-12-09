@@ -16,11 +16,11 @@ Two task tags let a documentation or CI change land on the hosted pull-request c
 - `skip-review`: skips before-PR review (`review.timing = before_pr`), before-landing review (`review.timing = before_landing`, `review.before_landing_hosts`), and after-landing delivery-code-review sampling unless a task requires `security-state-review`.
 - `skip-validation`: no local validation. The implementer runs no AGENTS.md gates and no required or final validation commands. Its task context carries no `final_validation_commands`, and its `light_delivery` field names the tags and the allow-list. Orbit's shipped tag instruction says so. Required validation (`candidate_validate`, and `claim_validate` on a claimed leaf) records `skipped_light_delivery`. A handoff without validation logs is accepted.
 
-A tag applies only while every path the final candidate changes since its synchronized base matches `workflow.light_delivery_paths`. Deletions count, and a rename counts as both paths. It also needs every task the candidate delivers to carry the tag. The globs follow `workflow.unlocked_context_paths` (`*` within a component, `**` across components), and a pattern with a leading `!` excludes what it matches. A path is light when some plain pattern matches it and no `!` pattern does. The default covers `docs/**`, Markdown outside `crates/**` and `plugin/**`, `.github/**`, `scripts/ci-*` and `scripts/test-*-workflow*.py`:
+A tag applies only while every path the final candidate changes since its synchronized base matches `workflow.light_delivery_paths`. Deletions count, and a rename counts as both paths. It also needs every task the candidate delivers to carry the tag. The globs follow `workflow.unlocked_context_paths` (`*` within a component, `**` across components), and a pattern with a leading `!` excludes what it matches. A path is light when some plain pattern matches it and no `!` pattern does. The default covers `docs/**`, Markdown outside `crates/**` and `plugin/**`, `.github/**`, `scripts/ci-*`, `scripts/ci/ci-*` and `scripts/**/test-*-workflow*.py`:
 
 ```toml
 [workflow]
-light_delivery_paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+light_delivery_paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 ```
 
 A candidate that changes any other path, or nothing at all, ignores both tags and gets normal review and validation. Each decision is recorded once per candidate in the task's history: `light_delivery_applied` or `light_delivery_ignored`, with the tag, the candidate and the first path outside the list. The decision rests on the Git diff alone, never on what an agent reports it changed.
@@ -51,49 +51,49 @@ The seeded template includes mappings for selected shipped auto-tasks' `auto-tas
 
 ```toml
 [workflow.review_skip_tags."auto-task:agent-guidance-audit"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:auto-task-yield-review"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:architecture-audit"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:delivery-code-review"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:dependency-freshness"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:code-review"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:code-health-sweep"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:doc-duties"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:escape-to-guard"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:friction-curation"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:full-code-review"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:path-risk-review"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:qa-full-sweep"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:qa-sweep"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 
 [workflow.review_skip_tags."auto-task:security-review"]
-paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/test-*-workflow*.py"]
+paths = ["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]
 ```
 
 These mappings apply only to the auto-task that carries its provenance tag. Do not map finding tags such as `code-review`, `delivery-code-review`, `security-review` or `qa-sweep`: fixes filed by those reviews must keep normal agent review. A wider mapping for a future auto-task should remain disabled unless its config includes an appropriate repository-specific guard.

@@ -11,14 +11,33 @@ use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
 use orbit_types::task::{
-    LIGHT_DELIVERY_APPLIED_EVENT, LIGHT_DELIVERY_IGNORED_EVENT, ReviewSkipProfile, SKIP_REVIEW_TAG,
-    SKIP_VALIDATION_TAG,
+    DEFAULT_LIGHT_DELIVERY_PATHS, LIGHT_DELIVERY_APPLIED_EVENT, LIGHT_DELIVERY_IGNORED_EVENT,
+    ReviewSkipProfile, SKIP_REVIEW_TAG, SKIP_VALIDATION_TAG,
 };
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::review_gate_audit::Fixture;
+
+const MOVED_AND_FLAT_CI_PATHS: &[&str] = &[
+    "scripts/ci/ci-guardrails.sh",
+    "scripts/ci/ci-test-affected.py",
+    "scripts/ci/test-pr-state-workflows.py",
+    "scripts/ci/test-website-workflow.py",
+    "scripts/release/test-release-workflow.py",
+    "scripts/ci-await-jobs.py",
+    "scripts/ci-change-scope.sh",
+];
+
+const UNRELATED_SCRIPT_PATHS: &[&str] = &[
+    "scripts/build-budget.py",
+    "scripts/codeql-rust-local.sh",
+    "scripts/release/release-check.sh",
+    "scripts/qa/qa-full-sweep.sh",
+    "scripts/ci/check-ci-macos.sh",
+    "scripts/fixtures/ci-crate-graph.json",
+];
 
 fn git(fixture: &Fixture, args: &[&str]) -> String {
     let mut command = crate::git_test_support::command();
@@ -47,14 +66,7 @@ fn tagged_fixture(required: &str, paths: &[&str]) -> Fixture {
         None,
     )
     .unwrap();
-    git(&fixture, &["reset", "--quiet", "--hard", "main"]);
-    for path in paths {
-        let file = fixture.repo.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, "changed\n").unwrap();
-    }
-    git(&fixture, &["add", "."]);
-    git(&fixture, &["commit", "--quiet", "-m", "candidate"]);
+    commit_paths(&fixture, paths);
     fixture
 }
 
@@ -413,10 +425,143 @@ fn a_mapped_guard_sees_the_candidate_not_the_owners_checkout() {
     assert_eq!(git(&fixture, &["status", "--short"]), status);
 }
 
+fn commit_paths(fixture: &Fixture, paths: &[&str]) {
+    git(fixture, &["reset", "--quiet", "--hard", "main"]);
+    for path in paths {
+        let file = fixture.repo.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "changed\n").unwrap();
+    }
+    git(fixture, &["add", "."]);
+    git(fixture, &["commit", "--quiet", "-m", "candidate"]);
+}
+
+fn grouped_ci_and_workflow_paths_keep_light_delivery_eligibility() {
+    let mut fixture = tagged_fixture("false", MOVED_AND_FLAT_CI_PATHS);
+
+    let validated = validate(&fixture);
+    assert_eq!(validated["decision"], "skipped_light_delivery");
+    assert_eq!(validated["commands"], json!([]));
+
+    fixture.admit();
+    assert_eq!(fixture.input["admission"]["applies"], false);
+    assert_eq!(
+        fixture.input["admission"]["reason"],
+        "skip_review_light_delivery"
+    );
+    let settled = fixture.settle().unwrap();
+    assert_eq!(settled["gate"], "not_required", "{settled}");
+
+    for tag in [SKIP_VALIDATION_TAG, SKIP_REVIEW_TAG] {
+        let recorded = decisions(&fixture, tag);
+        assert_eq!(recorded.len(), 1, "one decision per tag: {recorded:?}");
+        assert_eq!(recorded[0].0, LIGHT_DELIVERY_APPLIED_EVENT);
+    }
+}
+
+fn unrelated_scripts_stay_outside_default_light_delivery() {
+    for path in UNRELATED_SCRIPT_PATHS {
+        let mut fixture = tagged_fixture("true", &[path]);
+
+        let validated = validate(&fixture);
+        assert_eq!(validated["decision"], "passed", "for {path}: {validated}");
+        assert_eq!(validated["commands"], json!(["true"]));
+
+        fixture.admit();
+        assert_eq!(fixture.input["admission"]["applies"], true, "for {path}");
+        assert_eq!(fixture.input["admission"]["decision"], "admitted");
+
+        for tag in [SKIP_VALIDATION_TAG, SKIP_REVIEW_TAG] {
+            let recorded = decisions(&fixture, tag);
+            assert_eq!(recorded.len(), 1, "one decision per tag: {recorded:?}");
+            assert_eq!(recorded[0].0, LIGHT_DELIVERY_IGNORED_EVENT);
+            assert!(
+                recorded[0].1.contains(path),
+                "history names {path}: {}",
+                recorded[0].1
+            );
+        }
+    }
+}
+
+fn seeded_mapped_fixture(tag: &str, paths: &[&str]) -> Fixture {
+    let mut fixture = Fixture::new_with_required_commands(&["true"]);
+    let global = fixture._root.path().join("global");
+    orbit_config::seed_default_config(&global.join("config.toml"), None).unwrap();
+    fixture.runtime =
+        orbit_core::composition::from_roots(&global, &fixture.repo.join(".orbit")).unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec![tag.into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    commit_paths(&fixture, paths);
+    fixture
+}
+
+fn seeded_review_skip_tags_cover_grouped_ci_and_reject_unrelated_scripts() {
+    let mut allowed =
+        seeded_mapped_fixture("auto-task:delivery-code-review", MOVED_AND_FLAT_CI_PATHS);
+    let profiles = allowed.runtime.review_skip_settings();
+    let expected: Vec<String> = DEFAULT_LIGHT_DELIVERY_PATHS
+        .iter()
+        .map(|pattern| (*pattern).to_string())
+        .collect();
+    let seeded_tags: Vec<&str> = profiles.tags().collect();
+    assert_eq!(
+        seeded_tags.len(),
+        15,
+        "all seeded profiles load: {seeded_tags:?}"
+    );
+    for (tag, profile) in profiles.entries() {
+        assert_eq!(
+            profile.paths, expected,
+            "seeded profile for `{tag}` matches DEFAULT_LIGHT_DELIVERY_PATHS"
+        );
+    }
+
+    allowed.admit();
+    assert_eq!(allowed.input["admission"]["applies"], false);
+    assert_eq!(
+        allowed.input["admission"]["reason"],
+        "skip_review_light_delivery"
+    );
+    let settled = allowed.settle().unwrap();
+    assert_eq!(settled["gate"], "not_required", "{settled}");
+    let recorded = decisions(&allowed, "auto-task:delivery-code-review");
+    assert_eq!(recorded.len(), 1, "{recorded:?}");
+    assert_eq!(recorded[0].0, LIGHT_DELIVERY_APPLIED_EVENT);
+
+    let mut outside = seeded_mapped_fixture(
+        "auto-task:doc-duties",
+        &["scripts/release/release-check.sh"],
+    );
+    outside.admit();
+    assert_eq!(outside.input["admission"]["applies"], true);
+    assert_eq!(outside.input["admission"]["decision"], "admitted");
+    let ignored = decisions(&outside, "auto-task:doc-duties");
+    assert_eq!(ignored.len(), 1, "{ignored:?}");
+    assert_eq!(ignored[0].0, LIGHT_DELIVERY_IGNORED_EVENT);
+    assert!(
+        ignored[0].1.contains("scripts/release/release-check.sh"),
+        "history names outside path: {}",
+        ignored[0].1
+    );
+}
+
 crate::scenario_table!(
     light_delivery_scenarios,
     docs_only_candidate_skips_validation_and_every_review,
     a_path_outside_the_allow_list_ignores_both_tags,
+    grouped_ci_and_workflow_paths_keep_light_delivery_eligibility,
+    unrelated_scripts_stay_outside_default_light_delivery,
+    seeded_review_skip_tags_cover_grouped_ci_and_reject_unrelated_scripts,
     unguarded_mapped_delivery_preview_is_read_only,
     a_mapped_guard_sees_the_candidate_not_the_owners_checkout,
 );
