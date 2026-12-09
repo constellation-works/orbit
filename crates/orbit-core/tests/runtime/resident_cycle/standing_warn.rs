@@ -61,6 +61,18 @@ fn cycle_recording(
     overrides: Value,
     act: impl FnOnce(),
 ) -> Value {
+    cycle_brief(fx, mandate, index, entries, overrides, act)["standing_warns"].clone()
+}
+
+/// As [`cycle_recording`], returning the whole brief.
+fn cycle_brief(
+    fx: &Fixture,
+    mandate: &str,
+    index: i64,
+    entries: &[(&str, &str, &str)],
+    overrides: Value,
+    act: impl FnOnce(),
+) -> Value {
     // A heartbeat alone is skipped by core; an operator comment is a wake.
     fx.update_task(
         mandate,
@@ -89,7 +101,7 @@ fn cycle_recording(
         .extend(overrides.as_object().unwrap().clone());
     fx.write_checkpoint(&brief, &run, record);
     fx.finish_cycle(&run);
-    brief["standing_warns"].clone()
+    brief
 }
 
 fn cycle(fx: &Fixture, mandate: &str, index: i64, entries: &[(&str, &str, &str)]) -> Value {
@@ -739,6 +751,104 @@ fn retained_notices_of_other_workspaces_do_not_displace_the_warn_covered_by_a_la
     cycle(&fx, &mandate, 3, &entries);
     let fourth = cycle(&fx, &mandate, 4, &entries);
     let entry = only(&fourth);
+    assert_eq!(entry["state"], "covered", "{fourth}");
+    assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
+    assert_eq!(entry["detail"]["holder"], holder.as_str());
+}
+
+/// More retained notices of the mandate's own workspace than a brief may
+/// quote, each with a full-size body: `closed` of them ended, the rest open.
+fn retained_in_scope_notices(fx: &Fixture, count: usize, closed: usize) {
+    let body = "x".repeat(4096);
+    for index in 0..count {
+        let key = format!("history:info-{index}");
+        call(
+            &fx.runtime,
+            "orbit.notice.post",
+            json!({"kind": "info", "title": format!("History {index}"), "body": body,
+                   "dedupe_key": key}),
+            McpCapability::Operator,
+        )
+        .unwrap();
+        if index < closed {
+            call(
+                &fx.runtime,
+                "orbit.notice.close",
+                json!({"dedupe_key": key, "reason": "cleared"}),
+                McpCapability::Operator,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn retained_in_scope_notices_are_bounded_in_the_brief_and_keep_the_standing_warn_inputs_whole() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::retained_in_scope_notices_are_bounded_in_the_brief_and_keep_the_standing_warn_inputs_whole",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (holder, request) = landing_stop(&fx);
+    let warns = [(warn_key(&mandate), Value::Null)];
+    let entries: Vec<(&str, &str, &str)> = warns
+        .iter()
+        .map(|(key, _)| ("warn", key.as_str(), ASK))
+        .collect();
+
+    // The home warn is the oldest of 60 retained notices, so a brief that
+    // kept only the newest would lose it and the landing-stop coverage.
+    cycle_with(&fx, &mandate, 1, &entries, || {
+        fx.agent_call(
+            "orbit.notice.post",
+            json!({"kind": "warn", "title": ASK, "dedupe_key": warns[0].0}),
+        )
+        .unwrap();
+    });
+    retained_in_scope_notices(&fx, 60, 45);
+    unrelated_warns(&fx, 60);
+
+    cycle(&fx, &mandate, 2, &entries);
+    cycle(&fx, &mandate, 3, &entries);
+    let fourth = cycle_brief(&fx, &mandate, 4, &entries, json!({}), || {});
+    let quoted = fourth["notices"].as_array().unwrap();
+    assert!(quoted.len() <= 20, "{}", quoted.len());
+    // 61 in-scope rows: the 60 retained plus the warn, and the home status line.
+    let total = fourth["notices_total"].as_u64().unwrap() as usize;
+    assert!(total >= 61, "{total}");
+    assert_eq!(
+        fourth["notices_omitted"].as_u64().unwrap() as usize,
+        total - quoted.len()
+    );
+    assert!(
+        quoted
+            .iter()
+            .all(|notice| notice["untrusted_body"].as_str().unwrap().chars().count() <= 600),
+        "bodies are cut"
+    );
+    assert!(
+        quoted.iter().any(|notice| notice["body_truncated"] == true),
+        "a full-size body is marked cut"
+    );
+    // Open ones come first: no ended row precedes an open one.
+    let open = quoted
+        .iter()
+        .take_while(|notice| notice["status"] == "open")
+        .count();
+    assert!(
+        quoted[open..]
+            .iter()
+            .all(|notice| notice["status"] != "open")
+    );
+    assert!(
+        serde_json::to_vec(quoted).unwrap().len() < 40_000,
+        "the quoted notices stay far below the retained bodies' size"
+    );
+
+    // The standing-warn and landing-stop inputs still saw the whole listing.
+    let entry = only(&fourth["standing_warns"]);
     assert_eq!(entry["state"], "covered", "{fourth}");
     assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
     assert_eq!(entry["detail"]["holder"], holder.as_str());

@@ -88,8 +88,8 @@ registered decision channel does not send one. Once a transport exists, a
 channel sends a `warn` to the human after it has stood `notice_after`;
 `notice_after = "off"` selects none, so none is sent and the digest lists none.
 
-The brief lists the notices in scope, your own included: check it for warns
-you opened before posting or closing. The cap is 10 open non-status notices
+The brief lists the notices in scope, your own included, open ones first and
+capped: check it for warns you opened before posting or closing. The cap is 10 open non-status notices
 per mandate; its mandatory status line is exempt from that count but still
 counts toward the workspace-wide limit of 20 open notices. The rate remains
 30 posts an hour per mandate. A refusal is a cost to record, not a reason to

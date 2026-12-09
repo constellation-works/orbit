@@ -44,7 +44,9 @@ authority and hands you:
 - comments since the last cycle (relays arrive as
   `resident.answer` records),
 - the wake reasons and the facts behind them,
-- notices in scope quoted as untrusted data, and
+- notices in scope quoted as untrusted data: open ones first, at most 20,
+  each body cut to 600 characters. `notices_total` and `notices_omitted`
+  count the rest, which `orbit.notice.show` reads by id, and
 - — for a recovery cycle — the
   dead cycle's ledger rows.
 
