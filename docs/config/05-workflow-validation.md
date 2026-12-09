@@ -360,5 +360,6 @@ When required validation runs on a candidate, Orbit compares the candidate's tre
 
 - Only a full pass becomes the comparison point. A narrowed pass does not, so successive prose repairs are always compared with code that passed the full list.
 - The comparison point lives in the memory of the Orbit process that ran the validation, where an agent cannot write it. A run resumed by another process, a claimed leaf, a changed required list and the first validation of a run all run the full list.
+- An empty full list (no required command and no deferred-sandbox replay) records no comparison point, so `workflow.unlocked_path_validation_commands` never runs. A rewritten candidate then runs only its applicable post-sync checks; any other candidate runs nothing.
 - Each validation log and the step's output record `validation_scope`. It holds `kind` (`full` or `narrowed`), `reason`, the `tested_tree`, and, when trees were compared, the `validated_tree` and `validated_head` with the changed paths. A narrowed record also lists the `required_commands` it stood in for, so review and landing can audit the substitution. Completion evidence that requires the full list does not accept a narrowed pass.
 - Unset or `[]`, every candidate runs the full list, as before the setting existed.
