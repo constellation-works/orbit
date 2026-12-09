@@ -51,13 +51,13 @@ pub(crate) const MAX_EXPIRY_HOURS_ORCHESTRATOR_INFO: u32 = 168;
 pub(crate) const MAX_EXPIRY_HOURS_AGENT: u32 = 24;
 
 /// The former `notice.max_title_chars` default, fixed when the key was removed [ORB-22808].
-pub(crate) const MAX_TITLE_CHARS: u32 = 120;
+pub(crate) const MAX_TITLE_CHARS: u32 = orbit_common::governance::notice::NOTICE_TITLE_MAX_CHARS;
 
 /// The former `notice.max_body_bytes` default, fixed when the key was removed [ORB-22808].
 pub(crate) const MAX_BODY_BYTES: u32 = 4096;
 
 /// The former `notice.max_evidence` default, fixed when the key was removed [ORB-22808].
-pub(crate) const MAX_EVIDENCE: u32 = 8;
+pub(crate) const MAX_EVIDENCE: u32 = orbit_common::governance::notice::NOTICE_EVIDENCE_MAX_ITEMS;
 
 /// The former `notice.max_open_per_workspace` default, fixed when the key was removed [ORB-22808].
 pub(crate) const MAX_OPEN_PER_WORKSPACE: u32 = 20;

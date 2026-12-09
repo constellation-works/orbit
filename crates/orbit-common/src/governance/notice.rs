@@ -30,6 +30,15 @@ pub const NOTICE: NounSpec<NoticeVerb> = NounSpec {
     operations: NOTICE_OPERATIONS,
 };
 
+/// The longest notice title a post accepts, in characters.
+pub const NOTICE_TITLE_MAX_CHARS: u32 = 120;
+
+/// The most evidence references one notice post carries.
+pub const NOTICE_EVIDENCE_MAX_ITEMS: u32 = 8;
+
+/// The longest evidence value, in characters.
+pub const NOTICE_EVIDENCE_VALUE_MAX_CHARS: u32 = 256;
+
 const SCOPES: &[EnumValue] = &[EnumValue::plain("workspace"), EnumValue::plain("global")];
 
 const KINDS: &[EnumValue] = &[
@@ -69,7 +78,7 @@ const POST_PARAMS: &[ParamSpec] = &[
     required(free_text(both(
         "title",
         ParamType::String,
-        "One-line title (1-120 chars, no control chars).",
+        "One-line title (1-120 chars; not a placeholder).",
         CliArgKind::flag("title"),
         "One-line title",
     ))),

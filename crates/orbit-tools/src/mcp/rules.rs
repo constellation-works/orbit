@@ -69,6 +69,7 @@ pub(crate) fn builtin_mcp_rules_with_route(name: &str, id_route: McpIdRoute) -> 
     let input_decoration = match name {
         "orbit.friction" => McpInputDecoration::Friction,
         "orbit.search" => McpInputDecoration::Search,
+        "orbit.notice.post" => McpInputDecoration::NoticePost,
         _ => McpInputDecoration::None,
     };
     McpToolRules {

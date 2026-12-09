@@ -234,3 +234,74 @@ pub(super) fn post_parse_refusals_come_from_core() {
     .unwrap();
     assert_eq!(numeric_string["outcome"], "created");
 }
+
+/// A resident's wasted posts: an evidence type the tool does not accept names
+/// the accepted ones, an over-long title names the limit, and a placeholder
+/// title is refused before it reaches the fleet.
+pub(super) fn post_refuses_bad_evidence_type_long_title_and_placeholder_title() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let operator = session(McpCapability::Operator);
+
+    let error = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({"kind": "info", "title": "Bad evidence",
+               "evidence": [{"type": "attention", "value": "att_1"}]}),
+        &operator,
+    )
+    .expect_err("an unsupported evidence type is refused");
+    assert!(error.starts_with("notice_invalid_field"), "{error}");
+    assert!(
+        error.contains(
+            "evidence type `attention` is not one of task, run, friction, pull_request, decision, url, commit"
+        ),
+        "{error}"
+    );
+
+    let long_title = "t".repeat(121);
+    let error = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({"kind": "info", "title": long_title}),
+        &operator,
+    )
+    .expect_err("a title over 120 characters is refused");
+    assert!(error.starts_with("notice_limit_exceeded"), "{error}");
+    assert!(
+        error.contains("(120)") && error.contains("121 characters"),
+        "{error}"
+    );
+
+    for title in [
+        "{{title}}",
+        "<title>",
+        "${TITLE}",
+        "TBD",
+        "  Title  ",
+        "n/a",
+    ] {
+        let error = call(
+            &runtime,
+            "orbit.notice.post",
+            json!({"kind": "info", "title": title}),
+            &operator,
+        )
+        .expect_err("a placeholder title is refused");
+        assert!(
+            error.starts_with("notice_invalid_field"),
+            "{title}: {error}"
+        );
+        assert!(error.contains("placeholder"), "{title}: {error}");
+    }
+
+    let posted = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({"kind": "info", "title": "Title lookups are slow on ws_orbit",
+               "evidence": [{"type": "url", "value": "https://example.test/x"}]}),
+        &operator,
+    )
+    .unwrap();
+    assert_eq!(posted["outcome"], "created");
+}

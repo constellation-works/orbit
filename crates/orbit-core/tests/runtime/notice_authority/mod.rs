@@ -29,6 +29,7 @@ use managed_run::{
 use posting::{
     lost_reply_retries_bypass_a_reached_post_rate_only_for_the_latest_request,
     lost_reply_retries_preserve_editor_and_corroborator_state, post_parse_refusals_come_from_core,
+    post_refuses_bad_evidence_type_long_title_and_placeholder_title,
 };
 
 /// Synthetic worker credential. The macOS guard refuses `claude` unless
@@ -1400,6 +1401,7 @@ crate::scenario_table!(
     close_preserves_corroboration_committed_after_close_read,
     linked_task_this_owner_does_not_hold_is_refused,
     post_parse_refusals_come_from_core,
+    post_refuses_bad_evidence_type_long_title_and_placeholder_title,
     list_limit_and_order_follow_the_shared_rules,
     list_uses_the_shared_default_limit,
     cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick,
