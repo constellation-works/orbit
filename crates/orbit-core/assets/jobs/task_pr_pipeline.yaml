@@ -686,9 +686,13 @@ spec:
     # ORB-13989: a reviewer commit on the rebased head is revalidated exactly
     # like `review_validate` before it is republished. A baseline-red failure
     # holds the task in backlog with the old published PR unchanged; the
-    # failing rebased head is not pushed.
+    # failing rebased head is not pushed. ORB-34289: every applied round runs
+    # it, with or without a reviewer commit, so the post-sync build check
+    # gates each rewritten head a round republishes; `candidate_validate`
+    # records a no-op for a head that is unchanged and not rewritten. A `when:`
+    # may not read `complete_pr`, so that step makes the call.
     - id: re_review_validate
-      when: "{{ steps.re_review_gate_settle.output.reviewer_fixed }} == true"
+      when: "{{ steps.re_review_gate_admit.output.applies }} == true"
       target: activity:candidate_validate
       default_input:
         job_run_id: "{{ steps.worktree.output.job_run_id }}"
@@ -795,7 +799,7 @@ spec:
         admission: "{{ steps.re_review_gate_admit_2.output }}"
 
     - id: re_review_validate_2
-      when: "{{ steps.re_review_gate_settle_2.output.reviewer_fixed }} == true"
+      when: "{{ steps.re_review_gate_admit_2.output.applies }} == true"
       target: activity:candidate_validate
       default_input:
         job_run_id: "{{ steps.worktree.output.job_run_id }}"
@@ -803,6 +807,7 @@ spec:
         workspace_path: "{{ steps.worktree.output.workspace_path }}"
         base_sha: "{{ steps.complete_reviewed_pr.output.rebased.base_sha }}"
         base_ref: "{{ steps.complete_reviewed_pr.output.rebased.base_ref }}"
+        base_synchronized: "{{ steps.complete_reviewed_pr.output.rebased.rewritten }}"
         ownership_base_sha: "{{ steps.re_review_gate_settle_2.output.implementation_head_sha }}"
 
     - id: re_push_2

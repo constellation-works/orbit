@@ -59,11 +59,24 @@ impl Candidate {
     }
 
     fn validate(&self, base_synchronized: Option<bool>) -> Result<Value, OrbitError> {
+        self.validate_from(base_synchronized, None)
+    }
+
+    /// Validate with the re-review's `ownership_base_sha` pinned to the head
+    /// the reviewer began on.
+    fn validate_from(
+        &self,
+        base_synchronized: Option<bool>,
+        ownership_base_sha: Option<&str>,
+    ) -> Result<Value, OrbitError> {
         let mut input = json!({
             "job_run_id": RUN, "completed_task_ids": [TASK],
             "workspace_path": self.checkout.path,
             "base_ref": BASE, "base_sha": self.base_sha,
         });
+        if let Some(head) = ownership_base_sha {
+            input["ownership_base_sha"] = json!(head);
+        }
         if let Some(synchronized) = base_synchronized {
             input["base_synchronized"] = json!(synchronized);
         }
@@ -170,6 +183,32 @@ fn an_overlapping_check_runs_first_and_once() {
     );
 }
 
+/// A re-review round that passed without a repair leaves the head it began
+/// on: unrewritten, it adds no build [ORB-34289]; rewritten, it still runs
+/// the post-sync check before the required list.
+fn a_repair_free_re_review_head_builds_only_when_rewritten() {
+    isolated_in(
+        module_path!(),
+        "a_repair_free_re_review_head_builds_only_when_rewritten",
+        || {
+            let mut candidate = Candidate::new();
+            candidate.rebase_onto_new_base("base.rs");
+            let head = git(&candidate.checkout.path, &["rev-parse", "HEAD"]);
+            for flag in [Some(false), None] {
+                let output = candidate
+                    .validate_from(flag, Some(&head))
+                    .expect("an unchanged head runs nothing");
+                assert_eq!(output["decision"], "skipped_unchanged_candidate");
+                assert!(candidate.take_trace().is_empty());
+            }
+            let error = candidate
+                .validate_from(Some(true), Some(&head))
+                .expect_err("a rewritten head runs the failing post-sync check");
+            assert!(error.to_string().contains("E0063"), "{error}");
+        },
+    );
+}
+
 /// An unchanged base keeps the required list as written, overlap included.
 fn an_unsynchronized_candidate_keeps_the_required_order() {
     isolated_in(
@@ -187,6 +226,25 @@ fn an_unsynchronized_candidate_keeps_the_required_order() {
             let trace = candidate.take_trace();
             assert_eq!(trace[..2], ["check", "guard"], "{trace:?}");
             assert_eq!(trace.iter().filter(|line| *line == "check").count(), 1);
+        },
+    );
+}
+
+/// A reviewer commit past the pinned head is validated even when the base was
+/// not rewritten.
+fn a_repaired_re_review_head_still_runs_the_required_list() {
+    isolated_in(
+        module_path!(),
+        "a_repaired_re_review_head_still_runs_the_required_list",
+        || {
+            let candidate = Candidate::new();
+            let head = git(&candidate.checkout.path, &["rev-parse", "HEAD"]);
+            commit_file(&candidate.checkout.path, "fix.rs", "fn fix() {}\n");
+            let output = candidate
+                .validate_from(Some(false), Some(&head))
+                .expect("the repaired head passes");
+            assert_eq!(output["decision"], "passed", "{output}");
+            assert_eq!(candidate.take_trace(), ["required"]);
         },
     );
 }
@@ -215,6 +273,14 @@ fn post_sync_check_contracts() {
             (
                 "an_unsynchronized_candidate_keeps_the_required_order",
                 an_unsynchronized_candidate_keeps_the_required_order,
+            ),
+            (
+                "a_repair_free_re_review_head_builds_only_when_rewritten",
+                a_repair_free_re_review_head_builds_only_when_rewritten,
+            ),
+            (
+                "a_repaired_re_review_head_still_runs_the_required_list",
+                a_repaired_re_review_head_still_runs_the_required_list,
             ),
         ]);
     });

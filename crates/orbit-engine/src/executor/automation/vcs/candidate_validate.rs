@@ -49,6 +49,12 @@
 //! ahead of the required list, so a rebase that merges cleanly but no longer
 //! builds fails here and never reaches the push.
 //!
+//! [ORB-34289] A candidate that is still the `ownership_base_sha` head and was
+//! not rewritten onto new base commits has nothing new to validate: the step
+//! records `skipped_unchanged_candidate` and runs no command. A completion
+//! re-review round that passes without a repair over an unrewritten head
+//! therefore adds no build, while a rewritten one runs the post-sync checks.
+//!
 //! [ORB-16855] A candidate whose delivered tasks all carry `skip-validation`
 //! and whose every changed path since `base_sha` matches
 //! `workflow.light_delivery_paths` runs no command: the decision is
@@ -82,6 +88,9 @@ use crate::context::{
 };
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
 
+/// The decision of a candidate with nothing new to validate [ORB-34289].
+const SKIPPED_UNCHANGED_CANDIDATE: &str = "skipped_unchanged_candidate";
+
 /// Run the workspace's required commands on the owner's committed candidate
 /// and attach one captured log per command to every task the run delivers.
 ///
@@ -111,6 +120,10 @@ where
         Some(ownership_base) => Some(attribute_reviewed_paths(host, input, &ownership_base)?),
         None => None,
     };
+    let env = host.process_env();
+    if let Some(output) = unchanged_candidate(&env, input, owned_paths.as_deref())? {
+        return Ok(output);
+    }
     let replays = match completed_task_ids_from_input(input) {
         Some(task_ids) => deferred_replays(host, &task_ids)?,
         None => Vec::new(),
@@ -156,7 +169,7 @@ where
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
 
     let branch = git_output(
-        &host.process_env(),
+        &env,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
@@ -386,6 +399,42 @@ where
         output["owned_paths"] = json!(owned_paths);
     }
     Ok(output)
+}
+
+/// The no-op output for a candidate that is the `ownership_base_sha` head and
+/// was not rewritten onto new base commits, `None` for any other candidate.
+fn unchanged_candidate(
+    env: &orbit_common::Env,
+    input: &Value,
+    owned_paths: Option<&[String]>,
+) -> Result<Option<Value>, OrbitError> {
+    if input.get("base_synchronized").and_then(Value::as_bool) == Some(true) {
+        return Ok(None);
+    }
+    let (Some(ownership_base), Some(workspace_path)) = (
+        input_string_field(input, "ownership_base_sha"),
+        input_string_field(input, "workspace_path"),
+    ) else {
+        return Ok(None);
+    };
+    let head = git_output(
+        env,
+        std::path::Path::new(&workspace_path),
+        &["rev-parse", "HEAD"],
+    )?;
+    if head != ownership_base.trim() {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "phase": "validate",
+        "decision": SKIPPED_UNCHANGED_CANDIDATE,
+        "note": "the candidate is unchanged since its last validated head and was not \
+                 rewritten onto new base commits; nothing new to validate",
+        "commands": [],
+        "validation": [],
+        "tested_head": head,
+        "owned_paths": owned_paths.unwrap_or_default(),
+    })))
 }
 
 /// Put `workflow.post_sync_check_commands` ahead of `commands` when the input
