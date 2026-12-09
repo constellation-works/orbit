@@ -356,6 +356,89 @@ class DashboardLastItemStretchTests(unittest.TestCase):
                     finally:
                         self.task_detail.write_text(original, encoding="utf-8")
 
+    def test_rejects_direct_child_has_growth_and_fixed_height(self):
+        original = self.task_detail.read_text(encoding="utf-8")
+        selectors = (
+            ".task-run-list > *:has(.task-run-error)",
+            ".history-kv-list > *:has(.cf-row)",
+            ".history-kv-list > div:has(.cf-row)",
+            ".row-detail .ac-list > *:has(.ac-row)",
+        )
+        declarations = (
+            ("flex: 1", "lets a stacked item"),
+            ("height: 8rem", "gives a stacked item a fixed height"),
+        )
+        for selector in selectors:
+            for declaration, expected_error in declarations:
+                with self.subTest(selector=selector, declaration=declaration):
+                    self.task_detail.write_text(
+                        original + f"{selector} {{ {declaration}; }}\n",
+                        encoding="utf-8",
+                    )
+                    try:
+                        result = self.run_guard()
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn(expected_error, result.stderr)
+                    finally:
+                        self.task_detail.write_text(original, encoding="utf-8")
+
+    def test_has_inner_classes_are_not_subject_classes(self):
+        # Grid: a :has(...) argument naming the container does not align it.
+        source = self.task_detail.read_text(encoding="utf-8")
+        self.task_detail.write_text(
+            source.replace(
+                ".artifacts-list { display: grid; align-content: start; }",
+                ".artifacts-list { display: grid; }\n.other:has(.artifacts-list) { align-content: start; }",
+            ),
+            encoding="utf-8",
+        )
+        try:
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(".artifacts-list needs align-content:start", result.stderr)
+        finally:
+            self.task_detail.write_text(source, encoding="utf-8")
+
+        # Flex: a non-item subject with the item class only inside :has(...)
+        # targets something inside the subject, not a stacked item.
+        original = self.task_detail.read_text(encoding="utf-8")
+        non_subject_rules = (
+            ".task-run-list .task-run-note:has(.task-run) { flex: 1; }\n",
+            ".task-run-list > .task-run-note:has(.task-run) { flex: 1; }\n",
+        )
+        for rule in non_subject_rules:
+            with self.subTest(rule=rule):
+                self.task_detail.write_text(original + rule, encoding="utf-8")
+                try:
+                    result = self.run_guard()
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                finally:
+                    self.task_detail.write_text(original, encoding="utf-8")
+
+        # Card: a non-card subject with .card only inside :has(...) is not a card.
+        components = self.root / "crates/orbit-web/assets/dashboard/css/components.css"
+        components.write_text(".chip:has(.card) { flex: 1; }\n", encoding="utf-8")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        # Positive controls: the subject class outside :has(...) still counts.
+        components.write_text(".card:has(.chip) { flex: 1; }\n", encoding="utf-8")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("lets comment cards grow", result.stderr)
+        components.write_text(".card { padding: 12px; }\n", encoding="utf-8")
+
+        self.task_detail.write_text(
+            original + ".task-run-list .task-run:has(.task-run-note) { flex: 1; }\n",
+            encoding="utf-8",
+        )
+        try:
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("lets a stacked item", result.stderr)
+        finally:
+            self.task_detail.write_text(original, encoding="utf-8")
+
     def test_filtered_descendant_end_item_distinguishes_run_items(self):
         original = self.task_detail.read_text(encoding="utf-8")
         cases = (

@@ -174,7 +174,7 @@ def strip_has_blocks(selector):
 
 
 def positive_class_names(selector):
-    return class_names(strip_not_blocks(selector))
+    return class_names(strip_has_blocks(strip_not_blocks(selector)))
 
 
 def positive_compound_class_names(compound):
@@ -214,20 +214,22 @@ def compound_matches_item(compound, stack):
         if names and not (names & item_classes):
             return False
         if not names:
-            element = re.match(r"[A-Za-z][\w-]*", compound)
-            if element is None and compound != "*" and not compound.startswith((":", "*:")):
+            subject = strip_has_blocks(compound).strip()
+            element = re.match(r"[A-Za-z][\w-]*", subject)
+            if element is None and subject != "*" and not subject.startswith((":", "*:")):
                 return False
             if element is not None and element.group().lower() not in stack.child_tags:
                 return False
-        element = re.match(r"[A-Za-z][\w-]*", compound)
+        element = re.match(r"[A-Za-z][\w-]*", strip_has_blocks(compound).strip())
         return element is None or element.group().lower() in stack.child_tags
-    end_item = END_ITEM.search(strip_not_blocks(compound))
+    stripped = strip_has_blocks(compound).strip()
+    end_item = END_ITEM.search(strip_not_blocks(stripped))
     if stack.child == "li":
-        return compound == "*" or re.match(r"li(?![\w-])", compound) is not None or bool(end_item)
+        return compound == "*" or stripped == "*" or re.match(r"li(?![\w-])", compound) is not None or bool(end_item)
     child_class = stack.child.removeprefix(".")
     names = positive_class_names(compound)
     aliases = {child_class, *(name.removeprefix(".") for name in stack.child_aliases)}
-    return compound == "*" or bool(names & aliases) or bool(end_item)
+    return compound == "*" or stripped == "*" or bool(names & aliases) or bool(end_item)
 
 
 def direct_child(selector, stack, *, all_items=False):
