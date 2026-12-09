@@ -67,6 +67,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     unmet_criteria_hold,
     an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
+    an_in_progress_task_with_an_active_report_gets_usable_settlement_guidance,
     an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy,
     blocked_task_without_authored_plan_recovers_via_remedy,
     an_unreadable_unmet_criteria_report_holds_settlement_fail_closed,
@@ -1034,6 +1035,44 @@ fn cli_update_task(
         task::Command::Operation(TaskVerb::Update, task::Input::new(map)),
     )
     .map(|_| ())
+}
+
+fn an_in_progress_task_with_an_active_report_gets_usable_settlement_guidance() {
+    let fx = Fixture::new();
+    let task = fx.add_task(
+        "Return to work with a shortfall",
+        TaskStatus::Review,
+        &[721],
+    );
+    fx.report_partial_criterion(&task);
+    cli_update_task(
+        &fx.runtime,
+        json!({
+            "id": task,
+            "status": "in-progress",
+            "plan": "Finish criterion 2",
+            TASK_CLI_OPTIONS_PARAM: {},
+        }),
+    )
+    .expect("review can return to work with a plan");
+    fx.merge(721, &task, BOT, &fx.base.clone());
+    let error = fx.settle_err(&task, "in-progress active report");
+    assert!(error.contains("criterion 2 partial"), "{error}");
+    assert!(
+        error.contains("stays in-progress") && error.contains("continue work"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("approve the task") && !error.contains("held for review"),
+        "{error}"
+    );
+    fx.assert_status(
+        &task,
+        TaskStatus::InProgress,
+        "settlement preserves in-progress",
+    );
+    fx.clear_unmet_criteria(&task);
+    assert_eq!(fx.settle_one(&task).pr_number, 721);
 }
 
 fn an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy() {
