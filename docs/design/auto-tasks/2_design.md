@@ -351,12 +351,39 @@ recently**. This `code-review` rotation includes source, tests, documentation
 and authored assets, including files at the root; its partition rule is
 separate from the code-only `full-code-review` area rule. A module's ID is its
 selectors; a module whose boundaries shift (it grows past the bound and is
-split, or a new file moves a file-set chunk boundary) inherits the
-last-reviewed time of the records covering every one of its files that existed
-at their pinned SHAs. Files added since do not make it never-reviewed; the
-commit count reaches them. A file that existed at the record's pinned SHA but
-was in no recorded module, or a module made only of newer files, stays
-never-reviewed.
+split, or a new file moves a file-set chunk boundary) inherits from the records
+covering its files. A file is covered when it is in the file set of some
+recorded module at that module's own pinned SHA; a module with no covered file
+is never-reviewed. Otherwise the baseline is the covering record with the
+oldest last-reviewed time (the smaller task ID on a tie). Its time and pinned
+SHA are the inherited baseline, and its SHA is the single eligibility cutoff:
+each uncovered file is tested only at that SHA, never at a newer covering
+record's. A file present at the cutoff keeps the module never-reviewed; a file
+absent there was added after the baseline review, does not disqualify, and the
+commit count from the same SHA reaches it, even when it already existed at a
+newer covering record's SHA. The count baseline and the cutoff are therefore
+one SHA.
+
+Worked fixture, reproducible in a scratch repository:
+
+```sh
+git init -q fx && cd fx
+echo a > A && echo e > E && git add A E && git commit -qm s1 && S1=$(git rev-parse HEAD)
+echo c > C && git add C && git commit -qm "add C"          # in no record
+echo b > B && git add B && git commit -qm s2 && S2=$(git rev-parse HEAD)
+echo d > D && git add D && git commit -qm head             # all-new file
+```
+
+Records: R1 (older, pinned `S1`) covered `A` (`E` is in no record); R2 (pinned `S2`) covered `B` in a
+different chunk. Verdicts for the shifted module, with `git cat-file -e
+<cutoff>:<path>` as the existence test and `git rev-list --count
+<cutoff>..HEAD -- <paths>` as the count:
+
+| Current module | Covering records | Baseline, cutoff | Uncovered files at cutoff | Verdict |
+| --- | --- | --- | --- | --- |
+| `A B C` | R1, R2 | R1, `S1` | `C` absent | inherits R1's time and `S1`; count 2: the `add C` and `s2` commits |
+| `A B C E` | R1, R2 | R1, `S1` | `E` present | never-reviewed |
+| `D` | none | none | not applicable | never-reviewed (all new) |
 
 The rotation state is durable and artifact-carried. Each completed run
 attaches `reviewed-modules.json` (`schema_version`, the pinned SHA, and per
