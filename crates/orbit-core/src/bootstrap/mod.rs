@@ -25,6 +25,7 @@ pub mod linux_sandbox_host {
 pub(crate) mod policy;
 pub mod task_migration;
 pub(crate) mod workspace_authority;
-
 #[cfg(test)]
+// Keep tests last for the module-order gate; rustfmt otherwise reorders this declaration.
+#[rustfmt::skip]
 mod tests;

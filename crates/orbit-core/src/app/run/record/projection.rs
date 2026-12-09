@@ -16,6 +16,7 @@ use crate::runtime::run_input::carried_task_ids;
 
 /// Byte cap on a bounded read's agent answer.
 pub const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
+
 /// Step cap on a bounded read's displayed steps.
 pub const BOUNDED_RUN_STEP_LIMIT: usize = 50;
 
