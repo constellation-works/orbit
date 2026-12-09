@@ -761,6 +761,53 @@ fn forwarded_writes_need_the_operator_session() {
     );
 }
 
+/// A read-only session's forward refuses each of the three Friction edits (the
+/// status pill, the tags editor and Resolve) with the established refusal and
+/// starts no ssh, so the remote's record stays as it was.
+#[test]
+fn read_only_forward_refuses_each_friction_edit() {
+    isolated(
+        "host_forward::read_only_forward_refuses_each_friction_edit",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(true);
+            let created = json_ok(b_server.send(
+                "POST",
+                &format!("/api/frictions{WS}"),
+                json!({"body": "Remote friction", "tags": ["docs"]}),
+            ));
+            let id = created["id"].as_str().unwrap().to_string();
+            let a = Fixture::new();
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub =
+                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
+            let agent = a.server_with_path(false, stub.bin());
+
+            let path = format!("/api/on/hostb/frictions/{id}{WS}");
+            let resolve = format!("/api/on/hostb/frictions/{id}/resolve{WS}");
+            for (method, target, body) in [
+                ("PATCH", &path, json!({"status": "triaged"})),
+                ("PATCH", &path, json!({"tags": ["tooling"]})),
+                ("POST", &resolve, json!({})),
+            ] {
+                let denied = error_code(
+                    agent.send(method, target, body.clone()),
+                    403,
+                    "authorization_denied",
+                );
+                assert_eq!(denied["operation"], "host.forward", "{method} {denied}");
+            }
+            assert!(stub.calls().is_empty(), "a denied write starts no ssh");
+
+            let unchanged = json_ok(b_server.get(&format!("/api/frictions/{id}{WS}")));
+            assert_eq!(unchanged["status"], created["status"], "{unchanged}");
+            assert_eq!(unchanged["tags"], created["tags"], "{unchanged}");
+            let refused = json_ok(agent.get("/api/hosts/hostb/connection"));
+            assert_eq!(refused["forward_writes"]["authorized"], false, "{refused}");
+        },
+    );
+}
+
 /// A reused forward must refuse a write when its identity can no longer be verified.
 #[test]
 fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {

@@ -327,16 +327,26 @@ export function registerForm(target, owner, source, workspaceId, register, activ
   const allowed = register?.authorized === true;
   const body = el('div', { class: 'fleet-register', 'aria-live': 'polite' });
   const forward = path => `/api/on-id/${encodeURIComponent(target.machine_id)}/${path}`;
-  const request = dryRun => {
+  // The request as the form stands now. A check freezes one of these, and the
+  // registration sends that frozen copy, so Register submits exactly what the
+  // check reviewed with only `dry_run` changed.
+  const snapshot = () => ({ owner, source, root: state.root, remote: state.remote, ownerSsh: state.ownerSsh.trim() });
+  const payloadOf = (snap, dryRun) => {
     const payload = {
-      root: state.root,
-      owner: owner.machine_id,
-      workspace: { id: workspaceId, name: source.name, base_branch: source.base_branch, ship_mode: source.ship_mode, git_remote: state.remote },
+      root: snap.root,
+      owner: snap.owner.machine_id,
+      workspace: { id: workspaceId, name: snap.source.name, base_branch: snap.source.base_branch, ship_mode: snap.source.ship_mode, git_remote: snap.remote },
       dry_run: dryRun,
     };
-    if (state.ownerSsh.trim()) payload.owner_ssh = state.ownerSsh.trim();
-    return requestJson(forward('workspaces'), 'POST', payload);
+    if (snap.ownerSsh) payload.owner_ssh = snap.ownerSsh;
+    return payload;
   };
+  const requestKey = snap => JSON.stringify(payloadOf(snap, false));
+  const send = (snap, dryRun) => requestJson(forward('workspaces'), 'POST', payloadOf(snap, dryRun));
+  // A reviewed plan stands only while the request it checked is still the one
+  // the form would send: a roster refresh can change the owner or the workspace
+  // details underneath it.
+  const reviewCurrent = () => state.phase === 'review' && Boolean(state.plan) && state.checkedKey === requestKey(snapshot());
   const run = (phase, work) => {
     const attempt = (state.attempt || 0) + 1;
     Object.assign(state, { attempt, phase, error: null });
@@ -356,15 +366,23 @@ export function registerForm(target, owner, source, workspaceId, register, activ
         else state.show();
       });
   };
-  const check = () => run('checking', async () => ({ phase: 'review', plan: await request(true) }));
-  const confirm = () => {
-    // The receipt renders from what was submitted, whatever the row says later.
-    state.sent = { owner, source };
-    Object.assign(state, { writeComplete: false, observed: false, lost: false });
-    run('registering', submit);
+  const check = () => {
+    const snap = snapshot();
+    const checkedKey = requestKey(snap);
+    // Withdraw any earlier review while this check is in flight.
+    Object.assign(state, { plan: null, checkedKey: null, checked: null });
+    run('checking', async () => ({ phase: 'review', plan: await send(snap, true), checkedKey, checked: snap }));
   };
-  const submit = async () => {
-    const done = await request(false);
+  const confirm = () => {
+    if (!reviewCurrent()) { state.show(); return; }
+    const snap = state.checked;
+    // The receipt renders from what was submitted, whatever the row says later.
+    state.sent = { owner: snap.owner, source: snap.source };
+    Object.assign(state, { writeComplete: false, observed: false, lost: false });
+    run('registering', () => submit(snap));
+  };
+  const submit = async snap => {
+    const done = await send(snap, false);
     // A successful write starts a new observation window. Probes from while
     // the target was validating and preparing this checkout cannot retire it.
     Object.assign(state, { writeComplete: true, observed: false, lost: false });
@@ -387,16 +405,16 @@ export function registerForm(target, owner, source, workspaceId, register, activ
     node.addEventListener('input', () => {
       state[field] = node.value;
       // A changed request needs a new check before it is sent.
-      if (state.phase === 'review') { state.phase = 'edit'; state.plan = null; state.show(); }
+      if (state.phase === 'review') { state.phase = 'edit'; state.plan = null; state.checkedKey = null; state.checked = null; state.show(); }
     });
     return el('label', {}, [el('span', { text: label }), node]);
   };
-  const plan = result => {
+  const plan = (result, reviewedOwner) => {
     const writes = (result.writes || []).map(item => WRITE_LABELS[item] || item);
     const lines = [
-      el('p', { text: result.outcome === 'already_registered' ? `${result.root} is already registered with these values; nothing will be written.` : `Registers ${result.root} as a replica of ${owner.name}, writing ${writes.join(', ')}.` }),
+      el('p', { text: result.outcome === 'already_registered' ? `${result.root} is already registered with these values; nothing will be written.` : `Registers ${result.root} as a replica of ${reviewedOwner.name}, writing ${writes.join(', ')}.` }),
     ];
-    if (result.host_entry === 'missing') lines.push(el('p', { class: 'muted', text: `${target.name} has no host entry for ${owner.name}. Give its SSH target to add one, or the readiness owner-host row fails until \`orbit host add\` runs there.` }));
+    if (result.host_entry === 'missing') lines.push(el('p', { class: 'muted', text: `${target.name} has no host entry for ${reviewedOwner.name}. Give its SSH target to add one, or the readiness owner-host row fails until \`orbit host add\` runs there.` }));
     return el('div', {}, lines);
   };
   state.show = () => {
@@ -410,21 +428,23 @@ export function registerForm(target, owner, source, workspaceId, register, activ
     }
     if (state.error) nodes.push(el('p', { class: 'fleet-membership-conflict', text: state.error }));
     if (state.phase === 'checking') nodes.push(el('p', { class: 'muted', text: 'Checking…' }));
-    if (state.phase === 'review' && state.plan) nodes.push(plan(state.plan));
+    const reviewed = reviewCurrent();
+    if (reviewed) nodes.push(plan(state.plan, state.checked.owner));
+    else if (state.phase === 'review' && state.plan) nodes.push(el('p', { class: 'muted', text: 'The owner or workspace details changed since this check. Check again before registering.' }));
     if (state.phase === 'registering') nodes.push(el('p', { class: 'muted', text: 'Registering…' }));
     if (state.phase === 'done') {
-      nodes.push(el('p', { text: state.done.outcome === 'registered' ? `Registered ${state.done.root}${state.done.host_entry_added ? `, with a host entry for ${owner.name}` : ''}.` : `${state.done.root} was already registered.` }));
+      const sentOwner = state.sent?.owner || owner;
+      nodes.push(el('p', { text: state.done.outcome === 'registered' ? `Registered ${state.done.root}${state.done.host_entry_added ? `, with a host entry for ${sentOwner.name}` : ''}.` : `${state.done.root} was already registered.` }));
       nodes.push(state.report ? readinessReport(state.report) : el('p', { class: 'fleet-membership-conflict', text: state.reportError }));
       // The target's typed refusal of the workspace would refuse its start the
       // same way, so the command and Start are withheld, as in the replica cell.
       // A conflicting row still needs its recovery note beside the refusal:
       // pullStart's conflict note only renders on the kept path, so a withheld
       // conflict would otherwise show no reason to resolve the owner claim.
-      if (!PULL_WITHHELD_CODES.has(state.reportCode)) nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register, conflict));
+      if (!PULL_WITHHELD_CODES.has(state.reportCode)) nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${sentOwner.machine_id}/${workspaceId}`, register, conflict));
       else if (conflict) nodes.push(el('p', { class: 'muted', text: 'Conflict: resolve the owner claim before starting a pull.' }));
     }
     if (state.root !== null && state.phase !== 'done') {
-      const reviewed = state.phase === 'review' && state.plan;
       const nothing = reviewed && state.plan.outcome === 'already_registered';
       const button = fleetButton(reviewed && !nothing ? 'Register' : 'Check', reviewed ? 'Register this checkout as a replica' : 'Check what registering writes, without writing', reviewed && !nothing ? confirm : check);
       button.disabled = !allowed || !state.root?.trim() || state.phase === 'checking' || state.phase === 'registering' || Boolean(nothing);

@@ -298,9 +298,12 @@ function watchRoutineTimelineSize(track) {
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => layoutRoutineTimelineLabels(track));
 }
 
-// The next hour as a strip: where each routine's slots land, with paused
-// routines drawn hollow so an operator sees skipped slots, not only live ones.
-// A routine due several times in the hour is drawn at each of its slots.
+// The next hour as a strip: where each routine's slots land. An unguarded
+// active routine's slot will fire; a slot of a routine with a `when` guard is
+// conditional, because the sweep holds or skips it while the guard is closed
+// and the status read does not evaluate the guard; paused routines are drawn
+// apart so an operator sees skipped slots, not only live ones. A routine due
+// several times in the hour is drawn at each of its slots.
 function routineTimeline(routines, now = Date.now()) {
   const horizon = 60 * 60_000;
   const due = routines
@@ -315,7 +318,7 @@ function routineTimeline(routines, now = Date.now()) {
       }
       const first = Date.parse(routineNextAt(routine));
       if (!Number.isFinite(first) || first < now - 60_000 || first > now + horizon) return [];
-      const kind = active ? "fires" : "skipped";
+      const kind = !active ? "skipped" : routine.trigger?.when ? "guarded" : "fires";
       const times = routineFireTimes(routine, first, now + horizon);
       return times.map((at, index) => ({ routine, kind, at, repeat: index > 0 }));
     })
@@ -323,10 +326,12 @@ function routineTimeline(routines, now = Date.now()) {
   const strip = el("section", { class: "operation-timeline" });
   strip.setAttribute("aria-label", "Next hour");
   const fires = due.filter(slot => slot.kind === "fires");
+  const guarded = due.filter(slot => slot.kind === "guarded");
   const trials = due.filter(slot => slot.kind === "trial").length;
   const active = new Set(fires.map(slot => slot.routine)).size;
   const summary = [
     fires.length ? `${fires.length} fire${fires.length === 1 ? "" : "s"} from ${active} active routine${active === 1 ? "" : "s"}` : "",
+    guarded.length ? `${guarded.length} conditional on a guard` : "",
     trials ? `${trials} breaker trial${trials === 1 ? "" : "s"}` : "",
   ].filter(Boolean).join(" · ");
   strip.appendChild(el("div", { class: "operation-timeline-head" }, [
@@ -335,6 +340,7 @@ function routineTimeline(routines, now = Date.now()) {
     el("span", { class: "operation-timeline-summary", text: summary || (due.length ? "all slots paused" : "nothing is due in the next hour") }),
     el("span", { class: "operation-timeline-legend" }, [
       fires.length ? el("span", { class: "operation-timeline-key fires", text: "will fire" }) : null,
+      guarded.length ? el("span", { class: "operation-timeline-key guarded", text: "when guard is open" }) : null,
       trials ? el("span", { class: "operation-timeline-key trial", text: "breaker trial" }) : null,
       due.some(slot => slot.kind === "skipped") ? el("span", { class: "operation-timeline-key skipped", text: "paused · slot skipped" }) : null,
     ]),
@@ -351,7 +357,7 @@ function routineTimeline(routines, now = Date.now()) {
       label,
     ]);
     tick.style.left = `${pct}%`;
-    tick.title = `${routine.name} · ${clockHm(at)}${kind === "trial" ? " · breaker trial" : kind === "skipped" ? " · paused" : ""}`;
+    tick.title = `${routine.name} · ${clockHm(at)}${kind === "trial" ? " · breaker trial" : kind === "skipped" ? " · paused" : kind === "guarded" ? " · fires only if its when guard is open" : ""}`;
     tick.setAttribute("aria-label", tick.title);
     tick.tabIndex = 0;
     track.appendChild(tick);

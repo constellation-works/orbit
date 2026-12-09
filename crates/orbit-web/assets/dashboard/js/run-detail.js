@@ -71,9 +71,9 @@ function setRunDetailSubtab(name) {
 }
 
 
-function setActiveTab(tab) {
+function setActiveTab(tab, opts) {
   if (hasCtx("setActiveTab")) {
-    try { _runDetailCtx.setActiveTab(tab); } catch (_) {}
+    try { _runDetailCtx.setActiveTab(tab, opts); } catch (_) {}
   }
 }
 
@@ -1216,7 +1216,10 @@ export function renderRunGantt() {
         expandedStepIndices.add(step.step_index);
       }
       setRunDetailSubtab("steps");
-      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`);
+      // Events to Steps is one run's views, as with the Steps button: rewrite
+      // the run's entry so Back still returns to the Jobs or task view that
+      // opened the run.
+      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`, { replace: true });
       renderRunSteps();
       const target = document.querySelector(`[data-key="step-${step.step_index}"]`);
       if (target && target.scrollIntoView) {

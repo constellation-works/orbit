@@ -135,7 +135,8 @@ export function armCards(experiment, readout, primary, color) {
       ]);
     }).filter(Boolean);
     const estimateDifference = num(difference?.overall?.estimate);
-    const verdict = forestVerdict(orientedInterval(difference?.overall?.interval, primary?.better === "lower" ? -1 : 1));
+    const oriented = orientedInterval(difference?.overall?.interval, primary?.better === "lower" ? -1 : 1);
+    const verdict = forestVerdict(oriented);
     const figure = estimate ? fmtValue(estimate.mean, unit) : "—";
     return el("div", {
       class: `stat-tile ex-arm${state.startsWith("winner") ? " ex-arm-winner" : ""}`,
@@ -156,7 +157,7 @@ export function armCards(experiment, readout, primary, color) {
         estimateDifference != null ? el("span", {
           class: `ex-arm-diff ex-forest-${verdict}`,
           text: `${fmtValue(estimateDifference, unit, { diff: true })} vs control`,
-          title: FOREST_VERDICTS[verdict],
+          title: forestLabel(oriented, verdict),
         }) : null,
       ]),
       interval ? el("span", { class: "stat-tile-note", text: `95% ${interval}` }) : null,
@@ -250,12 +251,20 @@ const FOREST_VERDICTS = {
   worse: "worse at 95%",
   unclear: "interval includes zero",
 };
+// A point estimate with no interval (an arm with too few settled tasks to
+// resample) says nothing about zero either way.
+const FOREST_NO_INTERVAL = "no interval yet";
 
 // The interval with better as positive, or null without two finite bounds.
 function orientedInterval(interval, sign) {
   const bounds = Array.isArray(interval) ? interval.map(num) : null;
   return bounds && bounds.length === 2 && bounds.every((n) => n != null)
     ? bounds.map((n) => sign * n).sort((a, b) => a - b) : null;
+}
+
+// The verdict's words: an absent interval is not one that includes zero.
+function forestLabel(oriented, verdict) {
+  return oriented ? FOREST_VERDICTS[verdict] : FOREST_NO_INTERVAL;
 }
 
 // `oriented` is the interval with better as positive.
@@ -310,7 +319,7 @@ export function forestCard(experiment, readout, color) {
       return el("div", {
         class: "ex-forest-row",
         role: "listitem",
-        title: `${metricLabel(metric.metric)} (${direction}), ${diff.arm} minus control: ${text}${range ? ` (95% ${range})` : ""}; ${FOREST_VERDICTS[verdict]}`,
+        title: `${metricLabel(metric.metric)} (${direction}), ${diff.arm} minus control: ${text}${range ? ` (95% ${range})` : ""}; ${forestLabel(oriented, verdict)}`,
       }, [
         el("span", { class: "ex-forest-arm" }, [armSwatch(colorClass), el("span", { text: diff.arm })]),
         plot,
@@ -357,7 +366,7 @@ export function forestCard(experiment, readout, color) {
       : [experimentEmptyWithReason("No primary or guardrail difference yet", "Each needs settled tasks in control and a treatment arm.")]),
     otherMetrics,
   ], {
-    hint: "Arm minus control, post-stratified by complexity, with 95% intervals. Each metric has its own scale around zero, and better is always to the right.\nLower-is-better metrics such as cost and tokens are drawn mirrored so that better points right; their numbers stay the signed arm minus control, so a cost cut prints negative.\nGreen is better and red worse at 95%; grey is a bar that crosses the zero line, a difference the sample cannot tell from none.\nThe 95% intervals are post-stratified bootstrap intervals of the difference for mean and rate metrics alike. Wilson intervals apply to a single arm's rate estimate.",
+    hint: "Arm minus control, with 95% intervals. Mean and rate metrics are post-stratified by complexity; a per-line metric is the difference of pooled ratios, each arm's summed numerators over its summed reviewable lines. Each metric has its own scale around zero, and better is always to the right.\nLower-is-better metrics such as cost and tokens are drawn mirrored so that better points right; their numbers stay the signed arm minus control, so a cost cut prints negative.\nGreen is better and red worse at 95%; grey is a bar that crosses the zero line, a difference the sample cannot tell from none, or a dot with no bar yet because an arm has too few settled tasks for an interval.\nThe 95% intervals are bootstrap intervals of the difference: post-stratified for mean and rate metrics, resampling each arm's tasks for per-line ratios. Wilson intervals apply to a single arm's rate estimate.",
   });
 }
 

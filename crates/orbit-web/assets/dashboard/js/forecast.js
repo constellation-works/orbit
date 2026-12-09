@@ -876,7 +876,9 @@ function startsCell(row) {
 }
 
 function costCell(row) {
-  const thin = forecastMetricThin(row, "usd") || forecastMetricThin(row, "tokens");
+  // Only the cost range's own support: thin tokens are named in the task's
+  // evidence hint, not on a cost figure they do not shape.
+  const thin = forecastMetricThin(row, "usd");
   return el("td", { class: "num" }, [
     formatForecastQuantileRange(row.usd, formatForecastUsd),
     thin ? el("span", { class: "fc-thin", text: "thin" }) : null,

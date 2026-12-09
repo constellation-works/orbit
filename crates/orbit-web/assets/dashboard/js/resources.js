@@ -54,6 +54,8 @@ const view = {
   hover: null,
 };
 let lastPayload = null;
+// The share of deliveries still running below which a profile's horizon ends.
+const SURVIVAL_CUTOFF = 0.1;
 let requestScope = null;
 
 function clearResources() {
@@ -201,6 +203,12 @@ function seriesFor(workClass) {
     const known = COMPLEXITIES.find((entry) => entry.key === complexity);
     const key = isTemplate ? "template" : (known ? known.key : "unset");
     const horizon = Number(profile.horizon_minutes) || 0;
+    // The builder also stops at the configured cap. A line that reaches it
+    // with a tenth or more of its deliveries still running ends there, not at
+    // the survival cutoff.
+    const cap = Number(lastPayload.horizon_cap_minutes) || 0;
+    const atHorizon = (profile.series || []).find((minute) => minute.minute === horizon);
+    const capped = cap > 0 && horizon >= cap && atHorizon != null && atHorizon.alive >= SURVIVAL_CUTOFF;
     return {
       key,
       label: isTemplate ? classLabel(workClass) : (known ? known.label : complexity),
@@ -208,6 +216,7 @@ function seriesFor(workClass) {
       order: isTemplate ? 0 : COMPLEXITIES.findIndex((entry) => entry.key === key),
       profile,
       horizon,
+      capped,
       sparse: !!profile.sparse,
       deliveries: profile.delivery_count,
       minutes: (profile.series || []).filter((minute) => minute.minute <= horizon),
@@ -390,7 +399,7 @@ function seriesCards(all, hidden, workClass, u) {
             el("span", { class: series.sparse ? "rp-n low" : "rp-n", text: `${series.deliveries} deliveries` }),
             series.sparse ? el("span", { class: "badge", "data-tone": "warning", text: "sparse" }) : null,
           ]),
-          el("span", { text: ` · to +${series.horizon}m` }),
+          el("span", { text: ` · to +${series.horizon}m${series.capped ? " (cap)" : ""}`, title: series.capped ? "Ends at the horizon cap, with deliveries still running" : "" }),
         ]),
       ]);
       button.addEventListener("click", () => {
@@ -538,6 +547,9 @@ function charts(visible, u) {
   const notes = el("div", { class: "mx-notes rp-notes" }, [
     el("span", { class: "mx-note-hollow" }, [el("span", { class: "mx-pt-key", "aria-hidden": "true" }), `dimmed, hollow end = sparse: fewer than ${min} deliveries, so admission falls back to a wider profile`]),
     el("span", { text: "each line ends at its horizon, where fewer than 1 in 10 deliveries still run" }),
+    visible.some((series) => series.capped)
+      ? el("span", { text: `a line that reaches ${lastPayload.horizon_cap_minutes} minutes ends at that cap with 1 in 10 or more deliveries still running; later minutes are not drawn` })
+      : null,
     u.pct ? el("span", { text: "dashed rule = admit threshold, which bounds the whole host's forecast, not one delivery" }) : null,
     el("span", { text: "x = minutes since admission" }),
   ]);
@@ -625,7 +637,7 @@ function fillTip(tip, minute, visible, u) {
         series.label,
         el("span", { class: series.sparse ? "mx-tip-n low" : "mx-tip-n", text: `×${series.deliveries}` }),
       ]),
-      el("span", { class: "mx-tip-value", text: point ? `alive ${fmtPct(point.alive * 100)}` : `ended +${series.horizon}m` }),
+      el("span", { class: "mx-tip-value", text: point ? `alive ${fmtPct(point.alive * 100)}` : (series.capped ? `capped at +${series.horizon}m` : `ended +${series.horizon}m`) }),
     ]),
     point ? el("div", { class: "rp-tip-values" }, [
       el("span", { text: `cpu ${u.cpuText(point.cpu_cores)} ± ${u.cpuText(point.cpu_stddev).replace(/ cores$/, "")}` }),
@@ -644,7 +656,7 @@ function fillTip(tip, minute, visible, u) {
 function tipText(minute, visible, u) {
   return `Minute ${minute}. ` + tipRows(minute, visible).map(({ series, point }) => (point
     ? `${series.label}, ${series.deliveries} deliveries${series.sparse ? ", sparse" : ""}: alive ${fmtPct(point.alive * 100)}, cpu ${u.cpuText(point.cpu_cores)} plus or minus ${u.cpuText(point.cpu_stddev)}, memory p90 ${u.memText(point.memory_bytes)}, mean ${u.memText(point.memory_mean_bytes)}.`
-    : `${series.label}: ended at minute ${series.horizon}.`)).join(" ");
+    : `${series.label}: ${series.capped ? "capped at" : "ended at"} minute ${series.horizon}.`)).join(" ");
 }
 
 // ---- table and meta -------------------------------------------------------
@@ -662,7 +674,7 @@ function profileTable(all, u) {
       ]),
       el("td", { class: "num", text: `${series.deliveries}${series.sparse ? " (sparse)" : ""}` }),
       el("td", { class: "num", text: crewCount(p), title: crewTitle(p) }),
-      el("td", { class: "num", text: `${series.horizon}m` }),
+      el("td", { class: "num", text: `${series.horizon}m${series.capped ? " (cap)" : ""}` }),
       el("td", { class: "num", text: `${u.cpuText(peakCpu.value)} @ +${peakCpu.minute ?? 0}m` }),
       el("td", { class: "num", text: `${u.memText(peakMem.value)} @ +${peakMem.minute ?? 0}m` }),
       el("td", { class: "num", text: `${Number(p.cpu_spread).toFixed(2)} · ${Number(p.memory_spread).toFixed(2)}` }),
