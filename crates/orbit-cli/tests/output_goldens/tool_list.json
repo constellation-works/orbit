@@ -3480,7 +3480,7 @@
       },
       {
         "name": "reason",
-        "description": "recover_claim, requeue, retry_handoff, revoke_handoff, review_reset: Audited operator reason; reconcile_review: accept_baseline: Why baseline failure is accepted.",
+        "description": "recover_claim, retry_handoff, revoke_handoff, review_reset: Audited operator reason; requeue: Audited reason for the requeue (operator or resident cycle); reconcile_review: accept_baseline: Why baseline failure is accepted.",
         "param_type": "string",
         "required": false
       },

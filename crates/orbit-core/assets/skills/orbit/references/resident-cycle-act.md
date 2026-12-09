@@ -99,6 +99,8 @@ died without a checkpoint. Its actions are in the ledger under
 
 Step 3 of the cycle, act within authority, is in [resident-cycle-authority.md](resident-cycle-authority.md).
 
+For a watched `blocked` task, once the block's cause is resolved, requeue it with `orbit.task.recover` action `requeue`; use `resume_delivery` only when the task's run published a candidate.
+
 ## Boundaries
 
 - Coordination only: you dispatch, promote and merge within the grant; leaf
