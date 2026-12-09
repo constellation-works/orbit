@@ -67,7 +67,7 @@ Code map of the current tree: end-to-end data flow, store and federation, surfac
 
 | Page | Purpose |
 | --- | --- |
-| [Orbit architecture — code map](./architecture/README.md) | Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, crate dependency diagram and per-crate pages. |
+| [Orbit architecture — code map](./architecture/README.md) | Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, and per-crate pages. |
 | [orbit-agent](./architecture/orbit-agent.md) | Architecture map for orbit-agent: what it owns, main modules, dependencies and entry points. |
 | [orbit-auth](./architecture/orbit-auth.md) | Architecture map for orbit-auth: what it owns, main modules, dependencies and entry points. |
 | [orbit-automation](./architecture/orbit-automation.md) | Architecture map for orbit-automation: what it owns, main modules, dependencies and entry points. |
@@ -108,8 +108,8 @@ These records describe evidence at the recorded commit or date; they do not cert
 | Record | Purpose |
 | --- | --- |
 | [QA evidence](./agents/records/qa/README.md) | This directory holds coverage records from QA passes. |
-| [CLI command evidence](./agents/records/qa/cli-command-evidence.md) | The help inventory contains 173 command nodes: 147 terminal paths and 26 parent groups. |
-| [Orbit desktop control-center validation](./agents/records/qa/mcp-apps-probe.md) | The candidate provides Tasks, Runs, Review, Auto-drain and Automation views in the existing Orbit plugin. |
+| [CLI command evidence](./agents/records/qa/cli-command-evidence.md) | Evidence of which CLI commands have an observed, isolated passing process case, and which are excluded. |
+| [Orbit desktop control-center validation](./agents/records/qa/mcp-apps-probe.md) | Validation record for the desktop control-center MCP App and its resource contract. |
 | [MCP behavioral evidence](./agents/records/qa/mcp-tool-evidence.md) | Behavioral evidence matrix for the advertised MCP tools and their verified limits. |
 | [Path-lease listener sudo on a disposable host](./agents/records/qa/path-leases-listener-sudo.md) | Disposable-guest recipe: a warmed sudo timestamp lets a noninteractive child become the listener user, and timestamp_timeout=0 denies that child. |
 | [Shipped workflow evidence](./agents/records/qa/workflow-evidence.md) | Evidence map for shipped Orbit jobs and the coverage boundaries of their named tests. |

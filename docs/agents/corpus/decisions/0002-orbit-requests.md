@@ -1,6 +1,7 @@
 ---
 first_seen: 2026-11-01
 type: decision
+summary: "Historical human answers to Orbit task and run decision requests, kept as precedent."
 applies_to: [agent_implement, final_recovery, task_pilot]
 status: active
 links: []

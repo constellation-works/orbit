@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Rust toolchain rules: workspace-local toolchains, MSRV, Windows, cargo-deny and vendored dashboard JavaScript."
+created_date: 2026-11-27
+updated_date: 2026-12-09
+---
+
 ## Workspace-local Rust toolchains
 
 `proc.spawn` refuses, before the child starts, a rustup install whose effective root is inside the workspace and whose effective profile and components would write rust-docs: the default and complete profiles install rust-docs, whose `share/doc/rust/html/core/macro.env.html` matches denyModify `**/*.env.*` even under `.orbit/tmp/`. The effective root is the child's `RUSTUP_HOME` when set, otherwise the child's `HOME` (or `USERPROFILE`) `/.rustup` fallback; a relative `RUSTUP_HOME` or relative home is resolved against the workspace root, and the guard sees the child's environment, not the worker's ambient one. A validation command that needs a workspace-local toolchain uses an absolute preprovisioned minimal one, or installs it the way `scripts/codeql-rust-local.sh` does:

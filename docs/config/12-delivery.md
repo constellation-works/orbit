@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Pull request, commit and branch settings, and their templates."
+created_date: 2026-11-27
+updated_date: 2026-12-09
+---
+
 # Pull requests, commits, and branches
 
 Pull request, commit and branch settings, and their templates.

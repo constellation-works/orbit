@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Record of how the orbit-config unit-test audit was delivered: which cases moved, retired or stayed."
+created_date: 2026-10-12
+updated_date: 2026-12-09
+---
+
 # orbit-config unit-test audit delivery
 
 The pinned 2026-10-12 audit owned 27 identities. This delivery removes all 27

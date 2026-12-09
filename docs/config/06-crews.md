@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Which provider and model run a task: `[crews.<name>]`, complexity and purpose pools, and usage limits."
+created_date: 2026-11-27
+updated_date: 2026-12-09
+---
+
 # Crews and crew selection
 
 Which provider and model run a task: `[crews.<name>]`, complexity and purpose pools, and usage limits.

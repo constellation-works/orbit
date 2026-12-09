@@ -18,7 +18,7 @@
 
 Orbit is a local-first runtime for coding agents. Keep using your authenticated agent CLI; Orbit adds a durable task queue, sandboxed worktrees, file locks for parallel runs, a gated delivery pipeline, and an audit log.
 
-Orbit is pre-1.0.
+Orbit is pre-1.0. It runs on macOS and Linux (x64 and arm64), and on Windows only through [WSL2](docs/runbooks/RB-23-windows-wsl2.md), not yet verified on a Windows host.
 
 <p align="center">
   <img src="docs/assets/orbit-demo.gif" alt="Animated tour of Orbit's dashboard and delivery workflow." width="880" />
@@ -44,7 +44,7 @@ Nothing starts without approval; PR runs stop for your review unless you authori
 
 ## Quick start
 
-**You need:** macOS and Linux on x64 and arm64, or Windows via [WSL2](docs/runbooks/RB-23-windows-wsl2.md); not yet verified on a Windows host. Native Windows is not supported. Node 18+, an authenticated agent CLI, and authenticated `gh` for pull requests.
+**You need:** Node 18+, an authenticated agent CLI, and authenticated `gh` for pull requests.
 
 ```bash
 npm install -g @orbit-tools/cli
@@ -79,24 +79,23 @@ Review and commit the checkout files listed by `workspace init`, including MCP c
 | Route tasks to crews by complexity | `orbit config set --global workflow.hard_complexity_crews '["opus"]'` ([automatic crew pools by complexity](docs/config/06-crews.md#automatic-crew-pools-by-complexity)) |
 | Upgrade | `npm install -g @orbit-tools/cli@latest` (`orbit update --check` shows what's new) |
 
-## Features
-
-- [Plan and govern](https://orbit-cli.com/concepts/#plan-and-govern): durable tasks, audit records, friction, and local search.
-- [Execute safely in parallel](https://orbit-cli.com/concepts/#execute-safely-in-parallel): sandboxes, locks, gated pipelines, and seven agent CLIs.
-- [Run unattended](https://orbit-cli.com/concepts/#run-unattended): bounded drains, optional completion, recurring reviews, and multiple machines.
-- [Observe and extend](https://orbit-cli.com/concepts/#observe-and-extend): dashboard, plugins, and bundled agent skills.
-
 ## Learn more
 
 - **[orbit-cli.com](https://orbit-cli.com):** guides, concepts, and the full CLI and config reference
-- **[configuration reference](docs/config/README.md):** crews, pools, base branch, sandbox
-- **[docs/principles/01-positioning.md](docs/principles/01-positioning.md):** what Orbit is for, and what it deliberately isn't
-- **[docs/principles/03-optimistic-merging.md](docs/principles/03-optimistic-merging.md):** the preferred delivery mode: merge fast, review after landing, keep the queue draining
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** and **[design docs](docs/INDEX.md#designs)**
-- **[CHANGELOG.md](CHANGELOG.md):** breaking changes ship in minor releases
-- Crews name a provider, model, and effort level; complexity pools choose one for a task without an explicit crew. See [crew definitions](docs/config/06-crews.md#crewsname--which-provider-model-runs-the-task), [init's seeded pools](docs/config/03-workflow.md#what-orbit-init-seeds), and [complexity routing, weighting, and overrides](docs/config/06-crews.md#automatic-crew-pools-by-complexity).
-- [Connect your agent](https://orbit-cli.com/how-to/mcp-integration/#connect) explains operator and agent-only authority; [federated MCP](https://orbit-cli.com/how-to/mcp-integration/#register-the-federated-mux) connects multiple machines.
-- [Scoping rules](https://orbit-cli.com/reference/scoping/#where-state-lives) explain machine and workspace state. See the [runbooks](docs/INDEX.md#runbooks) for backups, recovery, and upgrades.
+- **[Plan and govern](https://orbit-cli.com/concepts/#plan-and-govern):** durable tasks, audit records, friction, and local search
+- **[Execute safely in parallel](https://orbit-cli.com/concepts/#execute-safely-in-parallel):** sandboxes, locks, gated pipelines, and the supported agent CLIs
+- **[Run unattended](https://orbit-cli.com/concepts/#run-unattended):** bounded drains, optional completion, recurring reviews, and multiple machines
+- **[Observe and extend](https://orbit-cli.com/concepts/#observe-and-extend):** dashboard, plugins, and bundled agent skills
+- **[Configuration reference](docs/config/README.md):** crews, pools, base branch, sandbox
+- **[Crews and complexity pools](docs/config/06-crews.md#automatic-crew-pools-by-complexity):** how Orbit picks a provider, model and effort level for a task with no explicit crew
+- **[Connect your agent](https://orbit-cli.com/how-to/mcp-integration/#connect):** operator and agent-only authority over MCP
+- **[Federated MCP](https://orbit-cli.com/how-to/mcp-integration/#register-the-federated-mux):** one MCP connection across several machines
+- **[Scoping rules](https://orbit-cli.com/reference/scoping/#where-state-lives):** where machine and workspace state lives
+- **[Runbooks](docs/INDEX.md#runbooks):** backups, recovery, and upgrades
+- **[Positioning](docs/principles/01-positioning.md):** what Orbit is for, and what it deliberately isn't
+- **[Optimistic merging](docs/principles/03-optimistic-merging.md):** the preferred delivery mode: merge fast, review after landing, keep the queue draining
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** and **[design docs](docs/INDEX.md#designs):** how the crates fit together, and why
+- **[CHANGELOG.md](CHANGELOG.md):** release notes; breaking changes ship in minor releases
 
 ## Contributing
 

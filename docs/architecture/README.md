@@ -1,6 +1,6 @@
 ---
 type: context
-summary: "Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, crate dependency diagram and per-crate pages."
+summary: "Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, and per-crate pages."
 last_validated: 2026-11-29
 tags: [architecture, code-map]
 ---
@@ -89,36 +89,9 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
   `desktop/` shell is a separate workspace that runs `orbit web serve` as a
   child (see `ARCHITECTURE.md`). Design: `docs/design/user-interface/`.
 
-## Crate dependency diagram
-
-Production internal edges only (dev-dependency edges omitted). Lower layers
-never depend on higher ones.
-
-```mermaid
-flowchart BT
-  types[orbit-types]
-  common[orbit-common] --> types
-  config[orbit-config] --> common & types
-  policy[orbit-policy] --> common & types
-  exec[orbit-exec] --> common & types
-  auth[orbit-auth] --> common & types
-  search[orbit-search] --> common & types
-  store[orbit-store] --> common & types
-  registry[orbit-registry] --> common & config & types
-  tools[orbit-tools] --> common & exec & policy & types
-  agent[orbit-agent] --> common & types
-  clock[orbit-clock] --> common
-  automation[orbit-automation] --> common & store & types
-  engine[orbit-engine] --> agent & common & exec & store & tools & types
-  runtime[orbit-runtime] --> common & config & engine & exec & policy & search & store & tools & types
-  mcp[orbit-mcp] --> common & registry & tools & types
-  core[orbit-core] --> automation & clock & common & config & engine & exec & registry & runtime & search & store & tools & types
-  cmd[orbit-cmd] --> common & config & core & mcp & registry & runtime & store & tools & types
-  web[orbit-web] --> auth & cmd & common & config & core & registry & types
-  cli[orbit-cli] --> cmd & common & config & core & mcp & registry & types & web
-```
-
 ## Per-crate pages
+
+The layering rules and the crate dependency table live in [`ARCHITECTURE.md`](../../ARCHITECTURE.md#crates).
 
 | Crate | Page |
 | --- | --- |

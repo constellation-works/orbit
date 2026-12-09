@@ -1,8 +1,9 @@
 ---
 title: Auto-concurrency — Design
+type: design
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-11-29
+updated_date: 2026-12-09
 last_validated: 2026-11-04
 status: Draft
 feature: auto-concurrency

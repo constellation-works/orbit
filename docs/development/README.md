@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Entry point to the development reference, and how job runs record the build that ran them."
+created_date: 2026-11-27
+updated_date: 2026-12-09
+---
+
 # Development reference
 
 Find guidance in [Operating model](operating-model.md), [Validation and CI](validation-and-ci.md), [Hosted CI](hosted-ci.md), [Processes](processes.md), [QA](qa.md), [Testing](testing.md), [Browser checks](browser-checks.md), and [Toolchain](toolchain.md).

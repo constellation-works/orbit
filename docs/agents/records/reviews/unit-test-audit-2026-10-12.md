@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Snapshot audit of every unit-test baseline identity against the admission criteria, as of 2026-10-12."
+created_date: 2026-10-12
+updated_date: 2026-12-09
+---
+
 # Unit-test admission audit — 2026-10-12
 
 This snapshot audits every identity in the unit-test baseline at `dd268d0d5a1640b709bcac0d3759b04879f77a14` against the admission criteria and economical-boundary precondition in [the test strategy](../../../design-patterns/test_strategy.md). The [per-identity report](unit-test-audit-2026-10-12.json) records source locations and hashes, assertion excerpts, the applied criterion, rationale, and a follow-up for every non-admitted identity. The same report is attached as `unit-test-audit.json` to the audit task.

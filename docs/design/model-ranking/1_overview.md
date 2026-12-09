@@ -2,7 +2,7 @@
 title: Model Ranking — Overview
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-06
+updated_date: 2026-12-09
 last_validated: 2026-11-11
 status: Accepted
 stage: building
@@ -10,7 +10,7 @@ next: "R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shad
 feature: model-ranking
 doc_role: overview
 type: design
-summary: "Per-model ranking of implementer models, built through R3: quality and reliability measured against the fleet's expectation for the same task mix, noise-scaled, with 95% tie bands ordered by score. Cost breaks exact score ties. CI and recovery measures are not yet scored."
+summary: "Per-model ranking of implementer models, built through R3: quality and reliability measured against the fleet's expectation for the same task mix, noise-scaled, with 95% tie bands ordered by score and cost breaking exact ties; CI and recovery measures are not yet scored."
 tags: [model-ranking, agent-scorecards]
 paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**"]
 related_features: [agent-scorecards, task-pilot, granted-tools]

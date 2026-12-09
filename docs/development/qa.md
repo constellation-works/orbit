@@ -1,3 +1,10 @@
+---
+type: context
+summary: "How to run fixtures and manual reproductions that change Orbit state in isolation."
+created_date: 2026-11-27
+updated_date: 2026-12-09
+---
+
 ## Safe Mutable CLI Fixtures
 
 Fixtures and manual reproductions that mutate Orbit task, run, workspace or registry state run isolated from the process that launches them; authorized operator work keeps normal routing. Hand-run QA from a managed lane follows the recipe in [Manual QA from a managed lane](#manual-qa-from-a-managed-lane). Spawn the CLI as a child with absolute disposable paths, clearing inherited authority before setting `HOME` and `USERPROFILE`:

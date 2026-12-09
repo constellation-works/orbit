@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Evidence of which CLI commands have an observed, isolated passing process case, and which are excluded."
+created_date: 2026-10-03
+updated_date: 2026-12-09
+---
+
 # CLI command evidence
 
 The help inventory contains 173 command nodes: 147 terminal paths and 26 parent groups. Of the terminal paths, 138 have an observed successful isolated CLI process case with asserted behavior; nine are explicitly excluded below. Parent-group help and parsing are grammar evidence only; the executable default `doctor` and query-form `search` are separately recorded below. The map contains 73 terminal paths with captured argv evidence and 65 additional terminal paths with manually reviewed named passing process evidence. This is path coverage for the stated scenarios, not exhaustive flag, state, provider, platform, or workflow coverage.

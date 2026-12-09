@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Record of how the 2026-10-12 unit-test audit was applied to orbit-exec."
+created_date: 2026-10-12
+updated_date: 2026-12-09
+---
+
 # orbit-exec unit-test audit application
 
 The pinned audit at `dd268d0d5a1640b709bcac0d3759b04879f77a14` is historical evidence. This

@@ -1,5 +1,7 @@
 ---
 title: Design Doc Conventions
+type: context
+summary: "How feature design docs are laid out, named, staged and kept current under docs/design/."
 owner: daniel
 updated_date: 2026-12-09
 last_validated: 2026-11-28

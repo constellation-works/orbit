@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Full text of the AGENTS.md test rules: which tests to add, the test budget, and how a change is checked by hand."
+created_date: 2026-11-22
+updated_date: 2026-12-09
+---
+
 # Test and QA rules
 
 The full text behind the `## Tests` bullets of the root [`AGENTS.md`](../../AGENTS.md): what tests to add, how the test job is budgeted, and how a change is checked by hand.

@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Starting map of where dashboard code lives, for agents working on dashboard tasks."
+created_date: 2026-10-25
+updated_date: 2026-12-09
+---
+
 # Dashboard map
 
 Checked-in starting map for dashboard tasks. Read the cited files before editing or citing them; this map is not authority. No line numbers are used; symbols move.

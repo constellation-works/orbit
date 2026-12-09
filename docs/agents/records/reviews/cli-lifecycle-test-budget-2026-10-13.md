@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Candidate plan to fold CLI process and workspace test entry points into contract tables without losing coverage."
+created_date: 2026-10-13
+updated_date: 2026-12-09
+---
+
 # CLI process and workspace test budget candidate
 
 This candidate retires standalone entry points into contract tables. Retained behaviors keep their original assertions and platform guards. Mutable runtime bodies run in an exact isolated child once per table. Grouping reduces runner entries; the separate setup changes below remove actual repeated work.

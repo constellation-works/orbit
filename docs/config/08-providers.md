@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Provider names and how they resolve, provider CLI notes, and executor probes and inputs."
+created_date: 2026-11-27
+updated_date: 2026-12-09
+---
+
 # Providers and executors
 
 Provider names and how they resolve, provider CLI notes, and executor probes and inputs.

@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Disabled examples of proving release readiness through an auto-task completion contract."
+created_date: 2026-11-07
+updated_date: 2026-12-09
+---
+
 # Release-readiness examples
 
 Disabled examples of how this workspace can prove a release is ready through the

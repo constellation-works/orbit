@@ -1,3 +1,10 @@
+---
+type: context
+summary: "Full text of the AGENTS.md code rules that need more than one line."
+created_date: 2026-11-22
+updated_date: 2026-12-09
+---
+
 # Code rules
 
 The full text behind the `## Code` bullets of the root [`AGENTS.md`](../../AGENTS.md) that need more than a line.
