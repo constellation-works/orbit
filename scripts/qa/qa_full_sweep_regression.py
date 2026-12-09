@@ -1121,7 +1121,7 @@ def builtin_refusal_self_test(harness, scratch, wire=False, cases=None, nested=F
     """Public main rejects incomplete refusals and fabricated wire/index evidence."""
     with tempfile.TemporaryDirectory(prefix="qa-builtin-refusal-", dir=scratch) as tmp:
         repo = Path(tmp)
-        for directory in ["bin", "scripts", ".orbit/tmp"]:
+        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
             (repo / directory).mkdir(parents=True, exist_ok=True)
         driver = repo / "driver.py"
         hook = """
