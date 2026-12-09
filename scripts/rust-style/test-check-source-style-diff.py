@@ -665,6 +665,34 @@ impl Somewhere {
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
+    def test_fix_sorts_trailing_run_with_ordinary_block_comment(self):
+        # `/*** ordinary note */` is a regular block comment, not an outer doc:
+        # the trailing run sorts and the comment stays with omega. A real
+        # `/** docs */` trailing omega documents the next item, so that run
+        # stays and the moved module follows it.
+        files = {
+            "src/ordinary.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod omega; /*** ordinary note */\n",
+            "src/documented.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod omega; /** docs for alpha */\n",
+        }
+        root = scratch_repo(self, files)
+        result = fix(root, "--mod-block", *files)
+        self.assertEqual(
+            (root / "src/ordinary.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod alpha;\n"
+            "#[cfg(test)]\nmod omega; /*** ordinary note */\n",
+        )
+        self.assertEqual(
+            (root / "src/documented.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod omega; /** docs for alpha */\n"
+            "#[cfg(test)]\nmod alpha;\n",
+        )
+        self.assertIn("/*** ordinary note */", (root / "src/ordinary.rs").read_text(encoding="utf-8"))
+        rustfmt_check(self, root, "src/ordinary.rs")
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
     def test_fix_classifies_a_test_only_mod_by_its_outer_cfg_predicates(self):
         stay = {
             # The module is named `test`, but no cfg names it.
