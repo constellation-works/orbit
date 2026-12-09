@@ -258,8 +258,8 @@ Most ignored keys stop being recognised on 2026-12-07 or
 | `workflow.crew_performance_types` | `workflow.task_types` |
 | `workflow.system_crew`, `crew: system` in a template or job | Ignored. System work routes through the [pools](#system-work). |
 | `crew_memory.enabled` | Ignored. Remove the deprecated key. |
-| `[lease]`, `[assistance]`, `[review.selective_before_landing]`, `[machine.web_terminal]`, `[machine.web_session]`, `workflow.explore.*`, `publication.routine_*`, the `explorer` purpose pool | Ignored. The feature was removed. |
-| `[visual_review]`, `[ux_rules]`, `[workflow.crew_ladder]`, `[workflow.regression_risk]`, `[workflow.explore_brief]`, `workflow.crew_performance`, `_strength`, `_cap` and `_window_days`, `review.verify_findings`, the `visual_review` purpose pool | Unknown settings: the feature was removed and its window closed on 2026-12-07. Delete the keys. |
+| `[lease]`, `[assistance]`, `[review.selective_before_landing]`, `[machine.web_terminal]`, `[machine.web_session]`, `publication.routine_*` | Ignored. The feature was removed. |
+| `[visual_review]`, `[ux_rules]`, `[workflow.crew_ladder]`, `[workflow.regression_risk]`, `[workflow.explore_brief]`, `workflow.explore.*`, `workflow.crew_performance`, `_strength`, `_cap` and `_window_days`, `review.verify_findings`, the `visual_review` and `explorer` purpose pools | Unknown settings: the feature was removed and its window closed on 2026-12-07. Delete the keys. |
 | `[attention]`, `[notice]`, `[resident.evolution]`, the `[runtime]` log keys, and any other key under `pr`, `commit`, `workflow`, `machine`, `execution`, `experiments`, `retention`, `automation`, `ci_failure`, `jobs`, `security_alert_sweep` or `worktree` that warns as deprecated | Ignored. The value is fixed, and the warning states it. |
 
 ## Host registry
