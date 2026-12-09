@@ -125,7 +125,7 @@ fn family_description(family: &ToolFamily) -> &'static str {
         }
         "orbit.friction" => "Record a friction, or update one.",
         "orbit.task.artifact" => {
-            "Read/attach artifacts. `get` returns bytes inline and cannot write a file (the CLI's `--out` saves them); list via `orbit.task.show` (`fields: [\"artifacts\"]`)."
+            "Read/attach artifacts: `get` returns bytes inline; CLI `--out` saves them. List via `orbit.task.show` (`fields: [\"artifacts\"]`)."
         }
         _ => "",
     }

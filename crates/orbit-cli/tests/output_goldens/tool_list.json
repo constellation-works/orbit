@@ -2983,7 +2983,7 @@
   },
   {
     "name": "orbit.task.artifact",
-    "description": "Read/attach artifacts. `get` returns bytes inline and cannot write a file (the CLI's `--out` saves them); list via `orbit.task.show` (`fields: [\"artifacts\"]`).",
+    "description": "Read/attach artifacts: `get` returns bytes inline; CLI `--out` saves them. List via `orbit.task.show` (`fields: [\"artifacts\"]`).",
     "enabled": true,
     "active": true,
     "status": "active",

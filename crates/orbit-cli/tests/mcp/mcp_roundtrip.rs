@@ -1357,6 +1357,20 @@ fn mcp_serve_tools_list_matches_production_snapshot() {
          with `ORBIT_MCP_UPDATE_SNAPSHOT=1 cargo test -p orbit-cli --test mcp mcp_roundtrip::` and \
          call the release breaking."
     );
+    // The snapshot pins the text; this pins the guidance an agent needs before it
+    // calls artifact get: the bytes come back inline, and the CLI `--out` saves them.
+    let artifact = tools_array(&response)
+        .iter()
+        .find(|tool| tool["name"] == "orbit_task_artifact")
+        .expect("orbit_task_artifact is advertised");
+    let description = artifact["description"]
+        .as_str()
+        .expect("artifact description");
+    assert!(
+        description.contains("`get` returns bytes inline")
+            && description.contains("CLI `--out` saves them"),
+        "advertised artifact guidance lost the inline or --out route: {description}"
+    );
 }
 
 /// The control-center resource tells the Jobs view which calls this session
