@@ -104,6 +104,7 @@ refreshed under a file lock. Processes read it without a lock.
 
 **Recorded:** 2026-12-09 · [ORB-34466]
 **Paths:** `crates/orbit-tools/src/github_auth/refusal.rs` (`classify_github_refusal`)
+**Principles:** CP-5 over CP-3: `gh` exposes no typed refusal cause, so the narrow mapping uses its observed wording while unknown wording remains an ordinary failure.
 
 ### Context
 
@@ -144,5 +145,6 @@ function only. Under it:
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
 - [ORB-34466] — record the STD-02@14 §R10 deviation for `classify_github_refusal`.
+- [ORB-24744] — preserve usage-limit resets when quota diagnostics overlap.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
