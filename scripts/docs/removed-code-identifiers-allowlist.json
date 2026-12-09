@@ -501,16 +501,6 @@
   },
   {
     "identifier": "decline",
-    "doc": "crates/orbit-core/assets/skills/orbit/references/resident-cycle-act.md",
-    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
-  },
-  {
-    "identifier": "decline",
-    "doc": "plugin/skills/orbit/references/resident-cycle-act.md",
-    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
-  },
-  {
-    "identifier": "decline",
     "doc": "docs/design/resident-consensus/2_design.md",
     "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
   },

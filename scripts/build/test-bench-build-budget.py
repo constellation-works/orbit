@@ -494,7 +494,11 @@ def scenario_fresh_run(root, script, processes="1", inherited=None):
     if inherited:
         # A caller's HELD=1 or BUDGET=0 must not turn the budgeted arm into an unbudgeted one.
         budgeted = [event for event in cargo if event.get("orbit_jobs") is not None]
-        if len(budgeted) != 1 or budgeted[0].get("held") != "1" or not budgeted[0].get("admitted_locks"):
+        # The lock directory also holds the arm's control files, so only a slot lock
+        # shows the wrapper admitted the build.
+        admitted = [name for name in (budgeted[0].get("admitted_locks") or [])
+                    if name.startswith("slot-") and name.endswith(".lock")] if len(budgeted) == 1 else []
+        if len(budgeted) != 1 or budgeted[0].get("held") != "1" or not admitted:
             errors.append("budgeted arm skipped admission under an inherited budget variable: "
                           + repr(budgeted))
     if len({event.get("target") for event in cargo}) != 2:

@@ -134,11 +134,13 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         for rule in growth_rules:
             with self.subTest(rule=rule):
                 original = self.task_detail.read_text(encoding="utf-8")
-                self.task_detail.write_text(original + rule, encoding="utf-8")
-                result = self.run_guard()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("lets a stacked item", result.stderr)
-                self.task_detail.write_text(original, encoding="utf-8")
+                try:
+                    self.task_detail.write_text(original + rule, encoding="utf-8")
+                    result = self.run_guard()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("lets a stacked item", result.stderr)
+                finally:
+                    self.task_detail.write_text(original, encoding="utf-8")
 
     def test_accepts_item_descendant_growth_but_rejects_item_growth(self):
         descendant_rules = (
@@ -201,11 +203,13 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         for rule in n_plus_k_rules:
             with self.subTest(rule=rule):
                 original = self.task_detail.read_text(encoding="utf-8")
-                self.task_detail.write_text(original + rule, encoding="utf-8")
-                result = self.run_guard()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("lets a stacked item", result.stderr)
-                self.task_detail.write_text(original, encoding="utf-8")
+                try:
+                    self.task_detail.write_text(original + rule, encoding="utf-8")
+                    result = self.run_guard()
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("lets a stacked item", result.stderr)
+                finally:
+                    self.task_detail.write_text(original, encoding="utf-8")
 
     def test_rejects_growth_and_fixed_height_on_div_history_children(self):
         rules = (

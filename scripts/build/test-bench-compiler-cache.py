@@ -94,9 +94,11 @@ else:
 # effective uid, so the ownership checks are exercised without root or chown.
 # Only the stdin script (`python3 -`) is faked. BENCH_FAKE_EUID is "always" or
 # the argument count of the one call to affect (path admission passes three
-# arguments, ownership verification two). Any other invocation, such as a
-# transport reached through its shebang, runs under the real interpreter and
-# never reads stdin.
+# arguments, ownership verification two). BENCH_FAKE_EUID_AFTER=<n> lets the
+# first n `geteuid` calls of that script answer truthfully, so a later check can
+# refuse alone: the workdir is checked first and the marker second. Any other
+# invocation, such as a transport reached through its shebang, runs under the
+# real interpreter and never reads stdin.
 FAKE_EUID = r'''#!{python}
 import os
 import sys
@@ -105,7 +107,15 @@ args = sys.argv[1:]
 if args[:1] != ["-"]:
     os.execv("{python}", ["{python}", *args])
 if os.environ["BENCH_FAKE_EUID"] in ("always", str(len(args) - 1)):
-    os.geteuid = lambda: os.getuid() + 1
+    truthful = [int(os.environ.get("BENCH_FAKE_EUID_AFTER", "0"))]
+
+    def geteuid():
+        if truthful[0] > 0:
+            truthful[0] -= 1
+            return os.getuid()
+        return os.getuid() + 1
+
+    os.geteuid = geteuid
 sys.argv = args
 exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})
 '''
@@ -431,6 +441,8 @@ def check_ownership(script, root, scenario):
                BENCH_WORK=str(scratch_tmp if default else work),
                BENCH_TREE=str(fixture / "tree"), BENCH_EVENTS=str(events),
                BENCH_FAKE_EUID="always" if scenario == "foreign-owner" else "2")
+    if scenario == "foreign-marker-owner":
+        env["BENCH_FAKE_EUID_AFTER"] = "1"  # the workdir passes; only the marker is foreign
     if not default:
         env.update(ORBIT_COMPILER_CACHE_BENCH_DIR=str(work),
                    ORBIT_COMPILER_CACHE_BENCH_RESULT=str(work / "result.txt"))
@@ -465,8 +477,10 @@ def check_ownership(script, root, scenario):
                 errors.append("admission did not claim the workdir")
         elif (work / ".orbit-compiler-cache-bench-owner").exists() or (work / "result.txt").exists():
             errors.append("refusal claimed or wrote into the workdir")
-        if "owned by the invoking user" not in process.stderr and scenario.startswith("foreign"):
-            errors.append("refusal did not name ownership")
+        refusal = {"foreign-owner": "workdir is not owned by the invoking user",
+                   "foreign-marker-owner": "ownership marker is not owned by the invoking user"}
+        if scenario in refusal and refusal[scenario] not in process.stderr:
+            errors.append(f"refusal did not say: {refusal[scenario]}")
         if scenario.startswith("existing-") and "writable by group or others" not in process.stderr:
             errors.append("refusal did not name the writable workdir")
     if any(event.get("unsafe") for event in recorded):

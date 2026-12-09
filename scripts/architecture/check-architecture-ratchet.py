@@ -18,7 +18,8 @@ The script reports only: it changes no source. Counts at zero cannot increase.
 
 Scope: every non-test Rust source under crates/*/src. A file is test code when
 a path component is `tests`, or its name is `tests.rs` or ends in `_tests.rs`.
-Inside other files, items gated by `#[cfg(test)]` are removed before counting.
+Inside other files, each item, field, parameter or argument gated by `#[cfg(test)]`
+is removed before counting; the production code after it stays.
 Comments and string and char literals are blanked first, so they neither match
 nor hide a name. A function's parameters are read from its signature, so a
 multi-line signature counts.
