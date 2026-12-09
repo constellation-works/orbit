@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Decisions
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-29
+updated_date: 2026-12-09
 last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
@@ -608,6 +608,53 @@ the decision whenever the evidence is not conclusive.
   that has been silent that long is almost always dead, and leaving the claim
   costs hours of blocked work.
 
+## Recover does not repair a review delivery whose required checks fail
+
+**Recorded:** 2026-12-09 · [ORB-34192] · the operator set this route aside on 2026-12-09 and approved [landing stop requests](../human-decision-channel/specs/landing-stop.md) in its place
+
+**Code anchors:** `crates/orbit-core/src/app/run/resume/source_repair/resident.rs::require_resident_review_conflict`
+
+**Principles:** CP-5 over CP-9: no review pull request with a repair left and no repairer has been observed, so the resident gains no source-changing authority on an expected case. CP-2: the stop is made to ask first, and its answers shape the route.
+
+### Context
+
+A resident with every right watched a review pull request fail its required checks for seventeen
+hours. `resume_delivery` admits a review task only when its pull request conflicts, the wake
+rule sends failed checks to `refresh` alone, and `refresh` changes no source. A design proposed
+admitting failed checks under `recover` too: after a thirty-minute stall on the authenticated
+head, with a green base, once per pull request and inside the shared budget of three repairs.
+
+That route would not have repaired the pull request it came from. Its three repairs were spent
+before the resident's first cycle, and its head was one no repair route authenticates
+([ORB-34198]). Of 4,249 delivery runs in one workspace from 2026-11-24 to 2026-12-09, 4,162
+already ran with automatic repair. The case the route serves, a red review pull request with a
+repair left and nobody to start it, was not counted: the task histories that hold the repair
+ledger were out of reach of the read.
+
+### Decision
+
+`require_resident_review_conflict` keeps admitting a conflict and nothing else. A failed
+required check on a review pull request stays the operator's to repair. Once
+[landing stop requests](../human-decision-channel/specs/landing-stop.md) are built, the stop
+reaches the operator as a request.
+
+The route is deferred, not rejected. The evidence that reopens it is those requests: stops with
+code `required_checks_failed`, a repair left, and the answer that repairs in place. Five in
+thirty days is the starting bar, unmeasured. A reopened design starts from the proposal's
+guards: the stall, settled checks, a green base, one resident check repair per pull request, and
+a request when the repair fails.
+
+### Consequences
+
+- A resident that sees a red review pull request still has `refresh` and a notice, and nothing
+  that changes source.
+- Cost: a red review pull request with a repair left waits for the operator's answer where a
+  bounded leaf could have started the repair, and under a keeper drain with automatic repair
+  off that is every such pull request.
+- Cost: the reopening evidence comes only from deliveries the owner landing records a stop for.
+  A red pull request from a delivery that stopped at `review` raises no request and is not
+  counted.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -620,6 +667,7 @@ the decision whenever the evidence is not conclusive.
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
 - [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
+- [ORB-34192] — proposed letting `recover` repair a review delivery whose required checks fail; set aside by the operator
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
 - [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder

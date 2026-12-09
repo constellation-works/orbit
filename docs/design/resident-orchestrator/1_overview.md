@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Overview
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-27
+updated_date: 2026-12-09
 last_validated: 2026-11-27
 status: Draft
 stage: building
@@ -137,5 +137,6 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 - [ORB-21251] — slice 10: the pilot mandate (archived 2026-11-03, not done; re-file once a bounded mandate with an operator authority grant and a manager session is ready)
 - [ORB-22844] — removed the evolution pass routine, job and proposal filing
 - [ORB-33314] — removed the evolution ledger, cost events and the orbit evolution command; the manager digest stays
+- [ORB-34192] — set aside a resident's repair of a review delivery whose required checks fail; the reason is in [4_decisions.md](./4_decisions.md#recover-does-not-repair-a-review-delivery-whose-required-checks-fail)
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
