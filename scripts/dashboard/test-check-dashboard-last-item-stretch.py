@@ -332,6 +332,11 @@ class DashboardLastItemStretchTests(unittest.TestCase):
             ".task-run-list :last-child:has(:not(.task-run-error))",
             ".row-detail .file-list :last-child:has(.cf-row)",
             ".comments-panel .comment-thread :last-child:has(.comment-body)",
+            # :has(...) before a trailing pseudo-class still leaves a bare end-item compound.
+            ".task-run-list *:has(.task-run-error):last-child",
+            ".task-run-list :last-child:has(.task-run-error):hover",
+            ".task-run-list :has(.task-run-error):nth-last-child(1)",
+            ".comments-panel .comment-thread :last-child:has(.comment-body):not(.pinned)",
         )
         declarations = (
             ("flex: 1", "lets a stacked item"),

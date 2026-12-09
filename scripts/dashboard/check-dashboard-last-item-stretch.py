@@ -149,7 +149,11 @@ def strip_not_blocks(selector):
 
 
 def strip_has_blocks(selector):
-    """Remove :has(...) blocks so descendant classes are not subject classes."""
+    """Remove :has(...) blocks so descendant classes are not subject classes.
+
+    A block belongs to its compound, so it is dropped with no separator:
+    `*:has(.x):last-child` reads as `*:last-child`, not `* :last-child`.
+    """
     out = []
     index = 0
     total = len(selector)
@@ -163,7 +167,6 @@ def strip_has_blocks(selector):
                 elif selector[index] == ")":
                     depth -= 1
                 index += 1
-            out.append(" ")
         else:
             out.append(selector[index])
             index += 1
