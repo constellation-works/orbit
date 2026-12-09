@@ -277,3 +277,71 @@ fn review_host_evidence_is_a_known_setting_and_its_neighbours_stay_unknown() {
     assert!(updated["review"].get("reviewers").is_none());
     assert!(orbit_config::unknown_config_keys_present(&updated).is_empty());
 }
+
+// Standalone store admission has no layered loader, so it must report the
+// retired explorer paths itself, and layered admission must still do so too.
+#[test]
+fn retired_explorer_paths_warn_in_standalone_and_layered_admission() {
+    if !isolated("retired_explorer_paths_warn_in_standalone_and_layered_admission") {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("config roots");
+    let body = r#"
+[workflow]
+default_crew = "fixture"
+[workflow.explore]
+enabled = true
+[workflow.purpose_crews]
+explorer = "fixture"
+[crews.fixture]
+provider = "codex"
+model = "fixture"
+"#;
+    let capture = |run: &dyn Fn()| {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(Capture(buffer.clone()))
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, run);
+        String::from_utf8(buffer.lock().expect("logs").clone()).expect("utf8")
+    };
+    let assert_warns = |logs: &str, path: &std::path::Path, mode: &str| {
+        let config = redact_home_dir(&path.display().to_string());
+        for key in ["workflow.explore", "workflow.purpose_crews.explorer"] {
+            assert!(
+                logs.lines().any(|line| line.contains("unknown config key")
+                    && line.contains(&config)
+                    && line.contains(key)),
+                "{mode} admission warns for {key}: {logs}"
+            );
+        }
+    };
+
+    let standalone = directory.path().join("standalone.toml");
+    fs::write(&standalone, body).expect("standalone config");
+    let logs = capture(&|| {
+        let store = ConfigStore::open(
+            &orbit_common::Env::capture(),
+            ConfigScope::Global,
+            &standalone,
+        )
+        .expect("store");
+        store.snapshot().expect("retired keys do not prevent loading");
+        store.validate().expect("retired keys validate");
+    });
+    assert_warns(&logs, &standalone, "standalone");
+
+    let roots = ConfigRoots::new(
+        directory.path().join("global"),
+        directory.path().join("workspace"),
+    );
+    fs::create_dir_all(roots.global()).expect("global config directory");
+    let layered = roots.global().join("config.toml");
+    fs::write(&layered, body).expect("layered config");
+    let logs = capture(&|| {
+        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+            .expect("retired keys do not prevent loading");
+    });
+    assert_warns(&logs, &layered, "layered");
+}

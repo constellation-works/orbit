@@ -15,6 +15,10 @@ rule = "STD-01@6 §R34"
 decision = "docs/design/terminal-interface/4_decisions.md"
 
 [[adopt.deviation]]
+rule = "STD-01@6 §R35"
+decision = "docs/design/state-compatibility/4_decisions.md"
+
+[[adopt.deviation]]
 rule = "STD-02@4 §R10"
 decision = "docs/design/activity-job/4_decisions.md"
 

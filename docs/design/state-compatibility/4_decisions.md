@@ -2,8 +2,8 @@
 title: State Compatibility — Decisions
 owner: claude
 created_date: 2026-09-13
-updated_date: 2026-10-26
-last_validated: 2026-10-26
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Draft
 feature: state-compatibility
 doc_role: decisions
@@ -373,6 +373,34 @@ registry ledger and the feature absorption copy its engine and golden.
 4. [ORB-15824] Move the recovery authority's `authority.db` onto the ledger
    engine.
 
+## A retired config key becomes an unknown setting that warns and loads
+
+**Recorded:** 2026-12-09 · [ORB-34659]
+**Code anchors:** `crates/orbit-config/src/unknown.rs::warn_unknown_keys`, `crates/orbit-config/src/resolved/config.rs::ResolvedConfig::from_raw_str`
+
+### Context
+
+`STD-01@6 §R35` rejects a removed config key as a config load error naming the
+key once its release window closes. Orbit's `config.toml` is hand-edited and
+shared across hosts that upgrade at different times, so a hard error would
+leave a host unable to start on a file another host still writes.
+
+### Decision
+
+Once a retired key's window closes it is dropped from the registry and
+becomes an ordinary unknown setting: the file still loads, the key is
+ignored, and every admission path warns naming the key (once per file and
+key per process). Layered loading, store snapshots and store validation all
+use that warning; `orbit config get` and `set` reject the key, and
+`orbit doctor --fix-retired-config-keys` removes it. This deviates from
+`STD-01@6 §R35` (recorded in `canon.toml`).
+
+### Consequences
+
+- The key is never silently ignored, which is the intent of the rule.
+- Cost: a retired key that keeps loading cannot fail a deploy, so a stale
+  file is noticed only by its warning.
+
 ## Task References
 
 - [ORB-11994] removed task checkout projections that older binaries could recreate.
@@ -384,5 +412,6 @@ registry ledger and the feature absorption copy its engine and golden.
 - [ORB-15822] implemented the task registry ledger and baseline envelope stamps.
 - [ORB-15823] absorbed and froze automation, review and local-pull feature ledgers.
 - [ORB-15824] moved recovery authority onto its own versioned schema ledger.
+- [ORB-34659] recorded warn-and-load for retired config keys and warned in standalone admission.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
