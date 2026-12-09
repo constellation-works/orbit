@@ -472,28 +472,30 @@ pub fn gc_runs(
         workspace_id: &forecast_pass.workspace_id,
         legacy_ids: forecast_pass.legacy_ids.as_deref(),
     };
-    let RetentionSelection {
-        rows: forecast_rows,
-        bytes: forecast_bytes,
-    } = store.read()?.retention().backlog_forecast_selection(
+    // Rank once, by a read, so no write transaction ranks or sorts the
+    // partition; each batch below deletes by primary key.
+    let forecast_candidates = store.read()?.retention().backlog_forecast_candidates(
         forecast_scope,
         forecast_cutoff,
         forecast_keep,
     )?;
-    let forecast_removed = if apply && forecast_rows > 0 {
-        run_batches(&mut writes, || {
-            store.write(|tx| {
-                tx.retention().delete_backlog_forecast_batch(
-                    forecast_scope,
-                    forecast_cutoff,
-                    forecast_keep,
-                    RETENTION_BATCH_ROWS,
-                )
-            })
-        })?
-    } else {
-        0
-    };
+    let forecast_rows = forecast_candidates.keys.len() as u64;
+    let forecast_bytes = forecast_candidates.bytes;
+    let mut forecast_removed = 0;
+    if apply {
+        for (index, batch) in forecast_candidates
+            .keys
+            .chunks(RETENTION_BATCH_ROWS)
+            .enumerate()
+        {
+            if index > 0 {
+                std::thread::sleep(BATCH_PAUSE);
+            }
+            forecast_removed += timed_batch(&mut writes, || {
+                store.write(|tx| tx.retention().delete_backlog_forecast_rows(batch))
+            })? as u64;
+        }
+    }
     Ok(RunGcReport {
         apply,
         retention_days: days,
