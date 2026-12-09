@@ -2,8 +2,8 @@
 title: Plugin Pages — Design
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Accepted
 feature: plugin-pages
 doc_role: design
