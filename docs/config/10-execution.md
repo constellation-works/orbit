@@ -1,3 +1,9 @@
+---
+type: context
+summary: "The agent subprocess: `[execution]` keys, its environment and provider credentials."
+created_date: 2026-11-27
+---
+
 # Execution configuration
 
 The agent subprocess: `[execution]` keys, its environment and provider credentials.

@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Rules for filesystem writes and child processes in Orbit code."
+created_date: 2026-11-27
+---
+
 ## Filesystem writes
 
 The production Clippy pass in `make ci-lint` disallows `std::fs::create_dir_all`, `std::fs::create_dir` and `std::fs::write`, including aliases. Use the `orbit_common::fs::io` helpers:

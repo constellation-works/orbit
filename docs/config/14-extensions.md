@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Experiments, workspace seeding and plugins."
+created_date: 2026-11-27
+---
+
 # Experiments, workspace seeding, and plugins
 
 Experiments, workspace seeding and plugins.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check live Markdown links and literal repository source paths without a build."""
+"""Check live Markdown and HTML links, literal repository source paths and the README size, without a build."""
 
 from fnmatch import fnmatchcase
 import html
@@ -39,6 +39,10 @@ LINK = re.compile(
     r"(?P<plain>(?:[^\s()\\]|\\.|\([^()]*\))+))"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
 )
+README_MAX_LINES = 150
+README_MAX_WORDS = 1200
+HTML_TAG = re.compile(r"<[A-Za-z][\w-]*\b[^>]*>")
+HTML_ATTRIBUTE = re.compile(r"\b(src|srcset|href)\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
 REFERENCE = re.compile(r"^ {0,3}\[([^]\n]+)\]:\s*(?:<([^>\n]+)>|(\S+))", re.MULTILINE)
 
 
@@ -139,6 +143,13 @@ def check(root):
                        and not any(fnmatchcase(path, pattern) for pattern in EXCLUSIONS))
     heading_cache = {}
     errors = []
+    # The README is the front page: at most 150 lines and 1,200 words (STD-09 R2).
+    readme_path = root / "README.md"
+    readme = readme_path.read_text(encoding="utf-8") if readme_path.is_file() else ""
+    lines, words = readme.count("\n"), len(readme.split())
+    if lines > README_MAX_LINES or words > README_MAX_WORDS:
+        errors.append(f"README.md: {lines} lines and {words} words; the limit is "
+                      f"{README_MAX_LINES} lines and {README_MAX_WORDS} words, so move detail to a doc and link it")
     for document in documents:
         path = root / document
         if not path.is_file():
@@ -173,6 +184,15 @@ def check(root):
             label = (match[2] or match[1]).strip().casefold()
             if label in definitions:
                 destinations.append((match.start(), definitions[label]))
+        # Raw HTML (the README's header, badges and demo) links through src,
+        # srcset and href attributes; a srcset holds comma-separated candidates.
+        for tag in HTML_TAG.finditer(links):
+            for attribute in HTML_ATTRIBUTE.finditer(tag.group()):
+                value = attribute[2][1:-1]
+                candidates = ([candidate.split()[0] for candidate in value.split(",") if candidate.strip()]
+                              if attribute[1].lower() == "srcset" else [value])
+                destinations.extend((tag.start() + attribute.start(), candidate)
+                                    for candidate in candidates)
         for offset, destination in destinations:
             destination = html.unescape(re.sub(r"\\(.)", r"\1", destination))
             url = urlsplit(destination)
@@ -206,7 +226,7 @@ def check(root):
     for error in errors:
         print(error, file=sys.stderr)
     if errors:
-        print(f"doc-links: {len(errors)} broken references in {len(documents)} Markdown files",
+        print(f"doc-links: {len(errors)} problems in {len(documents)} Markdown files",
               file=sys.stderr)
         return 1
     print(f"doc-links: checked {len(documents)} Markdown files")

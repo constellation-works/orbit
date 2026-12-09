@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Delivery defaults in `[workflow]`: base branch, crew defaults, locks, throttles, pilot freshness and timeouts."
+created_date: 2026-11-27
+---
+
 # Workflow configuration
 
 Delivery defaults in `[workflow]`: base branch, crew defaults, locks, throttles, pilot freshness and timeouts.

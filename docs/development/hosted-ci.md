@@ -1,3 +1,9 @@
+---
+type: context
+summary: "How hosted CI splits the full check across jobs on pull requests, and which revisions each job uses."
+created_date: 2026-11-27
+---
+
 ### Hosted CI
 
 Hosted CI runs the work of the full `make ci` on open PRs, split across jobs as described below. Each PR-triggered workflow starts with a checkout-free `Live PR state` job (`pull-requests: read` only); if the live read says the PR merged or closed while queued, the build and analysis jobs are skipped under unchanged check names, which GitHub treats as passing. In `ci.yml`, `desktop.yml` and `website-check.yml`, an API or projection error instead publishes `unknown` with a warning and admits the build jobs. The event payload never supplies fallback state: stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. A PR that closes after the gate read `open` can still finish. Push, scheduled and manual runs skip the gate, so agent-main/main CI and CodeQL still cover merged changes, narrowed in `ci.yml` as described next. `make ci-fast` selects `scripts/ci/test-pr-state-workflows.py` when self-test inputs change; full `make ci` always runs it. The script replays each gate against recorded API responses, rate limits and failures.

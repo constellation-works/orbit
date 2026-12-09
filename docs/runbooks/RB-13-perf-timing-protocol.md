@@ -28,7 +28,7 @@ The protocol has four scripts under `scripts/perf/`:
 
 ## Owner, host and safety
 
-- **Host.** The run happens on the ws_orbit owner host (currently dk-server-2, which
+- **Host.** The run happens on the ws_orbit owner host (the machine class that
   measured ORB-25652 and ORB-25672), so timings compare against the same machine class.
 - **Owner.** The implementing leaf of the perf task owns its serial run. It holds the
   perf lane (below) while it builds and samples, and touches only restored fixture roots
@@ -101,7 +101,7 @@ as well as file contents); rsync is required on the host. Checksumming reads bot
 while only changed files are copied and newly created files are deleted. Setup and
 checksum scans can still cause substantial disk IO for a live-sized fixture, and
 other host activity also contributes to pressure. For example, the 33.4 GB,
-547,840-file `ws_orbit` snapshot on dk-server-2 took about 62 minutes for a 3 × 10
+547,840-file `ws_orbit` snapshot on the owner host took about 62 minutes for a 3 × 10
 `doctor` CLI run in November 2026. That run used Orbit binaries from `dcd16ce91` and
 `2c38e9f8` with `paired.py` from current `agent-main` revision `a1082a9f`; its
 one-minute IO-full readings peaked at 27.54%, with two consecutive readings at or
@@ -221,7 +221,7 @@ the rounds. The timing verdict is the invocation that uses `--rounds 3 --samples
    start the protocol `paired.py` under the agent command cap, and do not shrink
    `--rounds`, `--samples` or the masks to make it fit. Record the restore wall
    time and that the verdict was not produced. An operator runs that same
-   `paired.py` command on the ws_orbit owner host (dk-server-2), outside the agent
+   `paired.py` command on the ws_orbit owner host, outside the agent
    command cap, against the snapshot and builds already in scratch, and attaches
    the protocol artifacts.
 

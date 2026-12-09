@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Common config load errors and how to fix each one."
+created_date: 2026-11-27
+---
+
 # Validation and errors
 
 Config is parsed at startup, and invalid entries fail loud. Common errors:

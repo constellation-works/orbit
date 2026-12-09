@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Settings for this machine: its identity, dashboard, MCP roles, capability labels, GitHub quota and worker containment."
+created_date: 2026-11-27
+---
+
 # Machine configuration
 
 Settings for this machine: its identity, dashboard, MCP roles, capability labels, GitHub quota and worker containment.

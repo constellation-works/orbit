@@ -1,6 +1,7 @@
 ---
 first_seen: 2026-10-15
 type: decision
+summary: "Human answers that cleared blocked or pilot-held tasks in ws_orbit in October 2026, reconstructed from task history."
 applies_to: [agent_implement, final_recovery]
 status: active
 links: [ORB-20650, ORB-20629, ORB-20637]

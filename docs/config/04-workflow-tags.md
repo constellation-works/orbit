@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Task tags that change how a task is delivered, reviewed or piloted."
+created_date: 2026-11-27
+---
+
 # Workflow tags
 
 Task tags that change how a task is delivered, reviewed or piloted.

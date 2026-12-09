@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Where superseded, retired and parked feature designs are kept, and why none of them is authoritative."
+created_date: 2026-10-24
+---
+
 # Archived designs
 
 Design features that are superseded, retired or parked live here, one folder per feature.

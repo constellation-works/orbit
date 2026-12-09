@@ -1,3 +1,9 @@
+---
+type: context
+summary: "Validation record for the desktop control-center MCP App and its resource contract."
+created_date: 2026-10-02
+---
+
 # Orbit desktop control-center validation
 
 The candidate provides Tasks, Runs, Review, Auto-drain and Automation views in the existing Orbit plugin.
