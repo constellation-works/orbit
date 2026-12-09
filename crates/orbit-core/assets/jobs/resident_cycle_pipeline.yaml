@@ -12,9 +12,13 @@
 #    effective authority, observe-only while a maintenance notice is open in
 #    scope or the deadline has passed) and builds the brief. A mandate that is
 #    no longer due starts no cycle (`cycle_count: 0`). An unchanged check
-#    whose only reason is an elapsed heartbeat writes an `unchanged`
-#    checkpoint and skips the model cycle; a sweep, a change or any other
-#    reason runs one.
+#    whose reasons are an elapsed heartbeat, alone or with a coincident
+#    sweep, writes an `unchanged` checkpoint and skips the model cycle when
+#    the wake items are unchanged, the sweep's attention read is complete and
+#    matches the last one, and no skip guard holds: the deadline has not
+#    passed, no maintenance notice is open, the last checkpoint exists and is
+#    neither `incomplete` nor `handoff`, and no request or decision is open.
+#    A sweep due alone, a change or any other reason runs one.
 # 2. cycle is the resident's agent. Core scopes every tool call it makes to
 #    the cycle's grant and keys each write `resident:<mandate>:<cycle>:<n>`.
 #    It ends by writing one checkpoint through `orbit.resident.checkpoint`.
