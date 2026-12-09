@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    PublicationMode, check_resident_delivery_recovery, held_completion_retry_lineage,
-    observe_held_retry_source, observe_inline_repair_lineage, observe_published_source,
-    observe_retained_patch, observe_source_successor, refuse_active_task_deliveries,
-    refuse_unacknowledged_newer_deliveries, repairable_published_source,
-    require_current_requeue_source, require_resident_review_conflict, resumed_recovery,
-    retained_patch_unchanged, source_owner_unchanged, source_repair_linked_run,
+    PublicationMode, RefusedRecovery, check_resident_delivery_recovery,
+    held_completion_retry_lineage, observe_held_retry_source, observe_inline_repair_lineage,
+    observe_published_source, observe_retained_patch, observe_source_successor,
+    refuse_active_task_deliveries, refuse_unacknowledged_newer_deliveries,
+    repairable_published_source, require_current_requeue_source, require_resident_review_conflict,
+    resumed_recovery, retained_patch_unchanged, source_owner_unchanged, source_repair_linked_run,
     source_repair_reservation_digests, source_successor_unchanged,
     submit_resident_quota_completion,
 };
@@ -38,15 +38,6 @@ use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
 use crate::runtime::run_input::carried_task_ids;
-
-/// The route for a blocked task whose stopped run never pushed. No published
-/// candidate is there for `resume_delivery` to resume, and `requeue` returns
-/// the task to backlog on whatever candidate it has.
-const UNPUSHED_REQUEUE_ROUTE: &str = concat!(
-    "This blocked task's run has no published candidate, so `resume_delivery` has nothing to ",
-    "resume; requeue it with `orbit.task.recover` action `requeue` (a resident cycle does so ",
-    "under its `dispatch` right)",
-);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -562,31 +553,14 @@ pub(crate) fn submit_delivery_recovery(
     rt.ensure_coordination_task_write_permitted()?;
     let mut response = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        // A refusal of a blocked task whose stopped run never pushed names the
-        // requeue route. The refusal and its admission are unchanged; a failed
-        // read leaves the original refusal as it was.
-        let name_requeue_route = |error: OrbitError| {
-            let message = match &error {
-                OrbitError::JobValidation(message) => message.clone(),
-                _ => return error,
-            };
-            let blocked =
-                task::get_task(rt, task_id).is_ok_and(|task| task.status == TaskStatus::Blocked);
-            let stopped_unpushed = blocked
-                && crate::app::run::get_job_run_backend(rt, source_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|source| source.state.is_terminal())
-                && crate::app::run::read_run_state(rt, source_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|state| state.pipeline.get("push").is_none_or(Value::is_null));
-            if stopped_unpushed {
-                OrbitError::JobValidation(format!("{message}. {UNPUSHED_REQUEUE_ROUTE}"))
-            } else {
-                error
-            }
+        // A refusal of a blocked task whose stopped run never published names
+        // the requeue route; the refusal and its admission are unchanged.
+        let refused = RefusedRecovery {
+            rt,
+            task_id,
+            source_id,
         };
+        let name_requeue_route = |error: OrbitError| refused.name_requeue_route(error);
         let (key, actor, provenance, binding) = match authority {
             DeliveryRecoveryAuthority::Resident { action_key, actor } => {
                 if let Some(resumed) =
