@@ -9,7 +9,8 @@ description: >
   audit rows and run state, unreferenced audit blobs and old terminal runs'
   pipeline state, under retention.audit_days and retention.runs_days, and of
   stored backlog forecasts older than 90 days (each workspace keeps its
-  newest 60), whatever retention.runs_days says.
+  newest 60 and its newest 60 forecasts at least 90 days old per model
+  version 9 and later), whatever retention.runs_days says.
 enabled: false
 trigger:
   cron: "17 4 * * *"
