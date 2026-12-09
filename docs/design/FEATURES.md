@@ -51,7 +51,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 
 | Feature | Next | Lead |
 | --- | --- | --- |
-| [Activity / Job](./activity-job/1_overview.md) | Release-readiness example stays disabled until owner prerequisites (ORB-20166) | codex |
+| [Activity / Job](./activity-job/1_overview.md) | File the instruction-sections build; design approved in [ORB-33786] | codex |
 | [Agent Families](./agent-families/1_overview.md) | — | grok |
 | [Agent Scorecards](./agent-scorecards/1_overview.md) | — | claude |
 | [Auditability](./auditability/1_overview.md) | — | codex |

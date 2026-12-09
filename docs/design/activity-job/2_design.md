@@ -4,8 +4,8 @@ type: design
 title: "Activity / Job — Design"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-11-27
-last_validated: 2026-11-22
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Draft
 feature: activity-job
 doc_role: design
@@ -2270,7 +2270,6 @@ Read-only history does not need the same dependencies as live execution: retired
 - **[ORB-14268]** — An absent step-recovery decision admits the post-recovery attempt only on an engine-observed worktree, base or validation-environment change (or the narrow check-repair exception of [ORB-26854]), and an `external_blocker` decision fails the step as a typed agent blocker that final recovery skips.
 - **[ORB-26854]** — Let a clean, admitted `--auto-fix` check repair that made no edit and wrote no scope record rerun its failed checks once on the unchanged head: its no-edit rerun is recorded in the per-PR ledger, which admits the post-recovery attempt for an absent or verified `not_recovered` decision.
 - **[ORB-26860]** — After that no-edit rerun fails again, refresh a delivery whose failure is base-inherited to its base tip through [ORB-26834]'s refresh operation, at most once per head and only conflict-free, adopting the verified base-only head as the candidate ([§8.15](#815-base-inherited-delivery-refresh)).
-- **[ORB-26905]** — Report that admitted no-edit rerun in `step.recovery_attempted` as `retry_admitted = true` beside the recorded decision status, verdict and detail, suppressing the no-retry warning, and as `retry_admitted = false` when the ledger write refuses.
 - **[ORB-14822]** — Commit a step recovery's working-tree repair on the host before the post-recovery attempt of a step after `commit`, refusing protected, non-regular, no-diff-route and post-review repairs with a typed `recovery_commit_refused` reason; recovery agents stay read-only on Git metadata.
 - **[ORB-15584]** — persist the execution summary an implementer returned but did not write, attributed to the run's crew, before deriving one.
 - [DANI-10438] — Run configured step recovery for unsuccessful dispatch outcomes as well as errors.
@@ -2290,7 +2289,6 @@ Read-only history does not need the same dependencies as live execution: retired
 - [ORB-10622] — Retire AgentRole and role-based crew resolution.
 - [ORB-10630] — derive deterministic action advertisement, forwarding, and engine dispatch from one typed common declaration.
 - [ORB-10631] — Make ship submission a single entry point across all surfaces.
-- [ORB-10633] — Collapse the host-trait families into one runtime boundary.
 - [ORB-10684] — reconcile retired managed activity and job assets by content provenance while preserving modified and ambiguous legacy files.
 - [ORB-10733] — Refuse success checkpoints for explicit failed or timeout agent envelopes.
 - [ORB-10738] — Remove unused agent tools and privatize PR pipeline operations.
@@ -2359,7 +2357,6 @@ Read-only history does not need the same dependencies as live execution: retired
 - [ORB-20165] — Validate readiness evidence contracts and provide accepted-result history.
 - [ORB-20166] — Compose and validate disabled release-readiness job/routine examples (disabled example).
 - [ORB-20397] — Expose accepted-result history through condition success facts (shipped).
-- [ORB-20566] — Admit read-only exploration only through an enforceable host/provider boundary.
 - [ORB-21441] — Resume held PR candidates after bounded base-chase exhaustion.
 - [ORB-21458] — Wait for policy-required pending checks before owner landing.
 - [ORB-21581] — Preserve job resume outputs and typed recovery stops.
@@ -2372,5 +2369,29 @@ Read-only history does not need the same dependencies as live execution: retired
 - [T20260423-0447] — restore usable `orbit run duel` read-only surfaces after duel workflow retirement.
 - [T20260505-22] — rewrite Claude's `--debug-file` static arg at dispatch time so the log lands at a sandbox-allowed absolute path.
 - [T20260508-3] — revise generated task PR bodies around the one-task-per-PR workflow.
+- [ORB-22350] — Re-poll mergeable state on a BLOCKED head with passed checks; never bypass it.
+- [ORB-22407] — End in a nothing-to-commit block when the defect is already fixed.
+- [ORB-22486] — Extend the rollup-only BLOCKED wait to non-auto-fix pr_complete; owner landing only.
+- [ORB-22808] — Fix the run timeout ceiling at the smaller of time left and 45 minutes.
+- [ORB-22844] — Remove the verify_finding tool alongside the retired routines.
+- [ORB-23301] — Carry fault and fault_evidence on final-recovery decisions.
+- [ORB-24328] — Admit a moved HEAD on a published review settlement for the exact final candidate.
+- [ORB-24639] — Invalidate workspace-local activity copies when a new mutating tool lands.
+- [ORB-24993] — Resume a delivery on requeue when publication was preserved.
+- [ORB-25144] — Condition publication on the invocation's authority.
+- [ORB-25393] — Normalize an exit-0 failed envelope naming a well-formed kind to a blocker.
+- [ORB-25668] — Hold unresolved policy-decision envelopes under the unresolved_policy_decision blocker code.
+- [ORB-28152] — Advance the local base ref from origin when safe in local-only base_sync.
+- [ORB-29907] — Hold claimed runs on disjoint primary commit moves.
+- [ORB-30362] — Wait for checks on a null status rollup instead of stopping pr_complete.
+- [ORB-32026] — Bound automatic owner readmission with a per-task no-progress circuit breaker.
+- [ORB-33115] — Use the published head as the auto-fix push lease.
+- [ORB-34199] — Compile the workspace after sync_base before a recovery run pushes.
+- [ORB-34291] — Keep post-sync checks when unlocked-path validation narrows the required list.
+- [ORB-23736] — Ignore generation records when judging primary drift.
+- [ORB-24143] — Correct a malformed implementer envelope with one contract-correction invocation.
+- [ORB-24154] — Persist the contract-correction invocation trace after the original's.
+- [ORB-25082] — Let an explicit operator ship override drain readiness gates.
+- [ORB-27816] — Demote pilot-block-patterns, run-failure-patterns and recovery-fault-audit from default auto-tasks.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

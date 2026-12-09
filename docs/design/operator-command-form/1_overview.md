@@ -45,7 +45,7 @@ Orbit needs a form for granted operator acts that:
 | **Seat home** | Formation's standing launch folder per rank and workspace (`formation#326`), holding generated permission files and `.mcp.json` / `.codex/config.toml` written only by the operator. |
 | **Permit** | A Formation catalog entry listing narrow shell command prefixes or `(server, tool)` MCP pairs that a host runs without prompting. |
 | **Narrow operator MCP tool** | An MCP tool dedicated to one governed act (such as `orbit.task.approve` or `orbit.config.set`), matching Claude Code's whole-tool MCP allow rule without widening general write tools like `orbit.task.update`. |
-| **Attended-seat binding** | Orbit's session-rights binding from [decision routing](../human-decision-channel/specs/decision-routing.md#62-an-attended-shift-if-the-residue-calls-for-it), which binds an interactive MCP server's minted `origin_session_id` to one mandate's rights after human approval. |
+| **Attended-seat binding** | Orbit's session-rights binding from [decision routing](../human-decision-channel/specs/decision-routing.md#62-an-attended-shift-if-the-residue-calls-for-it) ([ORB-33806]), which binds an interactive MCP server's minted `origin_session_id` to one mandate's rights after human approval. |
 | **Federated mux** | `orbit mcp serve --mode federated`, which routes workspace-scoped and task-ID-routed MCP calls to the local machine or to registered SSH remotes without exposing `ssh` in the caller's command. |
 
 ## 3. At a Glance

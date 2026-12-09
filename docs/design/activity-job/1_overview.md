@@ -4,11 +4,11 @@ type: design
 title: "Activity / Job — Overview"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-07
-last_validated: 2026-11-20
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Draft
 stage: shipped
-next: "Release-readiness example stays disabled until owner prerequisites (ORB-20166)"
+next: "File the instruction-sections build; design approved in [ORB-33786]"
 feature: activity-job
 doc_role: overview
 tags: ["activity-job"]
