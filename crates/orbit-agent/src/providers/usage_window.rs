@@ -100,6 +100,20 @@ pub(super) fn top_level_frames(stdout: &[u8]) -> impl Iterator<Item = (&[u8], Va
     })
 }
 
+/// The `session_id` every Claude stream frame that names one agrees on: the
+/// conversation `--resume` takes. Frames that disagree, or an id outside
+/// `[A-Za-z0-9_-]`, name none.
+pub(super) fn stream_session_id(stdout: &[u8]) -> Option<String> {
+    let mut ids = top_level_frames(stdout)
+        .filter_map(|(_, frame)| Some(frame.get("session_id")?.as_str()?.to_string()));
+    let id = ids.next()?;
+    let safe = !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    (safe && ids.all(|other| other == id)).then_some(id)
+}
+
 /// A percentage rounded to hundredths, so a fraction such as `0.91` reads
 /// back as `91`.
 pub(super) fn percent(value: f64) -> f64 {

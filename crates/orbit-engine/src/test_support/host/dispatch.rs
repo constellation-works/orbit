@@ -142,6 +142,15 @@ macro_rules! __orbit_test_host_dispatch {
             fn record_resident_continuity_rebuilt(
                 &self,
                 _run_id: &str,
+                _reason: &str,
+            ) -> Result<(), fixture::OrbitError> {
+                Ok(())
+            }
+
+            fn record_resident_conversation_ref(
+                &self,
+                _run_id: &str,
+                _reference: &str,
             ) -> Result<(), fixture::OrbitError> {
                 Ok(())
             }

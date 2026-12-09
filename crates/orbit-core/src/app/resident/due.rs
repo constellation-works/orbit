@@ -28,9 +28,10 @@ use orbit_runtime::Stored;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind, NoticeScope};
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
-    RESIDENT_CYCLE_GRANTED_EVENT, RESIDENT_WAKE_SETTLED_EVENT, ResidentCheckpoint, ResidentComment,
-    ResidentCycleChange, ResidentCycleGrant, ResidentLiveCycle, ResidentMandate,
-    ResidentWakeSettled, resident_authority_revision,
+    RESIDENT_CONTINUITY_REBUILT_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, RESIDENT_WAKE_SETTLED_EVENT,
+    ResidentCheckpoint, ResidentComment, ResidentContinuityNote, ResidentCycleChange,
+    ResidentCycleGrant, ResidentLiveCycle, ResidentMandate, ResidentWakeSettled,
+    resident_authority_revision,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -634,13 +635,76 @@ pub(crate) fn cycle_grant(history: &[TaskHistoryEntry], cycle: &str) -> Option<R
         .find(|grant| grant.cycle == cycle)
 }
 
+/// Why `cycle` fell back to `continuity: rebuilt` after the provider could
+/// not resume its conversation, if it did.
+pub(crate) fn continuity_rebuild_reason(
+    history: &[TaskHistoryEntry],
+    cycle: &str,
+) -> Option<String> {
+    history
+        .iter()
+        .filter(|entry| entry.event == RESIDENT_CONTINUITY_REBUILT_EVENT)
+        .filter_map(|entry| entry.note.as_deref())
+        .map(ResidentContinuityNote::parse)
+        .find(|note| note.cycle == cycle)
+        .map(|note| note.reason)
+}
+
 /// Whether `cycle` fell back to `continuity: rebuilt` after an expired or
 /// unresumable conversation reference.
 pub(crate) fn continuity_rebuilt(history: &[TaskHistoryEntry], cycle: &str) -> bool {
-    history.iter().any(|entry| {
-        entry.event == orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT
-            && entry.note.as_deref() == Some(cycle)
-    })
+    continuity_rebuild_reason(history, cycle).is_some()
+}
+
+/// The provider conversation `cycle` of a `prefer` mandate resumes, or the
+/// reason it rebuilds from the brief instead. The newest conversation a
+/// run recorded wins; a checkpoint's own `conversation_ref` is the fallback
+/// for mandates whose runs recorded none.
+pub(crate) fn resumable_conversation(
+    mandate: &orbit_types::workflow::ResidentMandate,
+    crew_can_resume: bool,
+    history: &[TaskHistoryEntry],
+    checkpoints: &[ResidentCheckpoint],
+    cycle: &str,
+) -> Result<String, String> {
+    use orbit_types::workflow::{
+        CONTINUITY_REASON_CREW_CHANGED, CONTINUITY_REASON_NO_SAVED_CONVERSATION,
+        CONTINUITY_REASON_PROVIDER_CANNOT_RESUME, RESIDENT_CONVERSATION_REF_EVENT,
+        ResidentConversationNote,
+    };
+    if let Some(reason) = continuity_rebuild_reason(history, cycle) {
+        return Err(reason);
+    }
+    let recorded = history
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == RESIDENT_CONVERSATION_REF_EVENT)
+        .filter_map(|entry| {
+            serde_json::from_str::<ResidentConversationNote>(entry.note.as_deref()?).ok()
+        })
+        .find(|note| note.cycle != cycle)
+        .map(|note| (note.crew, note.reference));
+    let saved = recorded.or_else(|| {
+        let last = checkpoints
+            .iter()
+            .rev()
+            .find(|c| c.outcome != "unchanged")?;
+        Some((last.crew.clone(), last.conversation_ref.clone()?))
+    });
+    let Some((crew, reference)) = saved else {
+        return Err(CONTINUITY_REASON_NO_SAVED_CONVERSATION.into());
+    };
+    let reference = reference.trim();
+    if reference.is_empty() {
+        return Err(CONTINUITY_REASON_NO_SAVED_CONVERSATION.into());
+    }
+    if crew != mandate.crew {
+        return Err(CONTINUITY_REASON_CREW_CHANGED.into());
+    }
+    if !crew_can_resume {
+        return Err(CONTINUITY_REASON_PROVIDER_CANNOT_RESUME.into());
+    }
+    Ok(reference.to_string())
 }
 
 /// The mandate's checkpoints, oldest first.

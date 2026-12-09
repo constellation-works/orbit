@@ -434,6 +434,8 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         McpCapability::Agent,
     )
     .unwrap();
+    // Core records why the first cycle of a `prefer` mandate rebuilt.
+    record["continuity_reason"] = json!("no_saved_conversation");
     assert_eq!(accepted["checkpoint"], record);
     assert_eq!(
         accepted_for_cycle(),

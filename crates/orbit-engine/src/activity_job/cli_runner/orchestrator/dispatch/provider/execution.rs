@@ -256,7 +256,7 @@ pub(in super::super) fn dispatch_prepared_provider(
     let active_conversation_ref = match requested_conversation_ref {
         Some(conversation_ref) if agent.supports_continuity() => Some(conversation_ref),
         Some(_) => {
-            let _ = host.record_resident_continuity_rebuilt(run_id);
+            let _ = host.record_resident_continuity_rebuilt(run_id, "provider_cannot_resume");
             normalized_continuity_input = Some(preparation::rebuilt_envelope_input(envelope_input));
             None
         }
@@ -577,7 +577,7 @@ pub(in super::super) fn dispatch_prepared_provider(
             process_exit.stderr.bytes(),
         )
     {
-        let _ = host.record_resident_continuity_rebuilt(run_id);
+        let _ = host.record_resident_continuity_rebuilt(run_id, "resume_failed");
         let fallback_input = preparation::rebuilt_envelope_input(envelope_input);
         let fallback_envelope_json = cli_agent_envelope_json(
             &envelope_spec,
@@ -634,6 +634,17 @@ pub(in super::super) fn dispatch_prepared_provider(
             worktree_boundary: &mut worktree_boundary,
             task_ids: &task_ids,
         })?;
+    }
+    // A resident cycle's next run resumes the conversation this one ended
+    // with. Nothing else tells Orbit the provider's own session id.
+    if !continuity_off
+        && envelope_input.pointer("/brief/mandate").is_some()
+        && process_exit.exit_code == Some(0)
+        && !process_exit.timed_out
+        && !process_exit.stalled
+        && let Some(reference) = agent.conversation_ref(process_exit.stdout.bytes())
+    {
+        let _ = host.record_resident_conversation_ref(run_id, &reference);
     }
     post_run::finish_cli_dispatch(post_run::CliProviderCompletion {
         started_at,

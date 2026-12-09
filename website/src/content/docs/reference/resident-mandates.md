@@ -74,11 +74,28 @@ The crew must be a name from your `[crews]` table in
 | `cadence.sweep_minutes` | No | An integer of at least `floor_minutes`. When no model cycle has started for this long, the mandate is due with reason `sweep` and a model cycle starts even if nothing changed. It is independent of the heartbeat and of changes, and waits for the floor and for no live cycle like any other wake. A heartbeat due in the same check also starts a model cycle. An unchanged heartbeat check starts no model and does not reset this clock. Unset means no sweep. |
 | `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline`, whether or not the cycle routine runs. The assignment moves to review, except a routine shift of a standing seat (`resident.seats`): that assignment is archived, and its notes, open requests and planned wake carry into the next shift. Review is still required when a blocking request is open, the last checkpoint is `incomplete`, or an operator stops the mandate. |
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
-| `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. |
+| `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. See [Continuity](#continuity) for when `prefer` rebuilds. |
 | `probe` | No | Boolean, default `false`: whether the mandate runs interactively as a probe. |
 
 Unknown keys are refused, also inside `cadence` and `watch`. A mandate that
 fails these rules shows as `invalid` and cannot be widened.
+
+### Continuity
+
+Orbit records the provider's own conversation id when a cycle's run ends
+successfully, and the mandate's next cycle resumes it: its checkpoint says
+`continuity: resumed`. Under `prefer`, a cycle rebuilds its context from the
+brief instead when it cannot, and its checkpoint says why in
+`continuity_reason`:
+
+| `continuity_reason` | Why the cycle rebuilt |
+|---|---|
+| `no_saved_conversation` | No earlier cycle left a conversation: the first cycle, or earlier runs that ended in failure, a timeout or a provider that reports no id. |
+| `crew_changed` | The saved conversation belongs to another crew than the mandate's now. |
+| `provider_cannot_resume` | The crew's provider adapter cannot resume a conversation. |
+| `resume_failed` | The provider refused the saved conversation, such as an expired or unknown session. The cycle ran again from the brief. |
+
+`off` never resumes and records no reason.
 
 ### When a resident wakes
 

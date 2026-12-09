@@ -34,12 +34,14 @@ use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
 
 /// The resident history event a cycle records for its run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ResidentCycleEvent {
     /// A provider was launched for the run's live cycle.
     ModelLaunched,
-    /// The run's continuity was rebuilt for its cycle.
-    ContinuityRebuilt,
+    /// The run's continuity was rebuilt for its cycle, for `reason`.
+    ContinuityRebuilt { reason: String },
+    /// The run ended with this provider conversation.
+    ConversationCaptured { reference: String },
 }
 
 /// The cycle agent runs the mandate's crew, an explicit activity crew, while
@@ -401,6 +403,7 @@ fn record_unchanged_heartbeat_skip(
                 + Duration::minutes(i64::from(mandate.cadence.heartbeat_minutes)),
         },
         continuity: "off".into(),
+        continuity_reason: None,
         outcome: "unchanged".into(),
         probe: mandate.probe,
         error: None,
@@ -481,19 +484,44 @@ pub fn record_resident_cycle_event_for_run(
             })?;
             append_resident_history(rt, &task_id, "resident_model_launched", live.cycle)
         }
-        ResidentCycleEvent::ContinuityRebuilt => {
+        ResidentCycleEvent::ContinuityRebuilt { reason } => {
             let cycle = live
                 .map(|live| live.cycle)
                 .unwrap_or_else(|| resident_cycle_id(run_id));
             if !super::due::continuity_rebuilt(&history, &cycle) {
+                let note = serde_json::to_string(&orbit_types::workflow::ResidentContinuityNote {
+                    cycle,
+                    reason,
+                })
+                .map_err(|error| OrbitError::Execution(format!("serialize note: {error}")))?;
                 append_resident_history(
                     rt,
                     &task_id,
                     orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT,
-                    cycle,
+                    note,
                 )?;
             }
             Ok(())
+        }
+        ResidentCycleEvent::ConversationCaptured { reference } => {
+            let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt, &task_id) else {
+                return Ok(());
+            };
+            let cycle = live
+                .map(|live| live.cycle)
+                .unwrap_or_else(|| resident_cycle_id(run_id));
+            let note = serde_json::to_string(&orbit_types::workflow::ResidentConversationNote {
+                cycle,
+                crew: mandate.crew,
+                reference,
+            })
+            .map_err(|error| OrbitError::Execution(format!("serialize note: {error}")))?;
+            append_resident_history(
+                rt,
+                &task_id,
+                orbit_types::workflow::RESIDENT_CONVERSATION_REF_EVENT,
+                note,
+            )
         }
     }
 }
@@ -517,24 +545,18 @@ fn resident_brief(
         .rev()
         .find(|started| started.live.cycle != grant.cycle)
         .map(|started| started.at);
-    let (continuity, conversation_ref) = match mandate.continuity {
-        orbit_types::workflow::ResidentContinuity::Off => ("off", None),
+    let (continuity, conversation_ref, continuity_reason) = match mandate.continuity {
+        orbit_types::workflow::ResidentContinuity::Off => ("off", None, None),
         orbit_types::workflow::ResidentContinuity::Prefer => {
-            let resumed_ref = (!super::due::continuity_rebuilt(history, &grant.cycle))
-                .then(|| {
-                    real.last()
-                        .filter(|last| last.crew == mandate.crew)
-                        .and_then(|last| last.conversation_ref.as_deref())
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .filter(|_| crew_supports_continuity(rt, &mandate.crew))
-                        .map(str::to_string)
-                })
-                .flatten();
-            if resumed_ref.is_some() {
-                ("resumed", resumed_ref)
-            } else {
-                ("rebuilt", None)
+            match super::due::resumable_conversation(
+                mandate,
+                crew_supports_continuity(rt, &mandate.crew),
+                history,
+                &all,
+                &grant.cycle,
+            ) {
+                Ok(reference) => ("resumed", Some(reference), None),
+                Err(reason) => ("rebuilt", None, Some(reason)),
             }
         }
     };
@@ -661,6 +683,7 @@ fn resident_brief(
         "crew": mandate.crew,
         "continuity": continuity,
         "conversation_ref": conversation_ref,
+        "continuity_reason": continuity_reason,
         "action_key_prefix": format!("resident:{task_id}:{}:", grant.cycle),
         "mandate": mandate,
         "standing_goals": {
@@ -999,6 +1022,7 @@ pub(crate) fn synthesize_resident_checkpoint(
                 not_before: now,
             },
             continuity: "off".into(),
+            continuity_reason: None,
             outcome: "incomplete".into(),
             probe: mandate.probe,
             error: Some(resolved_error.clone()),

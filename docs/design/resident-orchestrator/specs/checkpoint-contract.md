@@ -111,6 +111,7 @@ refused as `resident_action_in_doubt`, and the agent checks the subject's state 
 | `requests[]` | Escalations raised this cycle or still open |
 | `notes` | ≤ 600 characters on new writes: only what changed this cycle and what is next. Standing state stays in structured fields such as `requests[]` and `decisions[]`; operator asks go in `requests[]`/notices, not notes |
 | `continuity` | `resumed`, `rebuilt` (conversation expired or absent) or `off` |
+| `continuity_reason` | Set by core when a `prefer` cycle is `rebuilt`: `no_saved_conversation`, `crew_changed`, `provider_cannot_resume` or `resume_failed`. Omitted otherwise |
 | `conversation_ref` | Optional provider conversation reference for the next cycle. The cycle copies `brief.conversation_ref` verbatim (`null`/omitted when the brief carries none) [ORB-27730]; core forces `continuity` to `rebuilt` when a claimed `resumed` has no live prior reference |
 | `outcome` | `progress`, `idle` (woke, nothing to do), `unchanged` (heartbeat-only check with unchanged wake items; core writes it, no model cycle, and the brief skips it, see [Resume](#resume); checkpoint admission refuses it from an agent), `waiting` (only open requests), `incomplete` (synthesized), `handoff`, `ended` |
 
@@ -233,12 +234,11 @@ The brief `resident_observe` builds, in order:
 
 **What an expired provider conversation reconstructs:** everything above. Nothing else is
 reconstructed, because nothing else is authoritative. A conversation the adapter can resume
-(`conversation_ref` in the previous checkpoint, with `continuity: prefer`) receives the same brief
+(with `continuity: prefer`, one a run recorded: Orbit reads the provider's session id from the finished run and keeps it as a `resident_conversation_ref` history entry; a previous checkpoint's `conversation_ref` is the fallback) receives the same brief
 as its next message. The checkpoint records `resumed` or `rebuilt`, and a resumed cycle must not
-act on anything the brief contradicts. Each cycle carries the reference forward by copying
-`brief.conversation_ref` into its own checkpoint's `conversation_ref`; a checkpoint that omits
-it drops the live reference and the following cycle rebuilds even though the conversation was
-still resumable.
+act on anything the brief contradicts. A cycle copies
+`brief.conversation_ref` into its own checkpoint's `conversation_ref`, which keeps the fallback
+reference alive; the recorded one does not depend on it.
 
 ## Agent Signature
 

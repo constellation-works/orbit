@@ -234,8 +234,22 @@ pub trait Dispatch: Send + Sync {
 
     /// Record that a resident cycle's provider conversation reference
     /// expired or could not be resumed, so this cycle fell back to
-    /// rebuilding from the brief alone (`continuity: rebuilt`).
-    fn record_resident_continuity_rebuilt(&self, _run_id: &str) -> Result<(), OrbitError>;
+    /// rebuilding from the brief alone (`continuity: rebuilt`). `reason` is
+    /// a short token: `provider_cannot_resume` or `resume_failed`.
+    fn record_resident_continuity_rebuilt(
+        &self,
+        _run_id: &str,
+        _reason: &str,
+    ) -> Result<(), OrbitError>;
+
+    /// Record the provider conversation a resident cycle's run ended with, so
+    /// the mandate's next cycle can resume it. A run that is no resident
+    /// cycle records nothing.
+    fn record_resident_conversation_ref(
+        &self,
+        _run_id: &str,
+        _reference: &str,
+    ) -> Result<(), OrbitError>;
 
     /// Read mid-run steering's promotion gate for `task_id` of `run_id`,
     /// before the step the job's `steering_gate` guards
