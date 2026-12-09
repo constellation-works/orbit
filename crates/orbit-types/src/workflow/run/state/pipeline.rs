@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ActivityCrewDraw, CommentLogMark, DrainAdmissionsStop, DrainCancelRequest,
-    DrainWindowExtension, DrainWorkerLimit, FailureActivityCheckpoint, FinalRecoveryCheckpoint,
-    PullDrainState, SteeringRound, SteeringWatermark, TaskCancellationPolicy,
+    DrainWindowExtension, DrainWorkerLimit, FailureActivityCheckpoint, FailureHandoffDecision,
+    FinalRecoveryCheckpoint, PullDrainState, SteeringRound, SteeringWatermark,
+    TaskCancellationPolicy,
 };
 use crate::identity::CrewEnvVar;
 use crate::workflow::JobRunState;
@@ -377,6 +378,33 @@ impl PipelineState {
                 .get(*key)
                 .is_some_and(|value| !value.is_null())
         })
+    }
+
+    /// Whether this run's failure handoff published pull request
+    /// `pr_number` for `task_id` as a `[BLOCKED]` PR, instead of a `pr_open`
+    /// checkpoint: activity `pr_failure_handoff` with a blocked-PR decision
+    /// naming this task and its recorded pull request. The number may be
+    /// recorded as a string or a JSON number.
+    #[must_use]
+    pub fn failure_handoff_published_pr(&self, task_id: &str, pr_number: &str) -> bool {
+        let Some(checkpoint) = self.failure_activity_checkpoint.as_ref() else {
+            return false;
+        };
+        let output = &checkpoint.output;
+        if checkpoint.activity_name != "pr_failure_handoff"
+            || !FailureHandoffDecision::from_output(output)
+                .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
+            || output.get("task_id").and_then(Value::as_str) != Some(task_id)
+        {
+            return false;
+        }
+        let published = output.get("pr_number").and_then(|number| {
+            number
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| number.as_u64().map(|number| number.to_string()))
+        });
+        published.as_deref() == Some(pr_number)
     }
 
     /// Record that `step_id` of this run built a task-context prompt for

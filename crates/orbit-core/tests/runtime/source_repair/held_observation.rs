@@ -107,7 +107,7 @@ fn hold_on_forge_observation(f: &mut Fixture) {
     f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
 }
 
-fn open_request(f: &Fixture) -> DecisionRequest {
+pub(super) fn open_request(f: &Fixture) -> DecisionRequest {
     let open: Vec<_> = task::get_task_decision_requests(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
@@ -382,7 +382,7 @@ fn an_interrupted_publication_offers_an_applicable_answer() {
     );
 }
 
-fn apply_interrupted(f: &Fixture, output: Value) {
+pub(super) fn apply_interrupted(f: &Fixture, output: Value) {
     let current = task::get_task(&f.runtime, &f.task).unwrap();
     let request = task::FinalRecoveryRequest {
         task_id: f.task.clone(),
