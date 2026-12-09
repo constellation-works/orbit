@@ -408,7 +408,18 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 
 ### Decision
 
-- The checker is carried unchanged from `constellation-works/rust-cli-template` at `7539c089`: `scripts/rust-style/check-source-style.py` (sha256 `edf6a6e8…`, 34,783 bytes) and `rustfmt.toml` (sha256 `a72f2301…`), which also sits at `desktop/rustfmt.toml`. The wrapper pins those digests and fails when either changes.
+- The original checker snapshot imported from `constellation-works/rust-cli-template` at
+  `7539c089` had SHA-256 `edf6a6e8…` and was 34,783 bytes. That is a historical digest,
+  not the digest of Orbit's checker at the time of the later path move. The checker was
+  subsequently extended for STD-12@6 R12 and R27. Immediately before relocation, it was
+  already 60,736 bytes with SHA-256
+  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. The current
+  checker is 60,749 bytes with SHA-256
+  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`; this live pin is
+  verified by `scripts/rust-style/check-source-style-diff.py`. The wrapper also pins
+  `rustfmt.toml` and `desktop/rustfmt.toml` at SHA-256
+  `a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3` and fails if any
+  pinned file changes.
 - `scripts/rust-style/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
 - The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out, and the run takes about two seconds.
 - A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
