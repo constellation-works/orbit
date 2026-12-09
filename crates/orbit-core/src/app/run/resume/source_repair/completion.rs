@@ -1,10 +1,10 @@
 //! Reuse only the successful prefix of this worker's unchanged publication.
 
-use orbit_engine::HostEnvironment;
 use orbit_engine::{
     CompletionObservationAdmission, CompletionOwnerLiveness, PublishedCompletionObservation,
     admit_published_completion_observation,
 };
+use orbit_engine::{HostEnvironment, RuntimeHostRunSettings};
 use orbit_types::task::ArtifactWriter;
 use orbit_types::workflow::{
     REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming,
@@ -119,6 +119,16 @@ pub(crate) fn published_completion_policy(
         "validation_policy": format!("{:?}", rt.settings().validation_env()),
         "environment": format!("{environment:?}"),
     });
+    // Set only when configured, so a capture from before the setting existed,
+    // or from a workspace that leaves it unset, keeps its digest.
+    let post_sync = rt
+        .engine_host()
+        .run_settings()
+        .post_sync_check_commands
+        .clone();
+    if !post_sync.is_empty() {
+        material["post_sync_check_commands"] = json!(post_sync);
+    }
     let strict = digest(&material)?;
     material["review"] = json!({"version": rt.operation_policy().version});
     // Baseline replays belong to review, not native validation. Their
@@ -358,13 +368,20 @@ fn classify_completion(
         return Err(refuse("completion candidate or checkout changed"));
     }
     let validation = checkpoint("validate", "candidate_validate")?;
-    let commands = rt.engine_host().required_validation_commands();
+    // [ORB-34288] A candidate sync_base rewrote ran its post-sync checks
+    // ahead of the required commands, so the receipts and the executed list
+    // follow the same derivation validation used.
+    let settings = rt.engine_host().run_settings();
+    let rewritten = !settings.post_sync_check_commands.is_empty()
+        && checkpoint("sync_base", "git_rebase")?["rewritten"] == true;
+    let commands =
+        settings.validation_commands(rewritten, rt.engine_host().required_validation_commands());
     let policy = published_completion_policy(rt, run_id, &[task_id.into()])?
         .ok_or_else(|| refuse("completion policy unavailable"))?;
     let policy: CompletionPolicy =
         serde_json::from_str(&policy).map_err(|error| refuse(error.to_string()))?;
-    // A workspace that requires no command has no receipt to check, but
-    // its capture still binds the effective completion policy.
+    // A workspace that runs no command, required or post-sync, has no receipt
+    // to check, but its capture still binds the effective completion policy.
     let validated = if commands.is_empty() {
         validation["decision"] == "skipped_no_required_commands"
             && validation["validation"] == json!([])

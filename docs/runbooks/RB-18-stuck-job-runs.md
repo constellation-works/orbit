@@ -783,10 +783,13 @@ judged, and the resumed completion applies its own base-freshness and
 required-check handling to the published head. Native validation must have
 captured the same task meaning, command list, resolved job, effective
 validation environment and review policy. Every command needs its complete
-successful host-written log and matching artifact hash. A workspace with no
-`workflow.required_validation_commands` has no log to check; its
-`skipped_no_required_commands` capture must still carry the same effective
-policy. A missing capture, deferred result, known-red result or damaged receipt
+successful host-written log and matching artifact hash. When `sync_base`
+rewrote the candidate, the list is `workflow.post_sync_check_commands` followed
+by the required commands, in that order, and each needs its log; the captured
+policy binds the post-sync list too. A workspace with neither list has no log to
+check: its `skipped_no_required_commands` capture must still carry the same
+effective policy. With no required commands but post-sync checks on a rewritten
+candidate, the post-sync receipts are what is checked. A missing capture, deferred result, known-red result or damaged receipt
 grants no reuse. A configured review must have an unchanged successful
 settlement and matching host certificate.
 

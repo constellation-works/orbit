@@ -5,7 +5,7 @@ use orbit_engine::ReviewGate;
 
 use super::*;
 
-fn reload(f: &mut Fixture) {
+pub(super) fn reload(f: &mut Fixture) {
     f.runtime = orbit_core::runtime::with_automation_execution_location(
         orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
             .unwrap(),

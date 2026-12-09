@@ -99,6 +99,10 @@ use completion::policy::{
     candidate_drift_refuses_equivalent_policy_retry, equivalent_policy_drift_retries_observation,
     relevant_policy_drift_preserves_publication,
 };
+use completion::post_sync::{
+    rewritten_candidate_with_both_command_kinds_validates_the_ordered_list,
+    rewritten_candidate_with_only_post_sync_checks_retries_completion,
+};
 use completion::prerequisite::{
     later_prerequisite_read_failure_resumes_only_completion,
     managed_rebase_required_check_outage_retries_completion,
@@ -1115,6 +1119,8 @@ crate::scenario_table!(
     candidate_drift_refuses_equivalent_policy_retry,
     moved_base_and_empty_requirements_retry_unchanged_completion,
     empty_requirements_still_bind_completion_policy,
+    rewritten_candidate_with_only_post_sync_checks_retries_completion,
+    rewritten_candidate_with_both_command_kinds_validates_the_ordered_list,
 );
 
 crate::scenario_table!(
