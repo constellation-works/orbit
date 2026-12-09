@@ -180,7 +180,7 @@ def scratch_cleanup_race_self_test(harness, scratch):
     """A cleanup failure in the harness scratch dir must not lose the report."""
     with tempfile.TemporaryDirectory(prefix="qa-scratch-cleanup-", dir=scratch) as tmp:
         repo = Path(tmp)
-        for directory in ["bin", "scripts", ".orbit/tmp"]:
+        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
             (repo / directory).mkdir(parents=True, exist_ok=True)
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace("qa.main()", RACY_CLEANUP_HOOK + "qa.main()", 1))
@@ -278,7 +278,7 @@ def auxiliary_cleanup_self_test(harness, scratch):
         for verified in (False, True):
             with tempfile.TemporaryDirectory(prefix="qa-auxiliary-cleanup-", dir=scratch) as tmp:
                 repo = Path(tmp)
-                for directory in ["bin", "scripts", ".orbit/tmp", "browsers"]:
+                for directory in ["bin", "scripts/qa", ".orbit/tmp", "browsers"]:
                     (repo / directory).mkdir(parents=True, exist_ok=True)
                 driver = repo / "driver.py"
                 driver.write_text(AUXILIARY_CLEANUP_DRIVER)
@@ -515,7 +515,7 @@ def self_test():
     builtin_refusal_self_test(harness, scratch, nested=True)
     with tempfile.TemporaryDirectory(prefix="qa-evidence-regression-", dir=scratch) as tmp:
         repo = Path(tmp)
-        for directory in ["bin", "scripts", ".orbit/tmp", "browsers"]:
+        for directory in ["bin", "scripts/qa", "scripts/ci", ".orbit/tmp", "browsers"]:
             (repo / directory).mkdir(parents=True, exist_ok=True)
         driver = repo / "driver.py"
         driver.write_text("PROC_DENIAL = " + repr(PROC_DENIAL) + "\n" + DRIVER)
@@ -1406,7 +1406,7 @@ def candidate_build_report_self_test(harness, scratch):
     """Failed builds and unavailable binaries retain reports without running built-ins."""
     with tempfile.TemporaryDirectory(prefix="qa-candidate-build-", dir=scratch) as tmp:
         repo = Path(tmp)
-        for directory in ["bin", "scripts", ".orbit/tmp"]:
+        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
             (repo / directory).mkdir(parents=True, exist_ok=True)
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace("qa.main()", '''
@@ -1478,7 +1478,7 @@ def retired_cases_orphan_proof_self_test(harness, scratch):
     """Reject retired-case command_tests/command_rows without an executable command through the public sweep entrypoint."""
     with tempfile.TemporaryDirectory(prefix="qa-retired-cases-", dir=scratch) as tmp:
         repo = Path(tmp)
-        for directory in ["bin", "scripts", ".orbit/tmp"]:
+        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
             (repo / directory).mkdir(parents=True, exist_ok=True)
         driver = repo / "driver.py"
         driver.write_text(DRIVER.replace(
@@ -1619,7 +1619,7 @@ def source_identity_self_test(harness, scratch):
     with tempfile.TemporaryDirectory(prefix="qa-source-identity-", dir=scratch) as tmp:
         root = Path(tmp)
         repo = root / "repo"
-        for directory in ["bin", "scripts", ".orbit/tmp"]:
+        for directory in ["bin", "scripts/qa", ".orbit/tmp"]:
             (repo / directory).mkdir(parents=True)
         driver = root / "driver.py"
         driver.write_text(DRIVER.replace(stub, ""))

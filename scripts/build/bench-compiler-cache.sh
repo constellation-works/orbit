@@ -615,8 +615,8 @@ if can_create_ns; then
   printf 'fn main() { print!("{}", orbit_cache_probe::value() + 2); }\n' \
     >"$WORKDIR/probe-c/src/main.rs"
   cp "$WORKDIR/probe-c/src/main.rs" "$WORKDIR/probe-d/src/main.rs"
-  cp "$WORKDIR/a/scripts/build/rustc-compiler-cache.sh" "$WORKDIR/probe-c/scripts/"
-  cp "$WORKDIR/a/scripts/build/rustc-compiler-cache.sh" "$WORKDIR/probe-d/scripts/"
+  cp "$WORKDIR/a/scripts/build/rustc-compiler-cache.sh" "$WORKDIR/probe-c/scripts/build/"
+  cp "$WORKDIR/a/scripts/build/rustc-compiler-cache.sh" "$WORKDIR/probe-d/scripts/build/"
   cp "$WORKDIR/a/.cargo/config.toml" "$WORKDIR/probe-c/.cargo/"
   cp "$WORKDIR/a/.cargo/config.toml" "$WORKDIR/probe-d/.cargo/"
   (cd "$WORKDIR/probe-c" && cargo generate-lockfile >/dev/null)

@@ -6,9 +6,9 @@ import json
 import os
 import select
 import sys
+from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
-from pathlib import Path
 import shlex
 import shutil
 import signal
@@ -949,7 +949,7 @@ class VisualFixtureServerTest(unittest.TestCase):
             self._assert_port_closed(backend_url)
 
     def _mini_checkout(self, repo, asset_case="present"):
-        script_dir = repo / "scripts"
+        script_dir = repo / "scripts/dashboard"
         helper_dir = repo / "crates/orbit-web/src/tests"
         asset_dir = repo / "crates/orbit-web/assets/dashboard"
         css_dir = asset_dir / "css"

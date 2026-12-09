@@ -154,14 +154,14 @@ def check_arms(script, root, scenario):
     checkout = fixture / "checkout"
     tools = fixture / "bin"
     work = fixture / "work"
-    for directory in (checkout / "scripts", checkout / ".cargo", tools,
+    for directory in (checkout / "scripts/build", checkout / ".cargo", tools,
                       fixture / "tree", fixture / "home"):
         directory.mkdir(parents=True)
     (fixture / "tree" / "fixture.txt").write_text("tiny archive\n")
-    source = script.parent.parent
+    source = script.parents[2]
     bench = checkout / "scripts" / "build/bench-compiler-cache.sh"
     shutil.copy2(script, bench)
-    shutil.copy2(source / "scripts" / "build/rustc-compiler-cache.sh", checkout / "scripts")
+    shutil.copy2(source / "scripts" / "build/rustc-compiler-cache.sh", checkout / "scripts/build")
     shutil.copy2(source / ".cargo" / "config.toml", checkout / ".cargo")
     for relative in (".cargo/config.toml", "scripts/build/rustc-compiler-cache.sh"):
         archived = fixture / "tree" / relative
@@ -280,7 +280,7 @@ def check_benchmark(script, root, scenario):
     for relative in (".cargo/config.toml", "scripts/build/rustc-compiler-cache.sh"):
         archived = fixture / "tree" / relative
         archived.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(script.parent.parent / relative, archived)
+        shutil.copy2(script.parents[2] / relative, archived)
     events = fixture / "events.jsonl"
     write_transport(tools, ("git", "cargo", "rustc", "sccache", "bwrap", "rm"))
 
@@ -409,7 +409,7 @@ def check_ownership(script, root, scenario):
     for relative in (".cargo/config.toml", "scripts/build/rustc-compiler-cache.sh"):
         archived = fixture / "tree" / relative
         archived.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(script.parent.parent / relative, archived)
+        shutil.copy2(script.parents[2] / relative, archived)
     events = fixture / "events.jsonl"
     write_transport(tools, ("git", "cargo", "rustc", "sccache", "bwrap", "rm"))
     default = scenario == "default-private"

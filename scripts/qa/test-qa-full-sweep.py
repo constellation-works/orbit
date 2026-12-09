@@ -31,8 +31,11 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-validate_npm_evidence = runpy.run_path(
-    str(Path(__file__).parents[1] / "release/check_npm_package.py"))["validate_evidence"]
+# A release-readiness mount holds its inputs side by side; a checkout groups them.
+_NPM_CHECKER = Path(__file__).with_name("check_npm_package.py")
+if not _NPM_CHECKER.is_file():
+    _NPM_CHECKER = Path(__file__).parents[1] / "release/check_npm_package.py"
+validate_npm_evidence = runpy.run_path(str(_NPM_CHECKER))["validate_evidence"]
 
 
 # Process table for hosts with no /proc (macOS). libproc reports pid, parent,

@@ -852,7 +852,7 @@ class NextestShardWorkflowTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 root = self.root / outcome
                 (root / "bin").mkdir(parents=True)
-                (root / "scripts").mkdir()
+                (root / "scripts/ci").mkdir(parents=True)
                 os.mkfifo(root / "admit")
                 os.mkfifo(root / "finish")
                 flock = root / "bin/flock"
