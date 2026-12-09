@@ -918,23 +918,38 @@ def mod_runs(lines):
     return runs
 
 
+def ordered_mod_run(lines, run):
+    """(the run's units kept in place, the units that move to the end), each sorted by name.
+
+    A test-only module that rustfmt would sort before a module that is not test-only moves to
+    the end: R20 puts the test module last, and rustfmt sorts the run it is in.
+    """
+    name = lambda unit: version_key(unit[3].group(4))
+    plain = [unit for unit in run if not test_only_module(lines, unit)]
+    moved = [unit for unit in run if test_only_module(lines, unit)
+             and any(name(other) > name(unit) for other in plain)]
+    return sorted((unit for unit in run if unit not in moved), key=name), sorted(moved, key=name)
+
+
+def has_macro_use(lines, run):
+    """True when a unit of the run carries `#[macro_use]`: rustfmt does not reorder it."""
+    return any("macro_use" in lines[row].code_text for unit in run for row in range(unit[0], unit[1] + 1))
+
+
 def fixed_mod_run(lines, run):
     """(the run's lines, the units moved to the file's end), or None when the run stays.
 
     The lines hold no blank line and are sorted by name as rustfmt does. A test-only module
     that rustfmt would sort before a module that is not test-only moves to the end of the
-    file instead: R20 puts the test module last, and rustfmt sorts the run it is in.
+    file instead.
     """
-    if any("macro_use" in lines[row].code_text for unit in run for row in range(unit[0], unit[1] + 1)):
-        return None  # rustfmt does not reorder a `#[macro_use]` module
-    name = lambda unit: version_key(unit[3].group(4))
-    plain = [unit for unit in run if not test_only_module(lines, unit)]
-    moved = [unit for unit in run if test_only_module(lines, unit)
-             and any(name(other) > name(unit) for other in plain)]
+    if has_macro_use(lines, run):
+        return None
+    kept, moved = ordered_mod_run(lines, run)
     out = []
-    for unit in sorted((unit for unit in run if unit not in moved), key=name):
+    for unit in kept:
         out.extend(unit_text(lines, unit))
-    return out, sorted(moved, key=name)
+    return out, moved
 
 
 def cfg_test_only(predicate):
@@ -973,11 +988,31 @@ def test_only_module(lines, unit):
     return False
 
 
+def trailing_mod_run(lines, found):
+    """The `mod x;` units that end the file with only blank lines between them, or [].
+
+    Any row after the last unit is a comment that stands apart from it, so the file then ends
+    in no run.
+    """
+    if not found or found[-1][2] != len(lines) - 1:
+        return []
+    run = []
+    for unit in reversed(found):
+        if not is_mod_declaration(unit[3]):
+            break
+        if run and not all(line.is_blank() for line in lines[unit[2] + 1 : run[0][0]]):
+            break
+        run.insert(0, unit)
+    return run
+
+
 def append_moved(rows, appended):
     """`rows` with the moved test-only modules as one tight block at the end.
 
-    One blank line parts the block from a last item that is not a `mod x;`; a trailing
-    `mod x;` takes the block with no blank line, as R12 needs, and trailing blank rows go.
+    One blank line parts the block from a last item that is not a `mod x;` and from a comment
+    that trails the last item. A file that ends in `mod x;` declarations takes the block into
+    that run, sorted as `fixed_mod_run` sorts it and with no blank line, as R12 needs; a run
+    that rustfmt does not reorder takes the block after it. Trailing blank rows go.
     """
     while rows and rows[-1].strip() == "":
         rows.pop()
@@ -985,12 +1020,18 @@ def append_moved(rows, appended):
     if not rows:
         return block
     lines, _ = lex("\n".join(rows))
-    last = None
-    for last in units(lines, module_header_end(lines), len(lines), 0):
-        pass
-    if last is None or not is_mod_declaration(last[3]):
-        rows.append("")
-    return rows + block
+    run = trailing_mod_run(lines, list(units(lines, module_header_end(lines), len(lines), 0)))
+    if not run:
+        return rows + [""] + block
+    merged = [line.text for line in lines[run[0][0] :]] + block
+    again, _ = lex("\n".join(merged))
+    combined = [(start, head_row, end, MOD_HEAD.match(head))
+                for start, head_row, end, head in units(again, 0, len(again), 0)]
+    if has_macro_use(again, combined) or any(shares_line(again, unit) for unit in combined):
+        return rows + block
+    kept, moved = ordered_mod_run(again, combined)
+    sorted_rows = [row for unit in kept + moved for row in unit_text(again, unit)]
+    return rows[: run[0][0]] + sorted_rows
 
 
 def fix_text(path, text, mod_block):
