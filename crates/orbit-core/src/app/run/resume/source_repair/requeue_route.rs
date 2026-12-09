@@ -31,7 +31,8 @@ pub(super) struct RefusedRecovery<'a> {
 impl RefusedRecovery<'_> {
     /// `refusal`, with the requeue route appended when the source is the
     /// blocked task's own stopped, owner-local `task_pr_pipeline` run, nothing
-    /// else is running or claimed for the task, and the run published neither
+    /// else is running or holds an unsettled claim for the task, and the run
+    /// published neither
     /// through its pipeline nor as a `[BLOCKED]` failure-handoff pull request.
     /// Any other refusal, and any failed read, stays as it was: the admission
     /// is unchanged.
@@ -77,9 +78,16 @@ impl RefusedRecovery<'_> {
             });
         if !owner_local_run
             || refuse_active_task_deliveries(rt.stores().jobs(), task_id, Some(source_id)).is_err()
-            || !task::resolve_task_execution_claims(rt, task_id)
-                .is_ok_and(|claims| claims.is_empty())
         {
+            return false;
+        }
+        // Settled claims are history that requeue ignores; an unsettled claim,
+        // or a ledger that cannot be read, keeps the original refusal.
+        let claims = task::resolve_task_execution_claims(rt, task_id).ok();
+        if !matches!(
+            task::unsettled_task_claim_with_claims(&task, claims.as_deref()),
+            Ok(None)
+        ) {
             return false;
         }
         crate::app::run::read_run_state(rt, source_id)

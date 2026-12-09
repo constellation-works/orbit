@@ -83,8 +83,9 @@ land inside that comment). Only that row is skipped: the run still exits 0, so t
 remains for a hand fix. Use blocks and `mod x;` runs take their own skips, which leave the
 whole block intact and name it on stderr: a use block with a comment that a blank line parts
 from every item, and a use block or `mod x;` run with a shared declaration line, an outer doc
-comment that trails a declaration (it documents the item after it) or a multiline comment
-crossing a declaration boundary. A multiline comment within one item is not such a crossing.
+comment that trails a declaration (it documents the item after it, however many blank lines
+part them) or a multiline comment crossing a declaration boundary. A multiline comment
+within one item is not such a crossing.
 With `--mod-block`, each run of `mod x;` declarations that only blank lines part is closed
 up and sorted by name, as rustfmt sorts it, except that a test-only module rustfmt would
 sort before another module moves to the file's end, where R20 puts it; a run with a
@@ -213,9 +214,9 @@ def lex(text):
             pos = end
             continue
         if char == "/" and nxt == "*":
-            if text.startswith("/*!", pos):
+            if text.startswith("/*!", pos) and text[pos + 3 : pos + 4] not in ("*", "/"):
                 kind = "inner_doc"
-            elif text.startswith("/**", pos) and not text.startswith("/**/", pos):
+            elif text.startswith("/**", pos) and text[pos + 3 : pos + 4] not in ("*", "/"):
                 kind = "outer_doc"
             else:
                 kind = "block"
@@ -825,6 +826,20 @@ def trails_outer_doc(line):
                for kind, body in line.comments)
 
 
+def documented_below(lines, row):
+    """True when a trailing outer doc comment above `row` documents the item at `row`.
+
+    An outer doc comment attaches to the next item it reaches, so the blank lines and plain
+    comments between it and `row` do not part them.
+    """
+    for index in range(row - 1, -1, -1):
+        if trails_outer_doc(lines[index]):
+            return True
+        if lines[index].has_code:
+            return False
+    return False
+
+
 def comment_spans_one_unit(lines, row, block):
     """True when the multiline comment that covers `row` lies within one unit of the block."""
     first = row
@@ -839,14 +854,14 @@ def comment_spans_one_unit(lines, row, block):
 def unsafe_boundary(lines, block):
     """A line-based edit must not split a comment or another declaration.
 
-    That includes a trailing outer doc comment, which documents the item after it,
-    on the row before the block or on the last row of any of its units.
+    That includes a trailing outer doc comment, which documents the item after it, however
+    many blank lines part it from the block, and one on the last row of any of its units.
     """
     first, last = block[0][0], block[-1][2]
     for row in range(first, min(last + 2, len(lines))):
         if lines[row].starts_in_comment and not comment_spans_one_unit(lines, row, block):
             return True
-    if first > 0 and trails_outer_doc(lines[first - 1]):
+    if documented_below(lines, first):
         return True
     for unit in block:
         if shares_line(lines, unit) or trails_outer_doc(lines[unit[2]]):

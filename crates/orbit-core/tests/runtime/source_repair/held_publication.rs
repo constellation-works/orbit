@@ -286,6 +286,56 @@ fn unrelated_source_repair_refusal_does_not_name_the_requeue_route() {
     assert!(!error.contains(REQUEUE_ROUTE), "{error}");
 }
 
+/// A settled claim is history: requeue ignores it, so the refusal of an
+/// unpublished owner-local run still names the requeue route. An unsettled
+/// claim keeps the original refusal. Neither request writes task or run state.
+fn settled_claim_history_keeps_the_requeue_route() {
+    let f = held_completion_fixture();
+    let state = strip_publication_evidence(&f);
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    block_fixture_task(&f);
+    for phase in ["failed", "revoked", "landed"] {
+        crate::external_merge_fixture::Fixture::insert_claim(
+            &f.runtime,
+            &f.task,
+            &format!("jrun-settled-{phase}"),
+            phase,
+        );
+    }
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+
+    let message = operator_resume_delivery_refusal(&f);
+    assert!(message.contains(REQUEUE_ROUTE), "{message}");
+    let (_, broker) = resident_recovery_cycle(&f);
+    let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
+    assert!(refused.contains(REQUEUE_ROUTE), "{refused}");
+
+    // An unsettled claim for the same task keeps the original refusal.
+    crate::external_merge_fixture::Fixture::insert_claim(
+        &f.runtime,
+        &f.task,
+        "jrun-unsettled",
+        "running",
+    );
+    let message = operator_resume_delivery_refusal(&f);
+    assert!(message.contains("active execution claim"), "{message}");
+    assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+    let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
+    assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+
+    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(
+        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        history
+    );
+    assert_eq!(
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap(),
+        run
+    );
+}
+
 fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::path::Path) {
     use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
@@ -1535,6 +1585,7 @@ crate::scenario_table!(
     blocked_unpushed_run_refusal_names_the_requeue_route,
     blocked_handoff_publication_refusal_does_not_name_the_requeue_route,
     unrelated_source_repair_refusal_does_not_name_the_requeue_route,
+    settled_claim_history_keeps_the_requeue_route,
     held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget,
     held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_head,
     held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call,

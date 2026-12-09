@@ -36,10 +36,15 @@ CLEAN = (
 )
 # R22: the `&self` method precedes the constructor.
 SWAPPED = CLEAN.replace(NEW + "\n" + VALUE, VALUE + "\n" + NEW)
-# R12: the blank line before the top-level item is missing.
-NO_BLANK = CLEAN.replace("}\n\npub fn first", "}\npub fn first")
-# Recorded debt at the base: R12 on `pub fn beta`, which the change does not touch.
-DEBT = "pub fn alpha() -> u32 {\n    1\n}\npub fn beta() -> u32 {\n    2\n}\n"
+# R22: an `&self` method follows a `&mut self` method.
+R22_ORDER = (
+    "struct Ledger;\n\nimpl Ledger {\n    fn beta(&mut self) {}\n\n"
+    "    fn alpha(&self) {}\n}\n"
+)
+# Recorded R22 debt at the base; generic gate fixtures use another rule now that R12 is whole-tree.
+DEBT = R22_ORDER
+# Dedicated R12 debt for the whole-tree enforcement regression.
+WHOLE_TREE_R12 = "mod alpha;\nuse std::fmt;\n"
 # A plural directory with a Rust file at the base: its name is recorded debt (R1).
 WIDGET = "pub fn existing() -> u32 {\n    4\n}\n"
 REACH = "pub fn reach() -> u32 {\n    super::super::first()\n}\n"
@@ -660,6 +665,34 @@ impl Somewhere {
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
+    def test_fix_sorts_trailing_run_with_ordinary_block_comment(self):
+        # `/*** ordinary note */` is a regular block comment, not an outer doc:
+        # the trailing run sorts and the comment stays with omega. A real
+        # `/** docs */` trailing omega documents the next item, so that run
+        # stays and the moved module follows it.
+        files = {
+            "src/ordinary.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod omega; /*** ordinary note */\n",
+            "src/documented.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod omega; /** docs for alpha */\n",
+        }
+        root = scratch_repo(self, files)
+        result = fix(root, "--mod-block", *files)
+        self.assertEqual(
+            (root / "src/ordinary.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod alpha;\n"
+            "#[cfg(test)]\nmod omega; /*** ordinary note */\n",
+        )
+        self.assertEqual(
+            (root / "src/documented.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod omega; /** docs for alpha */\n"
+            "#[cfg(test)]\nmod alpha;\n",
+        )
+        self.assertIn("/*** ordinary note */", (root / "src/ordinary.rs").read_text(encoding="utf-8"))
+        rustfmt_check(self, root, "src/ordinary.rs")
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
     def test_fix_classifies_a_test_only_mod_by_its_outer_cfg_predicates(self):
         stay = {
             # The module is named `test`, but no cfg names it.
@@ -871,6 +904,42 @@ impl Somewhere {
             self.assertIn(path + ":1: ", result.stderr)
         self.assertIn("trailing doc comment", result.stderr)
 
+    def test_trailing_outer_doc_across_blank_lines_stays_with_its_item(self):
+        # alpha moves to the file's end after omega; the doc above the blank line still
+        # documents omega.
+        source = (
+            "mod zeta;\n#[cfg(test)]\npub mod alpha;\n\n"
+            "fn main() {} /// marker doc\n\n#[cfg(test)]\npub mod omega;\n"
+        )
+        files = {"src/lib.rs": source, "src/zeta.rs": "", "src/alpha.rs": "", "src/omega.rs": ""}
+        root = scratch_repo(self, files)
+        rustdoc = shutil.which("rustdoc")
+        self.assertIsNotNone(rustdoc, "rustdoc is required to check where the fixer leaves the doc")
+
+        def documented_modules():
+            """The modules whose generated rustdoc page shows the marker."""
+            completed = subprocess.run(
+                [rustdoc, "--crate-name", "fixture", "--cfg", "test", "--edition", "2024",
+                 "-o", str(root / "docs"), "src/lib.rs"],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            return {name for name in ("alpha", "omega")
+                    if "marker doc" in (root / "docs/fixture" / name / "index.html").read_text()}
+
+        # The premise: rustdoc attaches the doc across the blank line to omega.
+        self.assertEqual(documented_modules(), {"omega"})
+        fix(root, "--mod-block", "src/lib.rs")
+        fixed = (root / "src/lib.rs").read_text()
+        self.assertEqual(fixed, "mod zeta;\n\nfn main() {} /// marker doc\n\n#[cfg(test)]\n"
+                                "pub mod omega;\n#[cfg(test)]\npub mod alpha;\n")
+        self.assertEqual(documented_modules(), {"omega"})
+        self.assertEqual(check(root), [])
+        again = fix(root, "--mod-block", "src/lib.rs")
+        self.assertEqual((root / "src/lib.rs").read_text(), fixed)
+        self.assertEqual(documented_modules(), {"omega"})
+        self.assertIn("rewrote 0 of", again.stdout)
+
     def test_multiline_comment_within_one_item_is_regrouped_with_it(self):
         source = (
             "use crate::types::Example;\n"
@@ -922,12 +991,16 @@ impl Somewhere {
 
 
 class SourceStyleDiffGate(unittest.TestCase):
-    def test_module_doc_debt_survives_use_reordering(self):
+    def test_recorded_r22_debt_survives_use_group_separation(self):
         root, _ = make_repo(self)
-        source = "//! Doc.\nuse std::fmt;\nuse std::io;\n"
-        commit(root, {"src/doc.rs": source}, "record module doc debt")
+        source = "use std::fmt;\nuse crate::alpha;\n\n" + DEBT
+        commit(root, {"src/doc.rs": source}, "record R22 and use-order debt")
         base = run_git(root, "rev-parse", "HEAD")
-        commit(root, {"src/doc.rs": "//! Doc.\nuse std::io;\nuse std::fmt;\n"}, "reorder imports")
+        commit(
+            root,
+            {"src/doc.rs": "use std::fmt;\n\nuse crate::alpha;\n\n" + DEBT},
+            "separate use groups",
+        )
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -947,9 +1020,18 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/doc.rs:2: R12: no blank line after the module documentation", result.stderr)
 
+    def test_recorded_r12_debt_fails_the_whole_tree_gate(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/legacy.rs": WHOLE_TREE_R12}, "record R12 debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/legacy.rs:2: R12:", result.stderr)
+        self.assertIn("whole-tree STD-12 finding(s) for R12", result.stderr)
+
     def test_regrouped_block_with_recorded_debt_passes_after_fix(self):
         root, _ = make_repo(self)
-        commit(root, {"src/regroup.rs": "mod alpha;\nuse crate::a::A;\nuse std::fmt;\n" + TAIL},
+        commit(root, {"src/regroup.rs": "mod alpha;\n\nuse crate::a::A;\nuse std::fmt;\n" + TAIL},
                "record regroup debt")
         base = run_git(root, "rev-parse", "HEAD")
         fix(root, "src/regroup.rs")
@@ -968,12 +1050,12 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/boundary.rs:2: R12: no blank line before this use block", result.stderr)
 
-    def test_other_r12_on_changed_line_is_new(self):
+    def test_other_r22_on_changed_line_is_new(self):
         root, base = make_repo(self)
-        commit(root, {"src/debt.rs": DEBT.replace("fn beta", "fn delta")}, "change debt line")
+        commit(root, {"src/debt.rs": DEBT.replace("fn alpha", "fn delta")}, "change debt line")
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("src/debt.rs:4: R12:", result.stderr)
+        self.assertIn("src/debt.rs:6: R22:", result.stderr)
 
     def test_other_rule_on_changed_line_is_new(self):
         root, _ = make_repo(self)
@@ -985,20 +1067,24 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/imports.rs:2: R27:", result.stderr)
 
-    def test_renamed_module_doc_debt_survives_use_reordering(self):
+    def test_renamed_recorded_r22_debt_survives_use_group_separation(self):
         root, _ = make_repo(self)
-        source = "//! Doc.\nuse std::fmt;\nuse std::io;\n\n" + CLEAN
-        commit(root, {"src/doc.rs": source}, "record module doc debt")
+        source = "use std::fmt;\nuse crate::alpha;\n\n" + DEBT
+        commit(root, {"src/doc.rs": source}, "record R22 and use-order debt")
         base = run_git(root, "rev-parse", "HEAD")
         run_git(root, "mv", "src/doc.rs", "src/renamed.rs")
-        commit(root, {"src/renamed.rs": source.replace("use std::fmt;\nuse std::io;", "use std::io;\nuse std::fmt;")}, "rename and reorder")
+        commit(
+            root,
+            {"src/renamed.rs": "use std::fmt;\n\nuse crate::alpha;\n\n" + DEBT},
+            "rename and separate use groups",
+        )
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_change_beside_recorded_debt_passes(self):
         root, base = make_repo(self)
-        # The new function has a blank line before it, so the recorded R12 on
-        # `beta` is the only finding in the changed file.
+        # The new function has a blank line before it, so recorded R22 on
+        # `alpha` is the only finding in the changed file.
         commit(root, {"src/debt.rs": DEBT + "\npub fn gamma() -> u32 {\n    3\n}\n"}, "add a function")
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1007,10 +1093,11 @@ class SourceStyleDiffGate(unittest.TestCase):
 
     def test_new_finding_beside_recorded_debt_fails(self):
         root, base = make_repo(self)
-        commit(root, {"src/debt.rs": DEBT + "pub fn gamma() -> u32 {\n    3\n}\n"}, "add a function")
+        source = DEBT.rsplit("}\n", 1)[0] + "\n    fn gamma(&self) {}\n}\n"
+        commit(root, {"src/debt.rs": source}, "add an out-of-order method")
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("src/debt.rs:7: R12", result.stderr)
+        self.assertIn("src/debt.rs:8: R22", result.stderr)
 
     def test_method_chain_after_a_multiline_const_initializer_is_not_an_item(self):
         root, base = make_repo(self)
@@ -1055,14 +1142,14 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/chained.rs:20: R12: no blank line before this top-level item", result.stderr)
 
-    def test_seeded_blank_line_fails_and_corrected_passes(self):
+    def test_seeded_r22_fixture_fails_and_corrected_passes(self):
         root, base = make_repo(self)
-        commit(root, {"src/clean.rs": NO_BLANK}, "seed a blank-line violation")
+        commit(root, {"src/clean.rs": R22_ORDER}, "seed an impl-order violation")
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/clean.rs:", result.stderr)
-        self.assertIn("R12", result.stderr)
-        commit(root, {"src/clean.rs": CLEAN}, "correct the blank line")
+        self.assertIn("R22", result.stderr)
+        commit(root, {"src/clean.rs": CLEAN}, "correct the impl order")
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -1141,17 +1228,17 @@ class SourceStyleDiffGate(unittest.TestCase):
     def test_untracked_move_with_edited_finding_fails(self):
         root, base = make_repo(self)
         (root / "src/debt.rs").rename(root / "src/ledger.rs")
-        write(root, {"src/ledger.rs": DEBT.replace("fn beta", "fn delta")})
+        write(root, {"src/ledger.rs": DEBT.replace("fn alpha", "fn delta")})
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("src/ledger.rs:4: R12", result.stderr)
+        self.assertIn("src/ledger.rs:6: R22", result.stderr)
 
     def test_untracked_file_without_deleted_counterpart_fails(self):
         root, base = make_repo(self)
         write(root, {"src/new.rs": DEBT})
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("src/new.rs:4: R12", result.stderr)
+        self.assertIn("src/new.rs:6: R22", result.stderr)
 
     def test_untracked_move_with_edited_module_declaration_fails(self):
         root, base = base_with_declaration(self)
@@ -1176,10 +1263,10 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
-        write(root, {"src/ledger.rs": DEBT.replace("fn beta", "fn delta")})
+        write(root, {"src/ledger.rs": DEBT.replace("fn alpha", "fn delta")})
         edited = gate(root, base)
         self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
-        self.assertIn("src/ledger.rs:4: R12", edited.stderr)
+        self.assertIn("src/ledger.rs:6: R22", edited.stderr)
 
     def test_untracked_colon_filename_is_read_literally(self):
         root, base = make_repo(self)
@@ -1196,10 +1283,10 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
-        write(root, {":ledger.rs": DEBT.replace("fn beta", "fn delta")})
+        write(root, {":ledger.rs": DEBT.replace("fn alpha", "fn delta")})
         edited = gate(root, base)
         self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
-        self.assertIn(":ledger.rs:4: R12", edited.stderr)
+        self.assertIn(":ledger.rs:6: R22", edited.stderr)
 
     def test_ignored_file_is_excluded(self):
         root, base = make_repo(self)
@@ -1367,10 +1454,10 @@ class SourceStyleDiffGate(unittest.TestCase):
 
     def test_snapshot_is_removed(self):
         root, base = make_repo(self)
-        commit(root, {"src/clean.rs": NO_BLANK}, "seed a blank-line violation")
+        commit(root, {"src/clean.rs": R22_ORDER}, "seed an impl-order violation")
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("R12", result.stderr)
+        self.assertIn("R22", result.stderr)
         self.assertEqual(list((root / ".orbit/tmp").glob("source-style.*")), [])
 
 

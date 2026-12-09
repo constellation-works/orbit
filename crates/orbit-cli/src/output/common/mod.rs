@@ -11,6 +11,7 @@ pub mod sink;
 pub mod table;
 pub mod timestamp;
 pub(crate) mod wrap;
-
 #[cfg(test)]
+// Keep tests last for the module-order gate; rustfmt otherwise reorders this declaration.
+#[rustfmt::skip]
 mod tests;

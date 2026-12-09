@@ -205,7 +205,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | Drain churn does not | A run that fails and is retried successfully inside the hold starts no cycle |
 | The checkpoint is the cursor | An item the resident checkpointed and left starts no second cycle until its fingerprint changes |
 | Rights choose the kinds | A mandate without `merge` is not woken by `review_waiting` |
-| The sweep runs | With nothing changed for the sweep period, a model cycle starts. Between sweeps an unchanged heartbeat starts none |
+| The sweep runs | With nothing changed for the sweep period, a model cycle starts unless the heartbeat is due in the same check, which records `unchanged`. Between sweeps an unchanged heartbeat starts none |
 | The keeper grants only the key | With `resident.default_rights` empty, a keeper-opened shift is observe-only |
 | Only the human widens the key | Adding a right to `resident.default_rights` from any caller other than the human at a terminal raises a `resident_authority` request and changes nothing (Orbit has no `orbit.config.set` MCP tool) |
 | One mandate per seat | Opening a second mandate on a filled seat is refused |

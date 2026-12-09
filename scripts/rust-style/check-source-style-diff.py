@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail on STD-12 source-style findings that a change adds.
+"""Fail on whole-tree STD-12 rules and diff-gated findings that a change adds.
 
 scripts/rust-style/check-source-style.py is the shared checker, carried from
 constellation-works/rust-cli-template at 7539c089 and brought ahead of it to
@@ -15,12 +15,14 @@ comment, and an empty placeholder would make a generated module look like
 handwritten source. The checker's rules are per file and per path, so any other
 untouched file reports the same findings on both sides and cancels out.
 
-The findings are compared by identity: the file (followed across a rename), the
-rule, the message and the text of the line it names, except that the R12
-module-doc boundary finding omits line text. The first findings the merge
-base holds for an identity are recorded debt, and each further finding in this
-checkout is new. Two moves lose that identity, so a finding the first pass calls
-new gets a second look against the base findings no head finding matched:
+Diff-gated findings are compared by identity: the file (followed across a
+rename), the rule, the message and the text of the line it names, except that
+the R12 module-doc boundary finding omits line text. The first findings the
+merge base holds for an identity are recorded debt, and each further finding
+in this checkout is new. R12 is also enforced against the whole checkout, so
+recorded R12 debt fails the gate until it is removed. Two moves lose identity,
+so a finding the first pass calls new gets a second look against the base
+findings no head finding matched:
 
 - a source directory the change moved to a new parent keeps its R1 finding when its
   own name is unchanged; the move is read from the file renames beneath it;
@@ -60,9 +62,10 @@ CHECKER = ROOT / "scripts/rust-style/check-source-style.py"
 GENERATED = "@generated"
 MODES = ("names", "style")
 BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
+WHOLE_TREE_RULES = frozenset({"R12"})
 # rust-cli-template at 7539c089; the checker adds STD-12@10 R12 and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "f2317ac19039df6830978c05769957931f34ff98b05f26c0dc64e6ac18e341d9",
+    "scripts/rust-style/check-source-style.py": "dc7f04f124eb27b39473b6649fd5c1c7f182f57436f74275de09cf587ebf0c22",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
@@ -291,6 +294,31 @@ def findings_in(tree):
     return found
 
 
+def whole_tree_findings(paths, manifests):
+    """Find whole-tree-gated rules against every current Rust source file."""
+    text = {path: (ROOT / path).read_bytes() for path in paths}
+    with snapshot(sorted(paths), manifests, text) as tree:
+        completed = subprocess.run(
+            [sys.executable, "-I", str(CHECKER), "style"],
+            cwd=tree,
+            capture_output=True,
+            text=True,
+        )
+    report = completed.stderr.splitlines()
+    if completed.returncode == 0 and "ok (" in completed.stdout:
+        return []
+    if completed.returncode != 1 or not any(SUMMARY.search(line) for line in report):
+        raise GateError(f"the checker failed in whole-tree style mode:\n{completed.stderr.strip()}")
+    findings = []
+    for line in report:
+        match = BREACH.match(line)
+        if match and match["rule"] in WHOLE_TREE_RULES:
+            findings.append(
+                (match["path"], int(match["row"] or 0), match["rule"], match["message"])
+            )
+    return findings
+
+
 def is_module_finding(rule, message):
     return rule == "R1" and message.startswith("module `")
 
@@ -386,16 +414,32 @@ def main():
         return 1
 
     fresh = new_findings(base, head)
+    try:
+        whole_tree = whole_tree_findings(head_blobs, head_manifests)
+    except (GateError, OSError) as error:
+        print(f"source-style diff: {error}", file=sys.stderr)
+        return 1
     short = fork[:12]
-    if fresh:
-        for path, row, rule, message in fresh:
+    if fresh or whole_tree:
+        breaches = sorted(
+            set(fresh + whole_tree),
+            key=lambda finding: (finding[0], finding[1] or 0, finding[2], finding[3]),
+        )
+        for path, row, rule, message in breaches:
             where = f"{path}:{row}" if row else path
             print(f"{where}: {rule}: {message}", file=sys.stderr)
-        print(
-            f"source-style diff: {len(fresh)} new STD-12 finding(s) against {short}; "
-            "recorded debt is in docs/design/architecture-restructure/4_decisions.md",
-            file=sys.stderr,
-        )
+        if whole_tree:
+            print(
+                f"source-style diff: {len(whole_tree)} whole-tree STD-12 finding(s) "
+                f"for {', '.join(sorted(WHOLE_TREE_RULES))}",
+                file=sys.stderr,
+            )
+        if fresh:
+            print(
+                f"source-style diff: {len(fresh)} new STD-12 finding(s) against {short}; "
+                "recorded debt is in docs/design/architecture-restructure/4_decisions.md",
+                file=sys.stderr,
+            )
         return 1
     print(f"source-style diff: no new findings against {short} in {len(changed_head)} changed Rust file(s)")
     return 0

@@ -51,6 +51,7 @@ mod reader;
 mod routine_status_port;
 mod seat;
 mod shift_handoff;
+mod standing_warn;
 mod step;
 mod task_port;
 mod view;

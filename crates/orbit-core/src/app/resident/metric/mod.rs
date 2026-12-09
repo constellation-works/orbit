@@ -31,9 +31,7 @@
 //! one foreign or dangling id never fails the whole report [ORB-21642].
 
 mod measure;
-
 mod report;
-
 mod window;
 
 #[cfg(not(feature = "test-support"))]

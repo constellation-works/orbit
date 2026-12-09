@@ -277,7 +277,9 @@ spec:
     Persistence and legitimate stops
 
     Finish implementation and validation before ending the session:
-    unfinished work means continue, never hand off or return failure.
+    unfinished work means continue, never hand off. The only failures you
+    return are `worktree_mismatch` (step 3) and `implementation_incomplete`
+    (Implementation continuation).
     Breadth, file count, a large diff, complexity, necessary companion edits
     (a caller, a re-export, a test, a regression check) and ordinary
     implementation uncertainty are neither out of scope nor stop conditions:
@@ -353,10 +355,9 @@ spec:
        `orbit.task.update` refuses its `context_files` edits: when refused,
        resend the summary or comment without `context_files` and keep your
        changes; the delivery commit widens the selectors over them. Revert
-       accidental edits. Never delete unrelated material as cleanup. Comment
-       and stop only when the remaining work is genuinely outside the task's
-       intent, or a material ambiguity remains after investigating the task's
-       materials and code, and name the specific evidence.
+       accidental edits. Never delete unrelated material as cleanup. Stop only
+       for a legitimate stop condition (Persistence and legitimate stops) and
+       name the specific evidence.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
@@ -404,18 +405,16 @@ spec:
       command itself, outside the agent sandbox, on the final committed
       candidate. For a diff, do not run a listed heavy command whole as a
       blanket gate (`make ci`, `make ci-fast`, `make ci-test-affected`, or
-      another full-workspace suite) and do not defer a listed command: run
-      focused checks (tests, formatter, linter for what you changed) that
+      another full-workspace suite); the pipeline runs each listed command.
+      Run focused checks (tests, formatter, linter for what you changed) that
       show each criterion, every workspace-required check the list does not
       name, and any listed command the workspace guide names as a pre-handoff
       check for a diff (such as `make ci-guards`), fixing its findings before
       handoff. In the task execution summary, name the pre-handoff phase and
       record each pre-handoff command with its actual outcome, and name the
       pipeline final-validation phase and record each listed command as
-      `not_run`. The same command can appear in both phases: a pre-handoff
-      pass does not count as a committed-candidate validation pass, and the
-      pipeline's required receipts stay the record of that validation. A
-      clean no-op or already-landed handoff skips pipeline validation, so
+      `not_run`. A pre-handoff pass is not pipeline validation. A clean
+      no-op or already-landed handoff skips pipeline validation, so
       there you run and record every required check.
     - When the workspace requires an affected-test gate, run the full test
       targets of the changed packages and their transitive workspace
@@ -446,10 +445,9 @@ spec:
       command at the base commit, or with your diff reverted). If it fails
       there too, it is pre-existing: record the command, case and base
       result, keep the checks your change touches green, and hand off as
-      success. Orbit reruns network-inconclusive failures and holds the task
-      while the base is red, so never weaken, skip or work around a required
-      command to get past a red base, and never set `blocked` or return a
-      blocker for one. A failure the base does not share is yours to fix.
+      success. Never weaken, skip or work around a required command to get
+      past a red base, and never set `blocked` or return a blocker for one.
+      A failure the base does not share is yours to fix.
 
     Sanctioned sandbox deferral
 
@@ -595,10 +593,7 @@ spec:
     `error.code: "implementation_incomplete"`, a short `error.message`, and
     `result.remaining_work`: a list of the concrete items still to do. Never
     pair that code with `result.blocker`; a real blocker returns the blocker
-    alone. Orbit may then start a fresh session in the same worktree while
-    enough of this activity's wall-clock budget remains; otherwise the run
-    fails as declared. No other
-    code or wording asks for this.
+    alone. No other code or wording asks for this.
 
     When `input.implementation_continuation` is set, you are that fresh
     session: the worktree holds your earlier partial candidate as

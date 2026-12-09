@@ -1,7 +1,7 @@
 {
   "default": 3000,
   "files": {
-    "crates/orbit-core/assets/activities/agent_implement.yaml": 3142,
+    "crates/orbit-core/assets/activities/agent_implement.yaml": 3119,
     "crates/orbit-core/assets/activities/agent_review_repair.yaml": 3312,
     "crates/orbit-core/assets/activities/final_recovery.yaml": 2045,
     "crates/orbit-core/assets/activities/image_input_probe.yaml": 60,

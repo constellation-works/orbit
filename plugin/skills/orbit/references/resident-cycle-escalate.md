@@ -3,6 +3,7 @@
 Contents:
 
 - [4. Escalate by class](#4-escalate-by-class)
+- [A warn that keeps standing](#a-warn-that-keeps-standing)
 - [Request comment shape](#request-comment-shape)
 - [5. Record refusals and capability failures](#5-record-refusals-and-capability-failures)
 
@@ -124,6 +125,43 @@ To escalate, in this order:
 
 A refused raise, a warn that cites no returned id, or prose that a decision
 is pending is not an answerable decision.
+
+### A warn that keeps standing
+
+The brief's `standing_warns` lists each warn or blocked reason the last
+checkpoint restated: `kind`, `subject`, `reason`, `restated_checkpoints` and a
+`state`. A warn that three checkpoints in a row restate with the same wording
+and no change is not working: escalate it once. Never write "still stands" a
+fourth time.
+
+- `restated`: fewer than three. Carry on.
+- `escalate`: do this cycle's one escalation, below.
+- `escalated`: an earlier checkpoint of the run already escalated it. Do not
+  repeat it; wait for the answer.
+- `covered`: an open landing-stop request already asks for this pull request
+  (`detail.landing_stop_request`). Do not raise another request or post a
+  higher notice. Cite that request id in an `actions[]` entry of kind
+  `warn-covered` with `subject` the warn's key and `ref` the request id. Core
+  raises and closes those requests.
+
+On `escalate`, in this order:
+
+1. Check the act first. If it is within your own grant (`authority.rights`;
+   for example a requeue under `dispatch`, see
+   [resident-cycle-authority.md](resident-cycle-authority.md)), do it rather
+   than escalate, record it in `actions[]` and close the warn.
+2. Otherwise raise one `orbit.decision` as in the steps above. Name the act and
+   who can do it, and cite the returned id in the warn's `evidence`. Where no
+   decision fits (the act is a plain operator step with no options), re-post
+   the notice at `incident` severity under the dedupe key
+   `resident:<mandate id, lowercase>:escalated:<blocker>`, titled with the
+   same ask. A blocked reason has nobody to ask yet: raise the decision to
+   whoever can clear it, or comment on the blocking task.
+3. Record it in this cycle's checkpoint as an `actions[]` entry of kind
+   `warn-escalation`, `subject` the same key (or task id) as the `warn` or
+   `blocked` entry, `ref` the decision id or the escalated notice's key. The
+   entry is what keeps the next cycles from escalating again. A reworded ask
+   is a new ask and counts from one.
 
 ### Request comment shape
 

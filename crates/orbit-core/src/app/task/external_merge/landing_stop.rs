@@ -108,6 +108,53 @@ impl LandingStopAsked {
     }
 }
 
+/// An open landing-stop request on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenLandingStopRequest {
+    /// The human-crew holder task.
+    pub(crate) holder: String,
+    /// The open decision request raised on it.
+    pub(crate) request_id: String,
+}
+
+/// Reads the landing stops the owner pass has asked about.
+pub(crate) struct LandingStops<'a>(pub(crate) &'a OrbitRuntime);
+
+impl LandingStops<'_> {
+    /// The open landing-stop request that covers pull request `number`, if any.
+    /// A holder is archived once its head moves, so an open one with an open
+    /// request is for the pull request's current head.
+    pub(crate) fn open_request_for_pull(
+        &self,
+        number: u64,
+    ) -> Result<Option<OpenLandingStopRequest>, OrbitError> {
+        for listed in task::list_task_metadata_with_any_tag(self.0, &holder_tag())? {
+            if listed.status.is_terminal() {
+                continue;
+            }
+            let holder = task::get_task(self.0, &listed.id)?;
+            let covers = parse_identity(&holder.description)
+                .is_some_and(|identity| identity.pulls.contains(&number));
+            if !covers {
+                continue;
+            }
+            let open = task::get_task_decision_requests(self.0, &holder.id)?
+                .into_iter()
+                .find(|request| {
+                    request.gate == DecisionGate::AgentRequest
+                        && request.state == DecisionRequestState::Open
+                });
+            if let Some(request) = open {
+                return Ok(Some(OpenLandingStopRequest {
+                    holder: holder.id,
+                    request_id: request.id,
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// The delivery run whose stop the pass judged.
 pub(super) struct StoppedDelivery<'a> {
     /// The completion-authorised run the pass acts on.

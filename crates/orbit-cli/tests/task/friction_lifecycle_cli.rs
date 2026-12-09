@@ -569,6 +569,139 @@ fn friction_cli_triage_stats_and_rehome_preserve_workspace_ownership() {
     );
 }
 
+fn friction_rehome_carries_actor_provenance_and_keeps_pre_migration_absence() {
+    let mut fixture = Fixture::new();
+    // Cross-workspace fixtures use the shared HOME registry and distinct checkout data.
+    fixture.root = PathBuf::new();
+    fixture
+        .command(&[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "friction-actor",
+            "--task-prefix",
+            "FA",
+        ])
+        .assert()
+        .success();
+    fixture
+        .command(&["workspace", "init", "--name", "friction-actor-source"])
+        .assert()
+        .success();
+    let target_repo = fixture._temp.path().join("actor-target-repo");
+    git_repo::init(&target_repo);
+    fixture
+        .command(&["workspace", "init", "--name", "friction-actor-target"])
+        .current_dir(&target_repo)
+        .assert()
+        .success();
+    let target = target_repo.to_str().unwrap();
+
+    // A friction filed by an agent session carries a structured actor.
+    let session_id = "friction-actor-session";
+    let filed = fixture
+        .command(&[
+            "friction",
+            "add",
+            "--body",
+            "Session-filed body",
+            "--title",
+            "Session-filed friction",
+            "--model",
+            "claude-fable-5-2",
+            "--json",
+        ])
+        .env("ORBIT_AGENT_MODEL", "claude-fable-5-2")
+        .env("CLAUDE_CODE_SESSION_ID", session_id)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let filed: serde_json::Value = serde_json::from_slice(&filed).unwrap();
+    let session_record_id = filed["id"].as_str().unwrap().to_owned();
+    let session_record = fixture.json(&["friction", "show", &session_record_id, "--json"]);
+    assert_eq!(
+        session_record["actor"]["session_id"], session_id,
+        "precondition: the session-filed record carries a structured actor: {session_record}"
+    );
+
+    // A pre-migration record has no actor_json, as rows written before the column existed do.
+    let legacy = fixture.json(&[
+        "friction",
+        "add",
+        "--body",
+        "Pre-migration body",
+        "--title",
+        "Pre-migration friction",
+        "--model",
+        "codex",
+        "--json",
+    ]);
+    let legacy_id = legacy["id"].as_str().unwrap().to_owned();
+    {
+        let store = rusqlite::Connection::open(fixture.home.join(".orbit").join("orbit.db"))
+            .expect("open the host store");
+        let cleared = store
+            .execute(
+                "UPDATE friction_records SET actor_json = NULL WHERE friction_id = ?1",
+                [legacy_id.as_str()],
+            )
+            .expect("clear actor_json");
+        assert_eq!(cleared, 1, "exactly one row is the pre-migration record");
+    }
+    assert!(
+        fixture
+            .json(&["friction", "show", &legacy_id, "--json"])
+            .get("actor")
+            .is_none()
+    );
+
+    let moved = fixture.json(&[
+        "friction",
+        "rehome",
+        &session_record_id,
+        "--to-workspace",
+        "friction-actor-target",
+        "--json",
+    ]);
+    let target_id = moved["rehomed_as"]["id"].as_str().unwrap();
+    let owner = fixture.json(&[
+        "--workspace",
+        target,
+        "friction",
+        "show",
+        target_id,
+        "--json",
+    ]);
+    assert_eq!(
+        owner["actor"], session_record["actor"],
+        "rehome keeps the structured actor on the owning workspace's record: {owner}"
+    );
+
+    let moved = fixture.json(&[
+        "friction",
+        "rehome",
+        &legacy_id,
+        "--to-workspace",
+        "friction-actor-target",
+        "--json",
+    ]);
+    let legacy_target_id = moved["rehomed_as"]["id"].as_str().unwrap();
+    let owner = fixture.json(&[
+        "--workspace",
+        target,
+        "friction",
+        "show",
+        legacy_target_id,
+        "--json",
+    ]);
+    assert!(
+        owner.get("actor").is_none(),
+        "a pre-migration record stays unattributed after rehome, not backfilled: {owner}"
+    );
+}
+
 fn friction_title_is_redacted_on_add_and_update_before_persistence() {
     let fixture = Fixture::new();
     let add_token = format!("ghp_{}", "a".repeat(36));
@@ -1178,6 +1311,10 @@ fn friction_ownership_and_redaction() {
         (
             "friction_cli_triage_stats_and_rehome_preserve_workspace_ownership",
             friction_cli_triage_stats_and_rehome_preserve_workspace_ownership as fn(),
+        ),
+        (
+            "friction_rehome_carries_actor_provenance_and_keeps_pre_migration_absence",
+            friction_rehome_carries_actor_provenance_and_keeps_pre_migration_absence as fn(),
         ),
         (
             "friction_title_is_redacted_on_add_and_update_before_persistence",

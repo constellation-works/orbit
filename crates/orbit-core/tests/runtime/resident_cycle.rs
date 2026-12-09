@@ -7,7 +7,6 @@
 //! action the dead cycle completed.
 
 mod answer_triage;
-
 mod assignment_lifecycle;
 mod attention_read;
 mod auto_task_right;
@@ -34,6 +33,7 @@ mod promote_held;
 mod recover;
 mod refresh;
 mod shift_handoff;
+mod standing_warn;
 mod wake_scope;
 mod would_wake;
 

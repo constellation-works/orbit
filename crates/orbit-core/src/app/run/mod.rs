@@ -7,107 +7,74 @@
 mod activity_tool_requirements;
 mod admission_port;
 mod agent;
-mod auto_concurrency_port;
-
 mod auto;
+mod auto_concurrency_port;
 mod auto_task_port;
 mod automation_port;
+mod catalog;
+mod catalog_command;
 mod claimed;
+mod claimed_leaf;
+mod dashboard;
+mod dashboard_drain;
 mod delivery;
 mod delivery_attention;
+mod detail;
+mod drain_entry;
 mod drain_leaf_port;
 mod drain_port;
 mod exec;
 mod experiment_port;
+mod failure;
+mod fields;
 mod final_recovery;
+mod fleet;
 mod forecast_delivery;
 mod forge_hold_resume;
 mod gc_port;
+mod history;
+mod inspection;
+mod job;
+mod leaves;
+mod lineage;
+mod locate;
+mod lock_holders;
+mod logs;
+mod metrics;
 mod orphan_adoption;
 mod pilot_submit;
+mod pipeline;
+mod pipeline_action;
+mod pipeline_command;
+mod pr_repair;
+mod published_delivery;
+mod pull_run_detail;
+mod pull_settlement;
+mod read;
+mod record;
+mod reliability;
+mod resume;
 mod review_hold;
 mod review_hook;
+mod review_layer;
 mod run_stage;
 mod run_worktree;
+mod script;
 mod script_step;
+mod show;
 mod standing_drain_keeper;
+mod submission;
+mod summary;
 mod task_crew_port;
 mod task_dispatch_port;
+mod task_labels;
 mod task_port;
 mod task_publication_port;
 mod task_run_read_port;
 mod triage_submit;
 mod upgrade_resume;
 mod why_stuck;
-
-mod catalog;
-
-mod catalog_command;
-
-mod dashboard;
-
-mod dashboard_drain;
-
-mod detail;
-
-mod failure;
-
-mod fields;
-
-mod fleet;
-
-mod history;
-
-mod inspection;
-
-mod job;
-
-mod leaves;
-
-mod lineage;
-
-mod locate;
-
-mod lock_holders;
-
-mod logs;
-
-mod metrics;
-
-mod pipeline;
-
-mod pipeline_action;
-
-mod pipeline_command;
-
-mod pr_repair;
-
-mod read;
-
-mod record;
-
-mod reliability;
-
-mod resume;
-
-mod script;
-
-mod show;
-
-mod submission;
-
-mod summary;
-
-mod task_labels;
-
 mod workflow;
-
-mod claimed_leaf;
-mod drain_entry;
-mod published_delivery;
-mod pull_run_detail;
-mod pull_settlement;
-mod review_layer;
 mod workflow_rule;
 
 use std::marker::PhantomData;
@@ -500,7 +467,9 @@ struct RunApp<'a, T>(PhantomData<&'a T>);
 
 impl<'a, T: 'a> App for RunApp<'a, T> {
     type Command = Command<'a, T>;
+
     type Outcome = Outcome<T>;
+
     type Error = Error;
 
     fn operation(command: &Self::Command) -> Operation {

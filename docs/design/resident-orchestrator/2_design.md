@@ -228,18 +228,24 @@ workspace and marks it due when:
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
 the heartbeat; validated minimum 5 min, checked at clock ticks) and no cycle is live. The sweep is an
 independent reason, not a second heartbeat: `sweep_minutes` is at least the floor, and a sweep due with
-no change starts a model cycle.
+no change starts a model cycle unless the heartbeat is due in the same check
+(below).
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
-cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
+cycle. When the heartbeat is the only due reason, or the only other one is a sweep due in the same
+check, and the watched baseline is unchanged, the cycle
 entry point can record an `unchanged` checkpoint and return without starting a model cycle, but
 only while all of these hold: the deadline has not passed, no maintenance notice is open, the
 previous checkpoint exists and did not end `incomplete` or `handoff`, and no request the resident
 raised on the assignment, or on a task in its baseline, is still open. Otherwise the heartbeat
-runs the model cycle. Any other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
-still starts one. The configured heartbeat is not a maximum interval between model cycles. With
+runs the model cycle. A coincident sweep does not prevent the skip: the sweep has no read of its
+own, its findings are the wake items, so "the sweep found nothing new" is the same
+`baseline_unchanged` comparison, and the combined wake takes every guard above. A sweep that finds a
+changed item (`digest_changed`), a sweep due alone and any other reason run the model cycle. The
+common mandate whose sweep equals its heartbeat therefore costs no model cycles while idle. The configured heartbeat is not a maximum interval between model cycles. With
 `sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
-permitting; a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
+permitting, except when the sweep falls due in the same check as the heartbeat and nothing changed;
+a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
 the sweep interval rather than unchanged checks.
 
 The wake digest is a hash over the facts that can change what a cycle should do:
@@ -281,7 +287,8 @@ elapses. A busy mandate whose qualifying changes arrive on every tick starts one
 interval and sees all
 accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
 sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
-than the heartbeat.
+than the heartbeat, and a sweep that falls due together with a heartbeat records `unchanged` while
+nothing changed.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
@@ -446,7 +453,7 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
   `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
   after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: lease publication alone does not start a model; the provider launch advances the clock, while an `unchanged` heartbeat skip does not); `deadline` (once, when the deadline passed after the last cycle started) and
+  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: lease publication alone does not start a model; the provider launch advances the clock, while an `unchanged` heartbeat skip, including one a coincident sweep rode, does not); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).

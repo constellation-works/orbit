@@ -109,7 +109,7 @@ pub(crate) use entry::settle_externally_merged_task_as;
 pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
 pub use land::land_task_pull_request;
 pub(crate) use land::{open_recorded_pull_requests, preflight_handoff_landing};
-pub(crate) use landing_stop::STALLED_REVIEW_AFTER;
+pub(crate) use landing_stop::{LandingStops, STALLED_REVIEW_AFTER};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };
