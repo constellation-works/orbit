@@ -134,7 +134,10 @@ fn notice_in_scope(_rt: &OrbitRuntime, notice: &Notice, workspaces: &BTreeSet<St
 }
 
 /// The notices in a mandate's scope (this workspace, the mandate's
-/// workspaces homed on this owner, and global ones), any state.
+/// workspaces homed on this owner, and global ones), any state. The
+/// owner-wide listing is unbounded: a list limit applies before the scope
+/// filter, so retained notices of unrelated workspaces would otherwise
+/// displace the mandate's own. The scope and retention window bound it.
 pub(super) fn resident_notices(
     rt: &OrbitRuntime,
     mandate: &ResidentMandate,
@@ -146,6 +149,7 @@ pub(super) fn resident_notices(
         &NoticeListFilter {
             status: NoticeStatusFilter::All,
             all_workspaces: true,
+            limit: None,
             ..Default::default()
         },
     )?;

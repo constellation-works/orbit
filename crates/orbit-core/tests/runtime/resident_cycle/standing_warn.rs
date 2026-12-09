@@ -507,3 +507,89 @@ fn a_warn_naming_another_repository_is_not_covered_by_a_local_request_with_its_n
         }
     }
 }
+
+/// More retained warns than one notice listing returns, all newer than the
+/// mandate's own warn, in a workspace the mandate does not cover: `closed`
+/// ones ended, the rest still open (the per-workspace open cap is 20).
+fn unrelated_warns(fx: &Fixture, count: usize) {
+    let repo = fx.repo.parent().unwrap().join("unrelated");
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    let other = orbit_core::composition::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
+    assert_ne!(
+        other.workspace_id().unwrap(),
+        fx.runtime.workspace_id().unwrap()
+    );
+    for index in 0..count {
+        let key = format!("unrelated:warn-{index}");
+        call(
+            &other,
+            "orbit.notice.post",
+            json!({"kind": "warn", "title": "Unrelated", "dedupe_key": key}),
+            McpCapability::Operator,
+        )
+        .unwrap();
+        // Leave the newest ones open: both states outrank the older home warn.
+        if index + 10 < count {
+            call(
+                &other,
+                "orbit.notice.close",
+                json!({"dedupe_key": key, "reason": "cleared"}),
+                McpCapability::Operator,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn retained_notices_of_other_workspaces_do_not_displace_the_warn_covered_by_a_landing_stop() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::retained_notices_of_other_workspaces_do_not_displace_the_warn_covered_by_a_landing_stop",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (holder, request) = landing_stop(&fx);
+    let warns = [(warn_key(&mandate), Value::Null)];
+    let entries: Vec<(&str, &str, &str)> = warns
+        .iter()
+        .map(|(key, _)| ("warn", key.as_str(), ASK))
+        .collect();
+
+    // The home warn is posted first, so every unrelated notice is newer.
+    cycle_with(&fx, &mandate, 1, &entries, || {
+        fx.agent_call(
+            "orbit.notice.post",
+            json!({"kind": "warn", "title": ASK, "dedupe_key": warns[0].0}),
+        )
+        .unwrap();
+    });
+    unrelated_warns(&fx, 60);
+    let listing = call(
+        &fx.runtime,
+        "orbit.notice.list",
+        json!({"status": "all", "all": true, "kind": "warn", "limit": 50}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    // The premise: a 50-row listing of the owner no longer holds the home warn.
+    assert_eq!(listing["truncated"], true, "{listing}");
+    assert!(
+        listing["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|notice| notice["dedupe_key"] != warns[0].0.as_str()),
+        "{listing}"
+    );
+
+    cycle(&fx, &mandate, 2, &entries);
+    cycle(&fx, &mandate, 3, &entries);
+    let fourth = cycle(&fx, &mandate, 4, &entries);
+    let entry = only(&fourth);
+    assert_eq!(entry["state"], "covered", "{fourth}");
+    assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
+    assert_eq!(entry["detail"]["holder"], holder.as_str());
+}
