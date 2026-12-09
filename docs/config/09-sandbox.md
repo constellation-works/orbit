@@ -1,5 +1,7 @@
 # Sandbox configuration
 
+What the worker sandboxes allow: shared Cargo caches, pseudo-ttys and the host-health auto-task.
+
 ## Sandbox write grants for the shared Cargo caches
 
 Both OS sandboxes (macOS `sandbox-exec`, Linux Bubblewrap) let workers share one Cargo cache:

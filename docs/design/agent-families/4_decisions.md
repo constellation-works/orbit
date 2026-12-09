@@ -218,7 +218,7 @@ Crew configuration accepts flat `provider`/`model` only; the retired `backend` k
 - Cost: breaking config change. Any workspace carrying the three-role shape fails to load until rewritten, and shipped activity assets carrying `role:` must be reseeded in the same release.
 - Cost: the planning-duel override carve-out described by the superseded crew decision was removed with the planning-duel path.
 
-**Current routing clarification:** Activity inputs can select a named crew with `crew` or a configured pool with `crew_config_key`; without either, they inherit the run's resolved crew. See [automatic crew pools by complexity](../../CONFIG.md#automatic-crew-pools-by-complexity).
+**Current routing clarification:** Activity inputs can select a named crew with `crew` or a configured pool with `crew_config_key`; without either, they inherit the run's resolved crew. See [automatic crew pools by complexity](../../config/06-crews.md#automatic-crew-pools-by-complexity).
 
 ## Task References
 

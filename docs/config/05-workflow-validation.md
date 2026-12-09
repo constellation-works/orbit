@@ -1,5 +1,7 @@
 # Workflow validation
 
+Required validation, the toolchain it runs with, and how its failures are held.
+
 ## `[workflow.validation_env]` — the toolchain required validation runs with
 
 ```toml

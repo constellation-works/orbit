@@ -1,11 +1,6 @@
 [
   {
     "identifier": "agent_corpus",
-    "doc": "docs/CONFIG.md",
-    "reason": "Names the deprecated workflow.agent_corpus config key, which still loads and warns."
-  },
-  {
-    "identifier": "agent_corpus",
     "doc": "docs/config/03-workflow.md",
     "reason": "Names the deprecated workflow.agent_corpus config key, which still loads and warns."
   },

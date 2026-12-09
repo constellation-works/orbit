@@ -1,5 +1,7 @@
 # Review and completion
 
+Automatic review before landing (`[review]`, `[operation]`) and completion holds.
+
 ## `[review]` and `[operation]` — automatic review
 
 Both tables resolve built-in → global → workspace. Unknown keys warn and are ignored; known values still validate at load. Design: [review gate](../design/review-gate/2_design.md); operations: [review-gate runbook](../runbooks/RB-16-review-gate.md).

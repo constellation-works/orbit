@@ -1,5 +1,7 @@
 # Crew routing for failure and recovery
 
+Which crews take over after a provider fails: failure holds, final recovery and PR auto-fix.
+
 ## Provider failure holds
 
 A local run can fail because of its provider rather than the work. The step error then carries a typed marker followed by `provider=<name>`. Only the failing provider CLI's own stderr, terminal error or failure frames set a marker, never the agent's transcript, tool output or Orbit envelopes (an agent reporting a GitHub rate limit is not a provider limit).
