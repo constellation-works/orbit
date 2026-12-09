@@ -1016,8 +1016,9 @@ def append_moved(rows, appended):
 
     One blank line parts the block from a last item that is not a `mod x;` and from a comment
     that trails the last item. A file that ends in `mod x;` declarations takes the block into
-    that run, sorted as `fixed_mod_run` sorts it and with no blank line, as R12 needs; a run
-    that rustfmt does not reorder takes the block after it. Trailing blank rows go.
+    that run, sorted as `fixed_mod_run` sorts it and with no blank line, as R12 needs. A run
+    that rustfmt does not reorder, or that an unsafe boundary crosses, takes the block after it
+    with no blank line. Trailing blank rows go.
     """
     while rows and rows[-1].strip() == "":
         rows.pop()
@@ -1028,6 +1029,10 @@ def append_moved(rows, appended):
     run = trailing_mod_run(lines, list(units(lines, module_header_end(lines), len(lines), 0)))
     if not run:
         return rows + [""] + block
+    if unsafe_boundary(lines, run):
+        # A trailing outer doc comment documents the module after it, so the run cannot be
+        # sorted; the block follows it tight, as R12 needs between `mod x;` declarations.
+        return rows + block
     merged = [line.text for line in lines[run[0][0] :]] + block
     again, _ = lex("\n".join(merged))
     combined = [(start, head_row, end, MOD_HEAD.match(head))
