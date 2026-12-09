@@ -19,7 +19,7 @@ the notices in scope; a notice never widens a resident's rights (see
 [Manager](manager-mandates.md) and [Resident cycle](resident-cycle-act.md)). The workspace owner
 holds it.
 
-`orbit.notice.post` takes `kind` and `title` (at most 120 characters), and
+`orbit.notice.post` takes `kind` and `title` (at most 120 characters, never a placeholder), and
 optionally `body`, `scope` (`workspace`, the default, or `global`),
 `dedupe_key`, `linked_task`, `close_on_linked_done` (default true with a link),
 `evidence` (up to 8 `{type, value}`, type `task`, `run`, `friction`,
@@ -72,10 +72,13 @@ count) and 30 per orchestrator crew per hour.
 
 Other refusals:
 `notice_scope_refused`, `notice_kind_refused`, `notice_evidence_required`,
-`notice_close_refused`, `notice_not_found` and `notice_invalid_field`; a replica
-refuses every notice tool, reads included, with `capability_refused` — address
-the owner by its federated selector instead, and a managed agent on a follower
-posts through its worker binding's owner route.
+`notice_close_refused`, `notice_not_found` and `notice_invalid_field` (an
+unlisted evidence type, which the refusal answers with the list, or a
+placeholder title such as `{{title}}` or `TBD`).
+
+A replica refuses every notice tool, reads included, with
+`capability_refused`: address the owner by its federated selector instead. A
+managed agent on a follower posts through its worker binding's owner route.
 
 A `linked_task` must be a task
 the home owner holds, in the home or another of its workspaces; a task on

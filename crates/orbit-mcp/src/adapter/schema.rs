@@ -1,5 +1,9 @@
 use orbit_common::governance::friction::{DEFAULT_FRICTION_TAGS, FRICTION_TITLE_MAX_CHARS};
+use orbit_common::governance::notice::{
+    NOTICE_EVIDENCE_MAX_ITEMS, NOTICE_EVIDENCE_VALUE_MAX_CHARS, NOTICE_TITLE_MAX_CHARS,
+};
 use orbit_common::governance::tool_schema::tool_input_schema_for;
+use orbit_types::record::NoticeEvidence;
 use orbit_types::tool::{
     McpIdRoute, McpInputDecoration, McpToolAnnotations, McpToolDefinition, McpToolScope,
     TOOL_ACTION_FIELD, ToolParam, ToolSchema, tool_family,
@@ -250,6 +254,9 @@ pub(super) fn apply_input_decoration(
     if decoration == McpInputDecoration::Friction {
         decorate_friction_schema(schema, taxonomy);
     }
+    if decoration == McpInputDecoration::NoticePost {
+        decorate_notice_post_schema(schema);
+    }
     if decoration == McpInputDecoration::Search {
         if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             if let Some(query) = properties.get_mut("query").and_then(Value::as_object_mut) {
@@ -270,6 +277,38 @@ pub(super) fn apply_input_decoration(
                 { "required": ["tag"] },
                 { "required": ["kind"], "properties": { "kind": { "const": "friction" } } }
             ] }]),
+        );
+    }
+}
+
+/// Declare the post limits a resident otherwise finds only by failing: the
+/// title length, and each evidence entry's accepted `type` set and value length.
+fn decorate_notice_post_schema(schema: &mut JsonObject) {
+    let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if let Some(title) = properties.get_mut("title").and_then(Value::as_object_mut) {
+        title.insert("maxLength".to_string(), json!(NOTICE_TITLE_MAX_CHARS));
+    }
+    if let Some(evidence) = properties
+        .get_mut("evidence")
+        .and_then(Value::as_object_mut)
+    {
+        evidence.insert("maxItems".to_string(), json!(NOTICE_EVIDENCE_MAX_ITEMS));
+        evidence.insert(
+            "items".to_string(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "type": { "type": "string", "enum": NoticeEvidence::TYPES },
+                    "value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": NOTICE_EVIDENCE_VALUE_MAX_CHARS
+                    }
+                },
+                "required": ["type", "value"]
+            }),
         );
     }
 }

@@ -2017,7 +2017,7 @@
       },
       {
         "name": "title",
-        "description": "One-line title (1-120 chars, no control chars).",
+        "description": "One-line title (1-120 chars; not a placeholder).",
         "param_type": "string",
         "required": true
       },

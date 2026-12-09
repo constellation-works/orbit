@@ -212,6 +212,34 @@ async fn notice_fields_keep_informative_first_sentences() {
     }
 }
 
+/// A resident finds the post limits in the schema, not by failing: the title
+/// length and each evidence entry's accepted types are advertised.
+#[tokio::test]
+async fn notice_post_schema_declares_title_limit_and_evidence_types() {
+    let tools = list_advertised_tools(Arc::new(Surface)).await;
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name.as_ref() == "orbit_notice_post")
+        .expect("notice post");
+    let properties = &tool.input_schema["properties"];
+    assert_eq!(properties["title"]["maxLength"], serde_json::json!(120));
+    assert_eq!(properties["evidence"]["maxItems"], serde_json::json!(8));
+    let entry = &properties["evidence"]["items"];
+    assert_eq!(
+        entry["properties"]["type"]["enum"],
+        serde_json::json!([
+            "task",
+            "run",
+            "friction",
+            "pull_request",
+            "decision",
+            "url",
+            "commit"
+        ])
+    );
+    assert_eq!(entry["required"], serde_json::json!(["type", "value"]));
+}
+
 #[tokio::test]
 async fn complete_first_sentence_is_not_replaced_by_generic_pointer() {
     let tools = list_advertised_tools(Arc::new(AbbreviationHost)).await;

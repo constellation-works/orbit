@@ -1,4 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
+use orbit_common::governance::notice::NOTICE_EVIDENCE_VALUE_MAX_CHARS;
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_types::record::{
     AuthorClass, NoticeEvidence, NoticeKind, NoticeLinkedTask, NoticeScope,
@@ -24,7 +25,7 @@ const MAX_DEDUPE_KEY_CHARS: usize = 128;
 const DERIVED_DEDUPE_KEY_CHARS: usize = 120;
 
 /// The longest evidence value.
-const MAX_EVIDENCE_VALUE_CHARS: usize = 256;
+const MAX_EVIDENCE_VALUE_CHARS: usize = NOTICE_EVIDENCE_VALUE_MAX_CHARS as usize;
 
 /// One post request, as the tool or CLI collected it.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -271,8 +272,21 @@ pub(super) fn validate_notice_post(
             "`title` must be non-empty single-line text",
         ));
     }
-    if title.chars().count() > limits::MAX_TITLE_CHARS as usize {
-        return Err(limit("max_title_chars", limits::MAX_TITLE_CHARS));
+    if is_placeholder_title(&title) {
+        return Err(refuse(
+            NoticeRefusalCode::InvalidField,
+            "`title` is a placeholder; state what the notice is about in one line",
+        ));
+    }
+    let title_chars = title.chars().count();
+    if title_chars > limits::MAX_TITLE_CHARS as usize {
+        return Err(refuse(
+            NoticeRefusalCode::LimitExceeded,
+            format!(
+                "limit `max_title_chars` ({}) reached: `title` is {title_chars} characters",
+                limits::MAX_TITLE_CHARS
+            ),
+        ));
     }
     let body = body.unwrap_or_default();
     if has_control(&body, true) {
@@ -491,6 +505,35 @@ pub(super) fn limit(name: &str, value: u32) -> OrbitError {
     refuse(
         NoticeRefusalCode::LimitExceeded,
         format!("limit `{name}` ({value}) reached"),
+    )
+}
+
+/// Whether a trimmed title is a template token or filler rather than a
+/// statement: wrapped as `{{x}}`, `{x}`, `${x}` or `<x>`, or a bare filler
+/// word such as `title` or `TBD`.
+fn is_placeholder_title(title: &str) -> bool {
+    let wrapped = (title.starts_with('{') && title.ends_with('}'))
+        || (title.starts_with("${") && title.ends_with('}'))
+        || (title.starts_with('<') && title.ends_with('>'));
+    if wrapped {
+        return true;
+    }
+    let word = title
+        .trim_matches(|ch: char| !ch.is_alphanumeric())
+        .to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "title"
+            | "notice title"
+            | "placeholder"
+            | "untitled"
+            | "tbd"
+            | "todo"
+            | "xxx"
+            | "n/a"
+            | "none"
+            | "null"
+            | "undefined"
     )
 }
 
