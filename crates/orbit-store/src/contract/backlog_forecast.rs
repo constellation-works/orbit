@@ -4,9 +4,11 @@
 
 use chrono::{DateTime, Utc};
 
-/// The first model version whose forecasts calibration reads as a mature
-/// cohort: whole-forecast totals score only from this version, and only once
-/// the forecast is 90 days old.
+/// The first model version in the mature cohort. From this version on,
+/// whole-forecast totals score only once the forecast is 90 days old, and
+/// calibration reads, and retention keeps, each version's newest such rows.
+/// Earlier versions sit outside the cohort: they score whole-forecast totals
+/// as soon as their tasks settle, with no 90-day wait.
 pub const MATURE_MIN_MODEL_VERSION: u32 = 9;
 
 /// One stored forecast. The JSON documents are owned by the forecast model,
