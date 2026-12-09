@@ -193,7 +193,7 @@ impl ResidentAttentionPort for ResidentAttention<'_> {
         &self,
         input: Value,
         covered_workspaces: &std::collections::BTreeSet<String>,
-    ) -> Result<Vec<orbit_types::tool::AttentionItem>, OrbitError> {
+    ) -> Result<orbit_types::tool::AttentionEnvelope, OrbitError> {
         super::attention::query::ResidentDueAttention(self.0).query(input, covered_workspaces)
     }
 }

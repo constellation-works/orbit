@@ -29,6 +29,14 @@ const MAX_WOULD_WAKE_ITEMS: usize = 50;
 /// Most recent would-wake events returned by `orbit resident show --json`.
 const RECENT_WOULD_WAKE_LIMIT: usize = 10;
 
+struct QualifyingAttention {
+    complete: bool,
+    degraded: usize,
+    items: Vec<AttentionItem>,
+    truncated: bool,
+    unresolved_workspace: bool,
+}
+
 /// Evaluates and summarizes `resident.wake.would` events for a mandate runtime.
 pub(crate) struct ResidentWouldWake<'a>(pub(crate) &'a OrbitRuntime);
 
@@ -98,8 +106,10 @@ impl ResidentWouldWake<'_> {
     /// A sweep's one attention read: records the digest of the qualifying
     /// items in `observation` as the baseline the next sweep compares, and
     /// reports whether it differs from the previous read (an observation
-    /// without one stands for no items). A read that fails reports a change,
-    /// so the caller never skips on attention it could not see.
+    /// without one stands for no items). A read that fails or is incomplete
+    /// (degraded, truncated, or missing a covered workspace) leaves the
+    /// recorded baseline untouched and reports a change, so the caller never
+    /// skips on attention it could not establish was unchanged.
     pub(super) fn sweep_moved(
         &self,
         effective: &ResidentEffectiveAuthority,
@@ -108,18 +118,26 @@ impl ResidentWouldWake<'_> {
         let previous = observation
             .attention()
             .map_or_else(|| attention_digest(&BTreeSet::new()), str::to_string);
-        let fingerprints = self.qualifying_items(effective).map(|items| {
-            items
-                .into_iter()
-                .map(|item| item.fingerprint)
-                .collect::<BTreeSet<String>>()
-        });
-        match fingerprints {
-            Ok(fingerprints) => {
+        match self.qualifying_attention(effective) {
+            Ok(attention) if attention.complete => {
+                let fingerprints: BTreeSet<String> = attention
+                    .items
+                    .into_iter()
+                    .map(|item| item.fingerprint)
+                    .collect();
                 let current = attention_digest(&fingerprints);
                 let moved = current != previous;
                 observation.set_attention(current);
                 moved
+            }
+            Ok(attention) => {
+                tracing::warn!(
+                    degraded = attention.degraded,
+                    truncated = attention.truncated,
+                    unresolved_workspace = attention.unresolved_workspace,
+                    "resident sweep received incomplete attention"
+                );
+                true
             }
             Err(error) => {
                 tracing::warn!(%error, "resident sweep could not read attention");
@@ -131,9 +149,10 @@ impl ResidentWouldWake<'_> {
     fn covered_workspaces_for_effective(
         &self,
         effective: &ResidentEffectiveAuthority,
-    ) -> (BTreeSet<String>, Vec<String>) {
+    ) -> (BTreeSet<String>, Vec<String>, bool) {
         let mut covered = super::guard::canonical_workspace_ids(self.0).unwrap_or_default();
         let mut selectors = Vec::new();
+        let mut unresolved = false;
         let home = self
             .0
             .workspace_runtime_binding()
@@ -145,6 +164,7 @@ impl ResidentWouldWake<'_> {
         for selector in &effective.workspaces {
             let resolved = super::guard::resident_workspace_ids(self.0, selector);
             if resolved.is_empty() {
+                unresolved = true;
                 continue;
             }
             covered.extend(resolved);
@@ -152,20 +172,29 @@ impl ResidentWouldWake<'_> {
                 selectors.push(selector.clone());
             }
         }
-        (covered, selectors)
+        (covered, selectors, unresolved)
     }
 
-    /// Qualifying attention items in the covered workspaces; empty when no
-    /// right can act on an attention kind.
-    fn qualifying_items(
+    /// Qualifying attention items in the covered workspaces and whether the
+    /// read was complete (neither degraded, truncated, nor missing a covered
+    /// workspace). Empty and complete when no right can act on an attention
+    /// kind.
+    fn qualifying_attention(
         &self,
         effective: &ResidentEffectiveAuthority,
-    ) -> Result<Vec<AttentionItem>, OrbitError> {
+    ) -> Result<QualifyingAttention, OrbitError> {
         let kinds = qualifying_attention_kinds(&effective.rights);
         if kinds.is_empty() {
-            return Ok(Vec::new());
+            return Ok(QualifyingAttention {
+                complete: true,
+                degraded: 0,
+                items: Vec::new(),
+                truncated: false,
+                unresolved_workspace: false,
+            });
         }
-        let (covered, selectors) = self.covered_workspaces_for_effective(effective);
+        let (covered, selectors, unresolved_workspace) =
+            self.covered_workspaces_for_effective(effective);
         let kind_names: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
         let mut input = json!({
             "kind": kind_names,
@@ -174,14 +203,26 @@ impl ResidentWouldWake<'_> {
         if self.0.workspace_catalog().is_some() && !selectors.is_empty() {
             input["workspace"] = json!(selectors);
         }
-        Ok(crate::app::port::ResidentAttention(self.0)
-            .resident_due_attention(input, &covered)?
+        let envelope =
+            crate::app::port::ResidentAttention(self.0).resident_due_attention(input, &covered)?;
+        let degraded = envelope.degraded.len();
+        let truncated = envelope.counts.truncated || envelope.cursor.truncated == Some(true);
+        let complete = degraded == 0 && !truncated && !unresolved_workspace;
+        let items = envelope
+            .items
             .into_iter()
             .filter(|item| {
                 covered.contains(&item.workspace.id)
                     && item_qualifies_for_rights(item, &effective.rights)
             })
-            .collect())
+            .collect();
+        Ok(QualifyingAttention {
+            complete,
+            degraded,
+            items,
+            truncated,
+            unresolved_workspace,
+        })
     }
 
     fn try_record_if_changed(
@@ -190,7 +231,7 @@ impl ResidentWouldWake<'_> {
         effective: &ResidentEffectiveAuthority,
         now: DateTime<Utc>,
     ) -> Result<(), OrbitError> {
-        let qualifying = self.qualifying_items(effective)?;
+        let qualifying = self.qualifying_attention(effective)?.items;
         let total_items = qualifying.len();
         let kept: Vec<AttentionItem> = qualifying.into_iter().take(MAX_WOULD_WAKE_ITEMS).collect();
         let current_fingerprints: BTreeSet<String> =
