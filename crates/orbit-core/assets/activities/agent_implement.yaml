@@ -277,7 +277,9 @@ spec:
     Persistence and legitimate stops
 
     Finish implementation and validation before ending the session:
-    unfinished work means continue, never hand off or return failure.
+    unfinished work means continue, never hand off. The only failures you
+    return are `worktree_mismatch` (step 3) and `implementation_incomplete`
+    (Implementation continuation).
     Breadth, file count, a large diff, complexity, necessary companion edits
     (a caller, a re-export, a test, a regression check) and ordinary
     implementation uncertainty are neither out of scope nor stop conditions:
@@ -353,10 +355,9 @@ spec:
        `orbit.task.update` refuses its `context_files` edits: when refused,
        resend the summary or comment without `context_files` and keep your
        changes; the delivery commit widens the selectors over them. Revert
-       accidental edits. Never delete unrelated material as cleanup. Comment
-       and stop only when the remaining work is genuinely outside the task's
-       intent, or a material ambiguity remains after investigating the task's
-       materials and code, and name the specific evidence.
+       accidental edits. Never delete unrelated material as cleanup. Stop only
+       for a legitimate stop condition (Persistence and legitimate stops) and
+       name the specific evidence.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
@@ -404,8 +405,8 @@ spec:
       command itself, outside the agent sandbox, on the final committed
       candidate. For a diff, do not run a listed heavy command whole as a
       blanket gate (`make ci`, `make ci-fast`, `make ci-test-affected`, or
-      another full-workspace suite) and do not defer a listed command: run
-      focused checks (tests, formatter, linter for what you changed) that
+      another full-workspace suite); the pipeline runs each listed command.
+      Run focused checks (tests, formatter, linter for what you changed) that
       show each criterion, every workspace-required check the list does not
       name, and any listed command the workspace guide names as a pre-handoff
       check for a diff (such as `make ci-guards`), fixing its findings before
