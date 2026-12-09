@@ -3,7 +3,7 @@ use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
-use orbit_common::protocol::tool_input::required_string;
+use orbit_common::protocol::tool_input::{required_string, required_untrimmed_string};
 use orbit_tools::{OrbitBuiltinAction, OrbitTaskScope};
 use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
@@ -292,7 +292,8 @@ fn execute_admitted(
             if input.get("acknowledge_unconditional").is_some() =>
         {
             let name = required_string(&input, &["name"], "name")?;
-            let workspace = required_string(&input, &["workspace"], "workspace")?;
+            // The guarded receipt echoes the selector exactly as the caller sent it (ORB-33741).
+            let workspace = required_untrimmed_string(&input, &["workspace"], "workspace")?;
             let acknowledge_unconditional = input["acknowledge_unconditional"]
                 .as_bool()
                 .ok_or_else(|| {

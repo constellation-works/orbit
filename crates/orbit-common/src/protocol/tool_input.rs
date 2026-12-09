@@ -163,18 +163,28 @@ pub fn required_string(
     keys: &[&str],
     canonical: &str,
 ) -> Result<String, OrbitError> {
+    required_untrimmed_string(input, keys, canonical).map(|value| value.trim().to_string())
+}
+
+/// Read the first present key as a nonempty string, validated after trimming but returned exactly
+/// as sent. Use it when the value is echoed back and must match what the caller passed. Missing
+/// keys are diagnosed using the canonical field name.
+pub fn required_untrimmed_string(
+    input: &Value,
+    keys: &[&str],
+    canonical: &str,
+) -> Result<String, OrbitError> {
     for key in keys {
         if let Some(value) = input.get(*key) {
             let raw = value
                 .as_str()
                 .ok_or_else(|| OrbitError::InvalidInput(format!("`{key}` must be a string")))?;
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
+            if raw.trim().is_empty() {
                 return Err(OrbitError::InvalidInput(format!(
                     "`{key}` must not be empty"
                 )));
             }
-            return Ok(trimmed.to_string());
+            return Ok(raw.to_string());
         }
     }
     Err(missing_tool_field(input, canonical))

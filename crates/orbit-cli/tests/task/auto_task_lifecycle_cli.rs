@@ -174,6 +174,105 @@ fn tool_run_auto_task_mint_preserves_replica_refusal_precedence() {
     }
 }
 
+/// A padded absolute checkout path is accepted by `orbit tool run`. The acknowledged receipt
+/// echoes the selector exactly as sent; blank and missing selectors are refused and create no task.
+#[test]
+fn tool_run_auto_task_mint_echoes_padded_workspace_selector() {
+    const TEST: &str =
+        "auto_task_lifecycle_cli::tool_run_auto_task_mint_echoes_padded_workspace_selector";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+
+    let owner = Fixture::new();
+    let name = "fixture-mint-padded-selector";
+    owner.json(&[
+        "auto-task",
+        "add",
+        "--name",
+        name,
+        "--every-minutes",
+        "60",
+        "--title",
+        "Mint padded selector",
+        "--json",
+    ]);
+    let padded = format!("  {}  ", owner.repo.to_string_lossy());
+    let task_count = || {
+        owner
+            .json(&["task", "list", "--json"])
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = task_count();
+
+    let minted = tool_run_auto_task_mint(&owner, &padded, name, true);
+    assert!(
+        minted.status.success(),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&minted.stdout),
+        String::from_utf8_lossy(&minted.stderr)
+    );
+    let receipt = tool_output_json(&minted);
+    assert_eq!(receipt["workspace"], padded, "{receipt}");
+    assert_eq!(receipt["action"], "mint", "{receipt}");
+    assert_eq!(receipt["kind"], "auto_task", "{receipt}");
+    assert_eq!(receipt["name"], name, "{receipt}");
+    let task_id = receipt["task_id"].as_str().expect("guarded task_id");
+    owner.json(&["task", "show", task_id, "--json"]);
+    assert_eq!(
+        task_count(),
+        before + 1,
+        "the padded selector mints one task"
+    );
+
+    let blank = tool_run_auto_task_mint(&owner, "   ", name, true);
+    assert!(!blank.status.success());
+    let refusal = tool_output_json(&blank);
+    assert_eq!(refusal["code"], "invalid_input", "{refusal}");
+    assert!(
+        refusal["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("`workspace` must not be empty")),
+        "{refusal}"
+    );
+    assert_eq!(task_count(), before + 1, "a blank selector creates no task");
+
+    let missing_input = serde_json::json!({
+        "action": "mint",
+        "name": name,
+        "acknowledge_unconditional": true,
+    })
+    .to_string();
+    let missing = owner
+        .command(&[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &missing_input,
+            "--format",
+            "json",
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    let refusal = tool_output_json(&missing);
+    assert!(
+        refusal["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("`workspace`")),
+        "{refusal}"
+    );
+    assert_eq!(
+        task_count(),
+        before + 1,
+        "a missing selector creates no task"
+    );
+}
+
 /// Settings failures must not publish a definition that blocks a repaired retry.
 #[test]
 fn auto_task_add_settings_failure_leaves_no_definition_and_allows_retry() {
