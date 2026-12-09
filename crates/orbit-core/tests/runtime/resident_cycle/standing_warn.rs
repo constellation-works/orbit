@@ -164,19 +164,9 @@ fn a_blocked_reason_counts_and_a_gap_resets_the_count() {
     assert_eq!(only(&again)["restated_checkpoints"], 1, "{again}");
 }
 
-#[test]
-fn a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it() {
-    if !crate::dispatch_admission::isolated(
-        "resident_cycle::standing_warn::a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it",
-    ) {
-        return;
-    }
-    let fx = fixture();
-    let mandate = mandate(&fx);
-    let key = warn_key(&mandate);
-    let warn = ("warn", key.as_str(), ASK);
-
-    // Core's landing stop holder for pull request #13627, with its request.
+/// Core's landing stop holder for pull request #13627, with its open request.
+/// Returns `(holder, request)`.
+fn landing_stop(fx: &Fixture) -> (String, String) {
     let holder = fx.add_task(TaskAddParams {
         title: "Landing stop: pull request #13627".into(),
         description: "Required checks failed.\n\nStop identity: ORB-34000 #13627 c9f97721".into(),
@@ -210,27 +200,116 @@ fn a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it() {
     .unwrap()
     .request
     .id;
+    (holder, request)
+}
 
+/// Posts each `(key, evidence)` warn as the cycle's agent, restates all of
+/// them on three more checkpoints, optionally closes them, and returns the
+/// fourth brief's `standing_warns`. A null `evidence` posts none.
+fn restate_four_times(
+    fx: &Fixture,
+    mandate: &str,
+    warns: &[(String, Value)],
+    close: bool,
+) -> Value {
+    let entries: Vec<(&str, &str, &str)> = warns
+        .iter()
+        .map(|(key, _)| ("warn", key.as_str(), ASK))
+        .collect();
     let post = || {
-        fx.agent_call(
-            "orbit.notice.post",
-            json!({
-                "kind": "warn",
-                "title": ASK,
-                "dedupe_key": key,
-                "evidence": [{"type": "pull_request", "value": "#13627"}],
-            }),
-        )
-        .unwrap();
+        for (key, evidence) in warns {
+            let mut input = json!({"kind": "warn", "title": ASK, "dedupe_key": key});
+            if !evidence.is_null() {
+                input["evidence"] = json!([{"type": "pull_request", "value": evidence}]);
+            }
+            fx.agent_call("orbit.notice.post", input).unwrap();
+        }
     };
-    cycle_with(&fx, &mandate, 1, &[warn], post);
-    cycle(&fx, &mandate, 2, &[warn]);
-    cycle(&fx, &mandate, 3, &[warn]);
+    cycle_with(fx, mandate, 1, &entries, post);
+    if close {
+        for (key, _) in warns {
+            fx.operator_call(
+                "orbit.notice.close",
+                json!({"dedupe_key": key, "reason": "cleared"}),
+            );
+        }
+    }
+    cycle(fx, mandate, 2, &entries);
+    cycle(fx, mandate, 3, &entries);
+    cycle(fx, mandate, 4, &entries)
+}
+
+#[test]
+fn a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::a_warn_about_a_pull_request_with_a_landing_stop_request_is_covered_by_it",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (holder, request) = landing_stop(&fx);
+    let prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+
+    // Every way to name pull request #13627 as evidence. A sub-page or a
+    // fragment (a comment id) never changes which pull request it is.
+    let pull = "https://github.com/org/repo/pull/13627";
+    let warns: Vec<(String, Value)> = [
+        "#13627".to_string(),
+        "org/repo#13627".to_string(),
+        pull.to_string(),
+        format!("{pull}/checks"),
+        format!("{pull}/files"),
+        format!("{pull}#issuecomment-99999"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, value)| (format!("{prefix}warn:evidence-{index}"), json!(value)))
+    .collect();
 
     // Restated enough to escalate, but the request already asks: cite it.
-    let fourth = cycle(&fx, &mandate, 4, &[warn]);
+    let fourth = restate_four_times(&fx, &mandate, &warns, false);
+    let list = fourth.as_array().unwrap();
+    assert_eq!(list.len(), warns.len(), "{fourth}");
+    for entry in list {
+        assert_eq!(entry["state"], "covered", "{entry}");
+        assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
+        assert_eq!(entry["detail"]["holder"], holder.as_str());
+    }
+}
+
+#[test]
+fn a_warn_in_the_documented_shape_with_no_evidence_is_covered_by_the_request() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::a_warn_in_the_documented_shape_with_no_evidence_is_covered_by_the_request",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let (holder, request) = landing_stop(&fx);
+
+    // The reference's shape: a `warn:pr-<number>` key, a title, no evidence.
+    let warns = [(warn_key(&mandate), Value::Null)];
+    let fourth = restate_four_times(&fx, &mandate, &warns, false);
     let entry = only(&fourth);
     assert_eq!(entry["state"], "covered", "{fourth}");
     assert_eq!(entry["detail"]["landing_stop_request"], request.as_str());
     assert_eq!(entry["detail"]["holder"], holder.as_str());
+}
+
+#[test]
+fn a_closed_warn_is_not_covered_by_a_landing_stop_request() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::a_closed_warn_is_not_covered_by_a_landing_stop_request",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    landing_stop(&fx);
+
+    let warns = [(warn_key(&mandate), Value::Null)];
+    let fourth = restate_four_times(&fx, &mandate, &warns, true);
+    assert_eq!(only(&fourth)["state"], "escalate", "{fourth}");
 }
