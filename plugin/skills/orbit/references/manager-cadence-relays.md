@@ -11,9 +11,10 @@ Cadence, and relaying grants and directions verbatim. Mandates and the operator 
 ## Cadence: floor, heartbeat and sweep
 
 The **heartbeat** is the longest a resident goes without a check. An unchanged
-heartbeat-only check writes an `unchanged` checkpoint without a model cycle;
-changed wake items, open requests, deadlines, a mandate reopened after a
-handoff, a sweep and other wake reasons still run a cycle.
+heartbeat check (the heartbeat alone, or with a sweep due in the same check)
+writes an `unchanged` checkpoint without a model cycle; changed wake items, open
+requests, deadlines, a mandate reopened after a handoff, a sweep due alone and
+other wake reasons still run a cycle.
 
 The **floor** is the shortest gap between two cycles, however much changes; it
 bounds cost when the resident has something to react to. Between them, each
@@ -32,7 +33,8 @@ Edits, run retries and moves between active states do not wake it.
 
 The **sweep** (`cadence.sweep_minutes`) is an optional look that needs no
 change. When no model cycle has started for that many minutes, the resident is
-due with reason `sweep` and a model cycle starts even if nothing changed.
+due with reason `sweep` and a model cycle starts even if nothing changed,
+unless the heartbeat is due in the same check (see below).
 
 It is an independent wake reason, not a second heartbeat: it is at least
 `floor_minutes`, it waits for the floor and for no live cycle like any other
@@ -40,9 +42,14 @@ wake, and it can fall due before the heartbeat. Its clock runs from the start of
 the last cycle that started a model (from task creation before the first), so an
 unchanged heartbeat check does not reset it.
 
-A heartbeat that falls due in the same check as a sweep still runs a model
-cycle, because only a heartbeat-only check can skip. Set it only when the
-resident must look at work its `watch` list does not cover, for example
+A sweep that falls due in the same check as the heartbeat does not prevent the
+unchanged skip: with every wake item unchanged and no guard above in play, the
+check records `unchanged` and starts no model. A `sweep_minutes` equal to
+`heartbeat_minutes` therefore adds no model cycles on an idle resident.
+
+A change, an open request, a deadline or any other wake reason still runs the
+cycle. For a model look on a quiet mandate, set the sweep shorter than the
+heartbeat (a sweep due alone always starts one), for example
 `sweep_minutes: 360`; leave it out otherwise.
 
 A cycle that ended `incomplete` has its planned next wake ignored, so the

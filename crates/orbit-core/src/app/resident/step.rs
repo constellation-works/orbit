@@ -121,7 +121,7 @@ pub fn begin_resident_cycle(
         now,
     )?;
     super::ConsensusLeader(rt).cycle_started(&task_id, &mandate, now)?;
-    if may_skip && grant.reasons == ["heartbeat"] {
+    if may_skip && heartbeat_wake(&grant.reasons) {
         return record_unchanged_heartbeat_skip(rt, &task_id, run_id, &mandate, &grant, now);
     }
     // A mandate attached before core owned this status starts here.
@@ -228,6 +228,18 @@ fn try_skip_resident_cycle_before_start(
     Ok(None)
 }
 
+/// Whether `reasons` are the heartbeat alone or the heartbeat with a sweep
+/// due in the same check. The sweep has no read of its own: its findings are
+/// the wake baseline, which `baseline_unchanged` already compares, so a
+/// coincident sweep does not force a model. A sweep due alone, or with any
+/// other reason, still runs one.
+fn heartbeat_wake(reasons: &[String]) -> bool {
+    reasons.iter().any(|reason| reason == "heartbeat")
+        && reasons
+            .iter()
+            .all(|reason| reason == "heartbeat" || reason == "sweep")
+}
+
 fn may_skip_unchanged_heartbeat(
     rt: &OrbitRuntime,
     task_id: &str,
@@ -235,7 +247,7 @@ fn may_skip_unchanged_heartbeat(
     due: &ResidentDue,
     now: DateTime<Utc>,
 ) -> Result<bool, OrbitError> {
-    let eligible = due.reasons == ["heartbeat"]
+    let eligible = heartbeat_wake(&due.reasons)
         && due.baseline_unchanged
         && mandate.deadline.is_none_or(|deadline| deadline > now)
         && due.maintenance.is_empty();
