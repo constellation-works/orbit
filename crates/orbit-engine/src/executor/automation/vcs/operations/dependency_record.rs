@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::super::ci::log_signature::{LineKind, classify_log_lines, log_payload};
-use super::super::completion_deadline::Deadline;
 use super::input::{number, same, text};
 use super::prerequisite::{Snapshot, api, unreadable};
+use crate::executor::automation::ci::log_signature::{LineKind, classify_log_lines, log_payload};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 /// The run a dependency record is authenticated against: its deadline,
 /// trusted checkout, pull request snapshot, failed jobs and accepted base.

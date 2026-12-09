@@ -41,7 +41,7 @@ fn commit_candidate(repo: &Path) {
 
 #[test]
 fn commit_child_environment_excludes_parent_secrets() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::commit_child_environment_excludes_parent_secrets"
     )) {
@@ -235,7 +235,7 @@ fn commit_stages_ignored_tracked_deletion_without_ignored_untracked_files() {
 /// neighbour, or another task's files such as `app/i/page.tsx`.
 #[test]
 fn glob_candidate_names_stage_and_commit_only_themselves() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::glob_candidate_names_stage_and_commit_only_themselves"
     )) {
@@ -325,7 +325,7 @@ fn glob_candidate_names_stage_and_commit_only_themselves() {
 
 #[test]
 fn regression_fallback_ignores_quoted_fix_subjects() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::regression_fallback_ignores_quoted_fix_subjects"
     )) {
@@ -650,7 +650,7 @@ fn regression_fixes_resolve_external_merge_settlement_suffixes() {
 
 #[test]
 fn git_commit_neutralizes_forge_mentions_in_subjects_and_bodies() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::git_commit_neutralizes_forge_mentions_in_subjects_and_bodies"
     )) {
@@ -718,7 +718,7 @@ fn git_commit_neutralizes_forge_mentions_in_subjects_and_bodies() {
 /// trailer block is data and stays byte-identical; prose is still protected.
 #[test]
 fn reviewer_repair_commit_keeps_trailer_values_byte_identical() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::reviewer_repair_commit_keeps_trailer_values_byte_identical"
     )) {

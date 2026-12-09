@@ -63,7 +63,7 @@ fn untracked_status(workspace: &Path) -> String {
 /// run's exact selector. It is left untouched rather than refused, since it
 /// is where every worker is told to write scratch.
 fn scratch_under_orbit_tmp_is_never_delivered() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::scratch_under_orbit_tmp_is_never_delivered"
     )) {
@@ -110,7 +110,7 @@ fn scratch_under_orbit_tmp_is_never_delivered() {
 /// A claimed `git_commit` refuses reserved artifact paths when the importer
 /// receives them directly, before changing the candidate commit.
 fn claimed_commit_refuses_reserved_artifact_names() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::claimed_commit_refuses_reserved_artifact_names"
     )) {
@@ -159,7 +159,7 @@ fn claimed_commit_refuses_reserved_artifact_names() {
 /// Only paths no owner can accept are refused — Git or `.orbit` metadata and
 /// environment files — before any index change.
 fn claimed_new_paths_outside_the_footprint_deliver_and_request_owner_widening() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::claimed_new_paths_outside_the_footprint_deliver_and_request_owner_widening"
     )) {
@@ -264,7 +264,7 @@ fn claimed_new_paths_outside_the_footprint_deliver_and_request_owner_widening() 
 /// the task's selectors. Delivery commits them and widens the task's
 /// selectors with exact `file:` entries, recording the implement step.
 fn owner_delivery_commits_out_of_selector_paths_and_widens_with_provenance() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::owner_delivery_commits_out_of_selector_paths_and_widens_with_provenance"
     )) {
@@ -308,7 +308,7 @@ fn owner_delivery_commits_out_of_selector_paths_and_widens_with_provenance() {
 /// changed the path (its widening history), else the exact `file:` owner; a
 /// path no selector covers goes to the first task, whose selectors widen.
 fn per_task_bundles_attribute_each_path_to_the_task_whose_agent_changed_it() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::per_task_bundles_attribute_each_path_to_the_task_whose_agent_changed_it"
     )) {
@@ -366,7 +366,7 @@ fn per_task_bundles_attribute_each_path_to_the_task_whose_agent_changed_it() {
 /// widening request.
 #[cfg(unix)]
 fn owner_new_path_validation_refuses_symlinks_and_widens_rename_destinations() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::owner_new_path_validation_refuses_symlinks_and_widens_rename_destinations"
     )) {
@@ -463,7 +463,7 @@ fn assert_symlink_mode_120000(workspace: &Path, path: &str) {
 /// 120000 and its blob is the literal target `CLAUDE.md`.
 #[cfg(unix)]
 fn owner_delivery_commits_crate_guide_symlinks_as_mode_120000() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::owner_delivery_commits_crate_guide_symlinks_as_mode_120000"
     )) {
@@ -510,7 +510,7 @@ fn owner_delivery_commits_crate_guide_symlinks_as_mode_120000() {
 /// claimed leaf still refuses protected untracked paths. Nothing is staged.
 #[cfg(unix)]
 fn owner_delivery_still_refuses_neighbouring_irregular_paths() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::owner_delivery_still_refuses_neighbouring_irregular_paths"
     )) {
@@ -766,7 +766,7 @@ fn owner_delivery_still_refuses_neighbouring_irregular_paths() {
 
 #[test]
 fn candidate_path_authority_contracts() {
-    super::super::run_family(
+    crate::admission_audit::run_family(
         concat!(module_path!(), "::candidate_path_authority_contracts"),
         module_path!(),
         &[

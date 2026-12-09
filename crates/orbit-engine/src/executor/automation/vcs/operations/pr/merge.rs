@@ -3,9 +3,11 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::input::{optional_string, required_string, valid_expected_remote_sha};
-use super::super::process::{execute, run_vcs_process, succeeded};
-use super::super::{
+use crate::executor::automation::vcs::operations::input::{
+    optional_string, required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::{execute, run_vcs_process, succeeded};
+use crate::executor::automation::vcs::operations::{
     BASE_MODIFIED_REFUSAL, MERGE_CONFLICT_REFUSAL, MERGE_IN_PROGRESS_REFUSAL, SLOW_TIMEOUT_MS,
 };
 

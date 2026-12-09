@@ -8,11 +8,11 @@ use orbit_types::workflow::automation::ConditionGuardMiss;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::super::loader::LoadedRoutine;
 use super::contract::{RoutineDispatch, RoutineSweepReport, RunOwnerLiveness, SweepOptions};
 use super::core::BREAKER_BYPASS_FIRE_REASON;
 use super::report::{action, duration_from_minutes, failure_report, skipped};
 use crate::condition::GuardVerdict;
+use crate::routines::loader::LoadedRoutine;
 
 pub(super) struct FireRequest<'a> {
     pub(super) slot: &'a str,

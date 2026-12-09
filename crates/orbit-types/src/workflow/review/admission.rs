@@ -244,7 +244,7 @@ pub struct ReviewAdmission {
     /// The workspace's `review.host_evidence` rules: checks a claimed leaf's
     /// host owes for the paths it changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub host_evidence: Vec<super::super::HostEvidenceRule>,
+    pub host_evidence: Vec<crate::workflow::HostEvidenceRule>,
     /// [ORB-22808] The selective before-landing policy an earlier build
     /// captured. Selective review was removed: nothing produces or reads it,
     /// and it stays until 2026-12-08 so those runs' snapshots still load.

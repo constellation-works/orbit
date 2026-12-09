@@ -1,4 +1,4 @@
-use super::super::echo::{MAX_PENDING_ECHO_BYTES, RedactingEcho};
+use crate::process::supervisor::echo::{MAX_PENDING_ECHO_BYTES, RedactingEcho};
 
 fn echo(chunks: &[&[u8]]) -> String {
     let mut echo = RedactingEcho::new(Vec::new());

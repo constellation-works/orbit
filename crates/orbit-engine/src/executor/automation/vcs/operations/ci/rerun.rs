@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::dependency_record;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
 use crate::executor::automation::vcs::operations::prerequisite::{
     self, api, complete_list, unreadable,
@@ -26,7 +27,9 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
     let branch = required_string(input, "head_branch")?;
     let base = required_string(input, "base_branch")?;
     let accepted = required_string(input, "accepted_base")?;
-    if !super::super::input::valid_expected_remote_sha(Some(accepted)) {
+    if !crate::executor::automation::vcs::operations::input::valid_expected_remote_sha(Some(
+        accepted,
+    )) {
         return Err(unreadable("accepted retry base revision"));
     }
     let run_id = number(input, "run_id", unreadable)?;
@@ -307,7 +310,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
         let [step] = failed_steps.as_slice() else {
             return Err(unreadable("ambiguous root failure"));
         };
-        let signature = super::super::super::super::ci::log_signature::error_signature(
+        let signature = crate::executor::automation::ci::log_signature::error_signature(
             &log.text,
             text(step, "name", unreadable)?,
         );
@@ -331,23 +334,21 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
                 "dependency authentication needs a complete producer command, not selected failure regions",
             ));
         }
-        dependencies.push(
-            super::super::dependency_record::authenticate_dependency_record(
-                crate::executor::automation::vcs::operations::dependency_record::DependencyRun {
-                    process_env,
-                    deadline,
-                    workspace,
-                    snapshot: &snapshot,
-                    run: &run,
-                    failed: &failed,
-                    accepted,
-                },
-                job,
-                &path,
-                &source,
-                &log.text,
-            )?,
-        );
+        dependencies.push(dependency_record::authenticate_dependency_record(
+            dependency_record::DependencyRun {
+                process_env,
+                deadline,
+                workspace,
+                snapshot: &snapshot,
+                run: &run,
+                failed: &failed,
+                accepted,
+            },
+            job,
+            &path,
+            &source,
+            &log.text,
+        )?);
         logs.push(json!({"job_id":job["id"],"log":log.text,"proof":log.proof}));
     }
     let mut covered = root_ids.clone();
@@ -492,29 +493,40 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
     }
     if let Some(expected) = input.get("plan") {
         let plan: orbit_types::workflow::CiRerunPlan = serde_json::from_value(expected.clone())
-            .map_err(|_| super::super::prerequisite::unreadable("CI retry reservation"))?;
+            .map_err(|_| {
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "CI retry reservation",
+                )
+            })?;
         if plan.run_id.to_string() != run_id {
-            return Err(super::super::prerequisite::unreadable(
-                "CI retry action run",
-            ));
+            return Err(
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "CI retry action run",
+                ),
+            );
         }
         let refreshed = ci_rerun_plan(
             process_env,
             &json!({"workspace_path":workspace_path,"pr":plan.pr_number,"head_sha":plan.head_sha,"head_branch":plan.head_branch,"base_branch":plan.base_branch,"accepted_base":plan.accepted_base,"run_id":plan.run_id,"roots":plan.roots,"deadline_ms":input["deadline_ms"]}),
         )?;
         let refreshed: orbit_types::workflow::CiRerunPlan =
-            serde_json::from_value(refreshed["plan"].clone())
-                .map_err(|_| super::super::prerequisite::unreadable("refreshed CI retry plan"))?;
+            serde_json::from_value(refreshed["plan"].clone()).map_err(|_| {
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "refreshed CI retry plan",
+                )
+            })?;
         if refreshed != plan {
-            return Err(super::super::prerequisite::unreadable(
-                "CI retry authorization changed before send",
-            ));
+            return Err(
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "CI retry authorization changed before send",
+                ),
+            );
         }
     }
     let deadline = input
         .get("prerequisite")
         .or_else(|| input.get("plan"))
-        .map(|_| super::super::super::completion_deadline::Deadline::from_input(input))
+        .map(|_| crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input))
         .transpose()?;
     if let Some(deadline) = deadline {
         deadline.remaining()?;
@@ -522,13 +534,20 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
     let mut zero_jobs = false;
     if let Some(evidence) = input.get("prerequisite") {
         let expected: orbit_types::workflow::PrInfrastructureEvidence =
-            serde_json::from_value(evidence.clone())
-                .map_err(|_| super::super::prerequisite::unreadable("rerun reservation"))?;
+            serde_json::from_value(evidence.clone()).map_err(|_| {
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "rerun reservation",
+                )
+            })?;
         zero_jobs = expected.failed_workflow_run().is_some();
         if expected.run_id.to_string() != run_id {
-            return Err(super::super::prerequisite::unreadable("rerun run identity"));
+            return Err(
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "rerun run identity",
+                ),
+            );
         }
-        let observed = super::super::prerequisite::observe(
+        let observed = crate::executor::automation::vcs::operations::prerequisite::observe(
             process_env,
             &json!({"workspace_path":workspace_path,"evidence":expected,"deadline_ms":input["deadline_ms"]}),
         )?;
@@ -536,21 +555,28 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
             || observed["status"] != "completed"
             || observed["conclusion"] != expected.run["conclusion"]
         {
-            return Err(super::super::prerequisite::unreadable(
-                "attempt advanced before mutation",
-            ));
+            return Err(
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "attempt advanced before mutation",
+                ),
+            );
         }
-        let refreshed = super::super::prerequisite::evidence(
+        let refreshed = crate::executor::automation::vcs::operations::prerequisite::evidence(
             process_env,
             &json!({"workspace_path":workspace_path,"pr":expected.pr_number,"head_sha":expected.head_sha,"head_branch":expected.head_branch,"base_branch":expected.base_branch,"deadline_ms":input["deadline_ms"]}),
         )?;
         let refreshed: orbit_types::workflow::PrInfrastructureEvidence =
-            serde_json::from_value(refreshed["evidence"].clone())
-                .map_err(|_| super::super::prerequisite::unreadable("refreshed prerequisite"))?;
+            serde_json::from_value(refreshed["evidence"].clone()).map_err(|_| {
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "refreshed prerequisite",
+                )
+            })?;
         if !expected.same_verified_evidence(&refreshed) {
-            return Err(super::super::prerequisite::unreadable(
-                "evidence changed before mutation",
-            ));
+            return Err(
+                crate::executor::automation::vcs::operations::prerequisite::unreadable(
+                    "evidence changed before mutation",
+                ),
+            );
         }
     }
     let timeout_ms = match deadline {
@@ -563,7 +589,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
     if !zero_jobs {
         args.push("--failed".to_string());
     }
-    let result = super::super::process::run_vcs_process(
+    let result = crate::executor::automation::vcs::operations::process::run_vcs_process(
         process_env,
         "gh",
         args,
@@ -581,7 +607,8 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
         };
         return Ok(json!({"refusal":refusal,"diagnostic":result.stderr}));
     }
-    let result = super::super::process::succeeded(result, "workflow rerun")?;
+    let result =
+        crate::executor::automation::vcs::operations::process::succeeded(result, "workflow rerun")?;
     Ok(json!({ "stdout": result.stdout, "stderr": result.stderr }))
 }
 

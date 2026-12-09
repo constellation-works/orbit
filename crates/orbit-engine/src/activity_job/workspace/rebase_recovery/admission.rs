@@ -2,8 +2,6 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-use super::super::fingerprint::{GitWorktreeFingerprint, git_is_ancestor, git_stdout};
-use super::super::{DispatchError, WorktreeBoundaryGuard};
 use super::checkpoint::RebaseRecoveryCheckpoint;
 use super::git::{
     completion_recovery_base_ref, recovery_conflicting_paths, stopped_head_on_pin, unmerged_paths,
@@ -11,6 +9,10 @@ use super::git::{
 };
 use super::intent::ResolutionIntentSlot;
 use super::metadata::RecoveryMetadata;
+use crate::activity_job::workspace::fingerprint::{
+    GitWorktreeFingerprint, git_is_ancestor, git_stdout,
+};
+use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
 };

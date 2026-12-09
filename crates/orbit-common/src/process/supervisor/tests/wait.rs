@@ -12,8 +12,8 @@ mod escaped {
 
     use std::process::Child;
 
-    use super::super::super::Stdin;
     use super::{DRAIN_BUDGET, OUTPUT_LIMIT, command};
+    use crate::process::supervisor::Stdin;
 
     const HOLDER_DIR_ENV: &str = "ORBIT_TEST_ESCAPED_HOLDER_DIR";
 
@@ -182,9 +182,9 @@ mod stopped_descendants {
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
 
-    use super::super::super::super::identity::linux_process_stat;
-    use super::super::super::{Outcome, Stdin, SupervisedChild};
     use super::{OUTPUT_LIMIT, shell, supervision};
+    use crate::process::identity::linux_process_stat;
+    use crate::process::supervisor::{Outcome, Stdin, SupervisedChild};
 
     /// Writes the stopped shell's pid, then reports how `wait` on it ended.
     const SELF_STOPPING_CHILD: &str = "sh -c 'kill -STOP $$; echo resumed' & child=$!; echo \"child=$child\"; \
@@ -397,7 +397,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::super::{
+use crate::process::supervisor::{
     CaptureSink, Outcome, Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision,
     Termination,
 };
@@ -481,8 +481,8 @@ fn supervision_errors_kill_the_process_group_and_reap_the_child() {
 
     use wait_timeout::ChildExt;
 
-    use super::super::super::OwnedChild;
-    use super::super::wait::{SupervisionFailure, with_supervision_failure};
+    use crate::process::OwnedChild;
+    use crate::process::supervisor::wait::{SupervisionFailure, with_supervision_failure};
 
     struct ProcessGroup {
         pid: Option<u32>,
@@ -593,7 +593,7 @@ fn capture_limits_are_reported_after_child_exit() {
     use std::os::unix::process::ExitStatusExt;
     use std::sync::mpsc;
 
-    use super::super::{OutputSink, SinkVerdict};
+    use crate::process::supervisor::{OutputSink, SinkVerdict};
     use crate::test_env::{SupervisorSeam, with_supervisor_seam};
 
     struct AfterWait {

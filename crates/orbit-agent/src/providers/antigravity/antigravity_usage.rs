@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use serde_json::Value;
 
-use super::super::usage_window::percent;
+use crate::providers::usage_window::percent;
 
 /// Bucket ids `reading` knows. One that is enabled yet unreadable is still
 /// reported by agy, so it is not a removed window.

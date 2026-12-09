@@ -10,12 +10,14 @@ use orbit_types::workflow::handoff::FindingInvalidReport;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::{git_command_success, git_output_raw};
-use super::super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 use super::already::landed::run_in_lineage;
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::{git_command_success, git_output_raw};
+use crate::executor::automation::vcs::retry_lineage::{
+    LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage,
+};
 
 pub(super) const ARTIFACT: &str = "finding-invalid.json";
 

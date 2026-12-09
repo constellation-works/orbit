@@ -28,11 +28,11 @@ pub(crate) const ID_RESOLVED_WORKSPACE_TOOLS: &[&str] =
 
 /// Launch provenance of one stdio session, set by the Orbit route that
 /// started it, never by initialize or per-call metadata.
-pub(in super::super) struct StdioLaunch {
+pub(in crate::command::mcp) struct StdioLaunch {
     /// Serve only the internal drain tools.
-    pub(in super::super) internal_drain: bool,
+    pub(in crate::command::mcp) internal_drain: bool,
     /// The session answers a worker host's routed calls.
-    pub(in super::super) worker_host: bool,
+    pub(in crate::command::mcp) worker_host: bool,
 }
 
 /// Configuration for composing one local MCP server and its trusted session
@@ -60,7 +60,7 @@ pub(in crate::command::mcp) struct McpServerConfig {
 /// statement there exactly as it is locally: the caller composed that argv over
 /// an SSH login to this machine, which is ownership of it, so there is no
 /// second authorization for the destination to make [ORB-12564].
-pub(in super::super) fn serve_mcp_stdio(
+pub(in crate::command::mcp) fn serve_mcp_stdio(
     config: McpServerConfig,
     launch: StdioLaunch,
     env: &Env,
@@ -161,7 +161,7 @@ pub(crate) fn attention_fanout(global_root: &std::path::Path) -> federated::Atte
 /// machine-global host file (`orbit host`), whose validation runs here,
 /// before any tool is advertised. A missing or empty file is a valid
 /// local-only configuration.
-pub(in super::super) fn serve_mcp_federated_stdio(
+pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
     global_root: PathBuf,
     bound_orchestrator: Option<String>,
     authority: McpSessionAuthority,
@@ -282,7 +282,7 @@ pub(in crate::command::mcp) fn finish_stdio_session(
     }
 }
 
-pub(in super::super) fn serve_mcp_listener(
+pub(in crate::command::mcp) fn serve_mcp_listener(
     global_root: PathBuf,
     addr: SocketAddr,
     exposure: ListenerExposure,
@@ -393,7 +393,7 @@ fn with_claimed_owner_bridge(
 ) -> Arc<dyn McpHost> {
     #[cfg(unix)]
     if session_context.worker_invocation.is_some() {
-        return Arc::new(super::super::claimed_owner::ClaimedOwnerBridge {
+        return Arc::new(crate::command::mcp::claimed_owner::ClaimedOwnerBridge {
             inner: host,
             global_root: global_root.to_path_buf(),
             process_machine_id: process_machine_id.to_string(),

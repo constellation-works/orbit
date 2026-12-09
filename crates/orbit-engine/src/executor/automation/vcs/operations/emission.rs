@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::completion_deadline::Deadline;
 use super::MAX_WORKFLOW_SOURCE_BYTES;
 use super::input::{number, required_string, same, text};
 use super::prerequisite::{
@@ -15,6 +14,7 @@ use super::prerequisite::{
     unreadable,
 };
 use super::workflow_dependency::job_names;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 fn git(
     process_env: &orbit_common::Env,
@@ -303,7 +303,7 @@ pub(super) fn evidence(
     if lease.split_whitespace().next() != Some(head) {
         return Err(unreadable("emission remote head lease"));
     }
-    super::super::git::fetch_remote_base(process_env, workspace, base)?;
+    crate::executor::automation::vcs::git::fetch_remote_base(process_env, workspace, base)?;
     let base_sha = git(
         process_env,
         deadline,

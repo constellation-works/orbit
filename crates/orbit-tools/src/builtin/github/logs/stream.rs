@@ -3,10 +3,10 @@ use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once, run_process_s
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::super::log_cache::{LogCache, LogCacheKey, RedactedLog};
-use super::super::throttle::check_read_result;
-use super::super::{LogSelection, StreamedLog, StreamedLogCollector};
 use super::selection::*;
+use crate::builtin::github::log_cache::{LogCache, LogCacheKey, RedactedLog};
+use crate::builtin::github::throttle::check_read_result;
+use crate::builtin::github::{LogSelection, StreamedLog, StreamedLogCollector};
 
 // Only completed responses can qualify for caching. Unknown statuses are misses.
 #[derive(Deserialize)]
@@ -100,7 +100,7 @@ pub(super) fn stream_log_source(
                     return Ok((collector.finish(), source));
                 }
                 source_bytes += read;
-                if source_bytes > super::super::MAX_CHECKOUT_LOG_SCAN_BYTES {
+                if source_bytes > crate::builtin::github::MAX_CHECKOUT_LOG_SCAN_BYTES {
                     return Err(OrbitError::Execution(limit_error));
                 }
                 collector.push(&chunk[..read]);

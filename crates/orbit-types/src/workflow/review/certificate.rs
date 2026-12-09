@@ -4,11 +4,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::super::automation::SourceRevision;
 use super::{
     CommitIdentity, RetainedObligation, RetiredValidation, ReviewAssurance, ReviewBudget,
     ReviewFinding, ReviewReport, ReviewValidation, ReviewVerdict, ValidationOutcome,
 };
+use crate::workflow::automation::SourceRevision;
 
 /// The pinned, immutable input handed to the reviewer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,22 +17,22 @@ pub struct ReviewManifest {
     /// logs for this candidate tree. Attempt and commit changes do not expire
     /// these checks; a reviewer repair that changes the tree does.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub satisfied_external_evidence: BTreeMap<String, super::super::ReviewExternalEvidence>,
+    pub satisfied_external_evidence: BTreeMap<String, crate::workflow::ReviewExternalEvidence>,
     /// [ORB-14450] Set when some of `satisfied_external_evidence` was checked
     /// on an earlier tree whose patch this candidate carries unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence_carried: Option<super::super::ReviewEvidenceCarried>,
+    pub evidence_carried: Option<crate::workflow::ReviewEvidenceCarried>,
     /// Checks a workspace host-evidence rule owes for this candidate on the
     /// executing host. Orbit's machinery fulfils them; the reviewer records
     /// each as `not_run` and never attempts it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub owed_external_evidence: Vec<super::super::ReviewEvidenceRequirement>,
+    pub owed_external_evidence: Vec<crate::workflow::ReviewEvidenceRequirement>,
     /// [ORB-15630] Linux-only checks this before-landing review's host
     /// cannot run, owed to the owner and the pull request's hosted CI rather
     /// than to this review. The reviewer neither attempts nor records them;
     /// settlement records them, and they do not hold the verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub owner_owed_evidence: Vec<super::super::ReviewEvidenceRequirement>,
+    pub owner_owed_evidence: Vec<crate::workflow::ReviewEvidenceRequirement>,
     /// [ORB-15630] Owner-required commands the claim host already ran on this
     /// exact candidate, outside the agent sandbox. Settlement decides those
     /// checks from these results, so the reviewer neither reruns nor judges
@@ -171,13 +171,13 @@ pub struct ReviewCertificate {
     /// verdict counted because the final candidate carries its patch
     /// unchanged onto a new base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence_carried: Option<super::super::ReviewEvidenceCarried>,
+    pub evidence_carried: Option<crate::workflow::ReviewEvidenceCarried>,
     /// [ORB-14434] Required checks the host confirmed fail on the pinned
     /// base exactly as on the final candidate. Set only when they were all
     /// that kept the verdict from passing: delivery then holds the task in
     /// the backlog until the base passes, instead of blocking it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub baseline_red: Vec<super::super::BaselineRedHold>,
+    pub baseline_red: Vec<crate::workflow::BaselineRedHold>,
     /// [ORB-15122] Failed required checks whose red-base claim the host
     /// refuted by passing them on the final candidate. Each record's outcome
     /// is the host's, not the reviewer's; set only when the review had no
@@ -194,17 +194,17 @@ pub struct ReviewCertificate {
     /// or refused, outside the agent sandbox. A passed record names the
     /// result and log a claimed leaf's handoff pins for the owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub host_evidence: Vec<super::super::HostEvidenceRecord>,
+    pub host_evidence: Vec<crate::workflow::HostEvidenceRecord>,
     /// Requirements a workspace host-evidence rule owed for this candidate,
     /// whatever the reviewer reported. A verdict whose only gaps are these
     /// holds for them rather than blocking or passing unverified.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub owed_evidence: Vec<super::super::ReviewEvidenceRequirement>,
+    pub owed_evidence: Vec<crate::workflow::ReviewEvidenceRequirement>,
     /// [ORB-15630] Linux-only checks a before-landing review on another OS
     /// left to the owner and the pull request's hosted CI. Their records are
     /// `excluded`, and they do not hold the verdict.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub owner_owed_evidence: Vec<super::super::ReviewEvidenceRequirement>,
+    pub owner_owed_evidence: Vec<crate::workflow::ReviewEvidenceRequirement>,
     /// [ORB-15630] The claim host's own runs of owner-required commands,
     /// outside the agent sandbox, that decided those checks in place of the
     /// reviewer's records.
@@ -260,7 +260,7 @@ pub struct HostGateResult {
     pub step: String,
     /// Set when the command failed only tests the base fails too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub known_red: Option<super::super::KnownRedValidation>,
+    pub known_red: Option<crate::workflow::KnownRedValidation>,
 }
 
 /// A reviewer's failed required check whose red-base claim the host
@@ -277,7 +277,7 @@ pub struct HostKnownRed {
     /// The trusted command the host ran, the base and candidate it ran on,
     /// the settling run and the known-red tests.
     #[serde(flatten)]
-    pub validation: super::super::KnownRedValidation,
+    pub validation: crate::workflow::KnownRedValidation,
     /// The task artifact holding the host runs' captured logs.
     pub evidence_artifact: String,
 }

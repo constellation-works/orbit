@@ -3,16 +3,16 @@ use orbit_types::task::{Task, requires_security_state_review};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use super::super::git::{
+use super::resolve_shared_worktree_path;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
+use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
     git_command_success, git_failure_error, git_output, git_output_bytes, git_output_paths,
     git_output_raw, git_run, git_success, git_timeout_error, normalize_base_branch,
     resolve_worktree_start_point, timeout_recovery_error,
 };
-use super::super::handoff::rebase_in_progress;
-use super::resolve_shared_worktree_path;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
+use crate::executor::automation::vcs::handoff::rebase_in_progress;
 
 const DEFAULT_BASE: &str = "main";
 

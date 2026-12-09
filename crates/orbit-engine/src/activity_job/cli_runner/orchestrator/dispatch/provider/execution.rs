@@ -12,24 +12,26 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::super::super::super::super::dispatcher::DispatchError;
-use super::super::super::super::envelope::{agent_visible_tools, cli_agent_envelope_json};
-use super::super::super::super::launcher::{orbit_tool_env, resolve_provider_launcher};
-use super::super::super::super::plugin_broker::RunPluginBroker;
-use super::super::super::super::prompt_file::PromptFile;
-use super::super::super::environment::provider_child_environment;
-use super::super::super::prepare::{
-    SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
-};
-use super::super::{CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess};
 use super::{environment, preparation};
 use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::cli_runner::argv::{
     codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
 };
+use crate::activity_job::cli_runner::envelope::{agent_visible_tools, cli_agent_envelope_json};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
+use crate::activity_job::cli_runner::orchestrator::dispatch::{
+    CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess,
+};
+use crate::activity_job::cli_runner::orchestrator::environment::provider_child_environment;
 use crate::activity_job::cli_runner::orchestrator::policy::advertise_resident_tools;
+use crate::activity_job::cli_runner::orchestrator::prepare::{
+    SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
+};
+use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
+use crate::activity_job::cli_runner::prompt_file::PromptFile;
+use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
 use crate::context::PluginBrokerRun;
@@ -159,7 +161,7 @@ fn stage_provider_argv(
     })
 }
 
-pub(in super::super) fn dispatch_prepared_provider(
+pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prepared_provider(
     process_env: &orbit_common::Env,
     context: CliDispatchContext<'_>,
     prepared: dispatch_preparation::PreparedCliDispatch<'_>,
@@ -341,12 +343,13 @@ pub(in super::super) fn dispatch_prepared_provider(
         })?;
     let scratch = orbit_common::fs::path::ensure_orbit_scratch_dir(&scratch_root)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
-    let _skill_root = super::super::super::skills::prepare_experiment_skill_root(
-        &provider,
-        &experiment_overlays,
-        &scratch,
-        &mut child_env,
-    )?;
+    let _skill_root =
+        crate::activity_job::cli_runner::orchestrator::skills::prepare_experiment_skill_root(
+            &provider,
+            &experiment_overlays,
+            &scratch,
+            &mut child_env,
+        )?;
     if !experiment_records.is_empty() {
         audit.emit_lossy(V2AuditEventKind::ExperimentOverlayApplied {
             step_id: step_id.to_string(),

@@ -26,8 +26,8 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::path::Path;
 
-use super::super::completion_deadline::{Deadline, now_ms};
 use crate::executor::automation::read_throttle::{read_not_before, rfc3339_ms};
+use crate::executor::automation::vcs::completion_deadline::{Deadline, now_ms};
 
 /// Waits one snapshot may take for rate-limited reads.
 const MAX_THROTTLED_READ_WAITS: u64 = 3;
@@ -132,7 +132,7 @@ pub(super) fn wait_for_reset(
         principal = throttle.principal.as_deref().unwrap_or("unavailable"),
         "GitHub rate-limited a workflow prerequisite read; waiting for the reset"
     );
-    super::super::remote_probe::fixed_wait(std::time::Duration::from_millis(
+    crate::executor::automation::vcs::remote_probe::fixed_wait(std::time::Duration::from_millis(
         not_before.at_ms.saturating_sub(now),
     ));
     *waits = attempt;

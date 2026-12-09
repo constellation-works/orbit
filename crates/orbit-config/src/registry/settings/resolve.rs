@@ -11,10 +11,10 @@ use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::super::{
+use crate::memory_limit::MemoryLimit;
+use crate::registry::{
     CONSTELLATION_DEFAULT_PROVIDER_ENV, ConfigAllowedValues, DEFAULT_WORKFLOW_CREW, describe,
 };
-use crate::memory_limit::MemoryLimit;
 
 /// `workflow.test_paths` default: test directories and test-file naming
 /// conventions shared across languages, not one toolchain's layout.

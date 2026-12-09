@@ -8,14 +8,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::super::super::input::{
-    canonicalize_existing_dir, input_string_field, required_job_run_id,
-};
-use super::super::conventions::meaningful_execution_summary;
-use super::super::git::git_output;
-use super::super::handoff::{
-    claimed_attempt_summary, reject_failed_attempt, reject_failed_delivery,
-};
 use super::author::commit_author_for_tasks;
 use super::checkpoint::{
     PinnedHead, head_descends_from_pin, head_matches_final_recovery, head_matches_settled_review,
@@ -39,6 +31,14 @@ use super::tagged_no_diff;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
+use crate::executor::automation::input::{
+    canonicalize_existing_dir, input_string_field, required_job_run_id,
+};
+use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::handoff::{
+    claimed_attempt_summary, reject_failed_attempt, reject_failed_delivery,
 };
 use crate::executor::automation::vcs::resume::commit_head_matches_failure_handoff;
 
@@ -388,7 +388,7 @@ where
         ));
     }
     if claimed {
-        super::super::claim::import_implementation_evidence(
+        crate::executor::automation::vcs::claim::import_implementation_evidence(
             host,
             &task.id,
             &workspace_path,
@@ -484,7 +484,7 @@ where
         // on the owner, pinned to this run and base for the NoDiff handoff.
         if claimed
             && no_diff_expected
-            && !super::super::claim::carries_no_diff_artifacts(input)
+            && !crate::executor::automation::vcs::claim::carries_no_diff_artifacts(input)
             && let Some(base_sha) = base_sha.as_deref()
         {
             return Ok(tagged_no_diff::checkpoint(&task.id, run_id, base_sha));
@@ -664,7 +664,7 @@ fn resolve_workspace_path<H: HostEnvironment + ProcessEnvironment + ?Sized>(
         None => {
             let repo_root_str = host.run_settings().repo_root()?.to_owned();
             let repo_root = Path::new(&repo_root_str);
-            super::super::worktree::resolve_shared_worktree_path(
+            crate::executor::automation::vcs::worktree::resolve_shared_worktree_path(
                 &host.process_env(),
                 repo_root,
                 batch_id,

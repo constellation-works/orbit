@@ -156,7 +156,7 @@ fn a_settled_dirty_worktree_goes_only_once_its_candidate_is_recoverable() {
             let nested = DirtyCheckout::new(&host, "nested", TaskStatus::Done);
             let inner = nested.checkout.path.join("vendor/inner");
             fs::create_dir_all(&inner).unwrap();
-            super::super::git_fixture::init(&inner);
+            crate::git_fixture::init(&inner);
             git(&inner, &["config", "user.name", "Orbit Test"]);
             git(
                 &inner,

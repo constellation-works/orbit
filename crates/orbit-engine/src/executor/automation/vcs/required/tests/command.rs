@@ -9,7 +9,7 @@ use orbit_types::workflow::RequiredValidationFailureKind;
 use std::path::Path;
 use tempfile::TempDir;
 
-use super::super::command::{
+use crate::executor::automation::vcs::required::command::{
     RequiredCommandRun, VALIDATION_TIMEOUT_MS, capture, missing_tool, run_required_command,
 };
 use crate::test_support::impl_test_host;

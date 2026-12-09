@@ -762,6 +762,7 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-guards/test-unit-test-inventory.py"
   run_guard "$repo_root/scripts/architecture/test-check-too-many-arguments.py"
   run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
+  run_guard "$repo_root/scripts/rust-style/test-fix-super-super.py"
   run_guard "$repo_root/scripts/codeql/test-codeql-extension-schema.py"
   run_guard "$repo_root/scripts/codeql/test-codeql-production-paths.py"
   run_guard "$repo_root/scripts/assets/test-auto-task-body-history.py"

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt::{Display, Formatter};
 
-use super::super::build::PluginBuildSpec;
 use super::PluginWebSection;
+use crate::plugin::build::PluginBuildSpec;
 
 pub const MANIFEST_FILE_NAME: &str = "plugin.yaml";
 

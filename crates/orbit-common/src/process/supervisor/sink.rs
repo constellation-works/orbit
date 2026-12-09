@@ -2,9 +2,9 @@
 
 use std::io::{PipeWriter, Stderr, Write};
 
-use super::super::output_capture::BoundedOutputCapture;
 use super::ProcessStopCause;
 use super::echo::RedactingEcho;
+use crate::process::output_capture::BoundedOutputCapture;
 
 /// What a sink wants after receiving a chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

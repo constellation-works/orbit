@@ -6,11 +6,11 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use std::path::Path;
 
-use super::super::git::{
+use super::merge::checkout_holding_branch;
+use crate::executor::automation::vcs::git::{
     fetch_remote_base, git_command_success, git_output, git_output_raw, is_ancestor,
     normalize_base_branch,
 };
-use super::merge::checkout_holding_branch;
 
 /// Select the fetched commit when it safely fast-forwards the owner base.
 pub(super) fn advance_local_base_for_admission(

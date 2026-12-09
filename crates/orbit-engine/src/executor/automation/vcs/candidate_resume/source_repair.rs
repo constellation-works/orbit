@@ -9,13 +9,13 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::git_output;
-use super::super::pr_answers::read_pr_status;
 use super::adopt::{Adoption, adopt_published_branch};
 use super::apply::{Applied, apply, output, record};
 use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::pr_answers::read_pr_status;
 
 /// The admitted repair run and the retained edits its admission binds.
 struct RetainedTarget<'a> {
@@ -521,8 +521,9 @@ pub(in crate::executor::automation::vcs) fn published_in_run<H: RunLifecycle + ?
 
 pub(in crate::executor::automation::vcs) fn exact_open_pr(
     binding: &orbit_types::workflow::SourceRepairBinding,
-    pr: &super::super::pr_answers::PullRequestStatus,
+    pr: &crate::executor::automation::vcs::pr_answers::PullRequestStatus,
     expected_head: &str,
 ) -> bool {
-    super::super::pr_answers::identity::mismatches(binding, pr, expected_head).is_empty()
+    crate::executor::automation::vcs::pr_answers::identity::mismatches(binding, pr, expected_head)
+        .is_empty()
 }

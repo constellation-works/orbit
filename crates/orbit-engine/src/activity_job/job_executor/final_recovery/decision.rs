@@ -2,8 +2,8 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 
-use super::super::*;
 use super::types;
+use crate::activity_job::job_executor::*;
 use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
 use crate::executor::automation::vcs::git::git_output;
 

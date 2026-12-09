@@ -63,7 +63,7 @@ pub struct DeliveryTrigger {
 }
 
 impl DeliveryTrigger {
-    pub fn validate(&self) -> Result<(), super::super::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
         if self.branch.is_empty()
             || self.branch.starts_with('-')
             || self.branch.chars().any(char::is_whitespace)
@@ -73,7 +73,7 @@ impl DeliveryTrigger {
             || self.max_wait_minutes == 0
             || self.retries > 5
         {
-            return Err(super::super::error::WorkflowError::Invalid(
+            return Err(crate::workflow::error::WorkflowError::Invalid(
                 "delivery trigger requires a branch, 1 <= threshold <= max_items <= 50, positive max_wait_minutes and retries <= 5".into(),
             ));
         }

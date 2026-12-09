@@ -3,12 +3,12 @@ use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once};
 use serde_json::{Value, json};
 
-use super::super::StreamedLog;
-use super::super::log_cache::LogCacheKey;
-use super::super::throttle::{check_read_result, throttle_of};
 use super::read::*;
 use super::selection::*;
 use super::stream::*;
+use crate::builtin::github::StreamedLog;
+use crate::builtin::github::log_cache::LogCacheKey;
+use crate::builtin::github::throttle::{check_read_result, throttle_of};
 
 /// One job whose own log may stand in for an empty run-scoped read.
 struct FallbackJob {
@@ -246,8 +246,8 @@ fn fallback_jobs(
                 reason: error.to_string(),
                 throttle: throttle_of(&error).map(Box::new),
             })?;
-            owned = super::super::parse_gh_json(&result.stdout, "gh run view")
-                .map(|parsed| super::super::run::view::project_run_view(&parsed))
+            owned = crate::builtin::github::parse_gh_json(&result.stdout, "gh run view")
+                .map(|parsed| crate::builtin::github::run::view::project_run_view(&parsed))
                 .map_err(|error| error.to_string())?;
             &owned
         }
@@ -326,7 +326,9 @@ fn collect_jobs(
         // A running job's API can serve a partial stream. Only a completed
         // job is evidence complete enough to diagnose or file from.
         .filter(|job| job.get("status").and_then(Value::as_str) == Some("completed"))
-        .filter(|job| super::super::run::view::is_unsuccessful(&job["conclusion"]) == unsuccessful)
+        .filter(|job| {
+            crate::builtin::github::run::view::is_unsuccessful(&job["conclusion"]) == unsuccessful
+        })
         .filter_map(|job| {
             let id = job.get("job_id").and_then(Value::as_u64)?;
             if requests

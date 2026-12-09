@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::super::automation::SourceRevision;
 use super::{ReviewBudget, ReviewConsumption, ReviewVerdict};
+use crate::workflow::automation::SourceRevision;
 
 /// Typed lead of the refusal a settlement raises when the reviewer exited
 /// cleanly but left only its initial provisional report [ORB-15130]. The

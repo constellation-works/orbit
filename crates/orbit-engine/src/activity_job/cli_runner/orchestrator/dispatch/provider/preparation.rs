@@ -7,12 +7,12 @@ use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, PR_CONFLICT_RECOVERY_ACTIV
 use orbit_types::workflow::{V2AuditEventKind, render_pilot_notes, render_tag_instructions};
 use serde_json::Value;
 
-use super::super::super::super::argv::{
+use crate::activity_job::cli_runner::argv::{
     apply_provider_static_arg_fixups, neutralize_inner_sandbox,
 };
-use super::super::CliDispatchContext;
-use super::super::preparation::PreparedCliDispatch;
 use crate::activity_job::cli_runner::image_input::StagedImages;
+use crate::activity_job::cli_runner::orchestrator::dispatch::CliDispatchContext;
+use crate::activity_job::cli_runner::orchestrator::dispatch::preparation::PreparedCliDispatch;
 use crate::activity_job::dispatcher::DispatchError;
 use crate::context::{Dispatch, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 

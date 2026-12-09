@@ -1,8 +1,8 @@
 use serde_json::json;
 
-use super::super::collect::collect;
-use super::super::history::RetryableHistory;
 use super::support::{FakeQueries, HEAD, input, run};
+use crate::executor::automation::ci::collect::collect;
+use crate::executor::automation::ci::history::RetryableHistory;
 
 #[test]
 fn latest_selection_is_independent_per_workflow_and_breaks_ties_by_run_id() {
@@ -265,8 +265,8 @@ fn collector_separates_task_pr_failures_from_landing_push_failures() {
 
 #[test]
 fn landing_checkout_classification_requires_push_identity_or_observed_tip() {
-    use super::super::partition::is_landing_failure;
-    use super::super::refs::{RefKind, ScannedRef};
+    use crate::executor::automation::ci::partition::is_landing_failure;
+    use crate::executor::automation::ci::refs::{RefKind, ScannedRef};
     let refs = [ScannedRef {
         kind: RefKind::Integration,
         branch: "topic".into(),

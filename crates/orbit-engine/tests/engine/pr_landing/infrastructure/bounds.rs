@@ -874,7 +874,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                 &self,
                 _task_id: &str,
             ) -> Result<orbit_types::task::Task, orbit_common::OrbitError> {
-                Ok(super::super::task(super::super::TaskStatus::Review))
+                Ok(crate::pr_landing::task(crate::pr_landing::TaskStatus::Review))
             }
 
             fn get_job_run(
@@ -903,8 +903,8 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
         };
         let input = json!({
             "workspace_path": std::env::current_dir().unwrap(),
-            "job_run_id": super::super::RUN_ID,
-            "completed_task_ids": [super::super::TASK_ID],
+            "job_run_id": crate::pr_landing::RUN_ID,
+            "completed_task_ids": [crate::pr_landing::TASK_ID],
             "pr_number": "42",
             "max_wait_seconds": 60,
             "auto_fix": true,

@@ -5,7 +5,7 @@ use orbit_types::tool::{ExecutionResult, McpCapability, tool_policy_operations};
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use serde_json::Value;
 
-use super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 
 pub(super) fn cli_agent_envelope_json(
     spec: &AgentLoopSpec,

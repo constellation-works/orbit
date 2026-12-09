@@ -6,11 +6,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::git::{
-    BaseSyncMode, GitOutcome, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
-    git_command_success, git_failure_error, git_output, git_run, git_success, git_timeout_error,
-    normalize_base_branch, resolve_worktree_start_point_for_admission, timeout_recovery_error,
-};
 use super::cleanup::remove_worktree;
 use super::dependency_delivery::{
     DependencyDeliveryMode, dependency_delivery_mode_from_input,
@@ -23,6 +18,11 @@ use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::{
+    BaseSyncMode, GitOutcome, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
+    git_command_success, git_failure_error, git_output, git_run, git_success, git_timeout_error,
+    normalize_base_branch, resolve_worktree_start_point_for_admission, timeout_recovery_error,
+};
 
 const DEFAULT_BASE: &str = "main";
 

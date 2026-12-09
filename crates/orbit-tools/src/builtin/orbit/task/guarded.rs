@@ -402,8 +402,11 @@ pub(super) fn write(
     if let Some(model) = input.get("model") {
         request["model"] = model.clone();
     }
-    let result =
-        super::super::execute_host_action(ctx, request, OrbitBuiltinAction::DesktopTaskWrite)?;
+    let result = crate::builtin::orbit::execute_host_action(
+        ctx,
+        request,
+        OrbitBuiltinAction::DesktopTaskWrite,
+    )?;
     // Outcome receipts must remain distinguishable even when a caller selects
     // only a payload field (including the unkeyed `field` form). Keep their
     // accompanying diagnostics and recovery information together as well.

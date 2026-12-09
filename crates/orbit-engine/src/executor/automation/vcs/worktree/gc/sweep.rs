@@ -8,8 +8,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use super::super::super::git::git_success;
-use super::super::{path_is_registered, registered_worktree_paths, rescue};
 use super::classify::{SweepTaskLookups, classify_known};
 use super::host_targets::collect_host_targets;
 use super::leftovers::{parse_trash_directory, reclaim_trash_directory, worker_may_be_alive};
@@ -20,6 +18,10 @@ use super::paths::{
 use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_success;
+use crate::executor::automation::vcs::worktree::{
+    path_is_registered, registered_worktree_paths, rescue,
+};
 
 /// What an operator can do about a directory Git does not list as a
 /// worktree of this checkout and that GC cannot show to be the remains of a
@@ -74,10 +76,10 @@ pub struct WorktreeGcReport {
     pub detail: Option<String>,
     /// Per-pattern output retained, measured or reclaimed inside this worktree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reclaim: Vec<super::super::reclaim::WorktreeReclaimReport>,
+    pub reclaim: Vec<crate::executor::automation::vcs::worktree::reclaim::WorktreeReclaimReport>,
     /// Where a removed dirty worktree's uncommitted candidate can be recovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<super::super::rescue::WorktreeGcRecovery>,
+    pub recovery: Option<crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery>,
     /// What a kept worktree still occupies after this sweep, measured when the
     /// sweep deletes or estimates; absent for a live run's worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,7 +430,7 @@ fn classify_candidate<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Size
         && fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
     {
-        match super::super::reclaim::collect(
+        match crate::executor::automation::vcs::worktree::reclaim::collect(
             process_env,
             path,
             reclaim_patterns(options),

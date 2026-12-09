@@ -2,10 +2,10 @@ use chrono::{DateTime, Duration, Local, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{RoutineFireIntentParams, RoutineFireState};
 
-use super::super::due::{MISSED_SLOT_SKIP_DETAIL, MissedSlotWalk, missed_slots_through};
-use super::super::loader::LoadedRoutine;
 use super::contract::RoutineSweepReport;
 use super::report::skipped;
+use crate::routines::due::{MISSED_SLOT_SKIP_DETAIL, MissedSlotWalk, missed_slots_through};
+use crate::routines::loader::LoadedRoutine;
 
 /// How many missed `skip` slots one tick records. Due math stays O(1); the
 /// cursor must not jump past a slot this pass did not record, so a longer

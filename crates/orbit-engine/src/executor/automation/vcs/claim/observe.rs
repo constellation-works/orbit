@@ -4,16 +4,16 @@ use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::git::{
-    BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_output,
-    normalize_base_branch, resolve_worktree_start_point,
-};
-use super::super::review_gate::revision;
 use super::delivery::repository;
 use super::input::refused;
 use super::{delivery, require_clean_checkout};
 use crate::context::ClaimExecutionContext;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::{
+    BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_output,
+    normalize_base_branch, resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::review_gate::revision;
 
 /// The checkout and branches one candidate observation reads.
 pub struct CandidateCheckout<'a> {

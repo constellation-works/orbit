@@ -3,12 +3,12 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::DispatchError;
-use super::super::fingerprint::{
+use crate::activity_job::workspace::DispatchError;
+use crate::activity_job::workspace::fingerprint::{
     GitWorktreeFingerprint, git_command_error, git_is_ancestor, git_output_raw, git_stdout_bytes,
     nul_paths,
 };
-use super::super::recovery::safe_relative_path;
+use crate::activity_job::workspace::recovery::safe_relative_path;
 use crate::context::ReviewGate;
 use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
 

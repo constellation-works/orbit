@@ -5,14 +5,14 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::input::input_string_field;
-use super::super::git::git_output;
 use super::already::landed::{self as already_landed, AlreadyLanded};
 use super::already::resolved as already_resolved;
 use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
 use super::tagged_no_diff;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Persisted author of a host system write (`ActorIdentity::System`).
 ///
@@ -367,7 +367,11 @@ pub(super) fn head_matches_final_recovery<
     if active_run_id == checkpoint_owner {
         return Ok(true);
     }
-    let Some(chain) = super::super::resume::retry_chain_to(host, &active_run_id, checkpoint_owner)?
+    let Some(chain) = crate::executor::automation::vcs::resume::retry_chain_to(
+        host,
+        &active_run_id,
+        checkpoint_owner,
+    )?
     else {
         return Ok(false);
     };

@@ -5,8 +5,8 @@ use orbit_types::workspace::Workspace;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-use super::super::config::Destination;
 use super::contracts::DestinationSnapshot;
+use crate::federated::config::Destination;
 
 pub(crate) fn snapshot_from_discovery_content(
     destination: &Destination,

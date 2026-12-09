@@ -5,9 +5,9 @@ use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};
 use super::discovery::snapshot_from_discovery_content;
+use crate::federated::config::Destination;
 
 /// In-process probe for the accepting machine: list and route through the same
 /// local [`crate::McpHost`] the v1 MCP surface uses, so local selectors never

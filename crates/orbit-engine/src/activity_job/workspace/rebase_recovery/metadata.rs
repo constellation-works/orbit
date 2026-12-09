@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::super::DispatchError;
-use super::super::fingerprint::git_stdout;
-use super::super::rebase_repairs::auto_merge_tree;
+use crate::activity_job::workspace::DispatchError;
+use crate::activity_job::workspace::fingerprint::git_stdout;
+use crate::activity_job::workspace::rebase_repairs::auto_merge_tree;
 
 /// In-memory host evidence, never loaded from provider output or scratch.
 /// Hold directory handles so inode reuse cannot authenticate a replacement.

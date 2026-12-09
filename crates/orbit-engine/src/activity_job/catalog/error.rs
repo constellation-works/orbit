@@ -3,7 +3,7 @@ use orbit_types::workflow::ToolAllowlistError;
 use std::path::PathBuf;
 use thiserror::Error;
 
-use super::super::asset_loader::AssetLoadError;
+use crate::activity_job::asset_loader::AssetLoadError;
 
 #[derive(Debug, Error)]
 pub enum CatalogError {

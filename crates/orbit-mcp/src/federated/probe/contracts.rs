@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use super::super::config::Destination;
+use crate::federated::config::Destination;
 
 /// How long one destination gets to answer everything that decides *where* a
 /// call goes.

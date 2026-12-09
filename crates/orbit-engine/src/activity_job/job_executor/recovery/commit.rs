@@ -9,8 +9,8 @@
 
 use orbit_types::workflow::ReviewGateAdmissionOutput;
 
-use super::super::final_recovery::RunWorktree;
 use super::*;
+use crate::activity_job::job_executor::final_recovery::RunWorktree;
 use crate::executor::automation::vcs::git::{git_command_success, git_output, is_ancestor};
 use crate::executor::automation::vcs::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,

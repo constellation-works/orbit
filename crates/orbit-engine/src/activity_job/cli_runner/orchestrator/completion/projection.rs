@@ -10,19 +10,19 @@ use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess};
 use serde_json::Value;
 
-use super::super::super::envelope::{
-    parse_cli_invocation_trace_from, parse_cli_response_result_from,
-};
-use super::super::super::spawn_diagnostics::linux_bwrap_failed_write_diagnostic;
-use super::super::super::stdout_preview::{
-    BoundedMessage, FINAL_MESSAGE_LIMIT_BYTES, STDOUT_TEXT_PREVIEW_LIMIT_BYTES, StdoutTextPreview,
-    bounded_assistant_message, stdout_text_preview,
-};
 use super::ProviderExit;
 use super::observation::{EnvelopeFacts, ProviderTerminal};
 use super::{decision, failure};
+use crate::activity_job::cli_runner::envelope::{
+    parse_cli_invocation_trace_from, parse_cli_response_result_from,
+};
 use crate::activity_job::cli_runner::orchestrator::limit::{record_limit, record_usage_windows};
 use crate::activity_job::cli_runner::response_diagnostics::bounded_diagnostic;
+use crate::activity_job::cli_runner::spawn_diagnostics::linux_bwrap_failed_write_diagnostic;
+use crate::activity_job::cli_runner::stdout_preview::{
+    BoundedMessage, FINAL_MESSAGE_LIMIT_BYTES, STDOUT_TEXT_PREVIEW_LIMIT_BYTES, StdoutTextPreview,
+    bounded_assistant_message, stdout_text_preview,
+};
 use crate::activity_job::dispatcher::{DispatchError, DispatchInvocationTrace, DispatchOutcome};
 use crate::context::dispatch_contract::DECLARED_FAILURE_EVIDENCE_KEY;
 use crate::context::{
@@ -40,8 +40,8 @@ const ORBIT_OWNED_STEP_OUTPUT_KEYS: &[&str] = &[
     "build_budget_waits",
     "timed_out",
     "stalled",
-    super::super::continuation::REQUEST_OUTPUT_KEY,
-    super::super::response_correction::REQUEST_OUTPUT_KEY,
+    crate::activity_job::cli_runner::orchestrator::continuation::REQUEST_OUTPUT_KEY,
+    crate::activity_job::cli_runner::orchestrator::response_correction::REQUEST_OUTPUT_KEY,
     "print_timeout_ms",
     "effective_deadline_ms",
     "response_result_fields",
@@ -491,7 +491,7 @@ where
     if spec.incomplete_continuation.is_some() {
         insert_orbit_owned_output(
             &mut output,
-            super::super::continuation::REQUEST_OUTPUT_KEY,
+            crate::activity_job::cli_runner::orchestrator::continuation::REQUEST_OUTPUT_KEY,
             continuation_request.map_or(
                 Value::Null,
                 |request| serde_json::json!({ "remaining_work": request.remaining_work }),
@@ -501,7 +501,7 @@ where
     if spec.response_correction.is_some() {
         insert_orbit_owned_output(
             &mut output,
-            super::super::response_correction::REQUEST_OUTPUT_KEY,
+            crate::activity_job::cli_runner::orchestrator::response_correction::REQUEST_OUTPUT_KEY,
             response_correction_request.unwrap_or(Value::Null),
         );
     }

@@ -25,13 +25,15 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use super::super::baseline::{
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::baseline::{
     BaseCommandResult, FAILING_TESTS_KEY, cached_base_check, compare_claimed_with_base_until,
     compare_with_base_until, hold_failures, known_red, run_validation_command_until,
 };
-use super::super::git::{BaseSyncMode, resolve_worktree_start_point};
-use super::super::required::command::{VALIDATION_TIMEOUT_MS, ValidationSummary};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::{BaseSyncMode, resolve_worktree_start_point};
+use crate::executor::automation::vcs::required::command::{
+    VALIDATION_TIMEOUT_MS, ValidationSummary,
+};
 
 /// The share of a [`ReplayBudget`] reserved for the base replay: one part in
 /// this many.
@@ -375,7 +377,7 @@ pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + 
         .is_none()
         .then(|| cached_base_check(host, workspace_path, base_sha, command, full.as_ref()))
         .flatten()
-        .filter(super::super::baseline::BaselineCheck::conclusive);
+        .filter(crate::executor::automation::vcs::baseline::BaselineCheck::conclusive);
     // A timed-out run is compared whole for evidence, never confirmed.
     let narrowed = (!run.timed_out || cut.is_some())
         .then(|| failing_tests_selection(full.as_ref(), &on_candidate, claimed_failures))
@@ -565,7 +567,7 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
         base_sha,
     )?;
     let cached = cached_base_check(host, workspace_path, base_sha, command, selection)
-        .filter(super::super::baseline::BaselineCheck::conclusive);
+        .filter(crate::executor::automation::vcs::baseline::BaselineCheck::conclusive);
     let (check, whole) = match (cached, failing_tests_selection(selection, failures, &[])) {
         (Some(check), _) => (check, true),
         (None, Some(narrowed)) => (

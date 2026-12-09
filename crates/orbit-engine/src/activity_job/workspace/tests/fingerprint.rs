@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::super::fingerprint::{diff_chunk_starts, diff_chunks};
+use crate::activity_job::workspace::fingerprint::{diff_chunk_starts, diff_chunks};
 
 #[test]
 fn diff_chunk_starts_supported_markers_and_line_boundaries() {

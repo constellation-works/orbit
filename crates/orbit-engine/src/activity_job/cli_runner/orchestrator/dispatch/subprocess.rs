@@ -8,24 +8,24 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::super::super::super::dispatcher::DispatchError;
-use super::super::super::envelope::task_id_from_input;
-use super::super::super::spawn::SpawnError;
-use super::super::super::stdout_preview::{
+use super::CliDispatchContext;
+use crate::activity_job::cli_runner::envelope::task_id_from_input;
+use crate::activity_job::cli_runner::orchestrator::antigravity_usage::AntigravityUsageRequest;
+use crate::activity_job::cli_runner::orchestrator::environment::codex_home;
+use crate::activity_job::cli_runner::orchestrator::evidence::emit_build_waits;
+use crate::activity_job::cli_runner::orchestrator::grok_usage::GrokUsageRequest;
+use crate::activity_job::cli_runner::orchestrator::limit::UsageWindowContext;
+use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
+use crate::activity_job::cli_runner::spawn::SpawnError;
+use crate::activity_job::cli_runner::stdout_preview::{
     PROGRESS_MESSAGE_LIMIT_BYTES, bounded_assistant_message,
 };
-use super::super::super::supervisor::{
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
+use crate::activity_job::cli_runner::supervisor::{
     OutputProgress, ProgressReporter, SpawnTraceContext, SpawnWithTimeoutRequest,
     StoppedDescendantReporter, spawn_for_supervision, spawn_with_timeout,
 };
-use super::super::antigravity_usage::AntigravityUsageRequest;
-use super::super::environment::codex_home;
-use super::super::evidence::emit_build_waits;
-use super::super::grok_usage::GrokUsageRequest;
-use super::super::limit::UsageWindowContext;
-use super::CliDispatchContext;
-use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
-use crate::activity_job::cli_runner::supervisor::CapturedOutput;
+use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
 use crate::context::{

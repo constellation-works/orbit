@@ -2,9 +2,9 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::Value;
 
-use super::super::LogSelection;
-use super::super::log_cache::LogCache;
 use crate::TIMEOUT_LONG_MS;
+use crate::builtin::github::LogSelection;
+use crate::builtin::github::log_cache::LogCache;
 
 /// Cap on returned checkout-evidence lines. Evidence is a handful of lines per
 /// job; a much larger match set means the pattern caught noise, not evidence.
@@ -118,16 +118,16 @@ pub struct RunLogRequests {
 impl RunLogRequests {
     pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
         let job = match input.get("job") {
-            Some(_) => Some(super::super::require_numeric_id(input, "job")?),
+            Some(_) => Some(crate::builtin::github::require_numeric_id(input, "job")?),
             None => None,
         };
         Ok(Self {
             run_log: run_log_request(input)?,
-            run_view: super::super::run::view::build_exec_request(input)?,
-            run_id: super::super::require_numeric_id(input, "run")?,
+            run_view: crate::builtin::github::run::view::build_exec_request(input)?,
+            run_id: crate::builtin::github::require_numeric_id(input, "run")?,
             job,
             scope: LogScope::from_input(input)?,
-            repository: super::super::repository_path(input)?,
+            repository: crate::builtin::github::repository_path(input)?,
             selection: log_selection_from_input(input)?,
             cache: None,
         })
@@ -284,16 +284,20 @@ pub(in crate::builtin::github) fn run_log_request(
     let mut args = vec![
         "run".to_string(),
         "view".to_string(),
-        super::super::require_numeric_id(input, "run")?,
+        crate::builtin::github::require_numeric_id(input, "run")?,
     ];
     if input.get("job").is_some() {
         args.push("--job".to_string());
-        args.push(super::super::require_numeric_id(input, "job")?);
+        args.push(crate::builtin::github::require_numeric_id(input, "job")?);
     }
-    super::super::push_repo_flag(&mut args, input)?;
+    crate::builtin::github::push_repo_flag(&mut args, input)?;
     args.push(LogScope::from_input(input)?.flag().to_string());
 
-    Ok(super::super::gh_exec_request(args, None, TIMEOUT_LONG_MS))
+    Ok(crate::builtin::github::gh_exec_request(
+        args,
+        None,
+        TIMEOUT_LONG_MS,
+    ))
 }
 
 /// Bind a whole-run `gh run view --log*` request to one `attempt`, so a

@@ -1,9 +1,9 @@
 // Admitted unit test: combinatorial pure logic over the doctor surface and its
 // message shapes — which side of "completed with findings" versus "crashed"
 // a message-bearing row lands on — and which rows are deferrals, not failures.
-use super::super::types::FailureClass;
 use crate::telemetry::AuditEventStatus;
 use crate::telemetry::incident::classify_failure;
+use crate::telemetry::incident::types::FailureClass;
 use crate::telemetry::incident::types::{DOCTOR_FINDINGS_MESSAGE_PREFIX, RUN_DEFERRED_SURFACE};
 
 #[test]

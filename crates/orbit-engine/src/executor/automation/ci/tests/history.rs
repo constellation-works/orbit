@@ -2,7 +2,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
 
-use super::super::history::{RetryableHistory, history_path, load, save};
+use crate::executor::automation::ci::history::{RetryableHistory, history_path, load, save};
 
 #[test]
 fn persisted_retryable_errors_degrade_only_after_three_distinct_sweeps() {

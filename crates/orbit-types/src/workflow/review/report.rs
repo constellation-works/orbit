@@ -44,7 +44,7 @@ pub struct ReviewReport {
     /// Named external checks still needed; only an otherwise complete review
     /// with no open defects may enter an evidence hold.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub external_evidence: Vec<super::super::ReviewEvidenceRequirement>,
+    pub external_evidence: Vec<crate::workflow::ReviewEvidenceRequirement>,
     pub schema_version: u32,
     /// Must name the attempt the manifest was issued for.
     pub attempt_id: String,

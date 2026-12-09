@@ -20,9 +20,9 @@ use orbit_types::workflow::handoff::AlreadyResolved;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::conventions::meaningful_execution_summary;
-use super::super::super::git::git_output;
-use super::super::super::handoff::reports_failure;
+use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::handoff::reports_failure;
 
 /// Checkpoint decision for an already-resolved clean base.
 pub(in crate::executor::automation::vcs::commit) const DECISION: &str = "verified_already_resolved";
@@ -52,7 +52,7 @@ pub(in crate::executor::automation::vcs::commit) fn evidence_from_implementation
         Ok(None) => Vec::new(),
         Err(error) => return Err(OrbitError::InvalidInput(error)),
     };
-    let summary = super::super::super::claim::implementer_summary(input)
+    let summary = crate::executor::automation::vcs::claim::implementer_summary(input)
         .filter(|summary| meaningful_execution_summary(summary).is_some())
         .filter(|summary| !reports_failure(summary));
     if selectors.is_empty() {

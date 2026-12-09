@@ -36,9 +36,9 @@ use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence, Del
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::claim::{carries_implementer_output, implementer_summary};
-use super::super::conventions::meaningful_execution_summary;
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::executor::automation::vcs::claim::{carries_implementer_output, implementer_summary};
+use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };

@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
-use super::super::config::Destination;
 use super::contracts::DestinationSnapshot;
 use super::diagnostics::{OversizedContext, known_version};
 use super::discovery::{remote_tool_error, snapshot_from_discovery_content, unreachable};
+use crate::federated::config::Destination;
 use crate::remote::SshConnection;
 
 /// Lines the probe reader may queue ahead of the consumer before it blocks.

@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
-use super::super::collect::{collect, collect_at, collect_for_sweep};
-use super::super::history::RetryableHistory;
-use super::super::query::LogScope;
 use super::support::{FakeQueries, HEAD, input, run};
+use crate::executor::automation::ci::collect::{collect, collect_at, collect_for_sweep};
+use crate::executor::automation::ci::history::RetryableHistory;
+use crate::executor::automation::ci::query::LogScope;
 
 const PR_BRANCH: &str = "orbit/ORB-14260-6bfc1a2d";
 

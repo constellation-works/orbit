@@ -2,13 +2,13 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::completion_deadline::Deadline;
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
-pub(in super::super) fn unreadable(reason: &str) -> OrbitError {
+pub(in crate::executor::automation::vcs::operations) fn unreadable(reason: &str) -> OrbitError {
     OrbitError::workflow_evidence_unavailable(reason)
 }
 
-pub(in super::super) fn api(
+pub(in crate::executor::automation::vcs::operations) fn api(
     process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
@@ -24,7 +24,7 @@ pub(in super::super) fn api(
     serde_json::from_str(&response.stdout).map_err(|_| unreadable("invalid API JSON"))
 }
 
-pub(in super::super) fn complete_list<'a>(
+pub(in crate::executor::automation::vcs::operations) fn complete_list<'a>(
     value: &'a Value,
     key: &str,
 ) -> Result<&'a Vec<Value>, OrbitError> {
@@ -35,7 +35,7 @@ pub(in super::super) fn complete_list<'a>(
     Ok(list)
 }
 
-pub(in super::super) fn encoded(value: &str) -> String {
+pub(in crate::executor::automation::vcs::operations) fn encoded(value: &str) -> String {
     value
         .bytes()
         .map(|byte| {

@@ -1,9 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use super::super::collect::{collect, collect_at};
-use super::super::history::RetryableHistory;
 use super::support::{FakeQueries, input, run};
+use crate::executor::automation::ci::collect::{collect, collect_at};
+use crate::executor::automation::ci::history::RetryableHistory;
 
 const FAILING: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

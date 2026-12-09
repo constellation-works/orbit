@@ -1,7 +1,7 @@
 //! Direct SSH stdio proxy tests.
 
-use super::super::identity::McpSessionAuthority;
-use super::super::proxy::remote_serve_command;
+use crate::remote::identity::McpSessionAuthority;
+use crate::remote::proxy::remote_serve_command;
 
 /// The same cleared environment with one agent marker set. One guard, because
 /// [`orbit_common::test_env::scoped`] takes a process-wide lock that a second

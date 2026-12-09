@@ -76,11 +76,11 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use super::super::base::claim::{failure_identities, normalize_output};
-use super::super::build_output::bind_host_output;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment, default_python_cache_prefix};
+use crate::executor::automation::vcs::base::claim::{failure_identities, normalize_output};
 use crate::executor::automation::vcs::baseline::guard::GuardReport;
 use crate::executor::automation::vcs::baseline::{diagnostic, hold_failures};
+use crate::executor::automation::vcs::build_output::bind_host_output;
 
 pub(in crate::executor::automation::vcs) use super::capture::capture;
 /// A selection, as a candidate run's summary reported it, that the command

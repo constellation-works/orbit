@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::operations;
 use crate::context::HostEnvironment;
+use crate::executor::automation::vcs::operations;
 
 /// One pull request as `pr.status` (or, with fewer fields, `pr.view`)
 /// reports it.

@@ -2,13 +2,13 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
 use std::path::Path;
 
-use super::super::super::git::git_success;
-use super::super::cleanup::remove_worktree;
-use super::super::rescue;
 use super::leftovers::worker_may_be_alive;
 use super::paths::{attributed_task_ids, branch_exists, directory_bytes};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::executor::automation::vcs::git::git_success;
+use crate::executor::automation::vcs::worktree::cleanup::remove_worktree;
+use crate::executor::automation::vcs::worktree::rescue;
 
 /// Remove a settled run's dirty worktree once its candidate is recoverable:
 /// a ref on `origin` holding exactly the candidate, or a verified rescue
@@ -73,9 +73,12 @@ pub(super) fn rescue_dirty_worktree(
     }
     // Declared build output goes first, without a Git deadline, so the forced
     // removal below has only source left to delete.
-    if let Err(error) =
-        super::super::reclaim::collect(process_env, path, reclaim_patterns(options), true)
-    {
+    if let Err(error) = crate::executor::automation::vcs::worktree::reclaim::collect(
+        process_env,
+        path,
+        reclaim_patterns(options),
+        true,
+    ) {
         tracing::warn!(path = %path.display(), %error,
             "worktree GC could not reclaim declared output before removing a rescued worktree");
     }

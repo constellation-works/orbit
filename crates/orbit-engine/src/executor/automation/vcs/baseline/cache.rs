@@ -5,12 +5,12 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::super::git::git_run;
-use super::super::required::command::RequiredCommandRun;
-use super::super::worktree::scratch_checkout_path;
 use super::command::run_validation_command_until;
 use super::compare::{BaseCommandResult, BaselineCheck, not_comparable};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_run;
+use crate::executor::automation::vcs::required::command::RequiredCommandRun;
+use crate::executor::automation::vcs::worktree::scratch_checkout_path;
 
 /// Directory under the Git common directory holding base results.
 const CACHE_DIR: &str = "orbit-baseline";
@@ -36,23 +36,23 @@ const CACHE_DIR: &str = "orbit-baseline";
 /// diagnostics, not only the stale feature index; earlier fingerprints differ.
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 12;
 
-pub(in super::super) struct CachePaths {
+pub(in crate::executor::automation::vcs) struct CachePaths {
     pub(super) result: PathBuf,
     pub(super) lock: PathBuf,
     pub(super) inconclusive_hold: PathBuf,
     pub(super) claim_inconclusive: PathBuf,
-    pub(in super::super) worktree: PathBuf,
+    pub(in crate::executor::automation::vcs) worktree: PathBuf,
 }
 
 /// A base run this repository's cache records: the scratch checkout it ran
 /// in and the lock it held throughout.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(in super::super) struct RecordedBaseRun {
-    pub(in super::super) worktree: PathBuf,
-    pub(in super::super) lock: PathBuf,
+pub(in crate::executor::automation::vcs) struct RecordedBaseRun {
+    pub(in crate::executor::automation::vcs) worktree: PathBuf,
+    pub(in crate::executor::automation::vcs) lock: PathBuf,
 }
 
-pub(in super::super) fn cache_paths(
+pub(in crate::executor::automation::vcs) fn cache_paths(
     process_env: &orbit_common::Env,
     repo: &Path,
     base_sha: &str,
@@ -91,7 +91,7 @@ pub(in super::super) fn cache_paths(
 /// run's checkout (and so its host validation target) existed; holding the
 /// lock proves no base run is using either.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(in super::super) fn recorded_base_runs(
+pub(in crate::executor::automation::vcs) fn recorded_base_runs(
     process_env: &orbit_common::Env,
     repo: &Path,
 ) -> Vec<RecordedBaseRun> {
@@ -193,7 +193,7 @@ pub(super) fn run_on_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?
 
 /// Check `commit` out into a fresh detached worktree at `worktree`, run `f`
 /// there, then remove the worktree whatever `f` returned.
-pub(in super::super) fn in_detached_worktree<T>(
+pub(in crate::executor::automation::vcs) fn in_detached_worktree<T>(
     process_env: &orbit_common::Env,
     workspace_path: &Path,
     worktree: &Path,

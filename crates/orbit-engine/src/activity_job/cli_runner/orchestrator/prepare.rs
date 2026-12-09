@@ -7,11 +7,11 @@ use orbit_types::workflow::activity_job::AgentLoopSpec;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use super::super::super::dispatcher::{DispatchError, ResolvedSandbox};
-use super::super::super::workspace::resolve_subprocess_cwd;
-use super::super::inspection::SourceInspection;
-use super::super::spawn::{PreparedSandbox, prepare_sandbox_for_dispatch};
-use super::super::supervisor::DEFAULT_WALL_CLOCK_TIMEOUT_SECONDS;
+use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::cli_runner::spawn::{PreparedSandbox, prepare_sandbox_for_dispatch};
+use crate::activity_job::cli_runner::supervisor::DEFAULT_WALL_CLOCK_TIMEOUT_SECONDS;
+use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
+use crate::activity_job::workspace::resolve_subprocess_cwd;
 use crate::context::{Dispatch, Recovery};
 
 /// The checkout a provider runs in: the assigned source cwd, or the

@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::super::error::WorkflowError;
+use crate::workflow::error::WorkflowError;
 
 /// Default `max_fires_per_hour`.
 pub const DEFAULT_CONDITION_FIRES_PER_HOUR: u32 = 10;

@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::super::git::git_output;
+use crate::executor::automation::vcs::git::git_output;
 
 /// Registered worktree paths for `repo_root`, as Git recorded them and in
 /// canonical form when the directory still exists.

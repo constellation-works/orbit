@@ -13,9 +13,15 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::input::{required_string, valid_expected_remote_sha};
-use super::super::process::{execute, execute_with_transient_retry};
-use super::super::{DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY};
+use crate::executor::automation::vcs::operations::input::{
+    required_string, valid_expected_remote_sha,
+};
+use crate::executor::automation::vcs::operations::process::{
+    execute, execute_with_transient_retry,
+};
+use crate::executor::automation::vcs::operations::{
+    DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY,
+};
 
 /// What the pull request reported before or after the re-trigger.
 struct Observed {
@@ -155,7 +161,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_retrigger_checks(
             Err(error) => {
                 reopened = Some(error);
                 if attempt < GITHUB_TRANSIENT_ATTEMPTS {
-                    super::super::super::remote_probe::fixed_wait(GITHUB_TRANSIENT_RETRY_DELAY);
+                    crate::executor::automation::vcs::remote_probe::fixed_wait(
+                        GITHUB_TRANSIENT_RETRY_DELAY,
+                    );
                 }
             }
         }

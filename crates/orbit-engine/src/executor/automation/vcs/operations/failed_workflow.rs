@@ -7,9 +7,9 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::completion_deadline::Deadline;
 use super::input::{number, same, text};
 use super::prerequisite::{self, Snapshot, api, complete_list, unreadable};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 fn workflow_path(run: &Value) -> Result<&str, OrbitError> {
     let path = text(run, "path", unreadable)?;

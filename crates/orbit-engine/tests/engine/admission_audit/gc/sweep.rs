@@ -12,7 +12,7 @@ use super::support::*;
 /// worktree should be.
 #[cfg(unix)]
 fn symlink_at_a_known_worktree_path_is_never_followed() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::symlink_at_a_known_worktree_path_is_never_followed"
     )) {
@@ -48,7 +48,7 @@ fn symlink_at_a_known_worktree_path_is_never_followed() {
 
 #[cfg(unix)]
 fn gc_removes_a_worktree_holding_a_read_only_directory() {
-    if !super::super::run_isolated(concat!(
+    if !crate::admission_audit::run_isolated(concat!(
         module_path!(),
         "::gc_removes_a_worktree_holding_a_read_only_directory"
     )) {
@@ -84,7 +84,7 @@ fn gc_removes_a_worktree_holding_a_read_only_directory() {
 
 #[test]
 fn gc_symlink_and_read_only_contracts() {
-    super::super::run_family(
+    crate::admission_audit::run_family(
         concat!(module_path!(), "::gc_symlink_and_read_only_contracts"),
         module_path!(),
         &[

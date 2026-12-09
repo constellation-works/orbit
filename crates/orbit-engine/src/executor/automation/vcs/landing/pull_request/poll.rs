@@ -8,16 +8,17 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::super::super::base::refresh::RefreshStep;
-use super::super::super::checks::{CheckRecovery, failed_checks};
-use super::super::super::completion_hold::pull_request_changed_paths;
-use super::super::super::git::{fetch_remote_base, git_command_success};
-use super::super::super::remote_probe::fixed_wait as sleep;
-use super::super::intent::LandingView;
-use super::super::observe::{adopt_base_update, pin_for};
-use super::super::record::{completion_hold_stop, describe, hold_pr, stop_pr};
-use super::super::run::{LandingBudget, LandingPass};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::base::refresh::RefreshStep;
+use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
+use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
+use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
+use crate::executor::automation::vcs::landing::intent::LandingView;
+use crate::executor::automation::vcs::landing::observe::{adopt_base_update, pin_for};
+use crate::executor::automation::vcs::landing::record::{
+    completion_hold_stop, describe, hold_pr, stop_pr,
+};
+use crate::executor::automation::vcs::landing::run::{LandingBudget, LandingPass};
 use crate::executor::automation::vcs::pr::{
     OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
 };
@@ -27,6 +28,7 @@ use crate::executor::automation::vcs::pr_answers::answers::{
 use crate::executor::automation::vcs::pr_answers::{
     DeliveryPin, PrMergeState, classify_pr_state, diagnostics,
 };
+use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
 pub(super) enum Step {
@@ -142,7 +144,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
 
     pub(super) fn deadline_passed(&self) -> Result<bool, OrbitError> {
         Ok(self.max_wait_seconds > 0
-            && super::super::super::completion_deadline::now_ms()? >= self.deadline_ms)
+            && crate::executor::automation::vcs::completion_deadline::now_ms()? >= self.deadline_ms)
     }
 
     pub(super) fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
@@ -193,7 +195,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
         );
         if self.waiting_for_checks {
-            super::super::record::stop_waiting_checks(
+            crate::executor::automation::vcs::landing::record::stop_waiting_checks(
                 self.host,
                 self.context,
                 &self.diagnostic,
@@ -207,7 +209,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
     fn ensure_within_deadline(&self) -> Result<(), OrbitError> {
         if self.max_wait_seconds > 0
             && (self.waited_seconds >= self.max_wait_seconds
-                || super::super::super::completion_deadline::now_ms()? >= self.deadline_ms)
+                || crate::executor::automation::vcs::completion_deadline::now_ms()?
+                    >= self.deadline_ms)
         {
             return Err(self.timeout(&self.context.owed_hosted_checks)?);
         }
@@ -216,7 +219,8 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
 
     pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
         self.waited_seconds = self.waited_seconds.max(
-            super::super::super::completion_deadline::now_ms()?.saturating_sub(self.started_ms)
+            crate::executor::automation::vcs::completion_deadline::now_ms()?
+                .saturating_sub(self.started_ms)
                 / 1000,
         );
         Ok(())
@@ -238,7 +242,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         // [model ranking §5.1] A check recorded failing with no known cause
         // that now passes on the same head was flaky.
         self.recovery.failures.observe_passes(host, context, status);
-        super::super::super::checks::rerun_diagnostic::observe_ci_rerun_head(
+        crate::executor::automation::vcs::checks::rerun_diagnostic::observe_ci_rerun_head(
             host,
             std::slice::from_ref(&context.task_id),
             &context.handoff_id,

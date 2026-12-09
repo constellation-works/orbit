@@ -52,14 +52,14 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::super::input::input_string_field;
-use super::super::delivery_marker::{delivery_markers, marker_reachable};
-use super::super::git::{
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::delivery_marker::{delivery_markers, marker_reachable};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
     BaseSyncMode, base_sync_mode_from_input, git_command_success, git_output_raw,
     normalize_base_branch, resolve_worktree_start_point,
 };
-use crate::executor::automation::vcs::freshness::remote_branch_sha;
-use crate::executor::automation::vcs::git::commit_sha;
 
 /// How much unique base history the squash-landing test will read. A stacked
 /// base carries a handful of commits; anything longer is a long-lived

@@ -194,9 +194,9 @@ impl PluginBackendSpec {
             .chain(scoped_files.iter().map(|root| (root, true)))
         {
             let check = if exact_file {
-                super::super::loader::fs_write_file_covers
+                crate::plugin::loader::fs_write_file_covers
             } else {
-                super::super::loader::fs_write_root_covers
+                crate::plugin::loader::fs_write_root_covers
             };
             if let Some(protected) = check(
                 &root.path,

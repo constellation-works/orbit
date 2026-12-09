@@ -42,7 +42,7 @@ use orbit_types::workflow::activity_job::Provider;
 use serde_json::Value;
 use std::collections::HashMap;
 
-use super::super::usage_window::top_level_frames;
+use crate::providers::usage_window::top_level_frames;
 
 /// The one record type whose payload carries the run's terminal outcome.
 const TERMINAL_RECORD: &str = "run.terminal.completed";

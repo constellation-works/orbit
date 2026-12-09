@@ -2,11 +2,11 @@ use orbit_types::workflow::JobV2;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::super::asset_loader::load_job_asset;
 use super::CatalogError;
 #[cfg(doc)]
 use super::V2ActivityCatalog;
 use super::layered::{self, CatalogAdapter, LayeredCatalog, LoadedCatalogAsset};
+use crate::activity_job::asset_loader::load_job_asset;
 
 /// Typed job adapter over the same layered YAML catalog loader used by
 /// [`V2ActivityCatalog`]. Directory precedence remains a caller policy.

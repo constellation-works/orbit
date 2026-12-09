@@ -5,12 +5,12 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
 use std::path::Path;
 
-use super::super::checks::verify_published_base_update;
-use super::super::git::{fetch_remote_base, git_command_success, git_output};
 use super::intent::LandingView;
 use super::record::stop;
 use super::run::LandingPass;
 use crate::context::{HandoffLandingContext, ReviewGate, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::checks::verify_published_base_update;
+use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success, git_output};
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
@@ -114,7 +114,7 @@ fn observe_revision(
     accepted: &SourceRevision,
     label: &str,
 ) -> Result<SourceRevision, OrbitError> {
-    super::super::claim::observe_accepted_revision(
+    crate::executor::automation::vcs::claim::observe_accepted_revision(
         process_env,
         workspace,
         accepted,

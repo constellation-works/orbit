@@ -243,10 +243,13 @@ pub(super) mod darwin_tree {
     }
 
     fn read_start(pid: u32) -> Result<(u64, u32), ReadError> {
-        let info = super::super::identity::darwin_bsd_info(pid, true)
+        let info = crate::process::identity::darwin_bsd_info(pid, true)
             .map_err(|_| ReadError::Unreadable)?
             .ok_or(ReadError::Gone)?;
-        Ok((super::super::identity::darwin_start_time(&info), info.ppid))
+        Ok((
+            crate::process::identity::darwin_start_time(&info),
+            info.ppid,
+        ))
     }
 
     /// Own CPU time, reaped children's CPU time and physical footprint. The

@@ -20,11 +20,13 @@ use std::rc::Rc;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
+use crate::executor::automation::vcs::base::claim::failure_identities;
 #[cfg(unix)]
-use super::super::super::baseline::{cached_base_check, known_red};
+use crate::executor::automation::vcs::baseline::{cached_base_check, known_red};
 #[cfg(unix)]
-use super::super::super::required::command::{VALIDATION_TIMEOUT_MS, run_required_command};
-use super::super::claim::failure_identities;
+use crate::executor::automation::vcs::required::command::{
+    VALIDATION_TIMEOUT_MS, run_required_command,
+};
 #[cfg(unix)]
 use crate::review_gate::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
 #[cfg(unix)]

@@ -4,22 +4,22 @@ use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord};
 use serde_json::Value;
 use std::time::Duration;
 
-use super::super::super::super::dispatcher::{DispatchError, DispatchOutcome};
-use super::super::super::super::workspace::validate_declared_worktree_pair;
-use super::super::super::envelope::{task_id_from_input, task_ids_from_input};
-use super::super::super::inspection::{admit_inspection, prepare_inspection_tools};
-use super::super::policy::{
+use super::CliDispatchContext;
+use crate::activity_job::cli_runner::envelope::{task_id_from_input, task_ids_from_input};
+use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_input};
+use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::cli_runner::inspection::{admit_inspection, prepare_inspection_tools};
+use crate::activity_job::cli_runner::orchestrator::policy::{
     ActivityToolGrant, apply_experiment_tool_overlays, resolve_activity_tool_grant,
 };
-use super::super::prepare::{
+use crate::activity_job::cli_runner::orchestrator::prepare::{
     SourceCheckout, activity_tool_context, invocation_timeout_seconds, prepare_source_checkout,
     reject_removed_trusted_host_execution, require_conflict_recovery_target,
 };
-use super::CliDispatchContext;
-use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_input};
-use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::dispatcher::ResolvedCliExecutor;
+use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 use crate::activity_job::workspace::DeclaredWorktreePair;
+use crate::activity_job::workspace::validate_declared_worktree_pair;
 use crate::context::Dispatch;
 use crate::context::ResolvedActivityTools;
 use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};

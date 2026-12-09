@@ -1,10 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-use super::super::WorktreeBoundaryGuard;
-use super::super::boundary_guard::PrimaryBaseline;
-use super::super::fingerprint::git_fingerprint;
 use crate::activity_job::dispatcher::DispatchError;
+use crate::activity_job::workspace::WorktreeBoundaryGuard;
+use crate::activity_job::workspace::boundary_guard::PrimaryBaseline;
+use crate::activity_job::workspace::fingerprint::git_fingerprint;
 
 /// ORB-23736: a stationary primary whose only dirt is Orbit's own generation
 /// records must not fail as `primary_checkout_drift`, while a stationary

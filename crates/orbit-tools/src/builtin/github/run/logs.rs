@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input;
 use serde_json::{Value, json};
 
-use super::super::logs::{LogReadBounds, RunLogRequests, read_run_log_guarded};
 use crate::Tool;
+use crate::builtin::github::logs::{LogReadBounds, RunLogRequests, read_run_log_guarded};
 
 /// Default excerpt size. Small enough that a routine failed-step read costs an
 /// executing agent a few thousand tokens rather than its whole context.
@@ -31,9 +31,10 @@ impl GithubRunLogsTool {
             .map(|param| param.name.as_str())
             .collect::<Vec<_>>();
         tool_input::reject_unknown_tool_fields(input, &fields)?;
-        let requests = RunLogRequests::from_input(input)?
-            .with_log_cache(super::super::log_cache::LogCache::in_data_root(&ctx.env));
-        Ok(match super::super::tool_workspace_dir(ctx) {
+        let requests = RunLogRequests::from_input(input)?.with_log_cache(
+            crate::builtin::github::log_cache::LogCache::in_data_root(&ctx.env),
+        );
+        Ok(match crate::builtin::github::tool_workspace_dir(ctx) {
             Some(dir) => requests.in_directory(&dir),
             None => requests,
         })
@@ -42,60 +43,65 @@ impl GithubRunLogsTool {
 
 impl Tool for GithubRunLogsTool {
     fn schema(&self) -> orbit_types::tool::ToolSchema {
-        super::super::gh_schema(
+        crate::builtin::github::gh_schema(
             "github.run.logs",
             "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
             vec![
-                super::super::tool_param("run", "Numeric workflow-run ID", "string", true),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
+                    "run",
+                    "Numeric workflow-run ID",
+                    "string",
+                    true,
+                ),
+                crate::builtin::github::tool_param(
                     "job",
                     "Numeric job ID to narrow the log to one job",
                     "string",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "scope",
                     "\"failed\" (default) for failed-step logs, or \"all\" for the full run log — use \"all\" to evidence the checked-out commit, since the checkout step usually succeeds",
                     "string",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "max_bytes",
                     "Maximum head/tail excerpt bytes (default 16384, capped at 262144), plus omission markers and up to 64 KiB of nextest failure blocks (16 KiB per block, at most 128 blocks). failure_regions includes original byte ranges; selection_complete is false if the scan or block-count limit is reached. The separate complete diagnostic_unit is capped at 262144 bytes.",
                     "integer",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "repo",
                     "Repository in owner/name format (uses current directory if omitted)",
                     "string",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "step",
                     "Exact workflow step name to return only that step's log section (usually with job); fails if absent. A workflow `name:` differing from the raw-log `Run <command>` cannot be mapped: omit `step` and pass `job` with `scope` or a byte/line window.",
                     "string",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "byte_start",
                     "Start of a byte window (0-based, inclusive); with byte_end returns exactly those bytes, bounded by max_bytes",
                     "integer",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "byte_end",
                     "End of a byte window (0-based, exclusive); must be greater than byte_start",
                     "integer",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "line_start",
                     "Start of a line window (1-based, inclusive); with line_end returns exactly those lines, bounded by max_bytes",
                     "integer",
                     false,
                 ),
-                super::super::tool_param(
+                crate::builtin::github::tool_param(
                     "line_end",
                     "End of a line window (1-based, exclusive); must be greater than line_start",
                     "integer",
@@ -107,11 +113,14 @@ impl Tool for GithubRunLogsTool {
 
     fn execute(&self, ctx: &crate::ToolContext, input: Value) -> Result<Value, OrbitError> {
         let requests = self.requests(ctx, &input)?;
-        let max_bytes =
-            super::super::bounded_limit(&input, "max_bytes", DEFAULT_MAX_BYTES, MAX_MAX_BYTES)?
-                as usize;
+        let max_bytes = crate::builtin::github::bounded_limit(
+            &input,
+            "max_bytes",
+            DEFAULT_MAX_BYTES,
+            MAX_MAX_BYTES,
+        )? as usize;
         let scope = requests.scope;
-        let admission = super::super::quota_admission(ctx);
+        let admission = crate::builtin::github::quota_admission(ctx);
         let read = read_run_log_guarded(
             &ctx.env,
             &requests,

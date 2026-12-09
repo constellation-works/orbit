@@ -26,11 +26,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::super::operations::CANDIDATE_REF_PREFIX;
 use crate::executor::automation::vcs::git::{
     git_output, git_output_with_env, git_run_bytes, git_success, with_scratch_index,
     working_tree_snapshot,
 };
+use crate::executor::automation::vcs::operations::CANDIDATE_REF_PREFIX;
 
 /// The store's directory under the owning checkout.
 const RESCUE_STORE: &str = ".orbit/state/rescue/worktree-gc";

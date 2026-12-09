@@ -6,14 +6,14 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::super::OwnedChild;
-use super::super::stopped_descendants::{StoppedDescendant, StoppedDescendantWatch};
 use super::drain::{DrainEvent, DrainStop, PipeFd, StopWatch, spawn_sink_drain, spawn_stdin_write};
 use super::seam;
 #[cfg(unix)]
 use super::signal_guard::SignalHandlerGuard;
 use super::{Outcome, ProcessStopCause, Stdin, Stream, Supervision, Termination};
 use crate::OrbitError;
+use crate::process::OwnedChild;
+use crate::process::stopped_descendants::{StoppedDescendant, StoppedDescendantWatch};
 
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 

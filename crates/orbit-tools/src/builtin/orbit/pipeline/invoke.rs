@@ -109,7 +109,7 @@ impl Tool for OrbitPipelineInvokeTool {
                 if let Some(model) = model {
                     input["model"] = model;
                 }
-                return super::super::execute_host_action(
+                return crate::builtin::orbit::execute_host_action(
                     ctx,
                     input,
                     OrbitBuiltinAction::DesktopAutomation,
@@ -121,7 +121,7 @@ impl Tool for OrbitPipelineInvokeTool {
                 "managed runs may invoke only a host-authorized child pipeline admission".into(),
             ));
         }
-        super::super::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineInvoke)
+        crate::builtin::orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineInvoke)
     }
 }
 

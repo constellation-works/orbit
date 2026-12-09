@@ -3,11 +3,11 @@ use orbit_types::workflow::validate_activity_tool_allowlist_against_registered_t
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::super::asset_loader::{
-    ActivityAsset, AssetLoadError, declared_activity_name_in_yaml, load_activity_asset,
-};
 use super::layered::{CatalogAdapter, LayeredCatalog, LoadedCatalogAsset};
 use super::{CatalogError, ResolveError};
+use crate::activity_job::asset_loader::{
+    ActivityAsset, AssetLoadError, declared_activity_name_in_yaml, load_activity_asset,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct V2ActivityCatalog {

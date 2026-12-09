@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use std::time::{Duration, Instant};
 
-use super::super::manager::{ManagerCommand, NativeClockCommandRunner};
+use crate::manager::{ManagerCommand, NativeClockCommandRunner};
 
 #[test]
 fn hanging_manager_probe_times_out_naming_the_command() {

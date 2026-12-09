@@ -5,7 +5,7 @@ use orbit_common::env_vars;
 use orbit_types::workflow::{ExperimentActivityOverlay, experiment_skill_provider_supported};
 use std::path::{Path, PathBuf};
 
-use super::super::super::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::DispatchError;
 
 /// Keep the returned directory alive until the provider and its children exit.
 /// A control dispatch does no filesystem work and changes no environment.

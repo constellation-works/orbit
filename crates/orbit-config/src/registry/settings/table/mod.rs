@@ -26,11 +26,6 @@ use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};
-use super::super::{
-    CODEX_APPROVAL_POLICIES, ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier,
-    ConfigSection, DEFAULT_WORKFLOW_BASE_BRANCH,
-};
 use super::resolve;
 use super::resolve::{
     DEFAULT_RETENTION_DAYS, DEFAULT_WORKER_MEMORY_HIGH, DEFAULT_WORKER_MEMORY_MAX,
@@ -54,6 +49,11 @@ use crate::crew_task_type::TaskTypeDefinition;
 use crate::lock_modes::RawLockModeEntry;
 use crate::memory_limit::MemoryLimit;
 use crate::operation;
+use crate::registry::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};
+use crate::registry::{
+    CODEX_APPROVAL_POLICIES, ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier,
+    ConfigSection, DEFAULT_WORKFLOW_BASE_BRANCH,
+};
 use crate::regression_layers::RegressionLayerDefinition;
 
 macro_rules! define_config_settings {

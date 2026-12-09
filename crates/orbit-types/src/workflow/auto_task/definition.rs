@@ -14,10 +14,10 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::super::automation::ScheduleGuard;
-use super::super::error::WorkflowError;
 use crate::plugin::is_full_commit_id;
 use crate::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
+use crate::workflow::automation::ScheduleGuard;
+use crate::workflow::error::WorkflowError;
 
 /// Auto-task YAML schema version this binary reads and writes.
 pub const AUTO_TASK_SCHEMA_VERSION: u32 = 1;
@@ -200,7 +200,7 @@ pub struct AutoTaskDefinition {
 pub enum AutoTaskSchedule {
     /// Verified landings, independent of task completion.
     Deliveries {
-        deliveries_landed: super::super::automation::DeliveryTrigger,
+        deliveries_landed: crate::workflow::automation::DeliveryTrigger,
         /// Optional `when:` guard; a false guard keeps the coverage debt.
         #[serde(flatten)]
         guard: ScheduleGuard,
@@ -221,7 +221,7 @@ pub enum AutoTaskSchedule {
     },
     /// A CEL predicate over workspace state: one mint per subject edge.
     Condition {
-        condition: super::super::automation::ConditionTrigger,
+        condition: crate::workflow::automation::ConditionTrigger,
     },
 }
 
@@ -243,7 +243,7 @@ impl AutoTaskSchedule {
     }
 
     /// A delivery schedule with no guard.
-    pub fn deliveries(deliveries_landed: super::super::automation::DeliveryTrigger) -> Self {
+    pub fn deliveries(deliveries_landed: crate::workflow::automation::DeliveryTrigger) -> Self {
         Self::Deliveries {
             deliveries_landed,
             guard: ScheduleGuard::default(),
@@ -268,10 +268,10 @@ impl AutoTaskSchedule {
 struct RawSchedule {
     cron: Option<String>,
     every_minutes: Option<u64>,
-    deliveries_landed: Option<super::super::automation::DeliveryTrigger>,
-    condition: Option<super::super::automation::ConditionTrigger>,
+    deliveries_landed: Option<crate::workflow::automation::DeliveryTrigger>,
+    condition: Option<crate::workflow::automation::ConditionTrigger>,
     when: Option<String>,
-    guard_miss: Option<super::super::automation::ConditionGuardMiss>,
+    guard_miss: Option<crate::workflow::automation::ConditionGuardMiss>,
 }
 
 impl<'de> Deserialize<'de> for AutoTaskSchedule {

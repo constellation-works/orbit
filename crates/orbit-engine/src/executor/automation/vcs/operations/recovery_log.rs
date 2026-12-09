@@ -5,12 +5,12 @@ use orbit_tools::github_cli::strip_ansi_sequences;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::ci::log_signature::{UNATTRIBUTED_STEP, log_columns, log_payload};
-use super::super::completion_deadline::Deadline;
 use super::ci::ci_job_log;
 use super::ci_log_answer::CiLogSource;
 use super::input::{number, text};
 use super::prerequisite::unreadable;
+use crate::executor::automation::ci::log_signature::{UNATTRIBUTED_STEP, log_columns, log_payload};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 pub(super) struct RetryJobLog {
     pub(super) text: String,

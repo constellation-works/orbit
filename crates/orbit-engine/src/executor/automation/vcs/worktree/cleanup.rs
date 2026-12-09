@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::super::git::{git_failure_error, git_output_raw, git_run, git_success};
+use crate::executor::automation::vcs::git::{
+    git_failure_error, git_output_raw, git_run, git_success,
+};
 
 /// Bounded budget for the background deletion of a relocated worktree. Not
 /// the 30s git default: this runs off the critical path on its own thread, so

@@ -9,15 +9,15 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::super::base::claim::{failing_tests_selection, replay_coverage};
-use super::super::required::command::{
-    MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_PATH_LINE, VALIDATION_TIMEOUT_MS,
-    ValidationSummary, bounded_validation_text,
-};
 use super::cache::{
     CACHE_SCHEMA_VERSION, cache_paths, cached_base_check, read_cached, run_on_base,
 };
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::base::claim::{failing_tests_selection, replay_coverage};
+use crate::executor::automation::vcs::required::command::{
+    MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_PATH_LINE, VALIDATION_TIMEOUT_MS,
+    ValidationSummary, bounded_validation_text,
+};
 
 /// Longest a candidate waits for another candidate's run of the same base
 /// command: one validation timeout, plus slack for worktree setup.
@@ -64,21 +64,21 @@ pub struct BaseCommandResult {
 }
 
 /// What rerunning a failed command on the candidate's base showed.
-pub(in super::super) struct BaselineCheck {
-    pub(in super::super) base_sha: String,
+pub(in crate::executor::automation::vcs) struct BaselineCheck {
+    pub(in crate::executor::automation::vcs) base_sha: String,
     /// The base result, or why there is none.
-    pub(in super::super) result: Result<BaseCommandResult, String>,
+    pub(in crate::executor::automation::vcs) result: Result<BaseCommandResult, String>,
     /// Whether the result came from another candidate's run of this base.
-    pub(in super::super) cached: bool,
+    pub(in crate::executor::automation::vcs) cached: bool,
     /// Why the base result does not show what the candidate's would
     /// ([`not_comparable`]), when it does not.
-    pub(in super::super) not_comparable: Option<String>,
+    pub(in crate::executor::automation::vcs) not_comparable: Option<String>,
     /// Whether Orbit requested an exact test replay, rather than a full run.
     pub(super) exact_replay: bool,
 }
 
 impl BaselineCheck {
-    pub(in super::super) fn conclusive(&self) -> bool {
+    pub(in crate::executor::automation::vcs) fn conclusive(&self) -> bool {
         self.not_comparable.is_none()
             && self
                 .result
@@ -93,7 +93,10 @@ impl BaselineCheck {
     /// exit status. Timeouts and coverage refusals cannot establish reproduction. A base result that
     /// is itself a missing tool or a network failure was never cached and
     /// never gets here.
-    pub(in super::super) fn reproduces(&self, run: &RequiredCommandRun) -> bool {
+    pub(in crate::executor::automation::vcs) fn reproduces(
+        &self,
+        run: &RequiredCommandRun,
+    ) -> bool {
         run.infrastructure_failure.is_none()
             && !run.timed_out
             && self.not_comparable.is_none()
@@ -119,7 +122,7 @@ impl BaselineCheck {
     }
 
     /// A supervisor-stopped base is an environment failure, not a red base.
-    pub(in super::super) fn infrastructure_failure(&self) -> Option<&str> {
+    pub(in crate::executor::automation::vcs) fn infrastructure_failure(&self) -> Option<&str> {
         self.result
             .as_ref()
             .err()
@@ -133,7 +136,7 @@ impl BaselineCheck {
     /// The candidate introduced none of them, so it is not held.
     ///
     /// `None` holds or fails the candidate as before.
-    pub(in super::super) fn known_red<'run>(
+    pub(in crate::executor::automation::vcs) fn known_red<'run>(
         &self,
         run: &'run RequiredCommandRun,
     ) -> Option<&'run BTreeSet<String>> {
@@ -148,7 +151,7 @@ impl BaselineCheck {
     /// [`known_red`] applies to the owner's own run. `exit_code` is `None` for
     /// a base run handed only the failing tests, which ran part of the
     /// selection.
-    pub(in super::super) fn fails_all(
+    pub(in crate::executor::automation::vcs) fn fails_all(
         &self,
         exit_code: Option<i32>,
         failures: &BTreeSet<String>,
@@ -164,7 +167,7 @@ impl BaselineCheck {
     }
 
     /// `passed`, `failed`, `not_comparable` or `inconclusive`.
-    pub(in super::super) fn decision(&self) -> &'static str {
+    pub(in crate::executor::automation::vcs) fn decision(&self) -> &'static str {
         match &self.result {
             Ok(_) if self.not_comparable.is_some() => "not_comparable",
             Ok(base) if base.passed => "passed",
@@ -175,7 +178,7 @@ impl BaselineCheck {
 
     /// The summary recorded beside the candidate's own result; `log` names
     /// the attached base log.
-    pub(in super::super) fn record(&self, log: Option<&str>) -> Value {
+    pub(in crate::executor::automation::vcs) fn record(&self, log: Option<&str>) -> Value {
         json!({
             "base_sha": self.base_sha,
             "decision": self.decision(),
@@ -192,7 +195,7 @@ impl BaselineCheck {
     /// What the base run named as failing, for the hold to record
     /// [ORB-15374]: the failures its output names, or its last lines when it
     /// names none.
-    pub(in super::super) fn failures(&self) -> BaselineRedFailures {
+    pub(in crate::executor::automation::vcs) fn failures(&self) -> BaselineRedFailures {
         let Ok(base) = &self.result else {
             return BaselineRedFailures::default();
         };
@@ -205,7 +208,7 @@ impl BaselineCheck {
     }
 
     /// The captured base log: identity, result and output.
-    pub(in super::super) fn log(&self, run_id: &str) -> Value {
+    pub(in crate::executor::automation::vcs) fn log(&self, run_id: &str) -> Value {
         match &self.result {
             Ok(base) => json!({
                 "schema_version": 1,
@@ -356,7 +359,7 @@ pub(in crate::executor::automation::vcs) fn compare_candidate_with_base<
 /// (including `SKIP:` and `skipping` notices) [ORB-15548].
 /// A run that names no failure cannot be
 /// compared; a compiler or lint error says nothing about which tests ran.
-pub(in super::super) fn known_red(
+pub(in crate::executor::automation::vcs) fn known_red(
     run: &RequiredCommandRun,
     base_failures: &BTreeSet<String>,
 ) -> bool {
@@ -383,7 +386,7 @@ fn names_only_failed_tests(failures: &BTreeSet<String>) -> bool {
 /// `failure_identities` parsed them from `output`, or the tail of `output`
 /// without the `PATH` line Orbit appends to a failed run, which names the
 /// host rather than the failure.
-pub(in super::super) fn hold_failures(
+pub(in crate::executor::automation::vcs) fn hold_failures(
     identities: impl IntoIterator<Item = String>,
     output: &str,
 ) -> BaselineRedFailures {
@@ -627,7 +630,7 @@ fn read_claim_inconclusive(path: &Path) -> Option<String> {
 }
 
 /// The typed failure for a command the base fails exactly as the candidate.
-pub(in super::super) fn baseline_red_failure(
+pub(in crate::executor::automation::vcs) fn baseline_red_failure(
     hold: &BaselineRedHold,
     run: &RequiredCommandRun,
     candidate: &str,
@@ -657,7 +660,7 @@ pub(in super::super) fn baseline_red_failure(
 }
 
 /// A candidate validation failure, with the observed base result and its limits.
-pub(in super::super) fn candidate_failure(
+pub(in crate::executor::automation::vcs) fn candidate_failure(
     run: &RequiredCommandRun,
     candidate: &str,
     check: Option<&BaselineCheck>,

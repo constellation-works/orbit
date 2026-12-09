@@ -1,12 +1,12 @@
 use std::time::Duration;
 use tempfile::tempdir;
 
-use super::super::super::tests::test_support::sh_args;
-use super::super::{
+use super::test_support::{process_is_live, read_pid, shell_quote, spawn_test_request, wait_until};
+use crate::activity_job::cli_runner::supervisor::{
     OutputProgress, ProgressReporter, SpawnTraceContext, SpawnWithTimeoutRequest,
     spawn_with_timeout,
 };
-use super::test_support::{process_is_live, read_pid, shell_quote, spawn_test_request, wait_until};
+use crate::activity_job::cli_runner::tests::test_support::sh_args;
 
 #[test]
 fn spawn_with_timeout_kills_grandchild_holding_output_pipes() {

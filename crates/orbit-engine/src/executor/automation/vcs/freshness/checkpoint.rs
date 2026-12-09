@@ -4,9 +4,9 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::input::required_input_string;
-use super::super::handoff::HandoffContext;
 use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::required_input_string;
+use crate::executor::automation::vcs::handoff::HandoffContext;
 
 /// Outcome of scanning a run's `rebase_recovery_checkpoints` for `head_sha`.
 pub(super) enum RecoveryCheckpointLookup {
@@ -111,7 +111,7 @@ pub(super) fn recovery_checkpoint_lookup<
                 .ok_or_else(|| {
                     OrbitError::Execution("recovered rebase has no task identity".to_string())
                 })?;
-            super::super::resume::ensure_retry_descends_from(
+            crate::executor::automation::vcs::resume::ensure_retry_descends_from(
                 host,
                 "rebase recovery",
                 "recovery run",

@@ -17,10 +17,10 @@ use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationP
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
 use super::dispatch::{CliDispatchContext, dispatch_cli_invocation};
 use super::prepare::{invocation_timeout_seconds, reject_removed_trusted_host_execution};
 use super::response_correction;
+use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 use crate::context::Dispatch;
 
 /// Orbit-owned step output key carrying the typed request the projection

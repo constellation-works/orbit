@@ -6,7 +6,7 @@ mod credential;
 use orbit_types::plugin::PluginProvenance;
 
 #[cfg(unix)]
-use super::super::callback::{
+use crate::plugin::callback::{
     ORBIT_PLUGIN_CALLBACK_ENV, ORBIT_PLUGIN_CALLBACK_FD_ENV, PluginCallbackSession,
 };
 

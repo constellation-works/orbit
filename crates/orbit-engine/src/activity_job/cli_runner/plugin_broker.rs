@@ -7,7 +7,7 @@
 
 use orbit_types::workflow::ExecutorSandboxKind;
 
-use super::super::dispatcher::ResolvedSandbox;
+use crate::activity_job::dispatcher::ResolvedSandbox;
 use crate::context::{PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun, RunLifecycle};
 
 /// This launch's broker, if one bound. Dropping it stops the listener and

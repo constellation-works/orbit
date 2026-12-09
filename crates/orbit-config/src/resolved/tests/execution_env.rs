@@ -1,6 +1,6 @@
 //! [ORB-23049] Inherit mode still withholds privilege-bearing Orbit names.
 
-use super::super::ExecutionEnvPolicy;
+use crate::resolved::ExecutionEnvPolicy;
 
 fn value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
     env.iter()

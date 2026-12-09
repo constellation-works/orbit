@@ -3,9 +3,9 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::completion_deadline::Deadline;
-use super::super::input::{number, same, text};
 use super::support::{api, encoded, unreadable};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations::input::{number, same, text};
 
 /// First wait between reads of unreadable-but-possibly-transient evidence.
 const FIRST_RETRY_WAIT_MS: u64 = 5_000;
@@ -25,23 +25,23 @@ impl From<OrbitError> for SnapshotError {
     }
 }
 
-pub(in super::super) struct Snapshot {
-    pub(in super::super) repository: String,
-    pub(in super::super) repository_id: u64,
-    pub(in super::super) pr: Value,
-    pub(in super::super) required: Vec<RequiredGate>,
-    pub(in super::super) policy: Value,
-    pub(in super::super) checks: Value,
-    pub(in super::super) statuses: Value,
-    pub(in super::super) runs: Value,
+pub(in crate::executor::automation::vcs::operations) struct Snapshot {
+    pub(in crate::executor::automation::vcs::operations) repository: String,
+    pub(in crate::executor::automation::vcs::operations) repository_id: u64,
+    pub(in crate::executor::automation::vcs::operations) pr: Value,
+    pub(in crate::executor::automation::vcs::operations) required: Vec<RequiredGate>,
+    pub(in crate::executor::automation::vcs::operations) policy: Value,
+    pub(in crate::executor::automation::vcs::operations) checks: Value,
+    pub(in crate::executor::automation::vcs::operations) statuses: Value,
+    pub(in crate::executor::automation::vcs::operations) runs: Value,
 }
 
 /// The pull request and the head, branch and base a snapshot must still show.
-pub(in super::super) struct PullRequestSelector<'a> {
-    pub(in super::super) pr: &'a str,
-    pub(in super::super) head: &'a str,
-    pub(in super::super) branch: &'a str,
-    pub(in super::super) base: &'a str,
+pub(in crate::executor::automation::vcs::operations) struct PullRequestSelector<'a> {
+    pub(in crate::executor::automation::vcs::operations) pr: &'a str,
+    pub(in crate::executor::automation::vcs::operations) head: &'a str,
+    pub(in crate::executor::automation::vcs::operations) branch: &'a str,
+    pub(in crate::executor::automation::vcs::operations) base: &'a str,
 }
 
 fn permanent(reason: &str) -> SnapshotError {
@@ -59,7 +59,7 @@ fn snapshot_list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, Snap
 /// The caller's poll interval, in milliseconds: the optional
 /// `poll_interval_seconds` input within the completion wait's bounds
 /// (5 s to 10 min), else its 30 s default.
-pub(in super::super) fn poll_interval_ms(input: &Value) -> u64 {
+pub(in crate::executor::automation::vcs::operations) fn poll_interval_ms(input: &Value) -> u64 {
     input
         .get("poll_interval_seconds")
         .and_then(Value::as_u64)
@@ -72,13 +72,13 @@ pub(in super::super) fn poll_interval_ms(input: &Value) -> u64 {
 /// that cannot change returns at once; a transient one is read again after a
 /// wait that starts at 5 s and doubles up to `poll_interval_ms`, until the
 /// deadline ends the wait with the last unreadable cause.
-pub(in super::super) fn snapshot(
+pub(in crate::executor::automation::vcs::operations) fn snapshot(
     process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
     selector: PullRequestSelector<'_>,
     poll_interval_ms: u64,
-    pass: &super::super::read_reset::SnapshotWaits,
+    pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
 ) -> Result<Snapshot, OrbitError> {
     let PullRequestSelector {
         pr,
@@ -88,7 +88,9 @@ pub(in super::super) fn snapshot(
     } = selector;
     if pr.is_empty()
         || !pr.bytes().all(|byte| byte.is_ascii_digit())
-        || !super::super::input::valid_expected_remote_sha(Some(head))
+        || !crate::executor::automation::vcs::operations::input::valid_expected_remote_sha(Some(
+            head,
+        ))
     {
         return Err(unreadable("PR/head selector"));
     }
@@ -112,7 +114,7 @@ pub(in super::super) fn snapshot(
         };
         // [ORB-25864] A rate-limited read waits for the provider's reset
         // within the deadline and reads the whole snapshot again.
-        if super::super::read_reset::wait_for_reset(
+        if crate::executor::automation::vcs::operations::read_reset::wait_for_reset(
             process_env,
             deadline,
             workspace,
@@ -123,7 +125,7 @@ pub(in super::super) fn snapshot(
         }
         // The snapshot's waits are spent: the enclosing pass must not read
         // the snapshot again over the same throttle.
-        if super::super::read_reset::is_rate_limited(&error) {
+        if crate::executor::automation::vcs::operations::read_reset::is_rate_limited(&error) {
             pass.mark_spent();
         }
         // An in-flight retry can itself run out of time. Keep the last
@@ -141,14 +143,16 @@ pub(in super::super) fn snapshot(
             return Err(error);
         }
         // Unreadable evidence may come from a stale repository identity.
-        super::super::read_cache::forget_repository_identity(workspace);
+        crate::executor::automation::vcs::operations::read_cache::forget_repository_identity(
+            workspace,
+        );
         // The wait is bounded by the deadline itself, not by one read's cap.
         let Ok(remaining) = deadline.remaining_uncapped() else {
             return Err(error);
         };
-        super::super::super::remote_probe::fixed_wait(std::time::Duration::from_millis(
-            remaining.min(next_wait),
-        ));
+        crate::executor::automation::vcs::remote_probe::fixed_wait(
+            std::time::Duration::from_millis(remaining.min(next_wait)),
+        );
         next_wait = next_wait.saturating_mul(2).min(wait_cap);
         // Keep the original unreadable-evidence diagnostic at exhaustion,
         // rather than replacing it with a generic deadline error.
@@ -159,7 +163,7 @@ pub(in super::super) fn snapshot(
     }
 }
 
-pub(in super::super) fn snapshot_once(
+pub(in crate::executor::automation::vcs::operations) fn snapshot_once(
     process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
@@ -184,7 +188,11 @@ fn snapshot_once_classified(
     branch: &str,
     base: &str,
 ) -> Result<Snapshot, SnapshotError> {
-    let repo = super::super::read_cache::repository_identity(process_env, deadline, workspace)?;
+    let repo = crate::executor::automation::vcs::operations::read_cache::repository_identity(
+        process_env,
+        deadline,
+        workspace,
+    )?;
     let repository = text(&repo, "full_name", unreadable)?.to_string();
     let repository_id = number(&repo, "id", unreadable)?;
     let pull = api(
@@ -414,7 +422,7 @@ fn snapshot_once_classified(
     })
 }
 
-pub(in super::super) fn checked_run(
+pub(in crate::executor::automation::vcs::operations) fn checked_run(
     process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,

@@ -6,9 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::super::super::git::git_output;
-use super::super::cleanup::remove_worktree;
-use super::super::path_is_registered;
 use super::leftovers::{is_failed_removal_leftover, reclaim_failed_removal_leftover};
 use super::parked::{Parked, parked_commits_survive, parked_hold};
 use super::paths::{attributed_task_ids, branch_name, directory_bytes, worktree_lock};
@@ -18,6 +15,9 @@ use super::sweep::{
     NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport, task_status_permits_deletion,
 };
 use crate::context::{HostEnvironment, WorktreeGcTaskLookup};
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::worktree::cleanup::remove_worktree;
+use crate::executor::automation::vcs::worktree::path_is_registered;
 
 /// One sweep's task lookups. Results and transport failures are memoized by
 /// owner route and task, so a down owner is contacted once per prefix while

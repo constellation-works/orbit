@@ -339,7 +339,7 @@ pub fn validate_claim_new_paths(
         // Refuse candidate symlinks and gitlinks even when the owner's
         // worktree has not checked out this commit. Inspect the immutable
         // Git tree mode, including replacements of existing tracked files.
-        let entry = super::super::git::git_output(
+        let entry = crate::executor::automation::vcs::git::git_output(
             process_env,
             workspace_path,
             &["--literal-pathspecs", "ls-tree", candidate, "--", path],

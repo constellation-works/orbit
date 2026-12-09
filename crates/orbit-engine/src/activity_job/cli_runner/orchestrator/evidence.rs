@@ -5,8 +5,8 @@ use orbit_exec::LinuxBwrapScratchRemoval;
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use serde_json::Value;
 
-use super::super::super::audit_writer::V2AuditWriter;
-use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
+use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 
 /// A denyModify match in run scratch is removed rather than failing the run;
 /// each removal stays visible as a warning and a denied modify in the audit.

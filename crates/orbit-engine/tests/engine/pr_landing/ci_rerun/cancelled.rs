@@ -153,7 +153,7 @@ fn exhausted_cancel_budget_names_the_jobs_and_skips_auto_fix() {
                 config["run_override"] = json!({"conclusion": "cancelled"});
                 config["log_404_jobs"] = json!([1000]);
             });
-            super::super::auto_fix::seed_auto_fix_history(
+            crate::pr_landing::auto_fix::seed_auto_fix_history(
                 &host,
                 "ci_check_rerun",
                 &json!({"head": fx.candidate, "run_id": 700, "pr_number": 42}),

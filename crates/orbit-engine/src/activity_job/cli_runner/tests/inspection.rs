@@ -17,9 +17,9 @@ use std::process::Command;
 use std::time::Duration;
 use tempfile::tempdir;
 
-use super::super::super::dispatcher::DispatchError;
-use super::super::inspection::SourceInspection;
 use super::test_support::write_executable;
+use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::dispatcher::DispatchError;
 
 /// Set in the re-executed child to the directory holding the stub `git`.
 const STUB_GIT_DIR_ENV: &str = "ORBIT_TEST_INSPECTION_STUB_GIT_DIR";

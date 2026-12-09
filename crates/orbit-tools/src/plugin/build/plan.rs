@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::super::backend::resolve_declared_program;
-use super::super::source::{MAX_UNPACKED_BYTES, ResolvedCommit};
 use super::env::{PluginBuildHostEnv, Toolchain, invoked_path, toolchain_for};
+use crate::plugin::backend::resolve_declared_program;
+use crate::plugin::source::{MAX_UNPACKED_BYTES, ResolvedCommit};
 
 /// One `spec.build.programs` entry as resolved at consent.
 #[derive(Debug, Clone, PartialEq, Eq)]

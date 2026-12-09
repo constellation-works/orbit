@@ -8,12 +8,12 @@ use orbit_types::workflow::handoff::{
 };
 use serde_json::{Value, json};
 
-use super::super::completion_hold::{
-    ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
-};
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
+};
+use crate::executor::automation::vcs::completion_hold::{
+    ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
 };
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};

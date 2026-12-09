@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::super::{SpawnTraceContext, SpawnWithTimeoutRequest};
+use crate::activity_job::cli_runner::supervisor::{SpawnTraceContext, SpawnWithTimeoutRequest};
 
 pub(super) fn stdin_trace() -> SpawnTraceContext<'static> {
     SpawnTraceContext {
