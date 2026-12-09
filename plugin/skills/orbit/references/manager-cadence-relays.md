@@ -38,11 +38,18 @@ authority change on the assignment.
 Edits, run retries and moves between active states do not wake it.
 
 The **sweep** (`cadence.sweep_minutes`) is an optional look that needs no
-change. It becomes due when that many minutes have elapsed since the last
-recorded model launch (or since task creation before the first launch). If it is
-due without the heartbeat in the same check, it starts a model cycle even when
-nothing changed; when both are due, the unchanged-heartbeat rules below may
-skip the model cycle.
+change. It becomes due when that many minutes have elapsed since the sweep clock
+last started. Each cycle sets that time as follows; the latest such time counts,
+and task creation counts only when no cycle gives one:
+
+- A tracked cycle (one published with launch tracking) sets it at its recorded
+  model launch. A tracked cycle that never launched a model sets nothing.
+- An untracked cycle (one from before launch tracking) sets it at its own start,
+  unless it has an `unchanged` checkpoint, since that cycle launched no model.
+
+If the sweep is due without the heartbeat in the same check, it starts a model
+cycle even when nothing changed; when both are due, the unchanged-heartbeat
+rules below may skip the model cycle.
 
 It is an independent wake reason, not a second heartbeat: it is at least
 `floor_minutes`, it waits for the floor and for no live cycle like any other
@@ -66,7 +73,7 @@ match can restore the unchanged skip.
 
 With equal heartbeat and sweep intervals, an unchanged heartbeat check can
 occur before the sweep is due. The heartbeat timestamp then advances while the
-launch timestamp does not, so a later check can find the sweep due without the
+sweep clock does not, so a later check can find the sweep due without the
 heartbeat and start a model cycle. Conversely, when both reasons are due in the
 same check, the unchanged skip above can still avoid a model launch. Interval
 values alone do not prescribe a fixed number of model cycles for an idle

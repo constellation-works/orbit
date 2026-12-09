@@ -221,8 +221,12 @@ workspace and marks it due when:
   in for it); or
 - its **heartbeat** has elapsed since the last published resident cycle; or
 - its **sweep** has elapsed: `cadence.sweep_minutes` is set and that much time has passed since the
-  last recorded model launch (from task creation before the first). An unchanged heartbeat check
-  publishes a cycle without launching a model, so it does not reset the sweep clock; or
+  sweep clock last started. A tracked cycle (one with a `resident_model_launch_tracked` record) starts
+  the clock at its `resident_model_launched` record, and contributes nothing without one. An untracked
+  cycle (one from before launch tracking) starts the clock at its own start, unless it has an
+  `unchanged` checkpoint. The clock is the latest such time; task creation applies only when no cycle
+  gives one. An unchanged heartbeat check publishes a cycle without launching a model, so it does not
+  reset the sweep clock; or
 - a control action asks for a cycle (`wake`, `resume`, `release`);
 
 and in every case only when the **cadence floor** has elapsed since the last published cycle (default:
@@ -248,9 +252,10 @@ sweep due without the heartbeat, a sweep that finds a changed item (`digest_chan
 attention, or any other wake reason also runs the model cycle. Only a sweep reads attention: the wake
 digest and the due decision of every other wake ignore it.
 
-The heartbeat clock uses the last published resident cycle, while the sweep clock uses the last
-recorded model launch. An unchanged heartbeat check publishes a cycle without launching a model, so
-it advances the heartbeat timestamp but leaves the sweep timestamp unchanged. Equal heartbeat and
+The heartbeat clock uses the last published resident cycle, while the sweep clock follows the
+launch-or-cycle-start rule of the sweep wake above. An unchanged heartbeat check publishes a cycle
+without launching a model, so it advances the heartbeat timestamp but leaves the sweep timestamp
+unchanged. Equal heartbeat and
 sweep intervals therefore do not guarantee that both reasons become due in the same check: an idle
 heartbeat skip may happen before the sweep is due, leaving a later sweep-only check to start a model
 cycle. Conversely, when both reasons are due together and the unchanged guards pass, the sweep may be
@@ -299,7 +304,7 @@ mandate with `sweep_minutes` set can start a model cycle when the sweep is due w
 A sweep due with the heartbeat records `unchanged` only when the watch baseline and complete
 qualifying attention read are unchanged and every skip guard passes; the sweep remains due after that
 skip because no model was launched. Since heartbeat checks use the last published cycle and sweeps
-use the last recorded model launch, the configured periods do not determine a fixed idle model count.
+use the sweep clock described above, the configured periods do not determine a fixed idle model count.
 An incomplete, degraded or truncated attention read starts a model cycle and leaves the last complete
 digest in place until a complete read can be compared with it.
 
@@ -466,7 +471,7 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
   `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
   after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: lease publication alone does not start a model; the provider launch advances the clock, while an `unchanged` heartbeat skip, including one a coincident sweep rode, does not); `deadline` (once, when the deadline passed after the last cycle started) and
+  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and the sweep clock is that old: a tracked cycle advances it at its model launch, not at lease publication; an untracked cycle advances it at its start; an `unchanged` heartbeat skip, including one a coincident sweep rode, does not); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).
