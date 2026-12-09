@@ -29,7 +29,8 @@ stops, resumes or releases the mandate, Orbit writes that line itself.
 
 **A warn for each thing that needs the operator.** A blocker or issue only
 the operator can clear gets one `warn` notice, never an `incident` (that kind
-means something is broken) and never a line in the status notice. A `warn` is
+means something is broken; the one exception is the escalation of a warn that
+stood three checkpoints) and never a line in the status notice. A `warn` is
 for an act that needs a right this cycle lacks:
 
 - The title names the exact ask: "Decide: retry or drop the stuck delivery",
@@ -48,6 +49,12 @@ for an act that needs a right this cycle lacks:
   choice alone.
 - A warn lasts 72 hours from its last post. Re-post one that still stands when
   its ask changes and at least once a day; one you stop re-posting lapses.
+- Record each warn you post or re-post as an `actions[]` entry of kind `warn`
+  (`subject` its dedupe key, `ref` its title) and each blocked reason you carry
+  as kind `blocked` (`subject` the task id, `ref` the reason). Core counts the
+  checkpoints in a row that repeat an entry and lists it in `standing_warns`;
+  three with no change escalate it once, per [A warn that keeps
+  standing](resident-cycle-escalate.md#a-warn-that-keeps-standing).
 - Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches

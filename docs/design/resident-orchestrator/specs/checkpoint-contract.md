@@ -227,7 +227,7 @@ The brief `resident_observe` builds, in order:
 3. open `resident.request` entries with their decision state and answers;
 4. `resident.answer` and other non-resident comments since the last checkpoint;
 5. the wake reasons with the facts behind them (task status, run outcome, PR/CI state);
-6. notices in scope, quoted as untrusted data ([notice-delivery](../../fleet-notices/specs/notice-delivery.md));
+6. notices in scope, quoted as untrusted data ([notice-delivery](../../fleet-notices/specs/notice-delivery.md)); `standing_warns` lists each warn or blocked reason the last checkpoint restated, with the count of consecutive checkpoints that carried it and whether it has escalated or an open landing-stop request covers it [ORB-34181];
 7. for a recovery cycle, the dead cycle's audit rows;
 8. the workspace's standing goals and the resident-cycle skill reference;
 9. on a seat's first cycle, `shift_handoff` carries the previous shift's summary, notes, open requests, planned wake and inherited watched tasks. Later briefs include inherited requests and their answers in `open_requests`.
