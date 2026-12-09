@@ -213,9 +213,9 @@ def lex(text):
             pos = end
             continue
         if char == "/" and nxt == "*":
-            if text.startswith("/*!", pos):
+            if text.startswith("/*!", pos) and text[pos + 3 : pos + 4] not in ("*", "/"):
                 kind = "inner_doc"
-            elif text.startswith("/**", pos) and not text.startswith("/**/", pos):
+            elif text.startswith("/**", pos) and text[pos + 3 : pos + 4] not in ("*", "/"):
                 kind = "outer_doc"
             else:
                 kind = "block"
