@@ -134,19 +134,20 @@ Every line was checked against the right's tools ([ORB-32065]), correcting the i
 
 ## 7. Floor, heartbeat and sweep
 
-Today one number, the heartbeat, is both the liveness check and the poll, and the floor defaults to it. Standing seats separate the three.
+Standing seats separate the minimum interval between published cycles, the liveness check, and the just-in-case attention sweep. The floor and heartbeat use the latest cycle publication as their time reference. For cycles with a tracked model launch, the sweep uses the recorded launch time instead; cycles without a launch record use the historical publication-time fallback.
 
-| Setting | Job | Starts a model | Starting value |
+| Setting | Job and due reference | Starts a model | Seat keeper starting value |
 |---|---|---|---|
-| Floor | The least time between two cycle starts | — | 10 min |
+| Floor | Minimum time between cycle publications; measured from the latest publication | — | 10 min |
 | Hold | How long a condition stands before it counts | — | 10 min |
-| Heartbeat | Liveness. `resident_stalled` is measured against it | No, when nothing changed (as today) | 60 min |
-| Sweep | The just-in-case look | Yes when due alone; a coincident sweep can skip only with an unchanged watch baseline, a complete matching attention read and clear skip guards | 6 h |
+| Heartbeat | Liveness; `resident_stalled` is measured from the latest cycle publication | No, when nothing changed (as today) | 60 min |
+| Sweep | Just-in-case attention look; measured from the latest recorded model launch for tracked cycles | Yes when due alone; a coincident sweep can skip only with an unchanged watch baseline, a complete matching attention read and clear skip guards | 360 min (6 h) |
 
 - **None of the values is measured.** They are starting points for the would-wake log (§8) to correct.
-- **`sweep_minutes` is a third field of the mandate's `cadence`,** beside `floor_minutes` and `heartbeat_minutes`. A seat's shifts take the defaults. A hand-opened mandate may set its own. As built (ORB-32067), the field is optional and at least `floor_minutes`; unset means no sweep. The sweep clock is the start of the last cycle that started a model, so an unchanged heartbeat check (which records `unchanged`) does not reset it, and the wake reason is `sweep`.
+- **The seat keeper's cadence defaults are floor 10, heartbeat 60 and sweep 360 minutes.** Hold is a separate 10-minute condition threshold, not a cadence value. `sweep_minutes` is the third field of the mandate's `cadence`, beside `floor_minutes` and `heartbeat_minutes`. A hand-opened mandate may set its own cadence. As built (ORB-32067), sweep is optional and must be at least `floor_minutes`; unset means no sweep. A tracked model launch advances the sweep clock; an unchanged heartbeat cycle publishes a fresh cycle but records no model launch, so it does not advance that clock.
 - **A busy seat is bounded by the floor,** as today: one model cycle per floor interval, which sees everything that accumulated.
-- **An idle seat costs four sweeps a day** and 24 unchanged heartbeat records, which start no model.
+- **Daily counts are schedule-dependent estimates, not fixed costs.** For example, assume no independent wake, clear skip guards, complete unchanged attention, eligible checks every 10 minutes, a 60-minute heartbeat, a first cycle published at minute 0 and its actual model launch recorded at minute 1. At minute 360 the heartbeat is due but the launch is only 359 minutes old, so the unchanged heartbeat check skips the model and publishes a cycle. The sweep is then due at minute 370, when the 10-minute floor is also met. If each sweep cycle launches one minute after publication and plans its next check at the heartbeat, this schedule has sweep-only model starts at minutes 370, 740 and 1110, plus 23 unchanged heartbeat records before minute 1440. Different tick alignment, launch delay, independent wakes and coincident due checks change these counts.
+- **A coincident heartbeat and sweep may still publish an unchanged cycle without starting a model** only when the watch baseline and complete attention read are unchanged and the skip guards pass. That publication moves the heartbeat and floor references, but without a recorded model launch it leaves the sweep reference in place; the next eligible check can therefore remain sweep-due. Otherwise the coincident sweep starts a model.
 
 ## 8. Measure first: the would-wake log
 
