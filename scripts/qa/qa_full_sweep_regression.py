@@ -767,7 +767,7 @@ def self_test():
         assert recorded["stdout"].splitlines()[-1].startswith("test result: ok. 1 passed;"), recorded
         # Retain and replay the successful hosted command's full test_env
         # stdout, including the failed child and the parent's refusal checks.
-        actual = json.loads(Path(__file__).with_name("fixtures").joinpath("qa-native-test-env.json").read_text())
+        actual = json.loads(Path(__file__).parents[1].joinpath("fixtures").joinpath("qa-native-test-env.json").read_text())
         original_command = command
         command = ["cargo", "test", "--no-fail-fast", "-p", "orbit-common", "--test", "test_env", "--locked"]
         for mode in ["success", "multiple-success", "nocapture", "directory-target", "outer-failure", "early-target-failure", "nonzero", "missing-target",
