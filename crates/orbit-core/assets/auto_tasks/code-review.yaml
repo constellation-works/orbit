@@ -120,18 +120,27 @@ template:
 
     A module whose boundaries shifted since its last review (it grew past the
     bound and was split, or a new file moved a file-set chunk boundary) inherits
-    the last-reviewed time and pinned SHA of the records that covered its
-    files: when a current module has no record under its own ID, expand each
-    recorded module's selectors to the file set they covered at that record's
-    pinned SHA. The module inherits when every one of its files that existed at
-    a covering record's pinned SHA is in the file set of some recorded module
-    at that module's own pinned SHA; files added after that SHA do not make the
-    module never-reviewed, because the commit count below reaches them. When
-    more than one recorded module covers those files, it inherits the oldest of
-    their last-reviewed times and that record's pinned SHA. These stay
-    never-reviewed: a module holding any file that existed at the covering
-    record's pinned SHA but was in no recorded module, and a module whose files
-    all postdate every record's pinned SHA. Records come only from readable
+    from the records that covered its files: when a current module has no
+    record under its own ID, expand each recorded module's selectors to the
+    file set it covered at that record's pinned SHA. A file is covered when it
+    is in that file set of some recorded module; the covering records are those
+    covering at least one file of the module. With none, the module is
+    never-reviewed. Otherwise the baseline is the covering record with the
+    oldest last-reviewed time (the smaller task ID on a tie): its time and
+    pinned SHA are the module's inherited last-reviewed time and pinned SHA,
+    and its SHA is the one cutoff that decides eligibility. Test every
+    uncovered file only against the cutoff, never against a newer covering
+    record's SHA: a file that exists at the cutoff
+    (`git cat-file -e <cutoff>:<path>`) keeps the module never-reviewed; a file
+    absent there was added after the baseline review, does not disqualify, and
+    the commit count below reaches it, even when it already existed at a newer
+    covering record's SHA. Worked case: record R1 (pinned S1) covered A, record
+    R2 (S2, newer) covered B, and C was added between S1 and S2 and is in no
+    record. The module {A, B, C} is covered by R1 and R2; the baseline is R1,
+    the cutoff is S1, C is absent at S1, so it inherits R1's time and S1 and
+    the count includes C's addition. A module {A, B, D} with D present at S1
+    and in no record, or one whose files all postdate every record's pinned
+    SHA, is never-reviewed. Records come only from readable
     `reviewed-modules.json` on done `auto-task:code-review` chores, and modules
     the current partition no longer contains stay ignored.
 
@@ -307,7 +316,7 @@ template:
   acceptance_criteria:
   - The tracked tree was partitioned at one pinned integration-branch SHA into disjoint modules of at most 25,000 tracked text lines each, directory boundaries first, with every exclusion named, and the 2 modules selected were the least recently reviewed (never-reviewed first, then oldest last-reviewed time, then more commits since the last review, then the smaller module ID), or every module when fewer than 2 exist.
   - Each selected module was read in full at the pinned SHA in read partitions of at most 10,000 lines covering every included line exactly once, and incomplete reading is reported as `review_incomplete` with its uncovered partitions, files or ranges, never as a clean no-op.
-  - The last-reviewed map was built only from `reviewed-modules.json` artifacts on done chores carrying `auto-task:code-review`; a sweep without a readable artifact counted as reviewing nothing, and a module whose boundaries shifted inherited the last-reviewed time of the records covering every one of its files that existed at their pinned SHAs (files added since did not make it never-reviewed; a pre-existing uncovered file or an all-new module stayed never-reviewed).
+  - The last-reviewed map was built only from `reviewed-modules.json` artifacts on done chores carrying `auto-task:code-review`; a sweep without a readable artifact counted as reviewing nothing, and a module whose boundaries shifted inherited the last-reviewed time and pinned SHA of the oldest record covering its files, with every uncovered file tested only at that SHA (present there kept it never-reviewed; absent there it inherited and the commit count reached the file), and a module with no covered file stayed never-reviewed.
   - Every filed finding was verified against the pinned SHA, is non-duplicate, and carries file:line evidence with a severity-appropriate priority and the `code-review` tag; each critical or high finding is its own `bug`, and each module's medium and low findings are grouped into at most one cleanup `bug` for that module listing every grouped finding, unioning their `context_files`, and carrying at most one classified `regression_from` per distinct culprit of an attributable grouped finding.
   - Every attributable filed finding carries a `regression_from` relation targeting the task whose landed commit introduced the defect, classified with a `regression` nature and escape (`unclassified` when the evidence does not settle one) and a rubric `severity`, or its description states why no landed task can be held responsible.
   - The reviewed modules are attached as this task's `reviewed-modules.json` artifact (`schema_version` 1, the pinned SHA, and per module its ID, selectors, line count and filed finding IDs) and the pinned SHA is attached as this task's `sweep-cursor.json` artifact (`schema_version` 1, the integration branch, and the full commit SHA), on every completed run including one with no confirmed findings.

@@ -15,7 +15,7 @@
     "crates/orbit-core/assets/auto_tasks/architecture-audit.yaml": 3682,
     "crates/orbit-core/assets/auto_tasks/auto-task-yield-review.yaml": 2387,
     "crates/orbit-core/assets/auto_tasks/code-health-sweep.yaml": 4421,
-    "crates/orbit-core/assets/auto_tasks/code-review.yaml": 3113,
+    "crates/orbit-core/assets/auto_tasks/code-review.yaml": 3216,
     "crates/orbit-core/assets/auto_tasks/comment-hygiene.yaml": 2786,
     "crates/orbit-core/assets/auto_tasks/delivery-code-review.yaml": 1073,
     "crates/orbit-core/assets/auto_tasks/dependency-freshness.yaml": 1325,
