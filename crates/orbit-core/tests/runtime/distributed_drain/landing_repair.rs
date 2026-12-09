@@ -35,6 +35,9 @@ mod owner_fallback;
 #[path = "landing_waiting.rs"]
 mod waiting;
 
+#[path = "unmet_criteria_landing.rs"]
+mod unmet_criteria;
+
 use orbit_core::unit::landing;
 use orbit_engine::ReviewGate;
 use orbit_types::tool::WorkerInvocation;
@@ -673,8 +676,18 @@ impl OwnerLocal {
     /// `implement` standing in for the implementer, and let the drain's next
     /// pass settle its handoff on the owner.
     fn handed_off_leaf(&self, implement: impl FnOnce(&Path, &Value) -> &'static str) -> String {
+        self.handed_off_leaf_with(json!({}), implement)
+    }
+
+    /// [`Self::handed_off_leaf`] whose implementer output also carries each
+    /// field of `output`, such as its `unmet_criteria`.
+    fn handed_off_leaf_with(
+        &self,
+        output: Value,
+        implement: impl FnOnce(&Path, &Value) -> &'static str,
+    ) -> String {
         let leaf = self.pair.running_leaf(&self.drain, 1);
-        self.run_leaf(&leaf, implement);
+        self.run_leaf(&leaf, output, implement);
         self.pair
             .follower_jobs
             .finalize_job_run(&leaf, JobRunState::Success, Utc::now(), None)
@@ -689,7 +702,12 @@ impl OwnerLocal {
         leaf
     }
 
-    fn run_leaf(&self, leaf: &str, implement: impl FnOnce(&Path, &Value) -> &'static str) {
+    fn run_leaf(
+        &self,
+        leaf: &str,
+        output: Value,
+        implement: impl FnOnce(&Path, &Value) -> &'static str,
+    ) {
         use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
         use orbit_engine::{
             V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
@@ -730,6 +748,10 @@ impl OwnerLocal {
         );
         let checkout = PathBuf::from(worktree["workspace_path"].as_str().unwrap());
         let summary = implement(&checkout, &resumed);
+        let mut implemented = json!({"status": "success", "execution_summary": summary});
+        for (field, value) in output.as_object().expect("implementer output fields") {
+            implemented[field] = value.clone();
+        }
 
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let mut catalog = V2ActivityCatalog::new();
@@ -753,12 +775,9 @@ impl OwnerLocal {
         resume.record_step(2, JobRunState::Success, Some(json!({})), None);
         resume.compound_outputs.insert(
             2,
-            [(
-                "implement_one".into(),
-                json!({"status": "success", "execution_summary": summary}),
-            )]
-            .into_iter()
-            .collect(),
+            [("implement_one".into(), implemented)]
+                .into_iter()
+                .collect(),
         );
         let audit = V2AuditWriter::with_disk_sinks(
             &pair.owner_repo.join(".orbit/tmp/pipeline-audit").join(leaf),

@@ -28,11 +28,11 @@ use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_p
 use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::ExternalRef;
 use orbit_types::task::{TaskComplexity, TaskStatus};
-use orbit_types::workflow::ReviewTiming;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition, TaskHandoff,
 };
+use orbit_types::workflow::{ReviewTiming, UnmetCriterion};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -402,8 +402,12 @@ pub(crate) struct Fixture {
     pub(crate) forge: FakeForge,
     pub(crate) base: String,
     /// An `unmet_criteria_reported` note recorded on the next claimed task
-    /// before its claim binds: a bound claim refuses the owner's history writes.
+    /// before its claim binds, as an earlier delivery's report: a bound claim
+    /// refuses the owner's history writes.
     pub(crate) report_before_claim: std::cell::RefCell<Option<String>>,
+    /// The `unmet_criteria` every handoff this fixture builds carries, which
+    /// the owner records as the task's report when it accepts the handoff.
+    pub(crate) handoff_unmet_criteria: std::cell::RefCell<Vec<UnmetCriterion>>,
 }
 
 impl Fixture {
@@ -435,6 +439,7 @@ impl Fixture {
             forge,
             base,
             report_before_claim: std::cell::RefCell::new(None),
+            handoff_unmet_criteria: std::cell::RefCell::default(),
         }
     }
 
@@ -740,6 +745,7 @@ impl Fixture {
             validation: vec![],
             footprint_widening: vec![],
             owed_criteria: vec![],
+            unmet_criteria: self.handoff_unmet_criteria.borrow().clone(),
             regression_from: vec![],
             visual: None,
         }
@@ -930,13 +936,7 @@ impl Fixture {
 
     /// A report naming criterion 2 as `partial`, as an implementer hands off.
     pub(crate) fn report_partial_criterion(&self, task: &str) {
-        self.report_unmet_criteria(
-            task,
-            &json!({"run_id": "jrun-held", "criteria": [
-                {"criterion": 2, "status": "partial", "reason": "docs missing"}
-            ]})
-            .to_string(),
-        );
+        self.report_unmet_criteria(task, &partial_criterion_report().to_string());
     }
 
     /// A later handoff reporting every criterion met.
@@ -1161,4 +1161,16 @@ pub(crate) fn mergeability_land(
 
 pub(crate) fn virtual_mergeability_wait() -> orbit_common::test_env::ScopedEnv {
     orbit_common::test_env::scoped([("ORBIT_TEST_MERGEABILITY_WAIT", Some("virtual"))])
+}
+
+/// An implementer's report naming criterion 2 as `partial`.
+pub(crate) fn partial_criterion_report() -> serde_json::Value {
+    json!({"run_id": "jrun-held", "criteria": [
+        {"criterion": 2, "status": "partial", "reason": "docs missing"}
+    ]})
+}
+
+/// The `unmet_criteria` of [`partial_criterion_report`], as a handoff carries it.
+pub(crate) fn partial_criterion() -> Vec<UnmetCriterion> {
+    serde_json::from_value(partial_criterion_report()["criteria"].clone()).expect("unmet criteria")
 }

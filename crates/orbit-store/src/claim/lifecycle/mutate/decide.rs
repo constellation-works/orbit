@@ -13,7 +13,7 @@ use super::landing::LandingHistoryRecord;
 use crate::claim::TaskCoordination;
 use crate::claim::landing::ExternalMerge;
 use crate::contract::*;
-use crate::repository::task_bundle::TaskBundleV2;
+use crate::repository::task_bundle::{self, TaskBundleV2};
 
 /// What a claim mutation has decided so far. The decision phase fills it in,
 /// and the commit phase reads it.
@@ -247,6 +247,7 @@ impl TaskCoordination {
     ) -> Result<(), OrbitError> {
         let ClaimDecision {
             claim,
+            bundle,
             state,
             params,
             evidence,
@@ -254,8 +255,14 @@ impl TaskCoordination {
             handoff_effects,
             ..
         } = decision;
-        state.claim.footprint =
-            self.accept_typed_handoff(auth, state, handoff, params, handoff_effects)?;
+        state.claim.footprint = self.accept_typed_handoff(
+            auth,
+            state,
+            handoff,
+            &task_bundle::task_history_from_events(bundle.events.clone()),
+            params,
+            handoff_effects,
+        )?;
         evidence.summary = Some(handoff.execution_summary.clone());
         // Attribution only: the record keeps the crew and model
         // the follower reported beside the handoff.

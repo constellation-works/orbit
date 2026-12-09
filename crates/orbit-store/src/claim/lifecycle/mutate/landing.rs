@@ -256,9 +256,10 @@ impl TaskCoordination {
             bundle,
             params,
             handoff_effects,
+            landing_comments,
             ..
         } = decision;
-        self.complete_landing_attempt(
+        let held = self.complete_landing_attempt(
             auth,
             state,
             handoff_id,
@@ -269,6 +270,7 @@ impl TaskCoordination {
                 effects: handoff_effects,
             },
         )?;
+        landing_comments.extend(held);
         state.claim.phase = ExecutionClaimPhase::Landed;
         state.last_event = handoff::LANDING_COMPLETED_EVENT.into();
         Ok(())

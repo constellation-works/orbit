@@ -15,8 +15,11 @@ use chrono::Utc;
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::PostDeployRecord;
 use orbit_types::workflow::handoff::*;
+use orbit_types::workflow::{
+    PostDeployRecord, UNMET_CRITERIA_HELD_EVENT, UnmetCriteriaReport, unmet_criteria_hold_comment,
+    unmet_criteria_hold_note,
+};
 
 use super::TaskCoordination;
 use super::lifecycle::{decode, invalid, row};
@@ -448,6 +451,13 @@ impl TaskCoordination {
     /// recorded in task history alongside the transition it permitted.
     /// Persisted unresolved criteria, including a prior handoff's obligations,
     /// leave the task in `review` until an operator records them met.
+    ///
+    /// A landing the owner's completion policy authorized also leaves the
+    /// task in `review` while its implementer's current report names an unmet
+    /// criterion, as `task_complete` does: it records an
+    /// `unmet_criteria_held` entry and returns the comment to write beside
+    /// it. An operator's approval of this handoff is the person's decision
+    /// the hold waits for, so it lands as approved.
     pub(super) fn complete_landing_attempt(
         &self,
         auth: &ClaimInvocation,
@@ -456,7 +466,7 @@ impl TaskCoordination {
         evidence: &str,
         history: &[TaskHistoryEntry],
         commit: LandingCommit<'_>,
-    ) -> Result<(), OrbitError> {
+    ) -> Result<Option<String>, OrbitError> {
         let LandingCommit { params, effects } = commit;
         if evidence.trim().is_empty() {
             return Err(invalid("verified merge evidence required"));
@@ -470,6 +480,10 @@ impl TaskCoordination {
         // trusted candidate observation and digest-pinned validation evidence.
         self.check_handoff_landing(auth, state)?;
         let (old, mut attempt) = self.live_attempt(auth, handoff_id)?;
+        let completion_run = attempt
+            .job_run_id
+            .clone()
+            .unwrap_or_else(|| handoff_id.to_string());
         attempt.state = LandingAttemptState::Merged;
         attempt.evidence = Some(evidence.into());
         attempt.updated_at = Utc::now();
@@ -479,10 +493,39 @@ impl TaskCoordination {
         self.settle_landing_request(handoff_id, LandingStartState::Completed, effects)?;
         let owes =
             PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty());
-        params.status = (!owes).then_some(TaskStatus::Done);
+        let unmet = if owes {
+            None
+        } else {
+            self.owner_policy_unmet_hold(auth, history)?
+        };
+        params.status = (!owes && unmet.is_none()).then_some(TaskStatus::Done);
         params.status_note = Some(evidence.into());
         params.status_event = Some(LANDING_COMPLETED_EVENT.into());
-        Ok(())
+        Ok(unmet.map(|reason| {
+            params.append_history.push(
+                TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_HELD_EVENT)
+                    .with_note(Some(unmet_criteria_hold_note(&reason, &completion_run))),
+            );
+            unmet_criteria_hold_comment(&reason, &completion_run)
+        }))
+    }
+
+    /// Why a landing the owner's completion policy authorized must leave the
+    /// task in `review`: its current unmet-criteria report names a criterion
+    /// or is unreadable. `None` under an operator's approval.
+    fn owner_policy_unmet_hold(
+        &self,
+        auth: &ClaimInvocation,
+        history: &[TaskHistoryEntry],
+    ) -> Result<Option<String>, OrbitError> {
+        let authorization =
+            self.current_landing_authorization(&self.accepted_handoff(&auth.claim_id)?)?;
+        Ok(match authorization.source {
+            HandoffAuthorizationSource::OwnerPolicy { .. } => {
+                UnmetCriteriaReport::hold_reason(history)
+            }
+            HandoffAuthorizationSource::Operator | HandoffAuthorizationSource::Grant { .. } => None,
+        })
     }
 
     /// Check a [`ClaimMutation::SettleExternalMerge`]: `pull_request`, merged

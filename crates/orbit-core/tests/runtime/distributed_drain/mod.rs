@@ -1376,6 +1376,7 @@ fn handoff(record: &LocalPullAdmission) -> TaskHandoff {
         validation: vec![],
         footprint_widening: vec![],
         owed_criteria: vec![],
+        unmet_criteria: vec![],
         regression_from: vec![],
         visual: None,
     }

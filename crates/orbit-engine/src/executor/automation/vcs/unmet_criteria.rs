@@ -4,7 +4,8 @@
 //! current report, and `complete_tasks` keeps a completion-authorized task in
 //! `review` while that report names any criterion, so a person decides
 //! instead of the run. A later handoff that reports every criterion met
-//! clears an earlier report.
+//! clears an earlier report. A claimed leaf's handoff carries the list to its
+//! owner, which records it on acceptance and holds an owner-policy landing.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -12,6 +13,7 @@ use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
     CONTRACT_REFUSAL_MARKER, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
     UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport, UnmetCriterion,
+    unmet_criteria_hold_comment, unmet_criteria_hold_note,
 };
 use serde_json::Value;
 
@@ -25,7 +27,8 @@ const SYSTEM_ACTOR: &str = "system";
 /// criterion met; `Err` is the step's failure message.
 ///
 /// A claimed leaf cannot write its owner's task history, so it only checks
-/// the list; its owner's own completion path decides the claimed delivery.
+/// the list: its handoff carries the list to the owner, which records the
+/// report when it accepts the handoff.
 pub(crate) fn record_implementer_unmet_criteria<H: RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
@@ -88,16 +91,9 @@ pub(crate) fn unmet_criteria_hold<H: RunLifecycle + ?Sized>(
     host: &H,
     task_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    let history = host.get_task_history(task_id)?;
-    Ok(match UnmetCriteriaReport::current(&history) {
-        Ok(None) => None,
-        Ok(Some(report)) => Some(format!(
-            "held for review: the implementer of run {} handed off {}",
-            report.run_id,
-            report.summary()
-        )),
-        Err(reason) => Some(format!("held for review: {reason}")),
-    })
+    Ok(UnmetCriteriaReport::hold_reason(
+        &host.get_task_history(task_id)?,
+    ))
 }
 
 /// Record the hold on `task_id`: a comment and an
@@ -109,7 +105,7 @@ pub(crate) fn record_unmet_criteria_hold<H: RunLifecycle + ?Sized>(
     run_id: &str,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    let note = format!("{reason}; completion run {run_id}");
+    let note = unmet_criteria_hold_note(reason, run_id);
     let history = host.get_task_history(task_id)?;
     if history
         .iter()
@@ -126,10 +122,7 @@ pub(crate) fn record_unmet_criteria_hold<H: RunLifecycle + ?Sized>(
             append_comments: vec![TaskComment {
                 at: now,
                 by: SYSTEM_ACTOR.to_string(),
-                message: format!(
-                    "{reason}. Run {run_id} was authorized to complete this task; it stays in \
-                     review for a person to accept the shortfall or follow it up."
-                ),
+                message: unmet_criteria_hold_comment(reason, run_id),
                 operation_id: None,
             }],
             append_history: vec![

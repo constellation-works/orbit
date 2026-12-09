@@ -357,6 +357,7 @@ fn seed_stopped_follower_repair_pending(
         execution_summary: "Follower delivered PR #11640.".to_string(),
         footprint_widening: Vec::new(),
         owed_criteria: Vec::new(),
+        unmet_criteria: Vec::new(),
         regression_from: Vec::new(),
         visual: None,
     };
@@ -703,6 +704,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             execution_summary: "Owner fallback repaired PR #11640 locally.".to_string(),
             footprint_widening: Vec::new(),
             owed_criteria: Vec::new(),
+            unmet_criteria: Vec::new(),
             regression_from: Vec::new(),
             visual: None,
         };

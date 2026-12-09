@@ -160,6 +160,14 @@ pub struct TaskHandoff {
     /// its own pilot finding when it accepts the handoff.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_criteria: Vec<crate::workflow::OwedCriterion>,
+    /// Acceptance criteria the claimed implementer handed off unmet or only
+    /// partly met (its `unmet_criteria` output). A claimed worker cannot
+    /// write its task's history, so the owner records this list as the
+    /// task's current unmet-criteria report when it accepts the handoff; an
+    /// empty list clears an earlier report. Completion under the owner's
+    /// policy then holds the task in review while the report names one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet_criteria: Vec<crate::workflow::UnmetCriterion>,
     /// Culprit tasks the claimed implementer attributed this task's
     /// regression to (its `regression_from` output). A claimed worker cannot
     /// write its task's relations, so the owner checks each target against
