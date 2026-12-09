@@ -39,6 +39,15 @@ use crate::app::task;
 use crate::app::task::{ConflictSourceRepairRoute, EngineHostPort};
 use crate::runtime::run_input::carried_task_ids;
 
+/// The route for a blocked task whose stopped run never pushed. No published
+/// candidate is there for `resume_delivery` to resume, and `requeue` returns
+/// the task to backlog on whatever candidate it has.
+const UNPUSHED_REQUEUE_ROUTE: &str = concat!(
+    "This blocked task's run has no published candidate, so `resume_delivery` has nothing to ",
+    "resume; requeue it with `orbit.task.recover` action `requeue` (a resident cycle does so ",
+    "under its `dispatch` right)",
+);
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -553,6 +562,31 @@ pub(crate) fn submit_delivery_recovery(
     rt.ensure_coordination_task_write_permitted()?;
     let mut response = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+        // A refusal of a blocked task whose stopped run never pushed names the
+        // requeue route. The refusal and its admission are unchanged; a failed
+        // read leaves the original refusal as it was.
+        let name_requeue_route = |error: OrbitError| {
+            let message = match &error {
+                OrbitError::JobValidation(message) => message.clone(),
+                _ => return error,
+            };
+            let blocked =
+                task::get_task(rt, task_id).is_ok_and(|task| task.status == TaskStatus::Blocked);
+            let stopped_unpushed = blocked
+                && crate::app::run::get_job_run_backend(rt, source_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|source| source.state.is_terminal())
+                && crate::app::run::read_run_state(rt, source_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|state| state.pipeline.get("push").is_none_or(Value::is_null));
+            if stopped_unpushed {
+                OrbitError::JobValidation(format!("{message}. {UNPUSHED_REQUEUE_ROUTE}"))
+            } else {
+                error
+            }
+        };
         let (key, actor, provenance, binding) = match authority {
             DeliveryRecoveryAuthority::Resident { action_key, actor } => {
                 if let Some(resumed) =
@@ -563,7 +597,8 @@ pub(crate) fn submit_delivery_recovery(
                 }
                 check_resident_delivery_recovery(rt, task_id, action_key)?;
                 let (source, task, binding) =
-                    observe_source_repair(rt, source_id, task_id, false, false, false)?;
+                    observe_source_repair(rt, source_id, task_id, false, false, false)
+                        .map_err(&name_requeue_route)?;
                 if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
                     return Err(refuse(
                         "resident recovery requires a failed or held delivery run",
@@ -598,7 +633,9 @@ pub(crate) fn submit_delivery_recovery(
                                 "operator delivery recovery requires a blocked task or a task in review",
                             ));
                         }
-                        observe_source_repair(rt, source_id, task_id, false, false, false)?.2
+                        observe_source_repair(rt, source_id, task_id, false, false, false)
+                            .map_err(&name_requeue_route)?
+                            .2
                     }
                 };
                 (key, actor, provenance, binding)

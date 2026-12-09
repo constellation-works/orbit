@@ -260,7 +260,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
         required(free_text(both(
             "reason",
             ParamType::String,
-            "Audited operator reason.",
+            "Audited reason for the requeue (operator or resident cycle).",
             CliArgKind::flag("reason"),
             "Explanation recorded with the operator decision",
         ))),

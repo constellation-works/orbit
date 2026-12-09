@@ -139,6 +139,50 @@ fn unpublished_held_run_cannot_authorize_repair() {
     );
 }
 
+/// A blocked task whose held run never pushed has no published candidate for
+/// `resume_delivery` to resume. The refusal names the requeue route for an
+/// operator and for a resident cycle, and writes nothing.
+fn blocked_unpushed_run_refusal_names_the_requeue_route() {
+    let f = held_completion_fixture();
+    git(&f.repo, &["push", "origin", "--delete", &f.branch]);
+    let mut state = f.state.clone();
+    let outputs = state.pipeline.as_object_mut().unwrap();
+    outputs.remove("push");
+    outputs.remove("pr_open");
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    f.replace_refs(Vec::new());
+    block_fixture_task(&f);
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        json!({
+            "id": f.task, "run_id": f.source.run_id,
+            "diagnosis": "Publish the unpushed change",
+        }),
+    )
+    .unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("source lacks push evidence"), "{message}");
+    assert!(
+        message.contains("`orbit.task.recover` action `requeue`"),
+        "{message}"
+    );
+    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(
+        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        history
+    );
+
+    let (_, broker) = resident_recovery_cycle(&f);
+    let refused = resident_resume_delivery(&f, &broker).unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("`orbit.task.recover` action `requeue`"),
+        "{refused:?}"
+    );
+}
+
 fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::path::Path) {
     use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
@@ -1382,6 +1426,7 @@ crate::scenario_table!(
     held_publication_source_repair,
     published_completion_hold_starts_repair_at_published_head,
     unpublished_held_run_cannot_authorize_repair,
+    blocked_unpushed_run_refusal_names_the_requeue_route,
     held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget,
     held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_head,
     held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call,
