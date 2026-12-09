@@ -1043,8 +1043,9 @@ def with_blank_lines(path, text):
     """The text with one blank line inserted before each item that R12 finds no blank line before.
 
     The finding names the row where the item's doc comments, attributes or head open, so the
-    blank line goes just above it. A row that follows a line with a trailing outer doc comment
-    is left and named on stderr: the blank line would part that comment from its item.
+    blank line goes just above it. Rows inside a multiline comment, or following a line with a
+    trailing outer doc comment, are left and named on stderr: the blank line would change
+    comment contents or part a doc comment from its item.
     """
     trailing = text.endswith("\n")
     lines, _ = lex(text[:-1] if trailing else text)
@@ -1057,7 +1058,13 @@ def with_blank_lines(path, text):
     check_blank_lines(path, lines, collect)
     rows = [line.text for line in lines]
     for row in sorted(set(missing), reverse=True):
-        if row == 0 or lines[row - 1].is_blank():
+        if row == 0:
+            continue
+        if lines[row].starts_in_comment:
+            print(f"{path}:{row + 1}: R12: not fixed; a multiline comment crosses an item boundary",
+                  file=sys.stderr)
+            continue
+        if lines[row - 1].is_blank():
             continue
         if trails_outer_doc(lines[row - 1]):
             print(f"{path}:{row + 1}: R12: not fixed; a trailing doc comment above documents "

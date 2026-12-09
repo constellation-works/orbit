@@ -228,6 +228,7 @@ TIGHT_FIXED = (
 )
 # A trailing doc comment documents the item below it, so no blank line goes between them.
 TRAILING_DOC = "fn head() {} /// Documents tail.\nfn tail() {}\n"
+BLOCK_COMMENT_BOUNDARY = "fn a() {} /* block\ncomment */\nfn b() {}\n"
 
 
 # A multiline literal initializer whose closing brace is followed by a method chain.
@@ -573,6 +574,18 @@ impl Somewhere {
         self.assertEqual((root / "src/trailing_doc.rs").read_text(encoding="utf-8"), TRAILING_DOC)
         self.assertIn("src/trailing_doc.rs:2: R12: not fixed", result.stderr)
         self.assertIn("rewrote 0 of", fix(root, "src/tight.rs").stdout)
+
+    def test_fix_leaves_an_item_boundary_inside_a_multiline_comment_unchanged(self):
+        root = scratch_repo(self, {"src/block_comment.rs": BLOCK_COMMENT_BOUNDARY})
+        path = root / "src/block_comment.rs"
+
+        first = fix(root, "src/block_comment.rs")
+        self.assertEqual(path.read_text(encoding="utf-8"), BLOCK_COMMENT_BOUNDARY)
+        self.assertIn("src/block_comment.rs:2: R12: not fixed", first.stderr)
+
+        second = fix(root, "src/block_comment.rs")
+        self.assertEqual(path.read_text(encoding="utf-8"), BLOCK_COMMENT_BOUNDARY)
+        self.assertIn("src/block_comment.rs:2: R12: not fixed", second.stderr)
 
     def test_fix_moves_several_test_only_mods_as_one_tight_block(self):
         files = {
