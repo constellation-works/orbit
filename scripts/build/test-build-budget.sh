@@ -2086,5 +2086,41 @@ for target_name in install dev web-memory-soak; do
     || fail "make $target_name did not report target-specific missing executable error"
 done
 
+# 5. The repository's post-sync compile example enters the shared budget and keeps the compiler status.
+POST_SYNC_BIN="$TMP/post-sync-bin"
+POST_SYNC_LOG="$TMP/post-sync.log"
+mkdir -p "$POST_SYNC_BIN"
+cat >"$POST_SYNC_BIN/cargo" <<'SH'
+#!/usr/bin/env bash
+printf 'held=%s args=%s\n' "${ORBIT_BUILD_BUDGET_HELD:-unset}" "$*" >>"$POST_SYNC_LOG"
+exit "${POST_SYNC_CARGO_STATUS:-0}"
+SH
+chmod +x "$POST_SYNC_BIN/cargo"
+POST_SYNC_COMMAND="$("$REAL_PYTHON3" -c '
+import sys, tomllib
+with open(sys.argv[1], "rb") as handle:
+    commands = tomllib.load(handle)["workflow"]["post_sync_check_commands"]
+if len(commands) != 1:
+    sys.exit("expected exactly one post-sync check command")
+print(commands[0])
+' "$ROOT/config/orbit-workspace.toml")" || fail "could not read the post-sync example command"
+export POST_SYNC_LOG
+for expected_status in 0 101; do
+  : >"$POST_SYNC_LOG"
+  set +e
+  (
+    cd "$ROOT"
+    ORBIT_BUILD_BUDGET_DIR="$TMP/locks-post-sync" ORBIT_BUILD_SLOTS=1 \
+      PATH="$POST_SYNC_BIN:$PATH" POST_SYNC_CARGO_STATUS="$expected_status" \
+      run_with_timeout "$COMMAND_TIMEOUT" /bin/sh -c "$POST_SYNC_COMMAND"
+  ) >/dev/null 2>"$TMP/post-sync.err"
+  status=$?
+  set -e
+  [[ "$status" == "$expected_status" ]] \
+    || fail "post-sync example returned $status instead of Cargo status $expected_status"
+  [[ "$(cat "$POST_SYNC_LOG")" == "held=1 args=check --workspace --all-targets" ]] \
+    || fail "post-sync example did not run the workspace check inside the build budget"
+done
+
 TEST_COMPLETE=1
 printf 'test-build-budget: ok\n'
