@@ -71,6 +71,10 @@ build/
 # `scripts/build/` holds the build-budget and compiler-cache scripts.
 !scripts/build/
 !scripts/build/**
+# The re-include above admits the bytecode a Python import writes beside them;
+# these later rules ignore it again, as lines 56-57 do everywhere else.
+scripts/build/**/__pycache__/
+scripts/build/**/*.py[cod]
 !crates/orbit-tools/src/plugin/tests/build/
 !crates/orbit-tools/src/plugin/tests/build/**
 .astro/
