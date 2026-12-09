@@ -253,7 +253,7 @@ pub(crate) use executor_host_os_limit::{
 };
 pub(crate) use experiment_port::TaskExperimentPort;
 pub(crate) use external_merge::{
-    PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
+    LandingStops, PullRequestMergeAttribution, STALLED_REVIEW_AFTER, audited_delivery_refreshes,
     audited_forge_merge, audited_private_vcs_merge, delivery_target_branch,
     open_recorded_pull_requests, preflight_handoff_landing, refresh_run_delivery_pull_request,
     settle_externally_merged_task_as,

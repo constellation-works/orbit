@@ -33,6 +33,7 @@ mod promote_held;
 mod recover;
 mod refresh;
 mod shift_handoff;
+mod standing_warn;
 mod wake_scope;
 mod would_wake;
 

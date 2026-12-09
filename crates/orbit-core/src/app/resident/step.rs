@@ -681,6 +681,8 @@ fn resident_brief(
             })
         })
         .collect();
+    let standing_warns =
+        super::standing_warn::StandingWarns(rt).brief_entries(&real, in_scope_notices)?;
     let mut brief = json!({
         "task_id": task_id,
         "cycle_count": 1,
@@ -712,6 +714,7 @@ fn resident_brief(
         // A manager asked for status: checkpoint even when idle.
         "status_request": grant.reasons.iter().any(|reason| reason == "status_request"),
         "notices": notice_entries,
+        "standing_warns": standing_warns,
         "recovery_of": grant.recovery_of,
         "recovered_actions": recovered,
     });
