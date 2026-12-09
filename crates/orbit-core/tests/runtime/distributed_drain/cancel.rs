@@ -245,10 +245,12 @@ fn cancelling_a_shared_group_owner_stops_only_the_owner() {
         [(false, false), (false, true), (true, false), (true, true)]
     {
         let sibling = if shares_canceller_group {
+            // SAFETY: getpgrp takes no arguments, has no preconditions and cannot fail.
             Worker::spawn_in_group(unsafe { libc::getpgrp() })
         } else {
             Worker::spawn()
         };
+        // SAFETY: getpgid reads no memory; `sibling` is this test's live, unreaped child.
         let pgid = unsafe { libc::getpgid(sibling.pid as libc::pid_t) };
         assert!(pgid > 1);
         let owner = if force_kill {
@@ -256,17 +258,20 @@ fn cancelling_a_shared_group_owner_stops_only_the_owner() {
         } else {
             Worker::spawn_in_group(pgid)
         };
+        // SAFETY: getpgid reads no memory; `owner` is this test's live, unreaped child.
         assert_eq!(unsafe { libc::getpgid(owner.pid as libc::pid_t) }, pgid);
         assert_ne!(owner.pid, pgid as u32, "the owner must not lead the group");
         if force_kill {
             // A stopped owner that ignores TERM can only be ended by KILL.
             // Observe the stop before cancelling; the reaper waits only for exit.
             assert_eq!(
+                // SAFETY: `owner` is this test's unreaped child, so the pid names only it.
                 unsafe { libc::kill(owner.pid as libc::pid_t, libc::SIGSTOP) },
                 0
             );
             let mut status = 0;
             assert_eq!(
+                // SAFETY: `status` is a live local and `owner` is this test's unreaped child.
                 unsafe { libc::waitpid(owner.pid as libc::pid_t, &mut status, libc::WUNTRACED) },
                 owner.pid as libc::pid_t
             );
