@@ -194,8 +194,9 @@ For the exact model string `gpt-5.6-sol`, the August 21 changelog cut supersedes
 the earlier observation-only treatment (reviewer decision 2026-11-01, [ORB-20702]).
 The [August 21 changelog](https://developers.openai.com/api/docs/changelog) prices
 Sol at $4 input and $20 output, 20% and 33% lower, from that calendar date. It gives
-no time of day or timezone, so the row starts at `2026-08-21T00:00:00Z`. Four rows
-now cover the model. The July 30 row closes at that instant with its rates unchanged.
+no time of day or timezone, so the row starts at `2026-08-21T00:00:00Z`. Five base rows
+now cover the model, beginning July 17, July 30, August 21, October 23 and November 22.
+The July 30 row closes at the August 21 instant with its rates unchanged.
 The August 21 row runs to `2026-10-23T03:09:14.111507Z` at 4 input, 0.40 cached read,
 5.00 30m write, 5.00 1h fallback and 20 output. Its cache rates apply the caching
 guide's fixed ratios of input (10% and 125%) to the cut rate; no dated source gives a
