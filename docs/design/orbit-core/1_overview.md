@@ -455,12 +455,15 @@ with no estimator identity or selective-review policy.
 calls automation's evaluation and the auto-task scheduler, and reaches `review`,
 `pull_drain` and the forecast. The clock settings `automation` reads for a
 condition hold's continuity limit are owned by the `orbit-clock` crate below
-Core [ORB-22688] and named through `contracts`, the one contract that reads and
-writes a file, under a root its caller names. The
+Core [ORB-22688] and read from `orbit_clock` directly (`ClockSettings`,
+`load_clock_settings`, `save_clock_settings` in `crates/orbit-clock/src/lib.rs`),
+under a root its caller names; the sweep binds the same settings the same way. The
 `ScheduleDisplayState` `auto_tasks` projects is in `contracts::schedule_display`.
 `app::routine` re-exports the clock operations (`clock_status`, `install_clock`,
 `set_clock_enabled`, `set_clock_cadence`, convergence and inspection) for outer
-consumers, and `application::contracts` re-exports the clock settings. Resident owns
+consumers; its clock settings re-export is a test-support-only compatibility shim
+(exercised by `crates/orbit-core/tests/runtime/admission_audit/clock_settings.rs`),
+not the production path. Resident owns
 `resident::ResidentRoutineStatusPort`, whose `disabled_resident_cycle_routine_name`
 returns only `Option<String>`; `routines/resident_port.rs` implements it on
 `OrbitRuntime` [ORB-22956]. The existing `resident_cycle_routine_disabled`
