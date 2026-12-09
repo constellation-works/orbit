@@ -16,18 +16,25 @@ use crate::unit::statistics::{SplitMix64, percentile};
 
 /// Units of the other models' evidence a score is blended with.
 pub(super) const SHRINKAGE_K: f64 = 30.0;
+
 /// Implemented tasks a model needs before it is eligible.
 pub(super) const MIN_TASKS: usize = 30;
+
 /// Assessed tiers an eligible model spans, each with `MIN_TIER_TASKS`.
 pub(super) const MIN_TIERS: usize = 1;
+
 pub(super) const MIN_TIER_TASKS: usize = 5;
+
 /// Eligible models a qualified board needs.
 pub(super) const MIN_ELIGIBLE_MODELS: usize = 3;
+
 /// A model starts a new band when the one above beats it at least this
 /// often.
 pub(super) const BAND_PROBABILITY: f64 = 0.95;
+
 /// Cost coverage below which cost is unknown when breaking exact score ties.
 pub(super) const MIN_COST_COVERAGE: f64 = 0.8;
+
 pub(super) const INTERVAL: (f64, f64) = (10.0, 90.0);
 
 /// One model's pooled tasks, across every crew and effort level.

@@ -6,7 +6,6 @@ mod mutations;
 mod queries;
 mod ready;
 mod retrigger;
-
 mod status_rollup;
 
 pub(super) use create::pr_create;

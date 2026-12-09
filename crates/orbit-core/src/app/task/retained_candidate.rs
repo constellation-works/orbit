@@ -25,8 +25,10 @@ use crate::OrbitRuntime;
 /// Changed paths of a retained candidate listed in the agent input and in an
 /// escalation; the rest are counted.
 const MAX_CANDIDATE_PATHS: usize = 20;
+
 /// Bounds on reading a retained candidate's status.
 const CANDIDATE_STATUS_TIMEOUT: StdDuration = StdDuration::from_secs(30);
+
 const CANDIDATE_STATUS_LIMIT: usize = 256 * 1024;
 
 /// Largest retained final-recovery patch an operator can adopt.

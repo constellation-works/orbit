@@ -7,6 +7,7 @@ use crate::app::experiment::readout::stats::Interval;
 
 /// The readout shape's version; bump it on any breaking change.
 pub(crate) const EXPERIMENT_READOUT_SCHEMA_VERSION: u32 = 2;
+
 /// Below this sample-ratio p-value the assignment is suspect.
 pub(super) const SAMPLE_RATIO_ALPHA: f64 = 0.001;
 

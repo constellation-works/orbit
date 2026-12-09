@@ -18,8 +18,11 @@ use crate::app::task::TaskListFilter;
 use crate::app::task::pilot::{bounded_usize, string_array};
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
+
 const HARD_MAX_PARTITION_SIZE: usize = 5;
+
 const DEFAULT_MAX_TASKS: usize = 50;
+
 const HARD_MAX_TASKS: usize = 500;
 
 /// One candidate's fate from a caller's qualification hook.

@@ -15,29 +15,17 @@
 //! Tier: composing. Names: task, run, review.
 
 mod detail;
-
 mod diff_stat;
-
 mod fact;
-
 mod landed;
-
 mod lock_wait;
-
 mod operation;
-
 mod pilot;
-
 mod regression;
-
 mod related;
-
 mod risk;
-
 mod section;
-
 mod service;
-
 mod stored;
 
 use chrono::{DateTime, Utc};
@@ -145,7 +133,9 @@ struct CodebaseApp;
 
 impl App for CodebaseApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

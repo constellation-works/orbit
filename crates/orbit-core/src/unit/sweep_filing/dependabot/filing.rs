@@ -37,15 +37,25 @@ use crate::unit::sweep_filing::{
 };
 
 const SUPPORTED_SCHEMA_VERSION: u64 = 2;
+
 pub(super) const DEPENDABOT_KEY_PREFIX: &str = "dependabot:";
+
 const DEPENDABOT_TITLE_PREFIX: &str = "[dependabot-sweep] ";
+
 pub(super) const CODE_KEY_PREFIX: &str = "code-scanning:";
+
 pub(super) const CODE_GROUP_KEY_PREFIX: &str = "code-scanning-group:";
+
 pub(super) const CODE_TITLE_PREFIX: &str = "[code-scanning-sweep] ";
+
 const SECRET_TAG: &str = "secret-scanning-sweep";
+
 pub(super) const SECRET_KEY_PREFIX: &str = "secret-scanning:";
+
 const SECRET_TITLE_PREFIX: &str = "[secret-scanning-sweep] ";
+
 const DEFAULT_MAX_TASKS: u64 = 10;
+
 const MAX_TASKS: u64 = 50;
 
 /// Minimum Dependabot and code-scanning severity the security sweep files

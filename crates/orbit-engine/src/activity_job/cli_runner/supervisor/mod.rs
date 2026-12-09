@@ -45,7 +45,6 @@ mod spawn;
 mod stall;
 #[cfg(feature = "test-support")]
 mod test_support;
-
 #[cfg(all(test, unix))]
 mod tests;
 

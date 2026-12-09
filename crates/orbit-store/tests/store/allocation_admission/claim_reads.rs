@@ -6,6 +6,7 @@ use orbit_store::contract::{BranchObservationOutcome, DeferredBranchObservation}
 use super::*;
 
 const CLAIM: &str = "distributed-execution-claim-v1";
+
 const STATE: &str = "distributed-claim-lifecycle-v1";
 
 #[test]

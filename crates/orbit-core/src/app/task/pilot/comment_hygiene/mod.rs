@@ -24,18 +24,25 @@ pub(super) use prepare::{
 
 /// Tag marking `comment-hygiene` auto-task instances.
 const COMMENT_HYGIENE_TAG: &str = "comment-hygiene";
+
 /// Tag marking dedicated single-file escalation tasks (not rolling batch runs).
 const COMMENT_HYGIENE_ESCALATION_TAG: &str = "comment-hygiene-escalation";
+
 /// Maximum files selected per comment-hygiene batch.
 const MAX_BATCH_FILES: usize = 6;
+
 /// Target line budget per comment-hygiene batch.
 const LINE_BUDGET: usize = 1500;
+
 /// Files strictly larger than this line count are taken alone (or by ranges).
 const OVERSIZED_LINE_THRESHOLD: usize = 800;
+
 /// Maximum ranked eligible candidates emitted for bounded repo-guide fallthrough.
 const MAX_RANKED_CANDIDATES: usize = 32;
+
 /// Cap on itemized exclusion detail rows in the prepared evidence payload.
 const MAX_REPORTED_EXCLUSIONS: usize = 50;
+
 /// Number of blobs inspected per `git cat-file --batch` invocation.
 const BLOB_BATCH_SIZE: usize = 32;
 

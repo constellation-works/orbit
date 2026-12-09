@@ -24,15 +24,13 @@ pub mod process;
 pub mod protocol;
 pub mod security;
 pub mod storage;
-pub mod text;
-
 pub mod test_env;
+pub mod text;
 
 #[cfg(test)]
 isolate_test_process!();
 
 pub mod test_fixtures;
-
 pub mod test_process;
 
 pub use env::Env;

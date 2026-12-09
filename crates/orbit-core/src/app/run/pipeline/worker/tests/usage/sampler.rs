@@ -14,7 +14,9 @@ use crate::app::run::pipeline::worker::class_capture::DeliveryResourceClass;
 use crate::app::run::pipeline::worker::usage::sampler::RunResourceSampler;
 
 const GB: u64 = 1_000_000_000;
+
 const CPUS: u64 = 4;
+
 /// `USER_HZ`: `/proc/stat` ticks per CPU per second.
 const HZ: u64 = 100;
 

@@ -1,5 +1,6 @@
 //! Unit admission: post-scan symlink swaps and deterministic filesystem disappearance injection.
 #![cfg(unix)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 

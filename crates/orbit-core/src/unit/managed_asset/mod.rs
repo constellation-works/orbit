@@ -3,11 +3,8 @@
 //! in a per-directory manifest.
 
 mod manifest;
-
 mod reconcile;
-
 mod retired;
-
 #[cfg(feature = "test-support")]
 mod test_support;
 

@@ -32,10 +32,9 @@
 //! decider, and the retired `block` subject is refused with a migration
 //! message.
 
+mod candidacy;
 mod prepare;
 mod proof;
-
-mod candidacy;
 mod recording;
 
 use orbit_types::task::DecisionOptionInput;

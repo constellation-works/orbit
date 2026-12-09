@@ -12,6 +12,7 @@ use crate::runtime::engine::crew::BundleCrews;
 
 /// The ship dispatcher turns selected task ids into singleton gate runs.
 const AUTO_DISPATCH_JOB: &str = "task_auto_pipeline";
+
 /// The drain that may dispatch a pilot for repartitioning [ORB-21839].
 const DRAIN_JOB: &str = "workspace_auto_pipeline";
 

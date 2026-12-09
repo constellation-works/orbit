@@ -16,37 +16,21 @@
 //! Tier: composing. Names: task, run, codebase.
 
 mod api;
-
 mod attribution;
-
 mod candidate;
-
 mod ci_failure;
-
 mod crew_name;
-
 mod effort;
-
 mod effort_backfill;
-
 mod fact;
-
 mod hand;
-
 mod operation;
-
 mod query;
-
 mod rank;
-
 mod record;
-
 mod role;
-
 mod score;
-
 mod task_port;
-
 mod vision_probe;
 
 use chrono::{DateTime, Utc};
@@ -323,7 +307,9 @@ struct AgentApp;
 
 impl App for AgentApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

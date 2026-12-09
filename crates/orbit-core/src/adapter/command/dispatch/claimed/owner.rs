@@ -74,12 +74,19 @@ use super::super::execute::ToolEntryPoint;
 use crate::OrbitRuntime;
 
 pub(super) const GET: &str = "orbit.task.artifact.get";
+
 pub(super) const PUT: &str = "orbit.task.artifact.put";
+
 pub(super) const TASK_SHOW: &str = "orbit.task.show";
+
 const TASK_ADD: &str = "orbit.task.add";
+
 const FRICTION_ADD: &str = "orbit.friction.add";
+
 const NOTICE_POST: &str = "orbit.notice.post";
+
 const NOTICE_SHOW: &str = "orbit.notice.show";
+
 const NOTICE_CLOSE: &str = "orbit.notice.close";
 
 /// The fields a claimed worker's `orbit.task.show` may carry. The binding

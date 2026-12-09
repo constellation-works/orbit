@@ -13,12 +13,16 @@ use crate::app::task;
 
 /// The shortest expiry a post may set.
 const MIN_EXPIRY_MINUTES: i64 = 5;
+
 /// The most hosts a maintenance notice may name.
 const MAX_HOSTS: usize = 32;
+
 /// The longest dedupe key.
 const MAX_DEDUPE_KEY_CHARS: usize = 128;
+
 /// The longest derived dedupe key.
 const DERIVED_DEDUPE_KEY_CHARS: usize = 120;
+
 /// The longest evidence value.
 const MAX_EVIDENCE_VALUE_CHARS: usize = 256;
 

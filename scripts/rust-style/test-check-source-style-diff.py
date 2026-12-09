@@ -26,7 +26,7 @@ ENV = {key: value for key, value in os.environ.items() if not key.startswith("GI
 ENV.update(IDENTITY)
 
 CARGO = '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2024"\n'
-LIB = "//! Fixture crate.\n\nmod clean;\n\nmod debt;\n"
+LIB = "//! Fixture crate.\n\nmod clean;\nmod debt;\n"
 NEW = "    pub fn new() -> Self {\n        Self { value: 0 }\n    }\n"
 VALUE = "    pub fn value(&self) -> u32 {\n        self.value\n    }\n"
 CLEAN = (
@@ -52,7 +52,7 @@ MOD_ITEMS = "pub mod items;\n\n"
 OUTER = "pub fn outer() -> u32 {\n    7\n}\n"
 GROUP = "pub fn group() -> u32 {\n    8\n}\n"
 
-# R12 (STD-12@6): consecutive `mod x;` lines form one block.
+# R12 (STD-12@10): consecutive `mod x;` lines form one block with no blank line inside it.
 G1 = "use std::fmt;\n"
 G2 = "use crate::alpha;\n"
 G3 = "pub use crate::beta;\n"
@@ -66,7 +66,8 @@ DOUBLE_NOT = '#[cfg(not(not(feature = "test-support")))]\n'
 TAIL = "\npub fn tail() -> u32 {\n    1\n}\n"
 PASSING = {
     "src/mod_tight.rs": "//! Doc.\n\nmod alpha;\nmod beta;\n\nuse std::fmt;\n" + TAIL,
-    "src/mod_loose.rs": "//! Doc.\n\nmod alpha;\n\nmod beta;\n\nmod gamma;\n" + TAIL,
+    # An inline module is an item: blank lines around it are required.
+    "src/mod_inline_item.rs": "mod alpha;\n\nmod inner {\n    pub fn f() {}\n}\n\nmod beta;\n" + TAIL,
     "src/mod_attached.rs": "/// Alpha.\nmod alpha;\n#[cfg(test)]\nmod tests;\n/// Gamma.\n#[cfg(unix)]\nmod gamma;\n"
     + TAIL,
     "src/use_all.rs": "mod alpha;\n\n" + "\n".join(GROUPS.values()) + TAIL,
@@ -117,6 +118,31 @@ FAILING = {
     "src/use_split.rs": ("use std::fmt;\n\nuse other::Thing;\n" + TAIL, 3, "R27: a blank line splits"),
 }
 FAILING.update({
+    "src/mod_loose.rs": (
+        "//! Doc.\n\nmod alpha;\n\nmod beta;\n\nmod gamma;\n" + TAIL,
+        5,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_loose_comment.rs": (
+        "mod alpha;\n\n// Why beta.\nmod beta;\n" + TAIL,
+        3,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_loose_attached.rs": (
+        "mod alpha;\n\n#[cfg(test)]\nmod tests;\n" + TAIL,
+        3,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_loose_in_inline_mod.rs": (
+        "mod outer {\n    mod alpha;\n\n    mod beta;\n}\n" + TAIL,
+        4,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_inline_in_run.rs": (
+        "mod alpha;\nmod inner {\n    pub fn f() {}\n}\nmod beta;\n" + TAIL,
+        2,
+        "R12: no blank line before this mod block",
+    ),
     "src/const_in_mod_tight.rs": (
         "mod inner {\n    const A: u32 = 1;\n    const B: u32 = 2;\n}\n" + TAIL,
         3,
@@ -180,8 +206,28 @@ UNDER_ITEM = "pub fn head() -> u32 {\n    0\n}\npub(crate) use crate::b::B;\nuse
 UNDER_ITEM_FIXED = "pub fn head() -> u32 {\n    0\n}\n\nuse std::fmt;\n\npub(crate) use crate::b::B;\n" + TAIL
 UNDER_DOC = "//! Doc.\npub(crate) use crate::b::B;\nuse std::fmt;\n" + TAIL
 UNDER_DOC_FIXED = "//! Doc.\n\nuse std::fmt;\n\npub(crate) use crate::b::B;\n" + TAIL
-# A block already in its groups, under `mod x;`, is unchanged by the fixer and keeps no blank line.
+# A block already in its groups, under `mod x;`, is unchanged by the use fix; the R12 fix still
+# parts it from the line above.
 UNCHANGED = "mod alpha;\nuse std::fmt;\n\nuse crate::a::A;\n" + TAIL
+UNCHANGED_FIXED = "mod alpha;\n\nuse std::fmt;\n\nuse crate::a::A;\n" + TAIL
+# Each missing R12 blank line the fixer inserts: after the module documentation, around the mod
+# block and the use block, between items, consts, impl members and inline-module items.
+TIGHT = (
+    "//! Doc.\nmod alpha;\nmod beta;\nuse std::fmt;\nconst A: u32 = 1;\nconst B: u32 = 2;\n"
+    "/// A struct.\n#[derive(Debug)]\nstruct S;\nimpl S {\n    const C: u32 = 3;\n"
+    "    const D: u32 = 4;\n    /// Gets.\n    fn get() -> u32 {\n        Self::C\n    }\n"
+    "    fn other() -> u32 {\n        Self::D\n    }\n}\nmod inner {\n    pub const E: u32 = 5;\n"
+    "    pub const F: u32 = 6;\n}\nfn tail() {}\n"
+)
+TIGHT_FIXED = (
+    "//! Doc.\n\nmod alpha;\nmod beta;\n\nuse std::fmt;\n\nconst A: u32 = 1;\n\nconst B: u32 = 2;\n\n"
+    "/// A struct.\n#[derive(Debug)]\nstruct S;\n\nimpl S {\n    const C: u32 = 3;\n\n"
+    "    const D: u32 = 4;\n\n    /// Gets.\n    fn get() -> u32 {\n        Self::C\n    }\n\n"
+    "    fn other() -> u32 {\n        Self::D\n    }\n}\n\nmod inner {\n    pub const E: u32 = 5;\n\n"
+    "    pub const F: u32 = 6;\n}\n\nfn tail() {}\n"
+)
+# A trailing doc comment documents the item below it, so no blank line goes between them.
+TRAILING_DOC = "fn head() {} /// Documents tail.\nfn tail() {}\n"
 
 
 # A multiline literal initializer whose closing brace is followed by a method chain.
@@ -437,6 +483,23 @@ impl Somewhere {
         self.assertEqual(after["src/mod_gaps.rs"], MOD_CLOSED)
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
+    def test_fix_moves_a_test_only_mod_that_would_sort_first_to_the_file_end(self):
+        files = {
+            "src/test_mod.rs": "mod zeta;\n\n#[cfg(test)]\nmod tests;\n\nmod beta;\n" + TAIL,
+            "src/test_all.rs": "#[cfg(all(test, unix))]\nmod unix_tests;\nmod beta;\n" + TAIL,
+            "src/not_test.rs": "#[cfg(not(test))]\nmod alpha;\nmod beta;\n" + TAIL,
+        }
+        root = scratch_repo(self, files)
+        fix(root, "--mod-block", *files)
+        self.assertEqual((root / "src/test_mod.rs").read_text(encoding="utf-8"),
+                         "mod beta;\nmod zeta;\n" + TAIL + "\n#[cfg(test)]\nmod tests;\n")
+        self.assertEqual((root / "src/test_all.rs").read_text(encoding="utf-8"),
+                         "mod beta;\n#[cfg(all(test, unix))]\nmod unix_tests;\n" + TAIL)
+        self.assertEqual((root / "src/not_test.rs").read_text(encoding="utf-8"),
+                         "#[cfg(not(test))]\nmod alpha;\nmod beta;\n" + TAIL)
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
     def test_fix_sorts_raw_import_identifiers_as_rustfmt_does(self):
         files = {"src/raw_identifiers.rs": RAW_IDENTIFIER_IMPORTS}
         root = scratch_repo(self, files)
@@ -480,15 +543,38 @@ impl Somewhere {
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of 3", fix(root, *files).stdout)
 
-    def test_fix_leaves_an_unchanged_block_under_the_line_above_as_found(self):
+    def test_fix_separates_an_unchanged_block_from_the_line_above(self):
         root = scratch_repo(self, {"src/unchanged.rs": UNCHANGED})
-        fix(root, "src/unchanged.rs")
-        self.assertEqual((root / "src/unchanged.rs").read_text(encoding="utf-8"), UNCHANGED)
         self.assertTrue(
             any(line.startswith("src/unchanged.rs:2: R12: no blank line before this use block")
                 for line in check(root)),
             check(root),
         )
+        fix(root, "src/unchanged.rs")
+        self.assertEqual((root / "src/unchanged.rs").read_text(encoding="utf-8"), UNCHANGED_FIXED)
+        self.assertEqual(check(root), [])
+
+    def test_fix_inserts_every_missing_blank_line_idempotently(self):
+        root = scratch_repo(self, {"src/tight.rs": TIGHT, "src/trailing_doc.rs": TRAILING_DOC})
+        result = fix(root, "src/tight.rs", "src/trailing_doc.rs")
+        self.assertEqual((root / "src/tight.rs").read_text(encoding="utf-8"), TIGHT_FIXED)
+        self.assertEqual(check(root), [line for line in check(root) if "trailing_doc" in line])
+        rustfmt_check(self, root, "src/tight.rs")
+        self.assertEqual((root / "src/trailing_doc.rs").read_text(encoding="utf-8"), TRAILING_DOC)
+        self.assertIn("src/trailing_doc.rs:2: R12: not fixed", result.stderr)
+        self.assertIn("rewrote 0 of", fix(root, "src/tight.rs").stdout)
+
+    def test_fix_closes_a_mod_run_and_a_second_run_changes_nothing(self):
+        files = {"src/loose.rs": "mod gamma;\n\n#[cfg(test)]\nmod alpha;\n\nmod beta;\n" + TAIL}
+        root = scratch_repo(self, files)
+        self.assertEqual(len([line for line in check(root) if "blank line between" in line]), 2)
+        fix(root, "--mod-block", *files)
+        self.assertEqual(
+            (root / "src/loose.rs").read_text(encoding="utf-8"),
+            "mod beta;\nmod gamma;\n" + TAIL + "\n#[cfg(test)]\nmod alpha;\n",
+        )
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
     def test_fix_directory_rewrites_its_sources_and_skips_ignored_ones(self):
         files = {

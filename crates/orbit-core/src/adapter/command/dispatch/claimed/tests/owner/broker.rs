@@ -30,7 +30,9 @@ use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint};
 
 pub(super) const SHOW: &str = "orbit.task.show";
+
 const ADD: &str = "orbit.task.add";
+
 const FRICTION: &str = "orbit.friction.add";
 
 /// The owner's side of the claim route over a real task store: the owner's

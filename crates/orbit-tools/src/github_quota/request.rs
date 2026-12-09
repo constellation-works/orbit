@@ -5,8 +5,11 @@
 mod simulated_probe {
     use orbit_exec::{ExecRequest, ExecutionResult};
     use std::{cell::RefCell, rc::Rc};
+
     type Observer = Rc<dyn Fn(&ExecRequest)>;
+
     thread_local! { static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) }; }
+
     pub(super) fn with<T>(observe: impl Fn(&ExecRequest) + 'static, body: impl FnOnce() -> T) -> T {
         struct Reset(Option<Observer>);
         impl Drop for Reset {
@@ -19,6 +22,7 @@ mod simulated_probe {
         let _reset = Reset(OBSERVER.with(|slot| slot.replace(Some(Rc::new(observe)))));
         body()
     }
+
     /// The timed-out result of an observed probe, or `None` when no fixture is
     /// armed and the probe must run for real.
     pub(super) fn fire(request: &ExecRequest) -> Option<ExecutionResult> {

@@ -1,4 +1,5 @@
 //! Native store permission failures retain their cause at the MCP wire boundary.
+
 use orbit_common::{OrbitError, StorageLayer};
 use orbit_mcp::{McpHost, OrbitToolServer};
 use orbit_types::tool::{McpToolDefinition, McpToolScope, ToolSchema, ToolSessionContext};
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use tokio::io::duplex;
 
 struct AccessDeniedHost;
+
 impl McpHost for AccessDeniedHost {
     fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
         Ok(vec![McpToolDefinition::new(
@@ -21,6 +23,7 @@ impl McpHost for AccessDeniedHost {
             McpToolScope::WorkspaceRequired,
         )])
     }
+
     fn call_tool(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
         Err(OrbitError::storage_io(
             StorageLayer::Migration,

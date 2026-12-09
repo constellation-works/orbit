@@ -54,6 +54,7 @@ const IMPROVEMENT_POINTS: f64 = 1.0;
 
 /// The minutes a pass's record keeps of its forecast's curve.
 const SERIES_MINUTES: usize = 60;
+
 /// The minutes each point of that series covers.
 const SERIES_BUCKET_MINUTES: usize = 5;
 

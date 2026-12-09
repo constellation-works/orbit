@@ -22,73 +22,40 @@
 //! Tier: composing. Names: task, run, automation, notice.
 
 mod assignment;
-
 mod attention_port;
-
 mod automation_port;
-
 mod blind;
-
 mod classify;
-
 mod comment;
-
 mod config_call;
-
 mod consensus_hold;
-
 mod control;
-
-mod decision;
-
 mod create;
-
 mod cycle;
-
 mod cycle_tool;
-
 mod dashboard;
-
+mod decision;
 mod default_right;
-
 mod digest;
-
 mod dispute;
-
 mod due;
-
 mod grant;
-
 mod guard;
 mod leader;
-
 mod mandate;
-
+mod metric;
+mod notice_port;
+mod operation;
 mod read;
 mod reader;
-
-mod metric;
-
-mod notice_port;
-
-mod operation;
-
 mod routine_status_port;
-
 mod seat;
-
 mod shift_handoff;
-
 mod step;
-
 mod task_port;
-
 mod view;
-
 mod wake;
-
 mod worktree;
-
 mod would_wake;
 
 use orbit_common::governance::resident::ResidentVerb;
@@ -305,7 +272,9 @@ struct ResidentApp;
 
 impl App for ResidentApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

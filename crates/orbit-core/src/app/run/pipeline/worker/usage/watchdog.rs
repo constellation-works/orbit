@@ -25,6 +25,7 @@ use crate::app::run::pipeline::worker::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 // Separate from the five-second profile/host sampler: reduce overshoot without
 // changing profile accounting or scanning continuously on a shared host.
 const WATCHDOG_INTERVAL: Duration = Duration::from_secs(1);
+
 const TERM_GRACE: Duration = Duration::from_secs(1);
 
 pub(in crate::app::run::pipeline::worker) struct WorkerWatchdog {

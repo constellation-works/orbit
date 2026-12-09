@@ -14,25 +14,15 @@
 //! Tier: composing. Names: task.
 
 mod candidate;
-
 mod convert;
-
 mod decision;
-
 mod federated;
-
 mod filter;
-
 mod friction;
-
 mod merge;
-
 mod model;
-
 mod operation;
-
 mod request;
-
 mod runtime;
 
 use orbit_common::OrbitError;
@@ -103,7 +93,9 @@ struct SearchApp;
 
 impl App for SearchApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

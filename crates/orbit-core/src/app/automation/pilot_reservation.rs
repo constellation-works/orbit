@@ -22,6 +22,7 @@ use crate::app::run::JobDrainPort;
 use crate::app::task::PilotTaskReservation;
 
 const RESERVATIONS_FILE: &str = "task-pilot-reservations.json";
+
 const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Default, Serialize, Deserialize)]

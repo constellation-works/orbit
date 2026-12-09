@@ -1,7 +1,6 @@
 //! Linked-worktree workspace resolution and the provider boundary guard.
 
 mod boundary_guard;
-
 mod claimed_primary_move;
 mod cwd;
 mod declared_pair;

@@ -12,6 +12,7 @@ use crate::OrbitRuntime;
 
 // Bound workspace churn; eviction affects only parsing cost.
 const MAX_JOB_ROLES_MEMO_WORKSPACES: usize = 128;
+
 static JOB_ACTIVITY_ROLES_MEMO: Mutex<BTreeMap<PathBuf, JobRolesMemo>> =
     Mutex::new(BTreeMap::new());
 

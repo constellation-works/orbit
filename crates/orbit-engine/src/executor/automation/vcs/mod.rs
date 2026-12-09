@@ -1,83 +1,43 @@
 pub(crate) mod absorbed;
-
 mod attribution;
-
 mod base;
-
 mod baseline;
-
 mod build_output;
-
 mod candidate_resume;
-
 mod candidate_validate;
-
 mod checks;
-
 pub mod claim;
-
 mod commit;
-
 mod completion_deadline;
-
 pub(crate) mod completion_hold;
-
 mod conventions;
-
 mod deferral_probe;
-
 mod deferred_sandbox;
-
 mod delivery_marker;
-
 mod failure;
-
 mod flaky;
-
 mod forge_text;
-
 mod freshness;
-
 pub(crate) mod git;
-
 mod handoff;
-
 mod host_evidence;
-
 mod interrupted_review;
-
 mod landing;
-
 mod light_delivery;
-
 mod operations;
-
 mod owed_criteria;
-
 mod pr;
-
 mod pr_answers;
-
 mod push;
-
 mod remote_probe;
-
 mod required;
-
 mod resume;
-
 mod retry_lineage;
-
 pub mod review_gate;
-
 mod scratch_target;
-
 pub(crate) mod unmet_criteria;
-
 mod validation_log;
-
 mod validation_scope;
-
 mod worktree;
 
 pub use base::claim::{

@@ -14,6 +14,7 @@ use crate::runtime::workspace::catalog::WorkspaceScope;
 
 /// HTTP list ceiling, matching the dashboard's other list endpoints.
 const HTTP_MAX_LIMIT: usize = 200;
+
 /// HTTP default page size when `limit` is omitted.
 const HTTP_DEFAULT_LIMIT: usize = 10;
 

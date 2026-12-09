@@ -4,8 +4,9 @@
 Run in `style` mode (R12, R13, R16, R19, R21, R22, R26, R27) or `names` mode (R1),
 given as the first argument; in Orbit, `scripts/rust-style/check-source-style-diff.py`
 runs both and gates the findings a change adds. `--fix [--mod-block] [PATH...]`
-rewrites each file's use block into the R27 groups and, with `--mod-block`,
-closes the blank lines inside each run of `mod x;` declarations; see Fixes. Every tracked or new `.rs` file is read, apart from a file whose
+rewrites each file's use block into the R27 groups, inserts each missing R12 blank
+line and, with `--mod-block`, closes the blank lines inside each run of `mod x;`
+declarations; see Fixes. Every tracked or new `.rs` file is read, apart from a file whose
 leading comment block says `@generated`, which STD-12 exempts. Each breach is
 printed as file:line: rule: message, and any breach exits 1.
 
@@ -16,14 +17,15 @@ printed as file:line: rule: message, and any breach exits 1.
   which STD-02 R19 fixes (`<module>/tests/`, `mod tests;`). Module names are
   read from `mod` declarations, inline or with `#[path]`, as well as from
   paths. ALLOWED_SINGULARS holds singulars that end in `s`.
-- R12 (STD-12@6): a blank line separates the module documentation (`//!`,
+- R12 (STD-12@10): a blank line separates the module documentation (`//!`,
   `/*! */` and inner attributes) from what follows, the mod block and the use
   block from the items around them, each top-level item from the next, and
   each member of an `impl` (methods, associated consts and types; file-scope or in
   an inline module) from the member before and after it. An inline module's items
   are read as top-level items of that scope; a `const` in a function body is not
   an item or a member and is not read. Consecutive `mod x;` declarations form one block, like
-  the use block: a blank line between them is neither required nor reported.
+  the use block, and a blank line between them is reported; an inline `mod x { … }` is
+  an item, so it ends the run and blank lines part it from its neighbours.
   Doc comments, comments and attributes belong to the item they precede, and
   a comment inside a use block does not split it.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
@@ -71,19 +73,20 @@ the R27 groups, in order, one blank line apart, each group sorted as rustfmt
 (style edition 2024) sorts a run; each item keeps its comments and attributes.
 A rewritten block with a non-blank line directly above it (an item, a `mod x;`
 line or module documentation) gets one blank line between them, so the regroup
-leaves no R12 finding on the block's first line. A block with a comment that a
-blank line parts from every item is left alone and named on stderr. A block
-with a shared declaration line, an outer doc comment that trails a declaration
-(it documents the item after it) or a multiline comment crossing a declaration
-boundary is also left intact and named on stderr; a multiline comment within
-one item is not such a crossing. With `--mod-block`, each run of `mod x;`
-declarations that only blank lines part is closed up and sorted by name, as
-rustfmt sorts it; a run with a `#[macro_use]` module is left alone. Apart from
-that blank line, nothing else changes: a block the fixer leaves unchanged gets
-no blank line, a second run changes nothing, and a file that says @generated is
-skipped. A file is replaced only after its fixed text is written in full, with
-its permissions kept; when the write fails the file is unchanged and the run
-exits 1.
+leaves no R12 finding on the block's first line. Then each item that R12 finds with no
+blank line before it gets one, above its doc comments and attributes; a row below a line
+that ends in a trailing outer doc comment is left and named on stderr. A block with a
+comment that a blank line parts from every item is left alone and named on stderr. A block
+with a shared declaration line, an outer doc comment that trails a declaration (it
+documents the item after it) or a multiline comment crossing a declaration boundary is
+also left intact and named on stderr; a multiline comment within one item is not such a
+crossing. With `--mod-block`, each run of `mod x;` declarations that only blank lines part
+is closed up and sorted by name, as rustfmt sorts it, except that a test-only
+module rustfmt would sort before another module moves to the file's end, where R20 puts
+it; a run with a `#[macro_use]` module is left alone, and only a file-scope run is read.
+Apart from blank lines, that sort and that move, nothing else changes: a second run changes
+nothing, and a file that says @generated is skipped. A file is replaced only after its fixed text is written in full, with its
+permissions kept; when the write fails the file is unchanged and the run exits 1.
 
 Known limits, left to review:
 - R1 reads names, so it cannot tell an irregular plural (`children`) from a
@@ -453,6 +456,8 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             gap = lines[previous[1] + 1 : unit_start]
             separated = any(between.is_blank() for between in gap)
             same_block = previous[0] == kind and kind in ("use", "mod")
+            if same_block and kind == "mod" and all(between.is_blank() for between in gap) and gap:
+                report(path, unit_start + 1, "R12", "blank line between `mod x;` declarations")
             if not separated and not same_block:
                 if mode == "impl":
                     where = "member of an impl"
@@ -910,13 +915,29 @@ def mod_runs(lines):
 
 
 def fixed_mod_run(lines, run):
-    """The run's lines with no blank line between them, sorted by name as rustfmt does."""
+    """(the run's lines, the units moved to the file's end), or None when the run stays.
+
+    The lines hold no blank line and are sorted by name as rustfmt does. A test-only module
+    that rustfmt would sort before a module that is not test-only moves to the end of the
+    file instead: R20 puts the test module last, and rustfmt sorts the run it is in.
+    """
     if any("macro_use" in lines[row].code_text for unit in run for row in range(unit[0], unit[1] + 1)):
         return None  # rustfmt does not reorder a `#[macro_use]` module
+    name = lambda unit: version_key(unit[3].group(4))
+    plain = [unit for unit in run if not test_only_module(lines, unit)]
+    moved = [unit for unit in run if test_only_module(lines, unit)
+             and any(name(other) > name(unit) for other in plain)]
     out = []
-    for unit in sorted(run, key=lambda unit: version_key(unit[3].group(4))):
+    for unit in sorted((unit for unit in run if unit not in moved), key=name):
         out.extend(unit_text(lines, unit))
-    return out
+    return out, sorted(moved, key=name)
+
+
+def test_only_module(lines, unit):
+    """True when a `#[cfg(...)]` on the module names `test` and no `any` or `not` can undo it."""
+    attributes = " ".join(line.code_text for line in lines[unit[0] : unit[1] + 1])
+    return bool(re.search(r"cfg\(", attributes) and re.search(r"(?<![\w\"-])test(?![\w-])", attributes)
+                and not re.search(r"\b(any|not)\(", attributes))
 
 
 def fix_text(path, text, mod_block):
@@ -924,6 +945,7 @@ def fix_text(path, text, mod_block):
     trailing = text.endswith("\n")
     lines, _ = lex(text[:-1] if trailing else text)
     edits = []  # (first row, last row, replacement lines)
+    appended = []  # test-only modules that move to the file's end
     for block in use_blocks(lines):
         if unsafe_boundary(lines, block):
             print(f"{path}:{block[0][0] + 1}: R27: not fixed; shared line, trailing doc comment or "
@@ -948,15 +970,47 @@ def fix_text(path, text, mod_block):
                 print(f"{path}:{run[0][0] + 1}: R12: not fixed; shared line, trailing doc comment or "
                       "multiline comment crosses a declaration boundary", file=sys.stderr)
                 continue
-            replacement = fixed_mod_run(lines, run)
+            fixed = fixed_mod_run(lines, run)
             current = [line.text for line in lines[run[0][0] : run[-1][2] + 1]]
-            if replacement is not None and replacement != current:
-                edits.append((run[0][0], run[-1][2], replacement))
-    if not edits:
-        return text
+            if fixed is not None and (fixed[0] != current or fixed[1]):
+                edits.append((run[0][0], run[-1][2], fixed[0]))
+                for unit in fixed[1]:
+                    appended.append(unit_text(lines, unit))
+    if edits:
+        rows = [line.text for line in lines]
+        for first, last, replacement in sorted(edits, reverse=True):
+            rows[first : last + 1] = replacement
+        for moved in appended:
+            rows.extend(["", *moved])
+        text = "\n".join(rows) + ("\n" if trailing else "")
+    return with_blank_lines(path, text)
+
+
+def with_blank_lines(path, text):
+    """The text with one blank line inserted before each item that R12 finds no blank line before.
+
+    The finding names the row where the item's doc comments, attributes or head open, so the
+    blank line goes just above it. A row that follows a line with a trailing outer doc comment
+    is left and named on stderr: the blank line would part that comment from its item.
+    """
+    trailing = text.endswith("\n")
+    lines, _ = lex(text[:-1] if trailing else text)
+    missing = []
+
+    def collect(_path, row, rule, message):
+        if message.startswith("no blank line"):
+            missing.append(row - 1)
+
+    check_blank_lines(path, lines, collect)
     rows = [line.text for line in lines]
-    for first, last, replacement in sorted(edits, reverse=True):
-        rows[first : last + 1] = replacement
+    for row in sorted(set(missing), reverse=True):
+        if row == 0 or lines[row - 1].is_blank():
+            continue
+        if trails_outer_doc(lines[row - 1]):
+            print(f"{path}:{row + 1}: R12: not fixed; a trailing doc comment above documents "
+                  "the item below", file=sys.stderr)
+            continue
+        rows.insert(row, "")
     return "\n".join(rows) + ("\n" if trailing else "")
 
 

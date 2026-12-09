@@ -22,6 +22,7 @@ mod removal_fixture {
     use std::{cell::RefCell, path::Path, rc::Rc};
 
     type Hook = Rc<dyn Fn(&Path)>;
+
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }

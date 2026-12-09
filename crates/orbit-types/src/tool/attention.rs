@@ -2,6 +2,7 @@
 
 mod empty_as_null {
     use serde::{Deserialize, Deserializer, Serializer};
+
     pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
         if value.is_empty() {
             serializer.serialize_none()
@@ -9,6 +10,7 @@ mod empty_as_null {
             serializer.serialize_str(value)
         }
     }
+
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
         Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
     }
@@ -100,6 +102,7 @@ impl AttentionKind {
         "provider_limit_wait",
         "final_recovery_wait",
     ];
+
     /// Kinds read when a call names none: the kinds this build derives.
     /// The others are accepted by name and report `degraded` until their
     /// sources land.
@@ -126,6 +129,7 @@ impl AttentionKind {
         "provider_limit_wait",
         "final_recovery_wait",
     ];
+
     /// Task conditions reported by the workspace's owner host.
     pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
         "pilot_warning",

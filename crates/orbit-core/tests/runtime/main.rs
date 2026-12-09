@@ -128,9 +128,7 @@ mod mid_run_steering;
 mod muse_state_grant;
 mod named_accepted_history;
 mod notice_authority;
-
 mod notice_standing;
-
 mod operator_ship_override;
 mod origin_fetch_hold;
 mod orphan_adoption;
@@ -148,6 +146,9 @@ mod provider_limit_budget;
 mod provider_limit_hold;
 mod provider_roots;
 mod purpose_crews;
+// `readiness/` has no `mod.rs`; its one file is mounted here by path.
+#[path = "readiness/population.rs"]
+mod readiness_population;
 mod rebase_recovery_attempts;
 mod recovery_fixture;
 mod recovery_provider_auth;
@@ -170,7 +171,6 @@ mod review_evidence_paths;
 mod review_evidence_writers;
 mod review_failed_reviewer_hold;
 mod review_gate_audit;
-
 mod review_gate_multi_package;
 mod review_held_resume;
 mod review_ledger;
@@ -218,10 +218,6 @@ mod worker_exit_diagnostic;
 mod worker_fixture;
 mod workspace_seed;
 mod worktree_reclaim;
-
-// `readiness/` has no `mod.rs`; its one file is mounted here by path.
-#[path = "readiness/population.rs"]
-mod readiness_population;
 
 /// A top-level file that no `mod` line declares is never compiled, so its tests
 /// would silently not run. Fail and name it instead.

@@ -9,25 +9,22 @@
 // Integration fixtures unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used, missing_docs)]
 
+mod apply_probe;
+mod audit_support;
+mod build_sandbox;
 #[cfg(target_os = "linux")]
 #[path = "../support/git.rs"]
 mod git_test_support;
-
+mod linux_credentials;
 mod linux_landlock;
+mod linux_masks;
 mod linux_runtime_ipc;
 mod linux_sandbox;
-mod macos_compile;
-mod macos_sandbox;
-
-mod apply_probe;
-
-mod audit_support;
-mod build_sandbox;
-mod linux_credentials;
-mod linux_masks;
 mod macos_audit;
 mod macos_audit_support;
+mod macos_compile;
 mod macos_provider;
+mod macos_sandbox;
 mod macos_spawn;
 mod path_identity;
 mod script_sandbox;

@@ -59,52 +59,29 @@
 //! Tier: composing. Names: task, run, automation, plugin.
 
 mod automation_port;
-
 mod body_history;
-
 mod change_probe;
-
 mod completion;
-
 mod crud;
-
 mod dashboard;
-
 mod delete;
-
 mod demoted;
-
 mod distributed_port;
-
 mod job_port;
-
 mod job_step;
-
 mod listing;
-
 mod mint;
-
 mod operation;
-
 mod projection;
-
 mod read;
-
 mod retired;
-
-mod schedule_edit;
-
-mod scheduler;
-
-mod setting;
-
-mod state;
-
-mod step_observation;
-
-mod toggle;
-
 mod schedule_display;
+mod schedule_edit;
+mod scheduler;
+mod setting;
+mod state;
+mod step_observation;
+mod toggle;
 
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
@@ -330,7 +307,9 @@ struct AutoTaskApp;
 
 impl App for AutoTaskApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

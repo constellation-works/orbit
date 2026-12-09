@@ -16,11 +16,13 @@ pub const ROUTINE_SCHEMA_VERSION: u32 = 1;
 
 /// Prefix for job catalog target references (`job:<name>`).
 pub const ROUTINE_JOB_TARGET_PREFIX: &str = "job:";
+
 /// Prefix reserved for activity references. Not dispatchable in v1: run
 /// dispatch is job-shaped (`submit_pipeline_run` resolves jobs by name),
 /// so activities are fired by wrapping them in a one-step job in the same
 /// source workspace.
 pub const ROUTINE_ACTIVITY_TARGET_PREFIX: &str = "activity:";
+
 /// Prefix reserved for script references. A routine never names a script
 /// directly: the script runs as a step of a job the routine targets, so
 /// the scheduler gains no execution surface of its own.

@@ -22,7 +22,6 @@
 
 mod account;
 mod admission;
-
 mod consumer;
 #[cfg(any(test, feature = "test-support"))]
 mod fixture;

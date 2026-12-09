@@ -25,6 +25,7 @@ pub(in super::super) struct Subject<'a> {
     pub(in super::super) host: &'a AttentionHost,
     pub(in super::super) now: DateTime<Utc>,
 }
+
 impl Subject<'_> {
     pub(in super::super) fn item(
         &self,
@@ -36,6 +37,7 @@ impl Subject<'_> {
     ) -> AttentionItem {
         self.item_for(kind, &json!(self.task.id), since, reason, detail, next)
     }
+
     /// Like [`Self::item`], with an explicit identity `subject` (a decision
     /// request id) in place of the task id.
     pub(super) fn item_for(
@@ -64,6 +66,7 @@ impl Subject<'_> {
             fingerprint: String::new(),
         }
     }
+
     /// A next action naming a standalone tool (not a family operation).
     /// `tool` must be a callable tool name; family operations go through
     /// [`Self::family_tool_next`] so the stored `tool` is the family a
@@ -86,6 +89,7 @@ impl Subject<'_> {
             also: Vec::new(),
         }
     }
+
     /// A next action naming one action of a tool family: `tool` is the
     /// callable family, `input` carries its `action`, and `command` keeps
     /// the CLI verb form (`cli_verb`, such as `task requeue`). Arguments
@@ -114,6 +118,7 @@ impl Subject<'_> {
             also: Vec::new(),
         }
     }
+
     pub(super) fn show_next(&self) -> AttentionNext {
         self.tool_next("orbit.task.show", "Inspect the task")
     }
@@ -136,6 +141,7 @@ fn hold_description(hold: &PilotAdmissionHold) -> (&'static str, Option<String>)
         PilotAdmissionHold::NativeOs(_) => ("native_os", None),
     }
 }
+
 pub(super) fn decision_answers(
     subject: &Subject<'_>,
     request: &DecisionRequest,

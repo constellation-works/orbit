@@ -7,6 +7,7 @@
 //! terminal settlement or the handoff the owner accepted from it. A run with
 //! the same id in this machine's own store is a different run and proves
 //! nothing about it.
+
 use orbit_common::OrbitError;
 use orbit_engine::HostEnvironment;
 use orbit_engine::PullRequestStatus;

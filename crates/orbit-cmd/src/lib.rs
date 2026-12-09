@@ -31,37 +31,22 @@
 orbit_common::isolate_test_process!();
 
 pub mod agent_rules;
-
 pub mod doctor_host;
-
 pub mod hosts;
-
 #[cfg(target_os = "linux")]
 pub mod linux_host;
-
 pub mod log_format;
-
 pub mod mcp_client;
-
 mod migrate;
-
 mod registry;
-
 pub mod service_environment;
-
 mod task;
-
 #[cfg(feature = "test-support")]
 pub mod test_support;
-
 pub mod update;
-
 mod worker_coordination;
-
 mod workspace_catalog;
-
 pub mod workspace_rebind;
-
 pub mod workspace_removal;
 
 pub use doctor_host::doctor_host;

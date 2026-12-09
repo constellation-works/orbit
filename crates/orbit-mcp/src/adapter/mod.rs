@@ -6,10 +6,8 @@ mod dispatch;
 mod presentation;
 pub(crate) mod schema;
 mod structured;
-
 #[cfg(test)]
 mod test_support;
-
 #[cfg(test)]
 mod tests;
 

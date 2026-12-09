@@ -27,6 +27,7 @@ use crate::app::task::EngineHostPort;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 
 const RECONCILED: &str = "recovery_context_reconciled";
+
 const RUN_WINDOW: usize = 128;
 
 /// Reconcile before taking an admitting snapshot. Observational readiness does

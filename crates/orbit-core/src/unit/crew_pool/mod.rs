@@ -31,7 +31,10 @@ mod claim;
 mod draw;
 #[cfg(feature = "test-support")]
 mod draw_quantile;
+mod experiment_pool;
+mod filing_tags;
 mod host_os_wait;
+mod host_provider_hold;
 mod model_refusal;
 mod pool;
 mod port;
@@ -40,10 +43,6 @@ mod purpose;
 mod selection_checkpoint;
 mod task_type;
 mod write_back;
-
-mod experiment_pool;
-mod filing_tags;
-mod host_provider_hold;
 
 pub(crate) use activity::{
     complexity_pool_activity_crew, final_recovery_crew, purpose_activity_crew,

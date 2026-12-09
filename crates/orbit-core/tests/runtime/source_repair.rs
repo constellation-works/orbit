@@ -7,6 +7,8 @@ mod association;
 mod base_only_merge;
 #[path = "source_repair/board_decision.rs"]
 mod board_decision;
+#[path = "source_repair/completion.rs"]
+mod completion;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]
@@ -23,16 +25,12 @@ mod failed_publication;
 mod failed_successors;
 #[path = "source_repair/fixture.rs"]
 mod fixture;
-
-#[path = "source_repair/completion.rs"]
-mod completion;
 #[path = "source_repair/generations.rs"]
 mod generations;
 #[path = "source_repair/handoff_landing.rs"]
 mod handoff_landing;
 #[path = "source_repair/handoff_requeue.rs"]
 mod handoff_requeue;
-
 #[path = "source_repair/held_observation.rs"]
 mod held_observation;
 #[path = "source_repair/held_publication.rs"]
@@ -61,7 +59,6 @@ mod replay;
 mod resumed_in_place;
 #[path = "source_repair/resumed_recovery.rs"]
 mod resumed_recovery;
-
 #[path = "source_repair/retained_edit.rs"]
 mod retained_edit;
 #[path = "source_repair/retired_failure_handoff.rs"]

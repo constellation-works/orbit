@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::tool_fields::optional_u32;
+
 pub(super) fn readiness(
     runtime: &OrbitRuntime,
     session: &ToolSessionContext,

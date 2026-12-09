@@ -5,7 +5,6 @@ mod gates;
 mod history;
 mod model;
 mod options;
-
 mod summary;
 
 pub use binding::*;

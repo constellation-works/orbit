@@ -1,6 +1,7 @@
 //! The failure breaker's state machine against an injected clock [ORB-15639]:
 //! backoff arithmetic and half-open admission are pure, and a boundary test
 //! cannot step a real drain's clock through a cooldown.
+
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_store::contract::PullFailureStreak;
 use orbit_types::workflow::PullBreaker;

@@ -24,19 +24,26 @@ use crate::app::task::pilot::{
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort};
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
+
 const HARD_MAX_PARTITION_SIZE: usize = 5;
+
 const DEFAULT_MAX_TASKS: usize = 50;
+
 const HARD_MAX_TASKS: usize = 500;
+
 pub(super) const NO_DIFF_TAGS: [&str; 2] = ["no-diff-needed", "no-diff-expected"];
+
 /// Cap on individually itemized `excluded` entries in routine discovery output.
 /// Automatic-mode exclusions still carry full counts by reason; this bounds
 /// only the per-task sample so evidence size stops scaling with terminal
 /// workspace history [ORB-11244].
 pub(super) const MAX_EXCLUDED_SAMPLE: usize = 20;
+
 /// A task the workspace's PR pipeline could not deliver: no Git remote of the
 /// checkout names a network host. Preparing it would only stage work that
 /// fails at `pr_open`.
 pub(super) const PR_FORGE_REMOTE_MISSING: &str = "pr_forge_remote_missing";
+
 /// A task assigned to a human crew: operator work the pilot never assesses,
 /// warns on or holds.
 pub(super) const HUMAN_CREW_EXCLUSION: &str = "human_crew";

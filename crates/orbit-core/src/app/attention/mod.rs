@@ -20,25 +20,15 @@
 //! Tier: composing. Names: task, run, notice, resident, routine.
 
 mod drain_keeper_source;
-
 mod host;
-
 mod notice_source;
-
 mod provider_source;
-
 pub(super) mod query;
-
 mod routine_source;
-
 mod runtime_source;
-
 mod source;
-
 mod stale_base_source;
-
 mod wait;
-
 mod wait_grant;
 
 use orbit_common::governance::attention::AttentionVerb;
@@ -89,7 +79,9 @@ struct AttentionApp;
 
 impl App for AttentionApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

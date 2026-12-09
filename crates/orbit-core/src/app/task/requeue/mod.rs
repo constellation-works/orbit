@@ -65,6 +65,7 @@
 //! The decision and preservation records are written by `system`, since the
 //! published-owner resume trusts only Orbit's own records; the operator's
 //! name and reason are on the status change and its comment.
+
 mod authentication;
 mod candidate;
 mod operator;

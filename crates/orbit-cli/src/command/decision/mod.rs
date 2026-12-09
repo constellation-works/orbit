@@ -17,7 +17,6 @@
 //! apply tool the same way, refused from agent envelopes in core.
 
 mod answer;
-
 mod apply_tool;
 mod channel_list;
 mod channel_register;

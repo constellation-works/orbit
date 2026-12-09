@@ -92,12 +92,17 @@ mod orphaned_fixture_children {
     use std::time::Instant;
 
     const DIR_ENV: &str = "ORBIT_ORPHAN_FIXTURE_DIR";
+
     const CHATTY_SECS_ENV: &str = "ORBIT_CHATTY_CHILD_SECS";
+
     const CHATTY_MILLIS_ENV: &str = "ORBIT_CHATTY_CHILD_MILLIS";
+
     const CHATTY_FIRST_PRINT_DELAY_ENV: &str = "ORBIT_CHATTY_CHILD_FIRST_PRINT_DELAY_MS";
+
     /// Long enough that a survivor is unmistakable, short enough that a failed
     /// run does not leave processes for long.
     const SURVIVOR_SECS: &str = "120";
+
     const BOUND: Duration = Duration::from_secs(20);
 
     fn reexec(entry: &str, dir: &Path) -> Command {
@@ -449,6 +454,7 @@ mod durability_syncs {
     use orbit_common::test_env::{assert_child_test_passed, require_durable_syncs, run_child_test};
 
     const CHILD: &str = "durability_syncs::sync_probe_child";
+
     const EXPECT: &str = "ORBIT_DURABILITY_PROBE_EXPECT";
 
     #[test]

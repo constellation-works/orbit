@@ -10,18 +10,28 @@ use crate::task::{
 };
 
 pub const TASK_ARTIFACT_SCHEMA_VERSION: u32 = 1;
+
 /// Maximum representable allocator value, no longer the five-digit boundary.
 pub const ORB_TASK_ID_MAX: u32 = u32::MAX;
 
 pub const TASK_ENVELOPE_FILE_NAME: &str = "task.yaml";
+
 pub const TASK_DESCRIPTION_FILE_NAME: &str = "description.md";
+
 pub const TASK_ACCEPTANCE_FILE_NAME: &str = "acceptance.md";
+
 pub const TASK_PLAN_FILE_NAME: &str = "plan.md";
+
 pub const TASK_EXECUTION_SUMMARY_FILE_NAME: &str = "execution-summary.md";
+
 pub const TASK_EVENTS_FILE_NAME: &str = "events.jsonl";
+
 pub const TASK_COMMENTS_FILE_NAME: &str = "comments.jsonl";
+
 pub const TASK_ARTIFACTS_DIR_NAME: &str = "artifacts";
+
 pub const TASK_ARTIFACT_MANIFEST_FILE_NAME: &str = "manifest.yaml";
+
 pub const TASK_ARTIFACT_FILES_DIR_NAME: &str = "files";
 
 /// The relation types whose edges form a reachability family, and can

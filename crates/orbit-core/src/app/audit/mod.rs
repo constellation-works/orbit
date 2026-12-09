@@ -174,7 +174,9 @@ struct AuditApp;
 
 impl App for AuditApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

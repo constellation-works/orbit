@@ -36,8 +36,10 @@ use crate::OrbitRuntime;
 
 /// Tag every automation stall record carries.
 const AUTOMATION_TAG: &str = "automation";
+
 /// Tag identifying a rewritten branch history.
 const DIVERGENCE_TAG: &str = "history-diverged";
+
 /// Last-resort tag when a workspace's vocabulary knows none of the others.
 const FALLBACK_TAG: &str = "other";
 

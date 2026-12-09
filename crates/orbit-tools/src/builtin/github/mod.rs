@@ -1,19 +1,17 @@
-mod common;
-mod streaming;
-
 pub mod auth;
+mod common;
 pub mod dependabot_alerts;
 mod diagnostic;
+pub(crate) mod landing;
 mod log_cache;
 pub mod logs;
 mod nextest_regions;
 pub mod pr_list;
 pub mod repo;
 pub mod run;
+mod streaming;
 pub mod task_prs;
 pub(crate) mod throttle;
-
-pub(crate) mod landing;
 
 use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;

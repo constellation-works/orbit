@@ -48,6 +48,7 @@ mod unix {
 
     /// How often the server looks at its stop flag while no call arrives.
     const POLL: Duration = Duration::from_millis(100);
+
     /// How long the host waits for a connected caller's request frame, and
     /// for a caller to take its response.
     const FRAME_TIMEOUT: Duration = Duration::from_secs(30);

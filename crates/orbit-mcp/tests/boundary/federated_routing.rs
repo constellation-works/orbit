@@ -439,6 +439,7 @@ mod task_route {
     use super::*;
 
     const LOCAL_MACHINE: &str = "hm_local";
+
     const DOWN_MACHINE: &str = "hm_down";
 
     fn snapshot(machine_id: &str, workspaces: &[(&str, &str)]) -> DestinationSnapshot {
@@ -1041,6 +1042,7 @@ mod notice_aggregation {
     use orbit_types::workspace::WorkspaceStatus;
 
     const OTHER_MACHINE: &str = "hm_other";
+
     const DOWN_MACHINE: &str = "hm_down";
 
     fn snapshot(

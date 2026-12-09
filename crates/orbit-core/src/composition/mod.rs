@@ -1,7 +1,6 @@
 //! Composition root joining resolved configuration, the runtime kernel, and adapters.
 
 mod core;
-
 mod opening;
 mod runtime;
 mod services;

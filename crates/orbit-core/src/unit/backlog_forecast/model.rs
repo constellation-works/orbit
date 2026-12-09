@@ -76,6 +76,7 @@ use crate::unit::statistics::SplitMix64;
 /// `SCORED_FORECASTS`), instead of dropping current-model evidence older
 /// than 60 hourly rows [ORB-31383].
 pub(super) const MODEL_VERSION: u32 = 25;
+
 /// The revision of each backlog-forecast-v2 factor this model applies;
 /// `None` for one not yet modelled.
 pub(super) const ADMISSION_FACTORS: [(&str, Option<u32>); 5] = [
@@ -85,16 +86,20 @@ pub(super) const ADMISSION_FACTORS: [(&str, Option<u32>); 5] = [
     ("resource_fit", Some(1)),
     ("regression_rework", Some(3)),
 ];
+
 /// Simulated drains per forecast.
 pub(super) const ITERATIONS: usize = 1_000;
+
 /// Each mode-preserving pool requires this many completed deliveries.
 pub(super) const MIN_CELL_SAMPLES: usize = 5;
+
 /// A per-metric range (tokens or USD) resting on fewer measured samples
 /// than this is thin: disclosed beside the range and counted in coverage.
 /// It shares the cell minimum, so one measured sample (p50 == p90 by
 /// construction) is always thin. Zero samples are not thin; they are the
 /// separate `uncovered_model` / `uncosted` cases.
 pub(super) const MIN_METRIC_SAMPLES: usize = MIN_CELL_SAMPLES;
+
 pub(super) const FORECAST_SEED: u64 = 0x0b17_f0ec_a57d_2026;
 
 /// One completed delivery: a done task with linked invocations since its
@@ -118,9 +123,11 @@ impl CellRow for Delivery {
     fn complexity(&self) -> &str {
         &self.complexity
     }
+
     fn crew(&self) -> Option<&str> {
         self.crew.as_deref()
     }
+
     fn review_mode(&self) -> ReviewMode {
         self.review_mode
     }
@@ -329,6 +336,7 @@ impl Draw {
         tokens: Some(0.0),
         usd: Some(0.0),
     };
+
     pub(super) const MISSING: Self = Self {
         hours: None,
         tokens: None,

@@ -19,7 +19,9 @@ use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{BrokerDispatch as _, BrokerRequest, EntryPoint};
 
 const POST: &str = "orbit.notice.post";
+
 const SHOW: &str = "orbit.notice.show";
+
 const CLOSE: &str = "orbit.notice.close";
 
 /// The owner side: the owner's public tools on a real store, carrying the

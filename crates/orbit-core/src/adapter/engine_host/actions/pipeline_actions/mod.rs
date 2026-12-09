@@ -3,7 +3,6 @@
 //! and the other pipeline actions live in `app::run::pipeline_action`.
 
 mod invoke;
-
 #[cfg(test)]
 mod tests;
 

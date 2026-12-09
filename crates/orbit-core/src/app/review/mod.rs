@@ -29,50 +29,28 @@
 //! Tier: core. Names: task, run, automation.
 
 mod admission;
-
 mod automation_port;
-
 mod candidate_size_port;
-
 mod cargo_target;
-
 mod coverage;
-
 pub(crate) mod crew;
-
 mod dashboard;
-
-mod distributed_port;
-
-pub(crate) mod evidence;
-
-pub(crate) mod flaky;
-
-mod fulfilment;
-
-pub(crate) mod gate;
-
-mod handoff;
-
-mod landing;
-
-mod landing_dispatch_port;
-
-pub(crate) mod ledger;
-
-mod projection;
-
-pub(crate) mod reconciliation;
-
-mod scenario_row;
-
-mod switches;
-
-mod task_port;
-
 mod distributed_gate;
-
+mod distributed_port;
+pub(crate) mod evidence;
+pub(crate) mod flaky;
+mod fulfilment;
+pub(crate) mod gate;
+mod handoff;
+mod landing;
+mod landing_dispatch_port;
+pub(crate) mod ledger;
 pub(crate) mod operator_input;
+mod projection;
+pub(crate) mod reconciliation;
+mod scenario_row;
+mod switches;
+mod task_port;
 
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
@@ -287,7 +265,9 @@ struct ReviewApp;
 
 impl App for ReviewApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

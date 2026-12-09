@@ -15,10 +15,12 @@ use crate::app::run::WorkerScopeCgroup;
 
 /// The audit row a supervisor writes when it reaps its worker.
 pub(crate) const WORKER_EXIT_AUDIT: &str = "pipeline.worker.exited";
+
 /// Kernel `comm` of the user or system manager. `systemctl stop` and an
 /// operator shutdown deliver the signal through that process. A direct
 /// `kill` or `systemctl` comm, and `systemd-oomd`, are not this sender.
 const HOST_MANAGER_SENDER: &str = "systemd";
+
 /// The audit row a supervisor writes when its worker claims the run; it
 /// carries the worker's scope.
 pub(crate) const WORKER_CLAIM_AUDIT: &str = "pipeline.worker.claimed";

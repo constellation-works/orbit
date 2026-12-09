@@ -75,17 +75,14 @@ mod execution_env;
 mod layering;
 #[path = "review_layers/machine.rs"]
 mod machine;
-
 #[path = "machine_web_setting.rs"]
 mod machine_web_setting;
 #[path = "review_layers/operation.rs"]
 mod operation;
 #[path = "config_paths/plugin_enablement.rs"]
 mod plugin_enablement;
-
 #[path = "regression_layer.rs"]
 mod regression_layer;
-
 #[path = "default_crew/seed.rs"]
 mod seed;
 

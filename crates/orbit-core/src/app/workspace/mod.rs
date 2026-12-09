@@ -11,27 +11,16 @@
 //! doctor, host.
 
 mod gitignore;
-
 mod host_workspace;
-
 mod listing;
-
 mod live_run;
-
 mod migrate;
-
 mod preset;
-
 mod product_profile;
-
 mod register;
-
-mod replica_report;
-
 mod registry;
-
+mod replica_report;
 mod sync;
-
 mod tasks;
 
 use chrono::{DateTime, Utc};
@@ -410,7 +399,9 @@ struct WorkspaceApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for WorkspaceApp<'a> {
     type Command = Command<'a>;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

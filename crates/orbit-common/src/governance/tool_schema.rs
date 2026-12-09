@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 /// Shared concise description for MCP `workspace` selector parameters.
 pub const WORKSPACE_SELECTOR_DESCRIPTION: &str = "Workspace selector from orbit_workspace_list.";
+
 /// JSON Schema `pattern` for a provenance `model` value.
 ///
 /// Mirrors `infer_agent_family_from_model` in `orbit-types`: a canonical

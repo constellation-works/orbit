@@ -10,8 +10,11 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use super::*;
 
 const PIPELINE_WAIT_DEFAULT_TIMEOUT_SECONDS: u64 = 3600;
+
 const PIPELINE_WAIT_MAX_TIMEOUT_SECONDS: u64 = 86400;
+
 const PIPELINE_WAIT_DEFAULT_POLL_SECONDS: u64 = 5;
+
 pub(super) const PIPELINE_WAIT_MIN_POLL_SECONDS: u64 = 1;
 
 /// Worker processes this process's startup observers have reaped [ORB-16033].

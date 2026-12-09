@@ -48,50 +48,38 @@ orbit_common::isolate_test_process!();
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod adapter;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod adapter;
 pub mod app;
-
-mod fan_out;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod bootstrap;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod bootstrap;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod composition;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod composition;
-
+mod fan_out;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod migrate;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod migrate;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod runtime;
-
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod runtime;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod unit;
-
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod unit;
 
@@ -106,6 +94,7 @@ pub mod test_support {
             release, reserve, review_reset, settle, update_reconciliation,
         };
     }
+
     /// Checkpoint operations for CLI lifecycle fixtures.
     pub mod automation_checkpoint {
         pub use orbit_automation::checkpoint::{commit_state, initialize, stall};
@@ -340,11 +329,9 @@ pub(crate) use unit::workspace_auto::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 #[cfg(test)]
 #[path = "../tests/support/admission.rs"]
 mod admission_test_support;
-
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]
 mod git_test_support;
-
 #[cfg(test)]
 #[path = "../tests/support/task_params.rs"]
 mod task_params_test_support;

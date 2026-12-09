@@ -15,23 +15,14 @@
 //! Tier: composing. Names: task, automation.
 
 mod audit;
-
-mod automation_port;
-
 mod authority;
-
+mod automation_port;
 mod close;
-
 mod limit;
-
 mod operation;
-
 mod post;
-
 mod read;
-
 mod resident_port;
-
 #[cfg(feature = "test-support")]
 mod test_support;
 
@@ -253,7 +244,9 @@ struct NoticeApp;
 
 impl App for NoticeApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

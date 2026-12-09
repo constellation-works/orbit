@@ -4,6 +4,7 @@
 //! log uses JSON Lines and a stable advisory-lock sidecar because appends and
 //! resolutions must remain ordered across processes.
 
+pub(crate) mod auto_task;
 pub(crate) mod executor_def_store;
 pub(crate) mod friction_store;
 pub(crate) mod policy_def_store;
@@ -12,5 +13,3 @@ pub(crate) mod skill_store;
 pub(crate) mod task_bundle;
 pub(crate) mod workspace_binding;
 pub(crate) mod yaml;
-
-pub(crate) mod auto_task;

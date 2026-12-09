@@ -13,39 +13,22 @@
 //! Tier: composing. Names: task, run, codebase, agent.
 
 mod assignment;
-
 mod capture;
-
 mod dashboard;
-
 mod definition;
-
 mod distributed_port;
-
-mod job_port;
-
-mod lifecycle;
-
-mod operation;
-
-mod overlay;
-
 mod enrollment;
-
+mod job_port;
+mod lifecycle;
+mod operation;
+mod overlay;
 mod promotion;
-
 mod readout;
-
 mod record;
-
 mod run_policy;
-
 mod skill;
-
 mod tag_instruction_port;
-
 mod task_port;
-
 mod view;
 
 use chrono::{DateTime, Datelike, Days, Utc};
@@ -147,7 +130,9 @@ struct ExperimentApp<'a, T>(PhantomData<&'a T>);
 
 impl<'a, T: 'a> App for ExperimentApp<'a, T> {
     type Command = Command<'a, T>;
+
     type Outcome = Outcome<T>;
+
     type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {

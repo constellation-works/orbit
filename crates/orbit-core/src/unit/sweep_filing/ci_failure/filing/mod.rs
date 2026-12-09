@@ -50,11 +50,15 @@ pub(crate) use orbit_types::task::CI_FAILURE_KEY_TAG_PREFIX;
 /// The endings must never collapse into one another, and none of them is a
 /// CI pass.
 const OUTCOME_CAPABILITY_UNAVAILABLE: &str = "capability_unavailable";
+
 const OUTCOME_NO_CURRENT_FAILURE: &str = "no_current_failure";
+
 const OUTCOME_CURRENT_FAILURES: &str = "current_failures";
+
 /// [ORB-15517] Current failures exist, but every one waits on evidence a
 /// later sweep can complete; nothing was filed and nothing failed.
 const OUTCOME_DEFERRED: &str = "deferred";
+
 /// Collection's hint that GitHub rate-limited its reads; its snapshot carries
 /// `rate_limit` with the not-before, and filing reports [`OUTCOME_DEFERRED`].
 const OUTCOME_HINT_RATE_LIMITED: &str = "rate_limited";
@@ -65,11 +69,15 @@ const SUPPORTED_SCHEMA_VERSION: u64 = 2;
 /// Title prefix on every task this step files, so a sweep-filed task is
 /// identifiable in a backlog listing without reading its tags.
 pub(super) const CI_FAILURE_SWEEP_TITLE_PREFIX: &str = "[ci-failure-sweep] ";
+
 const DEFAULT_MAX_TASKS: u64 = 5;
+
 const MAX_MAX_TASKS: u64 = 20;
+
 /// Log bytes carried into a task description. `collect_ci_evidence` has already
 /// bounded and redacted the excerpt; this is a second, tighter bound so a
 /// description stays a readable brief.
 pub(super) const DESCRIPTION_LOG_BYTES: usize = 4_000;
+
 /// Runs listed per cluster in the description.
 pub(super) const MAX_LISTED_RUNS: usize = 6;

@@ -274,7 +274,9 @@ struct FrictionApp;
 
 impl App for FrictionApp {
     type Command = Command;
+
     type Outcome = Outcome;
+
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {

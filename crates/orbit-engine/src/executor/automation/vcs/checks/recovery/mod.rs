@@ -6,11 +6,8 @@
 //! name.
 
 mod act;
-
 mod classify;
-
 mod dependency;
-
 mod state;
 
 pub(in crate::executor::automation::vcs) use act::recover_failed_checks;

@@ -1336,6 +1336,7 @@ impl Replay {
     /// The incident's selector: a test that skips inside the agent sandbox.
     pub(crate) const SELECTOR: &'static str =
         "cargo test -p orbit-cli --test process cli_ctrl_c_during_proc_spawn_reports_interrupt";
+
     pub(crate) const TEST: &'static str = "cli_ctrl_c_during_proc_spawn_reports_interrupt";
 
     pub(crate) fn new() -> Self {

@@ -40,6 +40,7 @@ use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{MAX_DRAIN_WINDOW_SECONDS, validate_drain_window};
 
 const EXTEND_REQUEST_AUDIT: &str = "pipeline.run.window_extend.requested";
+
 const EXTEND_COMPLETION_AUDIT: &str = "pipeline.run.window_extend.completed";
 
 /// The governed-operation id this control is authorized under, shared with

@@ -14,8 +14,10 @@ use super::is_iso_date;
 
 /// Deadline for one local streaming Git history or tree scan.
 const GIT_SCAN_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Maximum stdout bytes a streaming Git listing/log scan may write to its temp file.
 const GIT_LISTING_LIMIT: u64 = 256 * 1024 * 1024;
+
 /// How often supervision checks the temp-file size limit.
 const GIT_LIMIT_POLL: Duration = Duration::from_millis(20);
 

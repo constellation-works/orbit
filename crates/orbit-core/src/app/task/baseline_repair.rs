@@ -44,8 +44,10 @@ use crate::app::task::TaskRecords;
 
 /// External ref system that keys a repair task by its command and failures.
 const BASELINE_RED_REF_SYSTEM: &str = "baseline-red";
+
 /// Tag on every repair task the tick files.
 pub(crate) const BASELINE_RED_REPAIR_TAG: &str = "baseline-red-repair";
+
 /// Hex digits of the key digest kept in the external ref.
 const KEY_DIGITS: usize = 24;
 

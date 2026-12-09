@@ -9,9 +9,7 @@ pub mod browser_kit;
 pub mod clock;
 pub mod codebase;
 pub mod config;
-
 pub(crate) mod confirmation;
-
 pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;

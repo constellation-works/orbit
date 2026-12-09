@@ -24,22 +24,27 @@ use crate::{
 ///
 /// The former `attention.age_bump_hours` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_AGE_BUMP_HOURS: [u32; 2] = [24, 72];
+
 /// Failed-run lookback, in hours.
 ///
 /// The former `attention.run_window_hours` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_RUN_WINDOW_HOURS: u32 = 48;
+
 /// Wall-clock minutes after which a running run counts as stuck.
 ///
 /// The former `attention.run_stuck_after_minutes` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_RUN_STUCK_AFTER_MINUTES: u32 = 120;
+
 /// Provider CI read cache lifetime, in seconds.
 ///
 /// The former `attention.ci_cache_seconds` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_CI_CACHE_SECONDS: u64 = 60;
+
 /// Per-source read deadline, in seconds.
 ///
 /// The former `attention.source_timeout_seconds` default, fixed when the key was removed [ORB-22808].
 pub(super) const ATTENTION_SOURCE_TIMEOUT_SECONDS: u64 = 10;
+
 /// Maximum candidates one workspace contributes.
 ///
 /// The former `attention.per_workspace_item_cap` default, fixed when the key was removed [ORB-22808].

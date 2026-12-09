@@ -5,10 +5,8 @@ mod auto_concurrency;
 mod auto_task;
 pub mod automation;
 mod child_dispatch;
-
 mod ci_dependency_evidence;
 mod ci_evidence;
-
 mod commit_message;
 mod completion_hold;
 mod crew_purpose;
@@ -23,9 +21,7 @@ pub mod handoff;
 mod host_evidence;
 mod image_input;
 mod job;
-
 mod pilot_note;
-
 mod post_deploy;
 mod pr_recovery;
 mod reconciliation;

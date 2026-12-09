@@ -45,8 +45,10 @@ use crate::unit::store_opener::StoreOpener;
 
 /// Largest preset file Orbit reads.
 const MAX_PRESET_BYTES: u64 = 256 * 1024;
+
 /// Where the applied preset is recorded, under the workspace `.orbit` root.
 const APPLIED_PRESET_FILE: &str = "state/workspace-preset.json";
+
 const APPLIED_PRESET_SCHEMA_VERSION: u32 = 1;
 
 /// Top-level keys a preset might use to ask for plugin consent. Each is

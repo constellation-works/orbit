@@ -3,6 +3,7 @@
 
 /// Prefix bytes inspected per blob for binary NUL detection.
 const BINARY_SNIFF_BYTES: usize = 8192;
+
 /// Leading lines scanned for generated-file header markers.
 const GENERATED_HEADER_LINES: usize = 10;
 

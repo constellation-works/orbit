@@ -4,33 +4,19 @@
 //! shares, plus the live drain and leaf-run reads they share.
 
 mod adopt;
-
 mod approvals;
-
 mod automation_port;
-
 mod classify;
-
 mod drains;
-
 mod idle_with_work;
-
 mod job_port;
-
 mod limiter;
-
 mod live_agents;
-
 mod mode;
-
 mod pilot_coordination;
-
 mod readiness;
-
 mod task_port;
-
 mod wave;
-
 mod window;
 
 pub(crate) use adopt::adopt_orphaned_deliveries;

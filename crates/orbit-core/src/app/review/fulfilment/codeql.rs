@@ -28,20 +28,28 @@ use crate::app::task::recovery_checkout_path;
 
 /// The only `codeql` command a fulfilment runs, relative to the held checkout.
 const CODEQL_SCRIPT: &str = "scripts/codeql-rust-local.sh";
+
 /// Published copy of [`CODEQL_SCRIPT`], pinned to release `v0.54.0`.
 /// That URL returned the script in this checkout (HTTP 200, no fragment).
 const CODEQL_SCRIPT_SOURCE: &str = "https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh";
+
 /// Ceiling for one CodeQL run: toolchain preparation, extraction, analysis.
 const CODEQL_TIMEOUT_MS: u64 = 3 * 60 * 60 * 1000;
+
 /// Captured output kept per stream in the log artifact.
 const MAX_CAPTURED_STREAM_BYTES: usize = 128 * 1024;
+
 /// The script's own markers: where it keeps this run, and that analysis ran.
 const RUN_DIRECTORY_MARKER: &str = "codeql-rust-local: run directory: ";
+
 const ANALYSIS_COMPLETED_MARKER: &str = "codeql-rust-local: analysis completed";
+
 /// [ORB-18660] Results summarized for the repair; the rest are counted.
 const MAX_SUMMARIZED_RESULTS: usize = 50;
+
 /// Data-flow steps kept per result: the first ones and the sink.
 const MAX_FLOW_STEPS: usize = 8;
+
 /// Bytes kept of each message or path taken from the SARIF, so the
 /// summarized results stay well inside the task artifact size limit.
 const MAX_SARIF_TEXT_BYTES: usize = 512;

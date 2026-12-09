@@ -20,6 +20,7 @@ use crate::app::task::records::TaskRecords;
 use crate::app::task::transient_infra::PRESERVATION_FAULT;
 
 const SECRET_PASSWORD: &str = "supersecretpassword";
+
 const SECRET_TOKEN: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
 #[test]

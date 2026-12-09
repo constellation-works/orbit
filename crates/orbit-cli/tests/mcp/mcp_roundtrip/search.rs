@@ -1,4 +1,5 @@
 //! The six-term duplicate-check regression through CLI, tool dispatch and MCP.
+
 use super::*;
 
 #[test]

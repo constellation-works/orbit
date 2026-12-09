@@ -54,6 +54,7 @@ impl ResidentRight {
         Self::Config,
         Self::AutoTask,
     ];
+
     /// Every right name, in contract order.
     pub const ALL_NAMES: [&'static str; 11] = [
         "dispatch",
@@ -68,6 +69,7 @@ impl ResidentRight {
         "config",
         "auto_task",
     ];
+
     /// The right names, for refusal messages.
     pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh, recover, \
                                      promote_held, answer_triage, jobs, config or auto_task";

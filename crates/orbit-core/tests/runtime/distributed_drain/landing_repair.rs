@@ -19,24 +19,19 @@
 //! claimed output carries, and the pipeline resumes after that step, as the
 //! no-diff fixture does. Every other step is the shipped one.
 
-#[path = "landing_worker.rs"]
-mod worker;
-
-#[path = "landing_retry.rs"]
-mod retry;
-
-#[path = "requeued_claim.rs"]
-mod requeued;
-
 #[path = "owner_repair_fallback.rs"]
 mod owner_fallback;
-
+#[path = "requeued_claim.rs"]
+mod requeued;
+#[path = "landing_retry.rs"]
+mod retry;
+#[path = "unmet_criteria_landing.rs"]
+mod unmet_criteria;
 #[cfg(unix)]
 #[path = "landing_waiting.rs"]
 mod waiting;
-
-#[path = "unmet_criteria_landing.rs"]
-mod unmet_criteria;
+#[path = "landing_worker.rs"]
+mod worker;
 
 use orbit_core::unit::landing;
 use orbit_engine::ReviewGate;

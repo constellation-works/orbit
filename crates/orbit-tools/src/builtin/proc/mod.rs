@@ -1,7 +1,6 @@
 mod git_config;
 mod rustup_install;
 pub mod spawn;
-
 #[cfg(test)]
 mod tests;
 

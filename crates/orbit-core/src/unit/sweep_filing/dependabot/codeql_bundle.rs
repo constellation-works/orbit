@@ -35,15 +35,20 @@ use crate::unit::sweep_filing::{digest, display};
 
 /// Tag every bundle prerequisite carries.
 pub(super) const CODEQL_PREREQUISITE_TAG: &str = "codeql-bundle-prerequisite";
+
 /// Tag prefix of a prerequisite's host and hosted-version identity.
 const CODEQL_PREREQUISITE_KEY_PREFIX: &str = "codeql-bundle-prerequisite:";
+
 /// One `codeql` invocation: `version` answers in about a second and a suite
 /// resolves in about the same, so this only bounds a wedged CLI.
 const CODEQL_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Captured output kept per stream; a resolved suite lists a few hundred paths.
 const CODEQL_PROBE_OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
+
 /// Bytes of a query file read for its `@id`; metadata leads the file.
 const QUERY_HEADER_LIMIT: usize = 16 * 1024;
+
 /// Friction tags in preference order; the taxonomy may know only some.
 const FRICTION_TAGS: &[&str] = &["tooling", "other"];
 

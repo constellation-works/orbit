@@ -20,8 +20,11 @@ use crate::Store;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 const PARTITION: &str = "orbit-test-123456";
+
 const LOCK_TARGET: &str = "orbit.common.fs.file_lock";
+
 const STILL_WAITING: &str = "still waiting for advisory file lock; a holder may be hung";
+
 const HELD_PAST_THRESHOLD: &str = "advisory file lock held past its threshold";
 
 type Events = Arc<Mutex<Vec<BTreeMap<String, String>>>>;

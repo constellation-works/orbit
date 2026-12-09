@@ -36,6 +36,7 @@ use crate::unit::crew_pool::CODE_SCANNING_TAG;
 use crate::unit::sweep_filing::bounded_u64;
 
 const DEFAULT_MAX_GROUPS: u64 = 10;
+
 const MAX_GROUPS: u64 = 50;
 
 /// A per-alert task the consolidation can fold into a group.

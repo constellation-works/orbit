@@ -60,6 +60,7 @@ pub struct ExperimentSkillFile {
 impl ExperimentSkillBundle {
     /// Maximum raw bytes in one bundle; the whole claim also has a wire cap.
     pub const MAX_BYTES: usize = 64 * 1024;
+
     /// Maximum regular files in one bundle.
     pub const MAX_FILES: usize = 256;
 

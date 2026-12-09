@@ -22,10 +22,13 @@ use crate::unit::statistics;
 /// Days after completion a regression link is looked for, and the follow-up
 /// a task needs before it counts.
 const FOLLOW_UP_DAYS: i64 = 7;
+
 /// Tasks a bucket needs before its rate is drawn.
 const MIN_BUCKET_TASKS: usize = 10;
+
 /// Tasks a series needs before it is drawn by default.
 const MIN_SERIES_TASKS: usize = 30;
+
 /// Outcomes under which a drawn bucket is marked sparse.
 const SPARSE_OUTCOMES: usize = 5;
 

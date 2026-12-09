@@ -35,6 +35,7 @@ pub(super) const REVIEW_MIN_SUPPORT: usize = 30;
 /// Resamples per ranked row's interval, and the seed every row's resample
 /// starts from, so the same facts give the same interval on every request.
 const INTERVAL_DRAWS: usize = 1000;
+
 const INTERVAL_SEED: u64 = 0x7363_6f72_6563_6976;
 
 /// One weighted term of a role's score.

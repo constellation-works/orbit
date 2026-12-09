@@ -72,10 +72,13 @@ pub(crate) use super::pilot_coordination::{await_approval_pilot, record_proposed
 
 /// Most proposed tasks one pass pilots; the rest wait for the next pass.
 const MAX_CANDIDATES_PER_PASS: usize = 10;
+
 /// Bounded lists on the durable report; totals sit beside them.
 pub(super) const REPORTED_TASKS: usize = 20;
+
 /// How often a wait re-reads whether the drain's pilot is still live.
 pub(super) const PILOT_WAIT_POLL: Duration = Duration::from_secs(1);
+
 /// Longest a single wait may block, matching the `sleep` activity's bound.
 pub(super) const MAX_PILOT_WAIT_SECONDS: u64 = 3600;
 

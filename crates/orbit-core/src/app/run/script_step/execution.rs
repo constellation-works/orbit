@@ -19,6 +19,7 @@ use std::time::Duration;
 use super::step::{Refusal, refuse};
 use crate::OrbitRuntime;
 use crate::app::run::USER_BUS_LOCATOR_ENV_VARS;
+
 /// The timeout a step gets when neither the step nor the manifest sets one.
 const DEFAULT_SCRIPT_TIMEOUT_SECONDS: u64 = 600;
 

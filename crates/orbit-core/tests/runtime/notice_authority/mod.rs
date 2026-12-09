@@ -3,7 +3,6 @@
 //! rights, caps and limits, with an audit row for every write and refusal.
 
 mod managed_run;
-
 mod posting;
 
 use orbit_core::adapter::command::ToolEntryPoint;

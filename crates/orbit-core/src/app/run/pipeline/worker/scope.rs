@@ -60,6 +60,7 @@ pub(crate) use orbit_common::env_vars::ORBIT_WORKER_CONTAINMENT_STRICT as STRICT
 /// Error code on the diagnostic step of a run that failed after its worker
 /// scope hit a memory or task limit.
 pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit";
+
 /// Diagnostic code for a strict launch refused before any worker process ran.
 pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
 
@@ -67,7 +68,9 @@ pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_conta
 /// counters from a cgroup carrying it, so a worker that fell back to its
 /// parent's service cgroup never blames sibling work on its own run.
 const SCRIPT_SCOPE_UNIT_PREFIX: &str = "orbit-script-";
+
 const SYSTEMD_RUN: &str = "systemd-run";
+
 /// The kernel OOM preference every worker launches with, well above the
 /// user manager's 100 and the default 0 of the drain or service that launched
 /// it, so a worker process is always killed before them.

@@ -32,12 +32,16 @@ use crate::app::task::{TaskCrewPoolPort, TaskRecords};
 
 /// The actor every verdict write is attributed to.
 pub(crate) const FINDING_VERIFICATION_ACTOR: &str = "finding-verification";
+
 /// The trusted history event carrying a verdict record.
 const FINDING_VERIFIED_EVENT: &str = "finding_verified";
+
 /// The status event of a rejection by verification.
 const FINDING_REJECTED_EVENT: &str = "finding_rejected";
+
 /// First line of the verdict comment; the verdict follows in lowercase.
 const COMMENT_HEADER: &str = "finding-verification:";
+
 /// Version of [`FindingVerification`] persisted in history.
 pub const FINDING_VERIFICATION_SCHEMA_VERSION: u32 = 1;
 

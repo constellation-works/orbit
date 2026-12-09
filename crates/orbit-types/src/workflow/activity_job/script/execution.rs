@@ -4,26 +4,35 @@ pub mod script_refusal {
     /// No grant for this script name on this host (or its grant expired,
     /// or its row has no matching witness).
     pub const GRANT_MISSING: &str = "grant_missing";
+
     /// The grant was made at another digest than the bytes about to run.
     pub const GRANT_STALE: &str = "grant_stale";
+
     /// The manifest requests a capability the grant does not hold.
     pub const GRANT_INSUFFICIENT: &str = "grant_insufficient";
+
     /// A recorded interpreter path no longer resolves as it did at grant.
     pub const INTERPRETER_CHANGED: &str = "interpreter_changed";
+
     /// This host cannot apply the script profile (no Bubblewrap, no user
     /// namespaces, a nested sandbox, an unsupported platform or capability).
     pub const SANDBOX_UNAVAILABLE: &str = "script_sandbox_unavailable";
+
     /// A granted root, or the run's cwd tree, is missing, lies within a
     /// credential path, or fails the read (and, for a write root, write)
     /// probe the job's process makes before spawn.
     pub const ROOT_UNAVAILABLE: &str = "script_root_unavailable";
+
     /// A pull follower holds no grant made with `--follower`.
     pub const FOLLOWER_REFUSED: &str = "script_follower_refused";
+
     /// The manifest in the run's checkout no longer loads.
     pub const MANIFEST_INVALID: &str = "script_manifest_invalid";
+
     /// The step input fails the manifest's `input_schema_json`, or a
     /// templated argument does not render to one safe argv element.
     pub const INPUT_INVALID: &str = "script_input_invalid";
+
     /// A declared `files.inputs` entry is missing, resolves outside the cwd
     /// tree and the granted read roots, overlaps a masked tree or a
     /// credential path, or cannot be read to record its digest.
@@ -35,17 +44,22 @@ pub mod script_failure {
     /// Exit 0, but stdout is not JSON, is over the cap, or fails
     /// `output_schema_json`. Not retried.
     pub const OUTPUT_INVALID: &str = "script_output_invalid";
+
     /// The step's timeout expired; the sandbox was killed.
     pub const TIMEOUT: &str = "script_timeout";
+
     /// The scratch directory grew past the grant's cap; the sandbox was
     /// killed.
     pub const SCRATCH_CAP_EXCEEDED: &str = "script_scratch_cap_exceeded";
+
     /// Exit 0 with valid stdout, but `out/` holds more files or bytes than
     /// the manifest and grant allow. No file of the set is kept.
     pub const OUTPUTS_OVER_CAP: &str = "script_outputs_over_cap";
+
     /// Exit 0 with valid stdout, but `out/` holds a symlink, a directory,
     /// another non-regular entry or an unsafe name. No file is kept.
     pub const OUTPUTS_INVALID: &str = "script_outputs_invalid";
+
     /// The output set could not be stored, or a resumed run's recorded set
     /// no longer matches its producer record or bytes.
     pub const OUTPUTS_UNAVAILABLE: &str = "script_outputs_unavailable";

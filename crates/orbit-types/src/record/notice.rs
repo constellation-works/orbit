@@ -52,6 +52,7 @@ pub enum NoticeKind {
 
 impl NoticeKind {
     pub const ALL: [Self; 4] = [Self::Warn, Self::Incident, Self::Maintenance, Self::Info];
+
     pub const NAMES: &'static str = "warn, incident, maintenance or info";
 
     pub fn as_str(self) -> &'static str {

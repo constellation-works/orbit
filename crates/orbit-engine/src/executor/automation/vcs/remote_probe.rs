@@ -8,6 +8,7 @@ mod fixed_wait_fixture {
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     type Wait = Rc<dyn Fn(Duration)>;
+
     thread_local! {
         static WAIT: RefCell<Option<Wait>> = const { RefCell::new(None) };
     }

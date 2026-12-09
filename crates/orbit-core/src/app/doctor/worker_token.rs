@@ -20,8 +20,11 @@ use crate::OrbitRuntime;
 use crate::app::routine::{ClockUnitVerdict, inspect_clock_unit};
 
 const CHECK: &str = "claude-worker-token";
+
 const OAUTH_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
 const API_KEY: &str = "ANTHROPIC_API_KEY";
+
 const CREDENTIALS: [&str; 2] = [OAUTH_TOKEN, API_KEY];
 
 /// What the clock's environment file offers the ticks launchd starts.

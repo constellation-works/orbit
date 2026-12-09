@@ -10,11 +10,10 @@ mod boundary;
 mod grants;
 mod host;
 mod probe;
-mod spawn;
-mod workspace;
-
 #[cfg(target_os = "linux")]
 mod ruleset;
+mod spawn;
+mod workspace;
 
 pub use boundary::{LandlockBoundary, linux_landlock_boundary_grants};
 pub use grants::{LandlockPathGrant, grants_read};

@@ -16,12 +16,16 @@ mod escaped {
     use super::{DRAIN_BUDGET, OUTPUT_LIMIT, command};
 
     const HOLDER_DIR_ENV: &str = "ORBIT_TEST_ESCAPED_HOLDER_DIR";
+
     const HOLDER_TEST: &str = "process::supervisor::tests::wait::escaped::escaped_pipe_holder";
+
     /// Backstop only: well past any bounded return, so a supervisor that
     /// waits for the holder instead of the budget fails the timing assertion.
     const HOLDER_LIFETIME: Duration = Duration::from_secs(60);
+
     /// Scheduling slack on top of the documented bound, for loaded CI hosts.
     const SLACK: Duration = Duration::from_secs(3);
+
     const TIMEOUT: Duration = Duration::from_secs(3);
 
     /// Kills the escaped holder on every exit path, including panics.

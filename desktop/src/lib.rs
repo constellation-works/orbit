@@ -9,10 +9,9 @@
 //! without starting a window.
 
 pub mod sidecar;
-pub mod watcher;
-
 // The installer stays beside the binary's update flow. It is compiled into
 // this library so `tests/update_install.rs` can drive it; the binary supplies
 // the verified download.
 #[path = "update/install.rs"]
 pub mod update_install;
+pub mod watcher;

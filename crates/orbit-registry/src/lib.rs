@@ -15,10 +15,10 @@ pub mod hosts;
 pub mod machine_identity;
 pub mod workspace_registry;
 
-#[cfg(test)]
-mod tests;
-
 pub use machine_identity::{
     MachineIdentity, MachineIdentityOutcome, MachineIdentityState, NewMachineIdentity,
     ensure_machine_identity, inspect_machine_identity, load_machine_identity, os_hostname,
 };
+
+#[cfg(test)]
+mod tests;

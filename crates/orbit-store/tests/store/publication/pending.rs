@@ -20,14 +20,20 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::support;
+
 const WORKSPACE_ID: &str = "ws_pub_pending";
 
 const PUBLICATION_ID: &str = "pub_pending";
+
 const FINGERPRINT: &str = "ssh://source.test/orbit.git";
+
 const AUTHORITY: &str = "hm_pub_owner";
+
 const BRANCH: &str = "main";
+
 /// Valid commit id that is never the branch tip in these fixtures.
 const UNLANDED_COMMIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 struct Fixture {
     registry: TaskRegistryStore,
     bare: PathBuf,
