@@ -47,13 +47,30 @@ fn cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback() {
 import json, pathlib, sys
 envelope = json.loads(sys.stdin.read().strip().splitlines()[-1])
 pathlib.Path({invocation:?}).write_text(json.dumps({{"cwd": str(pathlib.Path.cwd()), "input": envelope["input"]}}))
-print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome": "idle", "summary": "ok"}}, "error": None}}))
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome": "idle", "summary": "ok"}}, "error": None}})}}}}))
+print(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 100, "cached_input_tokens": 30, "output_tokens": 20}}}}))
 "#,
                 invocation = invocation.to_str().unwrap(),
             ),
         );
 
         launch_cycle_step(&fx, &run, &brief);
+        let evidence =
+            orbit_core::app::run::activity_invocation_evidence(&fx.runtime, &run).unwrap();
+        let invocation = evidence
+            .iter()
+            .find(|row| {
+                row.activity_id
+                    == if managed_worktree {
+                        "cycle"
+                    } else {
+                        "cycle_fallback"
+                    }
+            })
+            .unwrap();
+        let usage = invocation.usage.as_ref().unwrap();
+        assert_eq!((usage.input, usage.output, usage.cache_read), (100, 20, 30));
+        let invocation = fx._root.path().join("invocation.json");
         let launched: Value = serde_json::from_slice(&std::fs::read(invocation).unwrap()).unwrap();
         assert_eq!(launched["cwd"], expected_cwd.to_str().unwrap());
         if managed_worktree {

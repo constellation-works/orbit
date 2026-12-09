@@ -683,13 +683,14 @@ orbit resident metrics --baseline <task id>
 | `--since <window>` | The window start: a span such as `7d`, `24h` or `2w` (units `m`, `h`, `d`, `w`), an RFC 3339 instant or a `YYYY-MM-DD` date. Default 30 days. |
 | `--baseline <task id>` | Adds the same measures for an assignment a person worked interactively, for comparison. Alone, it reports only the baseline. |
 
-Each mandate, `totals` and `baseline` get the same four measures:
+Each mandate and `totals` include the measures below. An interactive baseline reports usage as `not_derivable` when it has no resident checkpoints:
 
 | Measure | What it counts in the window |
 |---|---|
 | Interventions | Times a person changed the course of the work: unprompted relays, plus comments, status changes and requeue, cancel, stop or takeover events a person wrote, on the assignment and the tasks it watches. Answers to escalations and grants do not count. |
 | Escalation load | Decision requests the resident raised, with the median seconds to an answer, the share answered with the recommended option, and the count in each state: answered, open, expired unanswered, or superseded (the binding stopped matching before an answer arrived). The four counts sum to the total. |
 | Reversal rate | The share of the resident's decisions and successful actions, from checkpoints in the window, that a person undid within 7 days: by a relay with `--reverses`, by moving the action's subject to `proposed` or `rejected`, or by recording a revert. |
+| Provider usage | Input, output and cache tokens and table-derived USD cost per cycle, in total across checkpoint outcomes and split by `progress` and `idle` outcome. Each cycle uses its recorded model invocations. Missing usage or a missing model price is `null` (`n/a` in text); totals remain unavailable if any included cycle is missing that measurement. Provider input and cache counters retain their native semantics, so cached tokens can be included in input. |
 | Recovery cost | For cycles that ended without a complete checkpoint: the crashed cycles, the actions that ran a second time, and the slot minutes of the recovery cycles. `--json` adds the median and maximum time to the next complete checkpoint. |
 
 Reading the numbers:

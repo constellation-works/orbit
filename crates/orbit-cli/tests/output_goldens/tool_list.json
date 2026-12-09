@@ -2433,7 +2433,7 @@
   },
   {
     "name": "orbit.resident.metrics",
-    "description": "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
+    "description": "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost, and cycle token usage and priced cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
     "enabled": true,
     "active": true,
     "status": "active",

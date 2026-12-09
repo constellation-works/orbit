@@ -24,12 +24,18 @@ pub const BOUNDED_RUN_STEP_LIMIT: usize = 50;
 /// This is intentionally separate from a run's resolved crew: the crew is the
 /// routing decision made before dispatch, while this evidence says what the
 /// provider actually reported after an activity ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityInvocationEvidence {
     pub execution: Option<orbit_types::telemetry::AgentExecutionIdentity>,
     pub activity_id: String,
     pub provider: String,
     pub model: Option<String>,
+    /// Provider counters, absent when the invocation did not report usage.
+    pub usage: Option<orbit_types::telemetry::TokenUsage>,
+    /// Cost computed from the configured model price table.
+    pub derived_cost_usd: Option<f64>,
+    /// Cost reported by the provider, when available.
+    pub provider_cost_usd: Option<f64>,
 }
 
 /// Pipeline states for one run-list page, read in one store round-trip.
@@ -393,6 +399,9 @@ pub fn job_run_to_json_with_activity_provenance(
                         "crew": record.execution.as_ref().and_then(|identity| identity.crew.as_deref()),
                         "reasoning_effort": record.execution.as_ref().map(|identity| identity.reasoning_effort.map(|effort| effort.to_string())).unwrap_or(Some("unknown".to_string())),
                         "model": record.model,
+                        "usage": record.usage,
+                        "derived_cost_usd": record.derived_cost_usd,
+                        "provider_cost_usd": record.provider_cost_usd,
                     })
                 })
                 .collect::<Vec<_>>();
@@ -414,6 +423,8 @@ pub fn job_run_to_json_with_activity_provenance(
         .collect::<Vec<_>>();
     value["agent_executions"] = json!(evidence.iter().map(|record| json!({
         "activity_id": record.activity_id, "provider": record.provider, "model": record.model,
+        "usage": record.usage, "derived_cost_usd": record.derived_cost_usd,
+        "provider_cost_usd": record.provider_cost_usd,
         "crew": record.execution.as_ref().and_then(|identity| identity.crew.as_deref()),
         "reasoning_effort": record.execution.as_ref().map(|identity| identity.reasoning_effort.map(|effort| effort.to_string())).unwrap_or(Some("unknown".to_string())),
     })).collect::<Vec<_>>());
