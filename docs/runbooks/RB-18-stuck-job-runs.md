@@ -2649,10 +2649,20 @@ A task settles only when all of these hold:
   run still lists the task, or while an execution claim still protects it (a
   revoked handoff does; see
   [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)). A
-  `blocked` task cannot be approved: move it to `in-progress` or `backlog` (the
-  refusal names the command), then finish it as a task returned to work. A later
-  implementer handoff that reports every criterion met also releases it. See
-  [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
+  `blocked` task cannot be approved. When an unclaimed `blocked` task has a
+  readable shortfall, the refusal names a runnable route back to work:
+  `orbit task update <task-id> --status in-progress --plan "<plan>"` (moving
+  from `blocked` to `in-progress` requires a non-empty, non-placeholder
+  execution plan) or `orbit task update <task-id> --status backlog` (plain
+  `--status backlog` preserves a published pull request only while it stays open
+  with passing required checks, so once it has merged — or when local
+  preservation is refused — pass `--discard-candidate` to discard the
+  candidate and start fresh). Changing status or clearing the plan leaves the
+  report active until a later implementer handoff reports every criterion met
+  (or the returned task reaches `review` and is approved). When the newest
+  report on an unclaimed task cannot be read, settlement fails closed and
+  returns only the unreadability reason, with no `orbit task update` command.
+  See [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
 The settlement records an `external_merge_settled` history entry from the old
 status to `done`. Its landing note names the pull request, the branch and the merge

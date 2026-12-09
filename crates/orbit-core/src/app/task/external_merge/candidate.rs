@@ -124,6 +124,14 @@ struct UnsettledHandoffState {
     attempt: Option<LandingAttempt>,
 }
 
+/// Locally observed prerequisites for returning an unclaimed `blocked` task
+/// with a readable unmet-criteria hold back to work.
+struct BlockedRecoveryContext {
+    needs_plan: bool,
+    has_published_pr: bool,
+    local_backlog_refusal: Option<String>,
+}
+
 /// Lazily-read claim ledger shared by one settlement pass: the outer
 /// `None` means not read yet, the inner `None` means the read failed.
 pub(super) type SettlementClaimsCache = Option<Option<Vec<ClaimInspection>>>;
@@ -778,12 +786,28 @@ pub(super) fn settlement_hold(
     status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
 ) -> Option<String> {
-    let owed = task::get_task(rt, task_id)
-        .and_then(|task| crate::app::task::ensure_post_deploy_criteria_met(rt, &task))
-        .err()
-        .map(|error| error.to_string());
-    owed.or_else(|| match task::get_task_history(rt, task_id) {
-        Ok(history) => unmet_criteria_hold(&history, task_id, status, revoked),
+    let task = match task::get_task(rt, task_id) {
+        Ok(task) => task,
+        Err(error) => return Some(error.to_string()),
+    };
+    if let Err(error) = crate::app::task::ensure_post_deploy_criteria_met(rt, &task) {
+        return Some(error.to_string());
+    }
+    let blocked_recovery =
+        (revoked.is_none() && status == TaskStatus::Blocked).then(|| BlockedRecoveryContext {
+            needs_plan: task::ensure_task_has_execution_plan(&task.id, &task.plan).is_err(),
+            has_published_pr: task::run_published_through_pipeline(rt, &task).unwrap_or(false)
+                || task::handoff_receipt(rt, &task).ok().flatten().is_some(),
+            local_backlog_refusal: task::requeue::backlog_return_refused_locally(rt, &task),
+        });
+    match task::get_task_history(rt, task_id) {
+        Ok(history) => unmet_criteria_hold(
+            &history,
+            &task.id,
+            status,
+            revoked,
+            blocked_recovery.as_ref(),
+        ),
         Err(error) => Some(match revoked {
             Some(revoked) => format!(
                 "held for review: unreadable task history: {error}; {}",
@@ -791,7 +815,7 @@ pub(super) fn settlement_hold(
             ),
             None => format!("held for review: unreadable task history: {error}"),
         }),
-    })
+    }
 }
 
 fn recover_handed_off_claim_hint(claim_id: &str, primary_status: &str, detail: &str) -> String {
@@ -801,19 +825,57 @@ fn recover_handed_off_claim_hint(claim_id: &str, primary_status: &str, detail: &
     )
 }
 
+/// Runnable recovery commands and prerequisites for an unclaimed `blocked` task
+/// held by a readable unmet-criteria report.
+fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext) -> String {
+    let in_progress_remedy = if context.needs_plan {
+        format!(
+            "`orbit task update {task_id} --status in-progress --plan \"<plan>\"` \
+             (moving from `blocked` to `in-progress` requires a non-empty execution plan)"
+        )
+    } else {
+        format!(
+            "`orbit task update {task_id} --status in-progress` \
+             (requires a non-empty execution plan)"
+        )
+    };
+    let backlog_remedy = match context.local_backlog_refusal.as_deref() {
+        Some(command) if command.starts_with("orbit run cancel ") => format!(
+            "cancel the active run with `{command}` before running \
+             `orbit task update {task_id} --status backlog --discard-candidate`"
+        ),
+        Some(command) => {
+            format!("`{command}` (plain `--status backlog` cannot preserve the stopped candidate)")
+        }
+        None if context.has_published_pr => format!(
+            "`orbit task update {task_id} --status backlog --discard-candidate` \
+             (or plain `--status backlog` only while its published pull request stays open with \
+             passing required checks; it refuses once merged)"
+        ),
+        None => format!(
+            "`orbit task update {task_id} --status backlog` \
+             (add `--discard-candidate` to discard any preserved candidate)"
+        ),
+    };
+    format!("{in_progress_remedy} or {backlog_remedy}")
+}
+
 /// Why the newest unmet-criteria report in `history` holds its task in
 /// review, or `None` when it names no criterion.
 ///
 /// An active `handed_off` claim (`revoked.is_some()`) rejects ordinary
 /// approval and cannot receive a later handoff until recovered, so the
 /// suggested remedy names `orbit task recover-claim` in that state. An
-/// unclaimed `blocked` task cannot be approved, so its remedy is to move it
-/// back to work.
+/// unclaimed `blocked` task cannot be approved, so a readable shortfall
+/// names runnable routes back to work with their plan and preservation
+/// prerequisites; an unreadable report on an unclaimed task returns only
+/// the unreadability reason.
 fn unmet_criteria_hold(
     history: &[TaskHistoryEntry],
     task_id: &str,
     status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
+    blocked_recovery: Option<&BlockedRecoveryContext>,
 ) -> Option<String> {
     match UnmetCriteriaReport::current(history) {
         Ok(None) => None,
@@ -829,14 +891,24 @@ fn unmet_criteria_hold(
                      to follow it up",
                 ),
             ),
-            None if status == TaskStatus::Blocked => format!(
-                "held: the implementer of run {} handed off {}; the task stays blocked, and \
-                 approval applies only to a review task, so move it back to work with \
-                 `orbit task update {task_id} --status in-progress` (or `--status backlog`) \
-                 and have a later handoff report every criterion met",
-                report.run_id,
-                report.summary(),
-            ),
+            None if status == TaskStatus::Blocked => {
+                let remedy = blocked_recovery
+                    .map(|context| blocked_unmet_criteria_remedy(task_id, context))
+                    .unwrap_or_else(|| {
+                        format!(
+                            "`orbit task update {task_id} --status in-progress --plan \"<plan>\"` \
+                             or `orbit task update {task_id} --status backlog --discard-candidate`"
+                        )
+                    });
+                format!(
+                    "held: the implementer of run {} handed off {}; the task stays blocked, and \
+                     approval applies only to a review task, so move it back to work with {} and \
+                     have a later handoff report every criterion met",
+                    report.run_id,
+                    report.summary(),
+                    remedy,
+                )
+            }
             None => format!(
                 "held for review: the implementer of run {} handed off {}; approve the task or \
                  have a later handoff report every criterion met",

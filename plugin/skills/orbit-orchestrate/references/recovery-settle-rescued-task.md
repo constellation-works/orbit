@@ -50,9 +50,25 @@ handed-off claim, including a revoked one (see below), keeps the task's write
 lock. A later handoff that reports every criterion met also releases the hold.
 
 Approval applies only to `review` tasks: a `blocked` task stays blocked and
-cannot be approved. Move it to `in-progress` or `backlog`
-(`orbit task update <task-id> --status in-progress`; the refusal names the
-command) and finish it from there.
+cannot be approved. For an unclaimed `blocked` task, the refusal depends on
+whether the newest report is readable:
+
+- **Readable shortfall:** the refusal names a runnable route back to work.
+  Moving from `blocked` to `in-progress` requires a non-empty, non-placeholder
+  execution plan (`orbit task update <task-id> --status in-progress --plan
+  "<plan>"`, or omit `--plan` when a real plan is already present).
+
+  Moving to `backlog` without `--discard-candidate` preserves a published pull
+  request only while it stays open at its recorded head with passing required
+  checks. Once it has merged (or local preservation is refused), use
+  `orbit task update <task-id> --status backlog --discard-candidate` instead.
+
+  Changing status or clearing the plan leaves the unmet-criteria report active
+  until a later handoff reports every criterion met (or the returned task
+  reaches `review` and is approved).
+- **Unreadable report:** settlement fails closed and returns only the
+  unreadability reason (`held for review: <reason>`), without a recovery
+  command.
 
 A claimed handoff whose completion authority an operator revoked keeps its claim
 `handed_off` and task in `review`; Approve is refused and revocation is final.
