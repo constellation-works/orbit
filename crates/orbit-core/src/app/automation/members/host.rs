@@ -1,16 +1,13 @@
 //! The state consumer's entry point and its per-evaluation caches.
 
 use chrono::{DateTime, Utc};
-use orbit_automation::{
-    AutomationError, automation_error_to_orbit,
-    delivery::definition_epoch,
-    members::{self, MemberEvaluation},
-};
+use orbit_automation::delivery::definition_epoch;
+use orbit_automation::members::{self, MemberEvaluation};
+use orbit_automation::{AutomationError, automation_error_to_orbit};
 use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    RoutineDefinition,
-    automation::{members::*, *},
-};
+use orbit_types::workflow::RoutineDefinition;
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 

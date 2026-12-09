@@ -5,7 +5,9 @@
 // ordinary builds and unscoped tests still perform the original real wait.
 #[cfg(feature = "test-support")]
 mod fixed_wait_fixture {
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
 
     type Wait = Rc<dyn Fn(Duration)>;
 

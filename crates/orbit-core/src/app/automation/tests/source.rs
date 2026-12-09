@@ -1139,7 +1139,8 @@ fn held_fetch_lock_consumes_only_the_remaining_source_deadline() {
     )
     .unwrap();
     use crate::app::automation::source::test_support::with_delivery_source_clock;
-    use std::{cell::Cell, rc::Rc};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     let spent = Rc::new(Cell::new(Duration::ZERO));
     let clock_spent = Rc::clone(&spent);

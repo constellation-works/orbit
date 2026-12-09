@@ -13,7 +13,8 @@
 
 use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
 use orbit_common::{OrbitError, StorageLayer};
-use rusqlite::{Connection, types::Value};
+use rusqlite::Connection;
+use rusqlite::types::Value;
 
 /// The pre-ledger reader floor: the format v1 adopts and pre-ledger binaries
 /// accept.

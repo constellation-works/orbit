@@ -2,31 +2,26 @@
 //! here: those entry points may reconcile owners or recover coordination journals.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_common::{OrbitError, governance::attention::cursor};
+use orbit_common::OrbitError;
+use orbit_common::governance::attention::cursor;
 use orbit_store::contract::{ClaimInspection, JobRunQuery, LocalPullPhase};
-use orbit_types::{
-    task::Task,
-    tool::{
-        AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-        AttentionWorkspace,
-    },
-    workflow::{JobRun, JobRunState, JobRunStep},
+use orbit_types::task::Task;
+use orbit_types::tool::{
+    AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
+    AttentionWorkspace,
 };
+use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Instant,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
+use crate::OrbitRuntime;
+use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
-use crate::{
-    OrbitRuntime,
-    app::run::{self, AuditStepOutcome, RunOwnerLiveness},
-};
 
 const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::RunFailed,

@@ -5,7 +5,8 @@ use orbit_exec::{
     LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapCommand, LinuxBwrapMask,
     compile_linux_bwrap_argv_with_authority,
 };
-use std::{fs, path::PathBuf};
+use std::fs;
+use std::path::PathBuf;
 
 use super::linux_sandbox::profile;
 

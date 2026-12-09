@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
-use rusqlite::{params_from_iter, types::Value};
+use rusqlite::params_from_iter;
+use rusqlite::types::Value;
 
 use crate::lexical::migration::store_error;
 use crate::lexical::store::LexicalStore;

@@ -17,11 +17,11 @@
 //! or the legacy `refs/orbit/automation/<attempt id>` pins earlier releases
 //! wrote into one shared namespace, which no owner can prove are its own.
 
-use orbit_automation::{
-    AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
-};
+use orbit_automation::delivery::digest;
+use orbit_automation::{AutomationError, DeferredReason, automation_error_to_orbit};
 use orbit_common::OrbitError;
-use orbit_types::workflow::automation::{AutomationState, members::MemberAttempt};
+use orbit_types::workflow::automation::AutomationState;
+use orbit_types::workflow::automation::members::MemberAttempt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;

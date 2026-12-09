@@ -1,9 +1,8 @@
 //! Canonical history replay and frozen-batch retention.
 
-use orbit_automation::{
-    AutomationError, DeferredReason,
-    delivery::{digest, recovery::HISTORY_REPLAY_COMMIT_LIMIT},
-};
+use orbit_automation::delivery::digest;
+use orbit_automation::delivery::recovery::HISTORY_REPLAY_COMMIT_LIMIT;
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_types::plugin::is_full_commit_id;
 use orbit_types::workflow::automation::recovery::{HistoryMapping, HistoryReplayRecord, refusal};
 use orbit_types::workflow::automation::*;

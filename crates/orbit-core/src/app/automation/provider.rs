@@ -1,6 +1,7 @@
 //! Provider identities establish grouping; first-parent commits establish ordering.
 
-use orbit_automation::{AutomationError, DeferredReason, delivery::digest};
+use orbit_automation::delivery::digest;
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
 use orbit_types::task::ExternalRef;
 use orbit_types::workflow::automation::*;

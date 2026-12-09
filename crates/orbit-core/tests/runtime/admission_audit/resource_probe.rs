@@ -3,10 +3,8 @@ use orbit_core::runtime::host_resource::{
     HostResourceProbe, HostResourceSample, RESOURCE_CACHE_TTL,
 };
 use std::path::PathBuf;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::resource_fixture::sample;

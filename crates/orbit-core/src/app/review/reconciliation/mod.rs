@@ -33,9 +33,8 @@ mod submit;
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all_and_home;
-use orbit_types::workflow::{
-    ReconciliationOutcome, ReviewReconciliation, handoff::AcceptedHandoff,
-};
+use orbit_types::workflow::handoff::AcceptedHandoff;
+use orbit_types::workflow::{ReconciliationOutcome, ReviewReconciliation};
 use serde_json::Value;
 
 use crate::OrbitRuntime;

@@ -14,7 +14,8 @@ use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
 use orbit_types::workflow::activity_job::ResponseCorrectionPolicy;
 use serde_json::json;
-use std::{cell::Cell, sync::Mutex};
+use std::cell::Cell;
+use std::sync::Mutex;
 
 use super::*;
 

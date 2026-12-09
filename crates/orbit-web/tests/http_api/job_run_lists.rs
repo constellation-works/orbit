@@ -35,10 +35,8 @@ fn page_work(
     store: &orbit_core::test_support::fixture_store::Store,
     query: &orbit_core::test_support::fixture_store::contract::JobRunQuery,
 ) -> (Vec<String>, usize) {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let instructions = Arc::new(AtomicUsize::new(0));
     let counter = instructions.clone();

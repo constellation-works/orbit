@@ -7,7 +7,8 @@ use orbit_types::workflow::automation::members::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use crate::{AutomationError, delivery::json_definition_epoch};
+use crate::AutomationError;
+use crate::delivery::json_definition_epoch;
 
 pub const CONTRACT: &str = "material_v2";
 

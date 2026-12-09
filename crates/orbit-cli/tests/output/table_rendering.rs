@@ -1949,11 +1949,9 @@ fn render_overflow_fixture(case: &str) -> OverflowFixture {
 
 #[test]
 fn render_overflow_child() {
-    use crate::output::{
-        payload::{Block, Payload},
-        sink::{FormatArg, OutputSink, SinkEnv},
-        table::{Column, Table},
-    };
+    use crate::output::payload::{Block, Payload};
+    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
+    use crate::output::table::{Column, Table};
     use std::io::Write as _;
     let Ok(case) = std::env::var("ORBIT_TABLE_OVERFLOW_CASE") else {
         return;

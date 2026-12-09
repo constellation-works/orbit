@@ -3,7 +3,8 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{members::*, *};
+use orbit_types::workflow::automation::members::*;
+use orbit_types::workflow::automation::*;
 use std::collections::BTreeSet;
 
 use super::admission::{fit_failed, retire_attempt};

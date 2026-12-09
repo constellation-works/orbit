@@ -1,10 +1,12 @@
 use chrono::{DateTime, Utc};
 use orbit_common::{process, test_env};
 use orbit_store::Store;
+use orbit_types::workflow::automation::recovery::{
+    AutomationStall, CoverageDebt, RecoveryRecord, ResetRecord,
+};
 use orbit_types::workflow::automation::{
     AutomationState, BatchAttempt, BatchState, BatchWaiver, CoverageBatch, CoverageClass,
     Delivery as AutomationDelivery, DeliveryTrigger, SourceRevision,
-    recovery::{AutomationStall, CoverageDebt, RecoveryRecord, ResetRecord},
 };
 use std::process::Command;
 

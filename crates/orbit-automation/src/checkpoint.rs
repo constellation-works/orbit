@@ -6,8 +6,9 @@ mod transition;
 
 use orbit_common::OrbitError;
 use orbit_store::Store;
+use orbit_types::workflow::automation::recovery::RecoveryRecord;
 use orbit_types::workflow::automation::*;
-use orbit_types::workflow::automation::{BatchState, BatchWaiver, recovery::RecoveryRecord};
+use orbit_types::workflow::automation::{BatchState, BatchWaiver};
 
 use crate::{AutomationError, DeferredReason};
 

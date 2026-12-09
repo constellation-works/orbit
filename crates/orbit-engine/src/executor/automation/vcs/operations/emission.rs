@@ -8,15 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::super::completion_deadline::Deadline;
+use super::MAX_WORKFLOW_SOURCE_BYTES;
+use super::input::{number, required_string, same, text};
 use super::prerequisite::{
     PullRequestSelector, api, complete_list, gate_passed, gate_present, poll_interval_ms, snapshot,
     unreadable,
 };
 use super::workflow_dependency::job_names;
-use super::{
-    MAX_WORKFLOW_SOURCE_BYTES,
-    input::{number, required_string, same, text},
-};
 
 fn git(
     process_env: &orbit_common::Env,

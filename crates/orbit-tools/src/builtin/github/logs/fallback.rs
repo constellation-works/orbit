@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use super::super::StreamedLog;
 use super::super::log_cache::LogCacheKey;
 use super::super::throttle::{check_read_result, throttle_of};
-use super::{read::*, selection::*, stream::*};
+use super::read::*;
+use super::selection::*;
+use super::stream::*;
 
 /// One job whose own log may stand in for an empty run-scoped read.
 struct FallbackJob {

@@ -2,7 +2,8 @@
 
 #[cfg(feature = "test-support")]
 mod fixture {
-    use std::{cell::RefCell, rc::Rc};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     type Clock = Rc<dyn Fn() -> u64>;
 

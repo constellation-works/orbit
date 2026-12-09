@@ -5,7 +5,8 @@
 //! of the failing rows. Registered hosts' reachability, version and protocol
 //! are judged by the federated aggregator, which probes them on every call.
 
-use orbit_common::{OrbitError, governance::attention::cursor};
+use orbit_common::OrbitError;
+use orbit_common::governance::attention::cursor;
 use orbit_types::tool::{
     AttentionHealthCheck, AttentionHost, AttentionItem, AttentionKind, AttentionNext,
     AttentionSeverity, AttentionWorkspace,

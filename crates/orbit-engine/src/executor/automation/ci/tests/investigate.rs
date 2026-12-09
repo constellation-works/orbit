@@ -4,7 +4,8 @@
 use orbit_types::workflow::{BoundCiDiagnosticUnit, CiStepAttribution};
 use serde_json::json;
 
-use super::super::{investigate::bound_diagnostic, query::bounded_run_log};
+use crate::executor::automation::ci::investigate::bound_diagnostic;
+use crate::executor::automation::ci::query::bounded_run_log;
 
 #[test]
 fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {

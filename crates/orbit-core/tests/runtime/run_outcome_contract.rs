@@ -6,7 +6,8 @@ use orbit_core::app::run::{
     JobRunCancelOutcome,
 };
 use orbit_core::unit::distributed::AdmissionReceiptLookupOutcome;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 fn check_tokens<T>(cases: &[(&str, T)])
 where

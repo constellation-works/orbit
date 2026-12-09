@@ -3,7 +3,8 @@
 //! These bytes never decide coverage, a command result or baseline equivalence.
 
 use orbit_common::OrbitError;
-use orbit_common::security::{redaction::redact_all, release::sha256_hex};
+use orbit_common::security::redaction::redact_all;
+use orbit_common::security::release::sha256_hex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

@@ -6,12 +6,12 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
 use std::process::Command;
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing::{Event, Subscriber};
-use tracing_subscriber::{Layer, layer::Context, prelude::*};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::Context;
+use tracing_subscriber::prelude::*;
 
 type ActorCase<'a> = (&'a [(&'a str, &'a str)], &'a str);
 

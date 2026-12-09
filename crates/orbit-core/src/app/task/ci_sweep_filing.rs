@@ -5,7 +5,8 @@
 //! Raw values are retained solely for verbatim serialization and source echoes.
 
 use orbit_engine::DispatchError;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeStruct};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Number, Value, json};
 
 /// A fixed filing row. Snapshot details admission does not interpret stay opaque.

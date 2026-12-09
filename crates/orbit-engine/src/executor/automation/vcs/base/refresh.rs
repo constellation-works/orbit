@@ -9,12 +9,13 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::pr_answers::{
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::{
     CheckState, DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state,
     read_pr_status_before,
 };
-use super::super::{completion_deadline::Deadline, operations};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 pub(in crate::executor::automation::vcs) enum RefreshStep {
     None,

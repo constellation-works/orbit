@@ -1,10 +1,8 @@
 use orbit_common::governance::attention::cursor;
-use orbit_types::{
-    task::{DecisionGate, DecisionRequest, Task},
-    tool::{
-        AttentionDegraded, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-        AttentionTask, AttentionWorkspace,
-    },
+use orbit_types::task::{DecisionGate, DecisionRequest, Task};
+use orbit_types::tool::{
+    AttentionDegraded, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
+    AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
 

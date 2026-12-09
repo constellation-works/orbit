@@ -1,13 +1,12 @@
 //! Compact automation diagnostics and on-demand state and coverage evidence.
 
-use axum::{
-    extract::{Path, Query, State},
-    response::{IntoResponse, Response},
-};
+use axum::extract::{Path, Query, State};
+use axum::response::{IntoResponse, Response};
 use orbit_core::app::automation::{Command, Consumer, Outcome, exec};
 use serde_json::json;
 
-use super::{bad_request, blocking, not_found, routines::OperationsQuery};
+use super::routines::OperationsQuery;
+use super::{bad_request, blocking, not_found};
 use crate::state::DashboardState;
 
 pub(super) use orbit_core::app::automation::automation_summary as summary;

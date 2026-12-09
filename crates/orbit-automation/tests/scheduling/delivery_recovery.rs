@@ -1,10 +1,8 @@
 //! Recovery keeps every obligation and never substitutes authorization for
 //! evidence [ORB-12295].
 
-use orbit_automation::{
-    AutomationError, DeferredReason,
-    delivery::{self, recovery, reset},
-};
+use orbit_automation::delivery::{self, recovery, reset};
+use orbit_automation::{AutomationError, DeferredReason};
 use orbit_store::Store;
 use orbit_types::workflow::automation::recovery::{
     HistoryMapping, HistoryReplayRecord, RecoveryPreview, RecoveryRecord, RecoveryRequest,

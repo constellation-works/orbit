@@ -1,14 +1,13 @@
 //! The root attention CLI derives its inputs from the shared tool operation.
 
 use clap::{Arg, ArgMatches, Args, Command, FromArgMatches};
-use orbit_common::governance::{attention::AttentionVerb, operation::OperationVerb};
+use orbit_common::governance::attention::AttentionVerb;
+use orbit_common::governance::operation::OperationVerb;
 use orbit_core::Core;
 use orbit_core::app::attention::{self, Command as AttentionAppCommand, Input, Outcome};
 
-use super::{
-    CommandOut, ExecuteCore,
-    operation_args::{Invocation, augment_operation_args, input_from_matches},
-};
+use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
+use super::{CommandOut, ExecuteCore};
 
 /// The timing of `orbit attention wait`.
 pub struct AttentionWait {

@@ -11,7 +11,8 @@
 //! data; the engine's reader decides whether they name source diagnostics.
 
 use orbit_common::OrbitError;
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 

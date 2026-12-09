@@ -1,6 +1,7 @@
 //! Thread-scoped DNS substitution for public decision submission fixtures.
 
-use std::{cell::RefCell, sync::Arc};
+use std::cell::RefCell;
+use std::sync::Arc;
 
 use super::DkimTxtResolver;
 

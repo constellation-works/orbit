@@ -5,7 +5,9 @@ use std::time::Instant;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::clock::refusal_clock;
-use super::{clock::*, record::*, types::*};
+use super::clock::*;
+use super::record::*;
+use super::types::*;
 
 /// Directory under the Orbit data root.
 const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];

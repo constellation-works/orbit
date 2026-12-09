@@ -47,13 +47,10 @@ use orbit_automation::routines::sweep::{
 };
 use orbit_common::{OrbitError, test_env};
 use orbit_store::Store;
-use orbit_types::workflow::automation::{
-    AutomationDiagnostic, AutomationState, SourceRevision,
-    members::{
-        MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTrigger,
-        StateTriggerKind,
-    },
+use orbit_types::workflow::automation::members::{
+    MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTrigger, StateTriggerKind,
 };
+use orbit_types::workflow::automation::{AutomationDiagnostic, AutomationState, SourceRevision};
 use orbit_types::workflow::{
     AutoTaskDefinition, AutoTaskSchedule, JobRunState, MAX_AUTO_TASK_INTERVAL_MINUTES,
     MissedRunPolicy,
@@ -1192,7 +1189,8 @@ fn inactive_plugin_warning_is_deduplicated_across_scheduler_passes() {
         return;
     }
     use std::sync::{Arc, Mutex};
-    use tracing_subscriber::{Layer, layer::SubscriberExt};
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
     struct Capture(Arc<Mutex<Vec<tracing::Level>>>);
     impl<S: tracing::Subscriber> Layer<S> for Capture {
         fn on_event(
@@ -1275,7 +1273,8 @@ fn inactive_plugin_warning_is_deduplicated_across_clock_tick_processes() {
     }
     use std::io::Write;
     use std::sync::{Arc, Mutex};
-    use tracing_subscriber::{Layer, layer::SubscriberExt};
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
     struct Capture(Arc<Mutex<Vec<tracing::Level>>>);
     impl<S: tracing::Subscriber> Layer<S> for Capture {
         fn on_event(

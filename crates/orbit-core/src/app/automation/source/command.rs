@@ -6,12 +6,10 @@ use orbit_common::process::supervisor::{
     Outcome, Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
 use orbit_common::{Env, OrbitError};
-use std::{
-    io::{BufRead, Read, Seek, SeekFrom, Write},
-    path::Path,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[cfg(test)]
 use super::revision::source_deadline_forced;

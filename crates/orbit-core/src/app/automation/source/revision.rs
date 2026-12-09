@@ -1,13 +1,15 @@
 //! Revisions, the fetched branch head and remote observation.
 
 use orbit_automation::{AutomationError, DeferredReason};
+use orbit_common::fs::file_lock::FileLockOptions;
 use orbit_common::fs::git::{
     GIT_FETCH_CAS_ATTEMPTS, git_fetch_cas_retry_delay, git_fetch_lock_target,
     should_retry_git_ref_cas,
 };
-use orbit_common::fs::{file_lock::FileLockOptions, io::with_exclusive_file_lock_options};
+use orbit_common::fs::io::with_exclusive_file_lock_options;
 use orbit_types::workflow::automation::*;
-use std::{path::Path, time::Duration};
+use std::path::Path;
+use std::time::Duration;
 
 use super::{SOURCE_DEADLINE, Source};
 

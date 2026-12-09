@@ -1,9 +1,9 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::governance::attention::{
-    cursor,
-    filter::{AttentionFilter, attention_strings},
-    page::{AttentionPageCursor, AttentionPageInput, attention_order, attention_public_page},
+use orbit_common::governance::attention::cursor;
+use orbit_common::governance::attention::filter::{AttentionFilter, attention_strings};
+use orbit_common::governance::attention::page::{
+    AttentionPageCursor, AttentionPageInput, attention_order, attention_public_page,
 };
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
@@ -14,11 +14,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{host, provider_source, runtime_source, source};
-use crate::{
-    OrbitRuntime,
-    runtime::authorization::resolved_caller_capabilities,
-    runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope},
-};
+use crate::OrbitRuntime;
+use crate::runtime::authorization::resolved_caller_capabilities;
+use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 /// Strictly increasing severity age thresholds, in hours.
 ///

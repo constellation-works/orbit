@@ -1,7 +1,8 @@
 //! Stateless atc1 cursor and canonical material fingerprints, shared by the
 //! local derivation and the federated aggregator so one cursor spans hosts.
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use orbit_types::identity::sha256_hex;
 use orbit_types::tool::{AttentionCursorStatus, AttentionItem, AttentionKind};
 use serde_json::{Value, json};

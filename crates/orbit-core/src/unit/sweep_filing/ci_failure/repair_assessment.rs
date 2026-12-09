@@ -6,7 +6,8 @@ use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::BranchObservationOutcome;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::branch_observation::{claimed_entry, retain_owner_receipt};

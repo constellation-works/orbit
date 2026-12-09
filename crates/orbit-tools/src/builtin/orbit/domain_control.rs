@@ -1,9 +1,7 @@
 //! Domain controls reused by MCP clients; application code owns all effects.
 
-use orbit_common::{
-    OrbitError,
-    protocol::tool_input::{reject_unknown_tool_fields, required_string},
-};
+use orbit_common::OrbitError;
+use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_string};
 use orbit_types::tool::ToolSchema;
 use serde_json::{Value, json};
 

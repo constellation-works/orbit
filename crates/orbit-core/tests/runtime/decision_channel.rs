@@ -3,7 +3,8 @@
 //! test channel submits a human's answer through core with a per-request
 //! token, and every refusal in the §5 table applies nothing.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use orbit_common::OrbitError;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::app::task::{

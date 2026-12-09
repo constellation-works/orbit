@@ -1,7 +1,8 @@
 //! Host-local checkout relocation, with a durable decision before projections.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::{git::run_git, io::atomic_write_text};
+use orbit_common::fs::git::run_git;
+use orbit_common::fs::io::atomic_write_text;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_core::app::workspace::workspace_live_run_ids;
 use orbit_registry::workspace_registry;

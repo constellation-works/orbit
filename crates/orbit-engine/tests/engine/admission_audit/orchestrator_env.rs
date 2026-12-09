@@ -5,12 +5,10 @@ use orbit_types::workflow::activity_job::{ActivityToolPolicyMode, V2AuditEventKi
 use orbit_types::workflow::{
     ExperimentActivityOverlay, ExperimentOverlayRecord, TagInstructionRole,
 };
-use std::{
-    fs,
-    path::Path,
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tempfile::tempdir;
 
 use super::cli_support::{

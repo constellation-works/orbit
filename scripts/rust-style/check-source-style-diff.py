@@ -19,8 +19,8 @@ Diff-gated findings are compared by identity: the file (followed across a
 rename), the rule, the message and the text of the line it names, except that
 the R12 module-doc boundary finding omits line text. The first findings the
 merge base holds for an identity are recorded debt, and each further finding
-in this checkout is new. R12 is also enforced against the whole checkout, so
-recorded R12 debt fails the gate until it is removed. Two moves lose identity,
+in this checkout is new. R12 and R16 are also enforced against the whole checkout,
+so recorded debt for either fails the gate until it is removed. Two moves lose identity,
 so a finding the first pass calls new gets a second look against the base
 findings no head finding matched:
 
@@ -62,7 +62,7 @@ CHECKER = ROOT / "scripts/rust-style/check-source-style.py"
 GENERATED = "@generated"
 MODES = ("names", "style")
 BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
-WHOLE_TREE_RULES = frozenset({"R12"})
+WHOLE_TREE_RULES = frozenset({"R12", "R16"})
 # rust-cli-template at 7539c089; the checker adds STD-12@10 R12 and STD-12@6 R27.
 PINNED = {
     "scripts/rust-style/check-source-style.py": "ab3fb36951a760661d2e5264c0243e500fc8c4e2c3e916f3eca9dd710c27d596",

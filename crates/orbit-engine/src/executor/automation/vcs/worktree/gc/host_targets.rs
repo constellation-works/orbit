@@ -19,7 +19,9 @@
 // production. Fixtures make it deterministic by acting at exactly that point.
 #[cfg(feature = "test-support")]
 mod removal_fixture {
-    use std::{cell::RefCell, path::Path, rc::Rc};
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::rc::Rc;
 
     type Hook = Rc<dyn Fn(&Path)>;
 

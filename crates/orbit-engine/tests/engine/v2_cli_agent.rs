@@ -1885,7 +1885,8 @@ fn policy_refusal(error: &AssetLoadError) -> (&str, &'static str) {
 #[cfg(unix)]
 #[test]
 fn agent_relay_uses_an_independent_persistent_feed() {
-    use orbit_common::{observability::logging, test_env};
+    use orbit_common::observability::logging;
+    use orbit_common::test_env;
     const NAME: &str = "v2_cli_agent::agent_relay_uses_an_independent_persistent_feed";
     if std::env::var("ORBIT_RELAY_TEST_CHILD").as_deref() != Ok(NAME) {
         let home = tempfile::tempdir().unwrap();

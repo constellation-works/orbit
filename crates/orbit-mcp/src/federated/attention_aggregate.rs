@@ -15,11 +15,13 @@
 //! is cached between calls.
 
 use chrono::{DateTime, Utc};
+use orbit_common::governance::attention::filter::{AttentionFilter, attention_strings};
+use orbit_common::governance::attention::page::{
+    AttentionPageCursor, AttentionPageInput, attention_public_page,
+};
 use orbit_common::governance::attention::{
     ATTENTION_AGGREGATOR_CLIENT, attention_candidate_read_refusal, attention_wait_grant_refusal,
     cursor,
-    filter::{AttentionFilter, attention_strings},
-    page::{AttentionPageCursor, AttentionPageInput, attention_public_page},
 };
 use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_registry::hosts::load_host_registry;

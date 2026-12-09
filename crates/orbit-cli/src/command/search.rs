@@ -2,7 +2,8 @@
 
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::OrbitError;
-use orbit_common::governance::{operation::OperationVerb, search::SearchVerb};
+use orbit_common::governance::operation::OperationVerb;
+use orbit_common::governance::search::SearchVerb;
 use orbit_core::Core;
 use orbit_core::app::search::SearchRequestProfile;
 use orbit_core::app::search::{self, Command as SearchAppCommand, Input, Outcome};

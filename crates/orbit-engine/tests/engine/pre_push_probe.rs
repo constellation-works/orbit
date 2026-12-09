@@ -100,11 +100,9 @@ impl Fixture {
         use orbit_common::test_env::{
             SupervisorSeam, with_supervision_clock, with_supervisor_seam,
         };
-        use std::{
-            cell::Cell,
-            rc::Rc,
-            time::{Duration, Instant},
-        };
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::{Duration, Instant};
         let origin = Instant::now();
         let now = Rc::new(Cell::new(origin));
         let observed = Rc::clone(&now);

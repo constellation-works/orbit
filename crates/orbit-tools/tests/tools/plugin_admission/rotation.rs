@@ -1,12 +1,11 @@
 //! Concurrent rotations through the public response-update boundary.
 
-use orbit_tools::{
-    Tool,
-    plugin::{PluginBackendSpec, PluginSecretDelivery, take_plugin_secret_updates},
-};
+use orbit_tools::Tool;
+use orbit_tools::plugin::{PluginBackendSpec, PluginSecretDelivery, take_plugin_secret_updates};
 use orbit_types::plugin::{PluginGrant, PluginPermissions, PluginSecretUpdateStatus};
 use serde_json::json;
-use std::{path::Path, sync::Arc};
+use std::path::Path;
+use std::sync::Arc;
 
 use super::support::{CasSource, context, spec, stub_backend, tool};
 

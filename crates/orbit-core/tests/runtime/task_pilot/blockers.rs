@@ -5,7 +5,8 @@ use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
-use super::{Workspace, races::apply_input};
+use super::Workspace;
+use super::races::apply_input;
 
 fn target(workspace: &Workspace, status: TaskStatus) -> Task {
     task::add_task(
