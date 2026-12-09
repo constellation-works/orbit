@@ -459,6 +459,26 @@ impl Somewhere {
         self.assertEqual(len(lines), 1)
         self.assertLess(source.copied, len(source) * 2)
 
+    def test_lexer_keeps_bang_doc_comments_in_the_module_header(self):
+        # rustc treats every `/*!` comment as an inner doc, so it belongs to the module header.
+        # `/**` is an outer doc, and `/***` and `/**/` are ordinary block comments.
+        spec = importlib.util.spec_from_file_location("source_style_checker", SCRIPTS / "check-source-style.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cases = {
+            "/*!*/\nmod alpha;\n": ("inner_doc", 1),
+            "/*!* crate docs */\n\nuse std::fmt;\nmod alpha;\n": ("inner_doc", 1),
+            "/*! crate docs */\nmod alpha;\n": ("inner_doc", 1),
+            "/** docs */\nmod alpha;\n": ("outer_doc", 0),
+            "/*** ordinary note */\nmod alpha;\n": ("block", 0),
+            "/**/\nmod alpha;\n": ("block", 0),
+        }
+        for source, (kind, header_end) in cases.items():
+            with self.subTest(source=source):
+                lines, _ = module.lex(source)
+                self.assertEqual([comment_kind for comment_kind, _ in lines[0].comments], [kind])
+                self.assertEqual(module.module_header_end(lines), header_end)
+
     def test_checker_crash_is_not_a_passing_fixture(self):
         failed = subprocess.CompletedProcess([], 2, "", "Traceback: checker failed")
         with patch("subprocess.run", return_value=failed):
