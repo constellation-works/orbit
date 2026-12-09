@@ -607,6 +607,41 @@ impl Somewhere {
         self.assertEqual(check(root), [])
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
 
+    def test_fix_merges_moved_test_mods_into_an_existing_trailing_mod_run(self):
+        files = {
+            "src/trailing_test.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod tests;\n",
+            "src/trailing_plain.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\nmod omega;\n",
+        }
+        root = scratch_repo(self, files)
+        fix(root, "--mod-block", *files)
+        read = lambda path: (root / path).read_text(encoding="utf-8")
+        self.assertEqual(
+            read("src/trailing_test.rs"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod alpha;\n#[cfg(test)]\nmod tests;\n",
+        )
+        self.assertEqual(
+            read("src/trailing_plain.rs"),
+            "mod zeta;\n\nfn main() {}\n\nmod omega;\n#[cfg(test)]\nmod alpha;\n",
+        )
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
+    def test_fix_keeps_a_trailing_comment_apart_from_the_moved_test_mod(self):
+        files = {
+            "src/note.rs": "mod zeta;\n#[cfg(test)]\nmod alpha;\n\nfn main() {}\n\n"
+            "#[cfg(test)]\nmod tests;\n\n// trailing note\n",
+        }
+        root = scratch_repo(self, files)
+        fix(root, "--mod-block", *files)
+        self.assertEqual(
+            (root / "src/note.rs").read_text(encoding="utf-8"),
+            "mod zeta;\n\nfn main() {}\n\n#[cfg(test)]\nmod tests;\n\n// trailing note\n\n"
+            "#[cfg(test)]\nmod alpha;\n",
+        )
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
     def test_fix_classifies_a_test_only_mod_by_its_outer_cfg_predicates(self):
         stay = {
             # The module is named `test`, but no cfg names it.
