@@ -318,7 +318,8 @@ def is_bare_item_compound(compound):
     anything deeper, so a descendant selector ending in one can grow the last
     item just as its `>` form does.
     """
-    if re.fullmatch(r"\*?(?::[\w-]+(?:\([^)]*\))?)*", compound) is None or not compound:
+    if (not compound or positive_class_names(compound)
+            or re.fullmatch(r"\*?(?::[\w-]+(?:\([^)]*\))?)*", compound) is None):
         return False
     return compound.startswith("*") or END_ITEM.search(strip_not_blocks(compound)) is not None
 

@@ -324,6 +324,23 @@ class DashboardLastItemStretchTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.task_detail.write_text(original, encoding="utf-8")
 
+    def test_filtered_descendant_end_item_distinguishes_run_items(self):
+        original = self.task_detail.read_text(encoding="utf-8")
+        cases = (
+            (".task-run-list :nth-last-child(1 of .task-run-error)", "height: 8rem", 0),
+            (".task-run-list :nth-last-child(1 of .task-run)", "height: 8rem", 1),
+            (".task-run-list :last-child", "flex: 1", 1),
+            (".task-run-list :nth-last-child(1)", "flex: 1", 1),
+        )
+        for selector, declaration, expected in cases:
+            with self.subTest(selector=selector):
+                self.task_detail.write_text(original + f"{selector} {{ {declaration}; }}\n", encoding="utf-8")
+                result = self.run_guard()
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn(selector, result.stderr)
+        self.task_detail.write_text(original, encoding="utf-8")
+
     def test_negated_grid_class_does_not_provide_alignment(self):
         original = self.task_detail.read_text(encoding="utf-8")
         original = original.replace(".artifacts-list { display: grid; align-content: start; }",
