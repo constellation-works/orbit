@@ -87,7 +87,7 @@ existing page is reworded when it moves, and the four chained tasks keep their s
 ### Acceptance (feature level)
 
 - Given the finished layout, `ls docs/*.md` prints `CONFIG.md`, `DEVELOPMENT.md` and `INDEX.md`,
-  and `scripts/generate-doc-indexes.sh --check` fails when any other Markdown file is added there.
+  and `scripts/docs/generate-doc-indexes.sh --check` fails when any other Markdown file is added there.
 - Given the three moved pages, `git log --follow` shows each as a rename with no content change
   in the commit that moves it, and no link in the repository outside `docs/standards/` names an
   old path.

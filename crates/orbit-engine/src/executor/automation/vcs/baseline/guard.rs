@@ -1,7 +1,7 @@
 //! Named-guard failures of `make ci-guards`: which guards failed and each
 //! one's own diagnostic lines, comparable between candidate and base.
 //!
-//! `scripts/ci-guardrails.sh` mirrors failed guard stdout to stderr, prints its
+//! `scripts/ci/ci-guardrails.sh` mirrors failed guard stdout to stderr, prints its
 //! captured stderr, then that
 //! guard's timing line (`ci-guardrails: <guard> <seconds> s`), then, for a
 //! failing guard, `ci-guardrails: FAILED <guard> (exit N)`. Guards are printed

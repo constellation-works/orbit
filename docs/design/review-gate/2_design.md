@@ -918,7 +918,7 @@ capable host: a host without user namespaces can never fulfil the hold, and the
 candidate does not reach the test, so the review releases it without relying on
 a later pull request run. CI scope decides whether such a run executes the test
 [ORB-25143] (`scripts/ci-change-scope.sh`, via
-`scripts/ci-test-affected.py pull_request_scope`: a docs-only pull request
+`scripts/ci/ci-test-affected.py pull_request_scope`: a docs-only pull request
 runs no test job; one confined to `crates/` normally runs tests for the
 affected and always-run crates, but runs every test for a member manifest
 (`crates/<crate>/Cargo.toml`), a `crates/` path no member owns, or a

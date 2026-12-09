@@ -90,6 +90,21 @@ impl Candidate {
         trace.lines().map(str::to_string).collect()
     }
 
+    /// The durable log at `validation/{RUN}/{index}.json`.
+    fn log(&self, index: usize) -> Value {
+        let artifacts = self.host.artifacts.lock().unwrap();
+        let path = format!("validation/{RUN}/{index}.json");
+        let log = artifacts[TASK]
+            .iter()
+            .find(|artifact| artifact.path == path)
+            .unwrap_or_else(|| panic!("missing durable validation evidence at {path}"));
+        serde_json::from_slice::<Value>(&log.content).unwrap()
+    }
+
+    fn tree(&self) -> String {
+        git(&self.checkout.path, &["rev-parse", "HEAD^{tree}"])
+    }
+
     /// The base gains `file`, and the candidate is rebased onto it.
     fn rebase_onto_new_base(&mut self, file: &str) {
         self.base_sha = commit_file(&self.fixture.repo, file, "fn base() {}\n");
@@ -249,6 +264,161 @@ fn a_repaired_re_review_head_still_runs_the_required_list() {
     );
 }
 
+/// When an actual rewrite differs from a previously validated tree only in
+/// unlocked paths, applicable post-sync checks run ahead of the narrowed
+/// unlocked-path commands, a failing check blocks validation, and ordinary
+/// unre-based repairs still narrow cleanly.
+fn a_rewritten_unlocked_repair_runs_post_sync_checks_before_narrowed_commands() {
+    isolated_in(
+        module_path!(),
+        "a_rewritten_unlocked_repair_runs_post_sync_checks_before_narrowed_commands",
+        || {
+            let mut candidate = Candidate::new();
+            let check = format!(
+                "printf 'check\\n' >> '{}'; if grep -q 'broken' docs/guide.md 2>/dev/null; then \
+                 echo 'error[E0063]: broken docs include' >&2; exit 1; fi",
+                candidate.trace.display()
+            );
+            let required = format!("printf 'required\\n' >> '{}'", candidate.trace.display());
+            let docs = format!("printf 'docs\\n' >> '{}'", candidate.trace.display());
+            candidate.host.set_post_sync_checks(&[&check]);
+            candidate.host.set_required_commands(&[&required]);
+            candidate
+                .host
+                .set_unlocked_validation(&["**/*.md"], &[&docs]);
+            fs::create_dir_all(candidate.checkout.path.join("docs")).unwrap();
+            fs::create_dir_all(candidate.fixture.repo.join("docs")).unwrap();
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide\n");
+
+            // Initial rebased full validation becomes the comparison point.
+            candidate.rebase_onto_new_base("docs/base-init.md");
+            let first = candidate
+                .validate(Some(true))
+                .expect("initial rebased validation passes");
+            assert_eq!(candidate.take_trace(), ["check", "required"]);
+            assert_eq!(first["commands"], json!([check, required]));
+            assert_eq!(first["validation_scope"]["kind"], "full");
+            let validated_tree = candidate.tree();
+            let validated_head = git(&candidate.checkout.path, &["rev-parse", "HEAD"]);
+
+            // An ordinary unre-based unlocked repair still narrows even though
+            // the full pass ran post-sync checks.
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide v2\n");
+            let unrebased = candidate
+                .validate_from(Some(false), Some(&validated_head))
+                .expect("ordinary unlocked repair narrows");
+            assert_eq!(candidate.take_trace(), ["docs"]);
+            assert_eq!(unrebased["commands"], json!([docs]));
+            assert_eq!(unrebased["validation"].as_array().unwrap().len(), 1);
+            assert_eq!(unrebased["validation_scope"]["kind"], "narrowed");
+            assert_eq!(candidate.log(0)["command"], docs);
+
+            // A later rebase plus reviewer repair touching only unlocked paths
+            // runs the post-sync check before the narrowed unlocked commands.
+            let head_before_rebase = git(&candidate.checkout.path, &["rev-parse", "HEAD"]);
+            candidate.rebase_onto_new_base("docs/release-notes.md");
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide v3\n");
+            let rebased_narrowed = candidate
+                .validate_from(Some(true), Some(&head_before_rebase))
+                .expect("rebased unlocked repair runs check then docs");
+            assert_eq!(candidate.take_trace(), ["check", "docs"]);
+            assert_eq!(rebased_narrowed["commands"], json!([check, docs]));
+            assert_eq!(rebased_narrowed["validation"].as_array().unwrap().len(), 2);
+            let scope = &rebased_narrowed["validation_scope"];
+            assert_eq!(scope["kind"], "narrowed");
+            assert_eq!(scope["reason"], "unlocked_paths_only");
+            assert_eq!(scope["required_commands"], json!([required]));
+            assert_eq!(scope["validated_tree"], validated_tree.as_str());
+            assert_eq!(candidate.log(0)["command"], check);
+            assert_eq!(candidate.log(0)["validation_scope"], *scope);
+            assert_eq!(candidate.log(1)["command"], docs);
+            assert_eq!(candidate.log(1)["validation_scope"], *scope);
+
+            // A failing post-sync check on a rewritten unlocked-path tree
+            // fails before unlocked commands run, preventing publication.
+            let head_before_failing_rebase = git(&candidate.checkout.path, &["rev-parse", "HEAD"]);
+            candidate.rebase_onto_new_base("docs/more.md");
+            commit_file(&candidate.checkout.path, "docs/guide.md", "broken\n");
+            let error = candidate
+                .validate_from(Some(true), Some(&head_before_failing_rebase))
+                .expect_err("failing post-sync check blocks publication");
+            assert!(error.to_string().contains("E0063"), "{error}");
+            let trace = candidate.take_trace();
+            assert!(!trace.contains(&"docs".to_string()), "{trace:?}");
+            assert!(trace.iter().all(|line| line == "check"), "{trace:?}");
+            assert_eq!(candidate.log(0)["command"], check);
+            assert_eq!(candidate.log(0)["exit_code"], 1);
+            assert_eq!(candidate.log(0)["validation_scope"]["kind"], "narrowed");
+
+            // After fixing the doc without another rebase, narrowing still
+            // compares against the initial full tree and skips post-sync checks.
+            let failing_head = git(&candidate.checkout.path, &["rev-parse", "HEAD"]);
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide v4\n");
+            let repaired = candidate
+                .validate_from(Some(false), Some(&failing_head))
+                .expect("ordinary repair still narrows against initial full tree");
+            assert_eq!(candidate.take_trace(), ["docs"]);
+            assert_eq!(repaired["commands"], json!([docs]));
+            assert_eq!(
+                repaired["validation_scope"]["validated_tree"],
+                validated_tree.as_str()
+            );
+        },
+    );
+}
+
+/// An overlapping post-sync check runs once ahead of the remaining unlocked
+/// commands, and empty required commands never invent unlocked commands.
+fn an_overlapping_post_sync_check_runs_once_ahead_of_narrowed_commands() {
+    isolated_in(
+        module_path!(),
+        "an_overlapping_post_sync_check_runs_once_ahead_of_narrowed_commands",
+        || {
+            let mut candidate = Candidate::new();
+            let check = format!("printf 'check\\n' >> '{}'", candidate.trace.display());
+            let required = format!("printf 'required\\n' >> '{}'", candidate.trace.display());
+            let docs = format!("printf 'docs\\n' >> '{}'", candidate.trace.display());
+            candidate.host.set_post_sync_checks(&[&check]);
+            candidate.host.set_required_commands(&[&required]);
+            candidate
+                .host
+                .set_unlocked_validation(&["**/*.md"], &[&docs, &check]);
+            fs::create_dir_all(candidate.checkout.path.join("docs")).unwrap();
+            fs::create_dir_all(candidate.fixture.repo.join("docs")).unwrap();
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide\n");
+
+            candidate.validate(Some(true)).expect("full pass");
+            assert_eq!(candidate.take_trace(), ["check", "required"]);
+
+            candidate.rebase_onto_new_base("docs/base.md");
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide v2\n");
+            let rebased = candidate
+                .validate(Some(true))
+                .expect("overlapping check runs once first");
+            assert_eq!(candidate.take_trace(), ["check", "docs"]);
+            assert_eq!(rebased["commands"], json!([check, docs]));
+            assert_eq!(rebased["validation_scope"]["kind"], "narrowed");
+
+            let unrebased = candidate
+                .validate(Some(false))
+                .expect("unrebased keeps unlocked order");
+            assert_eq!(candidate.take_trace(), ["docs", "check"]);
+            assert_eq!(unrebased["commands"], json!([docs, check]));
+
+            // Empty required commands keep only the post-sync check.
+            candidate.host.set_required_commands(&[]);
+            candidate.rebase_onto_new_base("docs/base2.md");
+            commit_file(&candidate.checkout.path, "docs/guide.md", "# Guide v3\n");
+            let post_sync_only = candidate
+                .validate(Some(true))
+                .expect("empty required runs post-sync check only");
+            assert_eq!(candidate.take_trace(), ["check"]);
+            assert_eq!(post_sync_only["commands"], json!([check]));
+            assert_eq!(post_sync_only["validation_scope"]["kind"], "full");
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn post_sync_check_contracts() {
@@ -281,6 +451,14 @@ fn post_sync_check_contracts() {
             (
                 "a_repaired_re_review_head_still_runs_the_required_list",
                 a_repaired_re_review_head_still_runs_the_required_list,
+            ),
+            (
+                "a_rewritten_unlocked_repair_runs_post_sync_checks_before_narrowed_commands",
+                a_rewritten_unlocked_repair_runs_post_sync_checks_before_narrowed_commands,
+            ),
+            (
+                "an_overlapping_post_sync_check_runs_once_ahead_of_narrowed_commands",
+                an_overlapping_post_sync_check_runs_once_ahead_of_narrowed_commands,
             ),
         ]);
     });

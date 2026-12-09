@@ -30,7 +30,7 @@ The host recovery authority (`authority.db`) is a separate SQLite file under `cr
 
 The task index (the `index.sqlite` file under the global root's `tasks` directory) is a separate file with the same shape. `crates/orbit-store/src/driver/sqlite/task_index/` holds its file name, the one place it is opened, its pragmas, its private writer connection, its ledger configuration and open path, and its schema, whose `crates/orbit-store/src/driver/sqlite/task_index/schema/mod.rs` is the one ordered step list. Its SQL and row mapping are `TaskRegistryStore` in `crates/orbit-store/src/repository/task_index/`, which reaches the file only through the driver handle: `read` for a pooled reader, `write` for one IMMEDIATE transaction, and `cache_write` as the named second path for derived caches that must never wait for the write lock. Task callers hold the concrete `TaskV2Store`.
 
-Each SQLite database's `schema` directory (`crates/orbit-store/src/driver/sqlite/host/schema/`, `crates/orbit-store/src/driver/sqlite/task_index/schema/`, `crates/orbit-store/src/driver/sqlite/authority/schema/`) holds only the step list and the steps: its `mod.rs` is the ordered list, and every other file is one table's frozen steps or a helper only steps call. The code that opens the database, runs or reads its ledger, or reports compatibility sits beside it: `crates/orbit-store/src/driver/sqlite/host/ledger/`, `crates/orbit-store/src/driver/sqlite/task_index/ledger.rs`, `crates/orbit-store/src/driver/sqlite/task_index/open.rs` and `crates/orbit-store/src/driver/sqlite/authority/ledger.rs`. `scripts/check-dependency-direction.sh` fails a `schema` `mod.rs` that defines a `fn`, `struct` or `enum`.
+Each SQLite database's `schema` directory (`crates/orbit-store/src/driver/sqlite/host/schema/`, `crates/orbit-store/src/driver/sqlite/task_index/schema/`, `crates/orbit-store/src/driver/sqlite/authority/schema/`) holds only the step list and the steps: its `mod.rs` is the ordered list, and every other file is one table's frozen steps or a helper only steps call. The code that opens the database, runs or reads its ledger, or reports compatibility sits beside it: `crates/orbit-store/src/driver/sqlite/host/ledger/`, `crates/orbit-store/src/driver/sqlite/task_index/ledger.rs`, `crates/orbit-store/src/driver/sqlite/task_index/open.rs` and `crates/orbit-store/src/driver/sqlite/authority/ledger.rs`. `scripts/architecture/check-dependency-direction.sh` fails a `schema` `mod.rs` that defines a `fn`, `struct` or `enum`.
 
 Workspace composition supplies `TaskCoordination` for execution claims. It holds the same `Arc<TaskCommitBoundary>` as the task and reservation stores. Opening the partition installs the claim checks used during commit and recovery.
 
@@ -46,7 +46,7 @@ Auto-task cursors use `AutoTaskStore::read` and `AutoTaskStore::write` in the sa
 - Depended on by: `orbit-automation`, `orbit-cmd`, `orbit-core`, `orbit-engine`, `orbit-runtime`.
 - `rusqlite` in production (`[dependencies]`) is confined to `orbit-store`, `orbit-search`, `orbit-auth`, and `orbit-common`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

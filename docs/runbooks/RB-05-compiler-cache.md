@@ -3,7 +3,7 @@ id: RB-05-compiler-cache
 type: runbook
 summary: Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches.
 tags: [operations, rust, cache, worktrees, sandbox, linux]
-paths: ["scripts/rustc-compiler-cache.sh", "scripts/compiler-cache.sh", "scripts/test-compiler-cache.sh", "scripts/test-compiler-cache-namespaces.sh", "scripts/bench-compiler-cache.sh", "scripts/cross-revision-check.sh", "scripts/test-cross-revision-check.sh", "scripts/ci-workspace-cache.py", "scripts/ci-rust-dependency-cache-key.py", "scripts/test-ci-workspace-cache.py", ".cargo/config.toml", ".github/workflows/ci.yml"]
+paths: ["scripts/build/rustc-compiler-cache.sh", "scripts/build/compiler-cache.sh", "scripts/build/test-compiler-cache.sh", "scripts/build/test-compiler-cache-namespaces.sh", "scripts/build/bench-compiler-cache.sh", "scripts/dev/cross-revision-check.sh", "scripts/dev/test-cross-revision-check.sh", "scripts/ci/ci-workspace-cache.py", "scripts/ci/ci-rust-dependency-cache-key.py", "scripts/ci/test-ci-workspace-cache.py", ".cargo/config.toml", ".github/workflows/ci.yml"]
 related_features: [policy-sandbox, executors]
 related_artifacts: [ORB-11259, ORB-11755, ORB-11981]
 last_validated: 2026-11-12
@@ -19,7 +19,7 @@ The cache is **opt-in at the host**: the repository ships a rustc wrapper that
 falls back to ordinary `rustc` whenever sccache is missing or the cache
 directory is not writable. It does **not** share `CARGO_TARGET_DIR`. Per-worktree
 test binaries and dirty-source fingerprints stay private. Do not enable a
-global host cache until `scripts/test-compiler-cache-namespaces.sh` passes on
+global host cache until `scripts/build/test-compiler-cache-namespaces.sh` passes on
 a host that can create Linux mount namespaces.
 
 ## Safety
@@ -27,7 +27,7 @@ a host that can create Linux mount namespaces.
 - Do not point workers at one shared mutable Cargo target directory. That
   serializes `cargo` on `target/.cargo-lock`.
 - Do not install system packages unless the host has no other way to obtain
-  `sccache`. `scripts/compiler-cache.sh setup --install` verifies the pinned
+  `sccache`. `scripts/build/compiler-cache.sh setup --install` verifies the pinned
   SHA-256 digest before extracting a user-level binary into `$HOME/.orbit/cache/bin`.
 - Do not delete `$HOME/.orbit/cache/compiler` while workers are compiling.
 - Do not change live worker processes; new cargo invocations pick up the
@@ -70,7 +70,7 @@ version bump does not move the exact key either. The action never reads the
 virtual workspace root, and its `key` input is ignored beside `shared-key`,
 so the root manifest enters through `prefix-key`.
 
-Every producer and seeder step runs `scripts/ci-rust-dependency-cache-key.py`
+Every producer and seeder step runs `scripts/ci/ci-rust-dependency-cache-key.py`
 first and takes its `prefix-key` output (`v2-rust-<digest>`). The digest covers
 the root settings that make restored third-party units unusable, or that no
 other key part records: build profiles, `[patch]`, `[replace]`, the resolver
@@ -217,7 +217,7 @@ includes both the cache action and the `workspace_cache_unpack_seconds` line.
   restores and never writes, so no PR-built entry exists for another PR or an
   `agent-main` run to restore. A PR can restore the base branch's entries
   ([GitHub cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)).
-  `python3 scripts/test-pr-state-workflows.py` evaluates every cache writer's
+  `python3 scripts/ci/test-pr-state-workflows.py` evaluates every cache writer's
   condition for each event and fails on an `actions/cache` step, whose
   implicit post-job save runs on every event.
 - **Reseeding a validated merge.** `ci.yml` keeps its original two-step
@@ -268,7 +268,7 @@ includes both the cache action and the `workspace_cache_unpack_seconds` line.
   installed.
 - **CI guardrails** installs the pinned sccache because the
   guardrails' live enabled-cache namespace regression
-  (`scripts/test-compiler-cache-namespaces.sh` with
+  (`scripts/build/test-compiler-cache-namespaces.sh` with
   `ORBIT_COMPILER_CACHE_REQUIRE_NS=1`) needs a real binary. While it is
   installed, the wrapper is enabled for that job's compiles too, through a
   fresh `$HOME/.orbit/cache/compiler` that nothing restores or saves.
@@ -276,27 +276,27 @@ includes both the cache action and the `workspace_cache_unpack_seconds` line.
   fails. If the installation fails, the job exports `ORBIT_COMPILER_CACHE=0`
   and the regression reports itself not applicable.
 
-The workspace test build (`scripts/check-ci-macos.sh --workspace-build`)
+The workspace test build (`scripts/ci/check-ci-macos.sh --workspace-build`)
 compiles `--bins --tests --examples` with
 `RUSTC_WORKSPACE_WRAPPER=clippy-driver` through
-`scripts/with-test-build-lint.sh --check-json`. That wrapper's `CLIPPY_ARGS`
+`scripts/ci/with-test-build-lint.sh --check-json`. That wrapper's `CLIPPY_ARGS`
 allows `clippy::disallowed_methods` (crate-root `deny` attributes still reject
 it in production code) and does not pass `-D warnings`. The `--check-json`
 warning gate pipes Cargo's JSON output through
-`scripts/check-rust-source-order.py`, which fails on warnings outside the
+`scripts/rust-style/check-rust-source-order.py`, which fails on warnings outside the
 recorded source-order baseline. `clippy-driver` splits
 `CLIPPY_ARGS` on `__CLIPPY_HACKERY__`, which is how `cargo clippy` joins those
 arguments, so a space-separated value is one rustc argument and does not apply
-the flags. `scripts/with-test-build-lint.sh` holds that environment. The
+the flags. `scripts/ci/with-test-build-lint.sh` holds that environment. The
 nextest listing and archive and the Linux sandbox gate run
 through it too: Cargo fingerprints `RUSTC_WORKSPACE_WRAPPER` and the
 `CLIPPY_ARGS` value `clippy-driver` tracks, so under any other environment
 each would recompile every workspace member. Workspace doctests are disabled
 (`[lib] doctest = false`), so no doctest command runs;
-`scripts/check-doctest-fences.sh` statically fails any doc fence that rustdoc
+`scripts/docs/check-doctest-fences.sh` statically fails any doc fence that rustdoc
 would run unless it is tagged `ignore`. `make ci-lint` runs the checked lint
 passes -- `cargo check --lib --bins` and `cargo check --all-targets` plus
-`cargo doc`, each through `scripts/with-test-build-lint.sh --check` (rustdoc
+`cargo doc`, each through `scripts/ci/with-test-build-lint.sh --check` (rustdoc
 additionally under `RUSTDOCFLAGS="-D warnings"`). Keep the four native
 delivery gates (`make ci-fast`, `make ci-lint`, `make goldens`,
 `make ci-test-affected`) and the ordinary hosted required checks.
@@ -365,7 +365,7 @@ The local reproduction ran on 2026-11-18 with Rust 1.98.1 under the
 `ci.yml` Test build environment (`CARGO_INCREMENTAL=0`, dev/test debuginfo
 off and stripped, `ORBIT_COMPILER_CACHE=0`, folded lint wrapper). It used
 4 Cargo jobs under `scripts/build-budget.py` on a 32-core Linux host. The
-command was `scripts/with-test-build-lint.sh cargo test --no-run --locked
+command was `scripts/ci/with-test-build-lint.sh cargo test --no-run --locked
 --workspace --lib --bins --tests --examples`, with one fixed source path. It
 went from base 72698e68d (the parent of #9937) to #9937's 70125bf5f.
 rust-cache's save-time pruning and prefix-match pre-clean were ported from
@@ -403,7 +403,7 @@ measures a 20-PR window after merge.
 | Host cache seam | Orbit global registry (`~/.orbit`), language-neutral | `$HOME/.orbit/cache/` |
 | Rust compiler cache | Operator opt-in via sccache | `$HOME/.orbit/cache/compiler/` |
 | Rust CodeQL extractor toolchain and slots | `scripts/codeql-rust-local.sh` ([runbook](RB-04-codeql-local.md#host-toolchain-cache)) | `$HOME/.orbit/cache/codeql-rust-local/` |
-| rustc wrapper | Repository | `scripts/rustc-compiler-cache.sh` |
+| rustc wrapper | Repository | `scripts/build/rustc-compiler-cache.sh` |
 | Cargo hook | Repository | `.cargo/config.toml` (`build.rustc-wrapper`); native Windows [overrides it off](#windows) |
 | Per-worktree build output | Each managed worktree | `$CARGO_TARGET_DIR` or `<worktree>/target/` |
 | Configured host validation output | Primary repository, keyed by canonical source checkout | `.orbit/state/host-validation-targets/<source-path-sha256>/` |
@@ -453,7 +453,7 @@ uncached.
 
 ## Windows
 
-`.cargo/config.toml` sets `build.rustc-wrapper` to `scripts/rustc-compiler-cache.sh`,
+`.cargo/config.toml` sets `build.rustc-wrapper` to `scripts/build/rustc-compiler-cache.sh`,
 a bash script that cargo cannot execute on `x86_64-pc-windows-msvc`. Cargo
 config has no per-OS wrapper setting, so a native Windows build (not supported
 or checked in CI) disables the wrapper with an empty override:
@@ -473,7 +473,7 @@ Linux workflow applies and no override is needed.
 
 ```bash
 make compiler-cache-status
-# equivalent: scripts/compiler-cache.sh status
+# equivalent: scripts/build/compiler-cache.sh status
 ```
 
 Treat the cache as effective only when `effective: enabled` and a subsequent
@@ -481,7 +481,7 @@ Treat the cache as effective only when `effective: enabled` and a subsequent
 
 ```bash
 # after any cargo check/build/clippy, in the same worker namespace
-scripts/compiler-cache.sh status
+scripts/build/compiler-cache.sh status
 ```
 
 Status resolves the wrapper's cache directory, size and daemon endpoint,
@@ -506,7 +506,7 @@ Host-side, outside a managed implementer sandbox (those workers must not write
 the live `~/.orbit/cache` from a task):
 
 ```bash
-scripts/compiler-cache.sh setup --install
+scripts/build/compiler-cache.sh setup --install
 ```
 
 This creates `$HOME/.orbit/cache/compiler` and, with `--install`, fetches sccache
@@ -523,8 +523,8 @@ the namespace regression on a host that can create user namespaces (not nested
 inside an existing Bubblewrap sandbox):
 
 ```bash
-scripts/test-compiler-cache.sh
-ORBIT_COMPILER_CACHE_REQUIRE_NS=1 scripts/test-compiler-cache-namespaces.sh
+scripts/build/test-compiler-cache.sh
+ORBIT_COMPILER_CACHE_REQUIRE_NS=1 scripts/build/test-compiler-cache-namespaces.sh
 ```
 
 The namespace script needs Python 3.11+ first on `PATH`, because its supervisor
@@ -547,7 +547,7 @@ missing (exit 101) on every run (ORB-23034). On failure the same report appends 
 `sccache-server-log` stream under the same 4096-byte bound, so an empty-log
 participant exit still names what the daemon saw. Diagnostics
 add no compilation or waits to a successful live run. The companion
-`scripts/test-compiler-cache.sh` drives deterministic failures through the namespace
+`scripts/build/test-compiler-cache.sh` drives deterministic failures through the namespace
 entrypoint with transport fixtures; those checks cover diagnostic bounds and
 cleanup, while the live namespace run remains required for cache isolation.
 The fixtures use real offline Cargo lockfile generation for standalone probe
@@ -652,7 +652,7 @@ export SCCACHE_CACHE_SIZE=12G
 ```
 
 Listing a name does not set its value. Inside the worker, run
-`scripts/compiler-cache.sh status` to confirm the opt-out or configured size
+`scripts/build/compiler-cache.sh status` to confirm the opt-out or configured size
 arrived. A fresh private worker daemon uses the new size; an existing daemon
 needs an idle restart as described under [Inspect](#inspect).
 
@@ -689,7 +689,7 @@ The wrapper's default ownership model:
 
 Honor explicit operator overrides, including `SCCACHE_CLIENT_SIDE=0` plus a
 shared `SCCACHE_SERVER_PORT`, which is how
-`scripts/test-compiler-cache-namespaces.sh` regresses the missing-artifact
+`scripts/build/test-compiler-cache-namespaces.sh` regresses the missing-artifact
 failure. Do not use that combination on workers.
 
 ## Host validation builds apart
@@ -842,7 +842,7 @@ trees rather than defects in Cargo or sccache:
 Use the maintained helper instead of hand-rolling `git archive | tar -x`:
 
 ```bash
-scripts/cross-revision-check.sh \
+scripts/dev/cross-revision-check.sh \
   --baseline <pre-fix-sha> --candidate <post-fix-sha> \
   --expect-baseline fail --expect-candidate pass \
   --baseline-marker 'test result: FAILED' \
@@ -900,7 +900,7 @@ Limits worth stating in a validation summary:
   baseline arm to speed it up. `--keep-compiler-cache` exists for deliberate
   cache experiments, not for before/after evidence.
 - Arm wall time is not a cache measurement. Use
-  [`scripts/bench-compiler-cache.sh`](#measure) for that.
+  [`scripts/build/bench-compiler-cache.sh`](#measure) for that.
 - The helper cannot recover a status you discard inside your own pipeline. Pass
   the producer directly and let `--tail` do the bounding.
 
@@ -914,7 +914,7 @@ index, config, objects and dirty worktree must remain unchanged
 
 ```bash
 make cross-revision-check-test
-# equivalent: scripts/test-cross-revision-check.sh
+# equivalent: scripts/dev/test-cross-revision-check.sh
 ```
 
 ## Measure
@@ -928,10 +928,10 @@ arm runs only when the tracked checkout matches that revision.
 ```bash
 # Isolated bench (downloads pinned sccache into the bench workdir if needed;
 # refuses SCCACHE_DIR outside that workdir):
-scripts/bench-compiler-cache.sh
+scripts/build/bench-compiler-cache.sh
 
 # On a host that can create user namespaces, also require the concurrent test:
-ORBIT_COMPILER_CACHE_REQUIRE_NS=1 scripts/bench-compiler-cache.sh
+ORBIT_COMPILER_CACHE_REQUIRE_NS=1 scripts/build/bench-compiler-cache.sh
 ```
 
 With `ORBIT_COMPILER_CACHE_REQUIRE_NS=1` the benchmark exits nonzero and
@@ -991,8 +991,8 @@ against a recording Cargo and namespace script to check the cache switch each
 arm receives and the required-namespace outcomes above:
 
 ```bash
-python3 scripts/test-bench-compiler-cache.py
-# Also included in scripts/test-compiler-cache.sh and the CI guardrails.
+python3 scripts/build/test-bench-compiler-cache.py
+# Also included in scripts/build/test-compiler-cache.sh and the CI guardrails.
 ```
 
 The harness records sequential no-cache cold builds, an unnormalized
@@ -1029,7 +1029,7 @@ changed; only identical rustc invocations hit.
 ## Removal
 
 ```bash
-scripts/compiler-cache.sh remove --yes
+scripts/build/compiler-cache.sh remove --yes
 ```
 
 Deletes `$HOME/.orbit/cache/compiler` only, leaving the binary in

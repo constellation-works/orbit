@@ -778,7 +778,7 @@ def reaped_signal(pid):
 
 def signal_confirmed(pid, starttime, pgid, sig):
     # Signal only through a pidfd bound to the observed incarnation, as
-    # scripts/test-qa-full-sweep.py _signal_confirmed does: a bare kill(pid)
+    # scripts/qa/test-qa-full-sweep.py _signal_confirmed does: a bare kill(pid)
     # can reach an unrelated process when a member exits and its PID is
     # reused between observation and delivery. Returns "sent", "gone" (the
     # observed incarnation is no longer a member, nothing was signalled) or

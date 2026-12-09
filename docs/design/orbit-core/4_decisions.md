@@ -261,7 +261,7 @@ sync [ORB-27881]).
   `docs/architecture/orbit-core.md:17` declares the order `contracts < task <
   job < automation < review < distributed < pull_drain < admission <
   workspace_auto < backlog_forecast < sweep_filing`, enforced by
-  `scripts/check-dependency-direction.sh` (`app_modules` at line 312). But
+  `scripts/architecture/check-dependency-direction.sh` (`app_modules` at line 312). But
   `crates/orbit-core/src/application/mod.rs` declares 44 production sibling
   modules (46 `mod` lines minus the `#[cfg(test)]` `test_support` and `tests`
   modules), and `pub mod automation;` sits after the test modules at line 87,
@@ -476,7 +476,7 @@ in place while per-crate cleanup tasks remove them in dependency order, recorded
 under STD-02@10's
 [Deviations](../../standards/STD-02-architecture-and-errors/STD-02.md#deviations)
 provision. Baseline counts recorded in
-[`scripts/too-many-arguments-baseline.json`](../../../scripts/too-many-arguments-baseline.json)
+[`scripts/architecture/too-many-arguments-baseline.json`](../../../scripts/architecture/too-many-arguments-baseline.json)
 (attributes / offending functions):
 
 | Crate | Attributes | Offending functions | Cleanup task |
@@ -499,10 +499,10 @@ provision. Baseline counts recorded in
    so the required `-D warnings` Clippy gate rejects any unannotated function
    with eight or more parameters.
 2. Enforce the non-rising ratchet via
-   [`scripts/check-too-many-arguments.py`](../../../scripts/check-too-many-arguments.py)
-   against `scripts/too-many-arguments-baseline.json` (run in
-   [`scripts/ci-guardrails.sh`](../../../scripts/ci-guardrails.sh) alongside its
-   self-test [`scripts/test-check-too-many-arguments.py`](../../../scripts/test-check-too-many-arguments.py)).
+   [`scripts/architecture/check-too-many-arguments.py`](../../../scripts/architecture/check-too-many-arguments.py)
+   against `scripts/architecture/too-many-arguments-baseline.json` (run in
+   [`scripts/ci/ci-guardrails.sh`](../../../scripts/ci/ci-guardrails.sh) alongside its
+   self-test [`scripts/architecture/test-check-too-many-arguments.py`](../../../scripts/architecture/test-check-too-many-arguments.py)).
    The guard rejects any count rise, any below-baseline count until the
    baseline is lowered with `--write-baseline`, any inner `#![allow]`/`#![expect]`
    attribute, and any manifest lint setting that allows the lint.
@@ -517,7 +517,7 @@ provision. Baseline counts recorded in
    and ORB-28976); [ORB-28980] (`orbit-core`, blocked by ORB-28979); [ORB-28981]
    (`orbit-cli`, blocked by ORB-28980); and [ORB-28982] (`orbit-web` tests,
    blocked by ORB-28956). Each task lowers
-   `scripts/too-many-arguments-baseline.json` via `--write-baseline` in the same
+   `scripts/architecture/too-many-arguments-baseline.json` via `--write-baseline` in the same
    change.
 
 ## Task References

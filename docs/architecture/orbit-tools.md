@@ -43,7 +43,7 @@ crate-root exports and the documented `github_cli` re-exports. The
 - Dev-only: itself, so its integration tests enable the `test-support` feature.
 - Depended on by: `orbit-cmd`, `orbit-core`, `orbit-engine`, `orbit-mcp`, `orbit-runtime`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

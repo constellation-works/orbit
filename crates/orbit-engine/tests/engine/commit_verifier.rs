@@ -47,7 +47,7 @@ const TASK_ID: &str = "T1";
 const RUN_ID: &str = "jrun-verifier-test";
 
 /// The command F2026-11-309 captured under a diagnostic label.
-const VISUAL_FIXTURE_CHECK: &str = "node --check scripts/visual-fixture-front.mjs";
+const VISUAL_FIXTURE_CHECK: &str = "node --check scripts/dashboard/visual-fixture-front.mjs";
 
 const LIST_EVERY_CHECK: &str =
     "list every required workspace/task check and concrete evidence for every acceptance criterion";

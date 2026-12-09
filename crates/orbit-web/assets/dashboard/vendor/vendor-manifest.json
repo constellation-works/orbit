@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "refresh": "./scripts/refresh-dashboard-vendor.sh",
+  "refresh": "./scripts/dashboard/refresh-dashboard-vendor.sh",
   "assets": [
     {
       "name": "DOMPurify",

@@ -13,7 +13,10 @@
 //!
 //! Every outcome is recorded in the step's output and in each command log as
 //! `validation_scope`, naming the scope, why it was chosen, and the trees it
-//! compared, so review and landing can audit it.
+//! compared, so review and landing can audit it. Any applicable
+//! `workflow.post_sync_check_commands` are prepended after this decision, so a
+//! rewritten head still runs its post-sync checks ahead of narrowed commands
+//! and an unre-based repair keeps matching the saved required list.
 
 use orbit_common::fs::path_glob::RelativePathGlob;
 use serde_json::{Value, json};
@@ -64,6 +67,9 @@ pub(super) fn validation_scope<
     let unlocked = &host.run_settings().unlocked_path_validation;
     if unlocked.commands.is_empty() {
         return full_scope("unlocked_path_validation_unset", json!({}));
+    }
+    if full.is_empty() {
+        return full_scope("no_required_commands", json!({}));
     }
     // A claimed leaf's evidence belongs to its owner, which judges it.
     if host.worker_invocation().is_some() {

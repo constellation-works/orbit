@@ -154,7 +154,7 @@ Detail panes and side panels list facts as label/value pairs (for example a "Sho
 ### Token enforcement
 Colour values and font sizes are defined once in `crates/orbit-web/assets/dashboard/css/base.css`. View styles use `var(--…)` for both, including colours used by charts and CSS-driven SVGs. The ratchet tracks any remaining raw font sizes by count.
 
-`scripts/check-dashboard-css-literals.py` runs in CI through `scripts/ci-guardrails.sh`, with no arguments. For each stylesheet under `crates/orbit-web/assets/dashboard/` except `base.css`, it counts two kinds and compares each count with `scripts/dashboard-css-literals-baseline.json`:
+`scripts/dashboard/check-dashboard-css-literals.py` runs in CI through `scripts/ci/ci-guardrails.sh`, with no arguments. For each stylesheet under `crates/orbit-web/assets/dashboard/` except `base.css`, it counts two kinds and compares each count with `scripts/dashboard/dashboard-css-literals-baseline.json`:
 
 - `colour_literals`: hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`), `rgb()`, `rgba()`, `hsl()` and `hsla()` values. Selectors such as `#face` and comments are not counted.
 - `raw_font_sizes`: `font-size` values that are not `var(--…)`. The CSS-wide keywords (`inherit`, `initial`, `unset`, `revert`, `revert-layer`) are not counted. The `font` shorthand and a size held in a custom property are not counted either.
@@ -171,7 +171,7 @@ The intent is that the counts only go down. Check mode alone does not hold that 
 #### Baseline writer
 `--write-baseline` rewrites the baseline with the current counts. It compares only against the baseline file already on disk in the checkout, not against `main` or the base revision. It refuses any per-file, per-kind rise against that file and lists the occurrences it refuses. If the baseline file is missing, it writes without any comparison.
 
-Check mode reads the same file in the checkout. A rise hand-edited into `scripts/dashboard-css-literals-baseline.json` therefore passes CI, and running `--write-baseline` afterwards accepts it too. Only a review of the baseline diff against the base revision catches such a raise.
+Check mode reads the same file in the checkout. A rise hand-edited into `scripts/dashboard/dashboard-css-literals-baseline.json` therefore passes CI, and running `--write-baseline` afterwards accepts it too. Only a review of the baseline diff against the base revision catches such a raise.
 
 ## Mechanism-specific sections
 

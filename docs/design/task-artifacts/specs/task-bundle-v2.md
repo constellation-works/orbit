@@ -175,9 +175,9 @@ The one such elision today is the `workflow_run_failed` note (and the
 `error_message` is retained in full by `job_run_steps.error_message` and read
 back with `orbit run show <run_id> --json` (field `.run.steps[].error_message`).
 Its size threshold is declared exactly once, in `orbit-engine`'s
-`context::outcome`, and `scripts/check-history-note-size.sh` fails the build if
+`context::outcome`, and `scripts/history/check-history-note-size.sh` fails the build if
 a second threshold or a second `workflow_run_failed` note producer appears.
-Re-measure the surface with `scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"`.
+Re-measure the surface with `scripts/history/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"`.
 Replace `ws_example` with the task-store partition ID, the final directory name;
 it can differ from the workspace-registry ID. [ORB-10343]
 

@@ -11,7 +11,7 @@ and entry points live in [`docs/architecture/`](docs/architecture/README.md), on
 crate; design intent lives in `docs/design/`. Add crate detail there, not here.
 
 Orbit is a Rust workspace of layered crates. **Lower layers never depend on higher ones.**
-[`scripts/check-dependency-direction.sh`](scripts/check-dependency-direction.sh) reads Cargo
+[`scripts/architecture/check-dependency-direction.sh`](scripts/architecture/check-dependency-direction.sh) reads Cargo
 metadata and enforces manifest-declared `orbit-*` dependency rows from workspace crates. A new
 Cargo dependency means updating that script and the table below in the same PR. The guard does
 not inspect Rust compile-time asset reads: `orbit-runtime` embeds Core-owned tag instructions,
@@ -22,7 +22,7 @@ activity definitions and job workflows from `crates/orbit-core/assets/` in
 `marked.umd.js` and `purify.min.js` from `crates/orbit-web/assets/dashboard/vendor/` in
 [`crates/orbit-mcp/src/adapter/presentation.rs`](crates/orbit-mcp/src/adapter/presentation.rs),
 which Web also embeds in [`crates/orbit-web/src/assets.rs`](crates/orbit-web/src/assets.rs).
-[`scripts/check-architecture-map.py`](scripts/check-architecture-map.py) enforces STD-02 §R43:
+[`scripts/architecture/check-architecture-map.py`](scripts/architecture/check-architecture-map.py) enforces STD-02 §R43:
 every workspace crate appears in the table below, every top-level module appears in its crate
 page's `## Ownership by module` section, every code-formatted repository path exists, and every
 crate root and top-level module opens on line 1 with a `//!` doc comment.
@@ -101,7 +101,7 @@ guard enforces these arrows; see [orbit-store](docs/architecture/orbit-store.md)
 ## Stability tiers
 
 Each crate declares `stability` under `[package.metadata.orbit]` in its `Cargo.toml`.
-[`scripts/check-stability.sh`](scripts/check-stability.sh) fails if the marker is missing or
+[`scripts/architecture/check-stability.sh`](scripts/architecture/check-stability.sh) fails if the marker is missing or
 invalid. There is no automated API diff; the tier signals refactor scope to reviewers.
 
 - **stable**: breaking changes need owner sign-off.

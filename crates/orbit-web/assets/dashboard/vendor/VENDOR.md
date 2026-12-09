@@ -15,7 +15,7 @@ Do not edit the minified blobs by hand.
 ## Refresh
 
 1. Set new **exact** versions in `package.json` (`dependencies`; no `^` / `~`).
-2. From the repository root run `./scripts/refresh-dashboard-vendor.sh`.
+2. From the repository root run `./scripts/dashboard/refresh-dashboard-vendor.sh`.
    That recopies the npm dist files named in the manifest, rewrites SHA-256
    digests and version fields, and refreshes the lockfile.
    Before copying an asset, it validates every tarball member and reads the
@@ -44,10 +44,10 @@ Do not edit the minified blobs by hand.
    starts from the checked-in tree plus whatever incomplete-rollback
    change remains. After any publication failure, verify with
    `git status --short` and `git diff -- <record paths>` which records
-   changed, run `./scripts/check-dashboard-vendor.py` to confirm the
+   changed, run `./scripts/dashboard/check-dashboard-vendor.py` to confirm the
    mismatch, then either `git checkout -- <changed records>` back to a
    consistent state or fix the cause and re-run the refresh.
-3. Confirm `./scripts/check-dashboard-vendor.py` exits 0.
+3. Confirm `./scripts/dashboard/check-dashboard-vendor.py` exits 0.
 4. Load the dashboard (`orbit web serve`) and check Markdown rendering.
 
 `make ci-fast` runs the same digest, `package.json`, and lockfile check. A

@@ -10,8 +10,8 @@ tags: [architecture, code-map]
 This is a map of the code as it is today. Design intent lives in
 `docs/design/`; this folder describes the current structure and links
 there instead of repeating it. Layering rules and the authoritative crate table
-live in `ARCHITECTURE.md`; `scripts/check-dependency-direction.sh` enforces
-every edge below and `scripts/check-architecture-map.py` enforces STD-02 §R43
+live in `ARCHITECTURE.md`; `scripts/architecture/check-dependency-direction.sh` enforces
+every edge below and `scripts/architecture/check-architecture-map.py` enforces STD-02 §R43
 unit coverage, path existence, first-line `//!` doc comments, and, for each orbit-core app, a declared-order row and `Command`, `Outcome` and a public `exec` (see [orbit-core](orbit-core.md#app-order)).
 
 ## End-to-end data flow

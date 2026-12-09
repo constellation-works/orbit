@@ -20,7 +20,7 @@ Filesystem-profile policy: evaluates deny-read/deny-modify rules for a profile a
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-runtime`, `orbit-tools`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

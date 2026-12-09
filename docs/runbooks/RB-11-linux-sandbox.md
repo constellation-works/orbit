@@ -9,7 +9,7 @@ paths:
   - "crates/orbit-exec/src/**"
   - "crates/orbit-core/src/adapter/engine_host/actions/tests/**"
   - "crates/orbit-cmd/src/update/bundled_bwrap.rs"
-  - "scripts/build-bundled-bwrap.sh"
+  - "scripts/build/build-bundled-bwrap.sh"
 related_features: [policy-sandbox, executors]
 related_artifacts: []
 last_validated: 2026-12-06
@@ -166,7 +166,7 @@ Bubblewrap if it qualifies and otherwise reports the sandbox not ready.
 statically. Each release publishes, alongside the binaries and listed in the signed
 `orbit-checksums.txt`, the exact upstream source tarballs (`bubblewrap-<version>.tar.xz`,
 `libcap-<version>.tar.xz`), the build recipe `orbit-bwrap-build.sh`
-([`scripts/build-bundled-bwrap.sh`](../../scripts/build-bundled-bwrap.sh)), a
+([`scripts/build/build-bundled-bwrap.sh`](../../scripts/build/build-bundled-bwrap.sh)), a
 `.buildinfo` per architecture recording the pinned inputs and toolchain, and
 `orbit-bwrap-NOTICE.txt` with the licence texts. The release workflow builds them natively
 on each architecture in a digest-pinned Alpine image. To bump Bubblewrap, change

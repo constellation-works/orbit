@@ -46,8 +46,9 @@
 //!
 //! [ORB-34199] When the input's `base_synchronized` is true (the `sync_base`
 //! rebase brought in base commits), `workflow.post_sync_check_commands` run
-//! ahead of the required list, so a rebase that merges cleanly but no longer
-//! builds fails here and never reaches the push.
+//! ahead of the selected validation commands (whether the full required list
+//! or narrowed `workflow.unlocked_path_validation_commands`), so a rebase that
+//! merges cleanly but no longer builds fails here and never reaches the push.
 //!
 //! [ORB-34289] A candidate that is still the `ownership_base_sha` head and was
 //! not rewritten onto new base commits has nothing new to validate: the step
@@ -128,11 +129,8 @@ where
         Some(task_ids) => deferred_replays(host, &task_ids)?,
         None => Vec::new(),
     };
-    let commands = with_post_sync_checks(
-        host,
-        input,
-        with_replays(host.required_validation_commands(), &replays),
-    );
+    let required_commands = with_replays(host.required_validation_commands(), &replays);
+    let commands = with_post_sync_checks(host, input, required_commands.clone());
     if commands.is_empty() {
         // [ORB-17140] Optional reuse evidence: with nothing to run, the
         // effective policy is all an unchanged completion retry can bind.
@@ -234,8 +232,15 @@ where
         &workspace_path,
         &["rev-parse", "--verify", &format!("{candidate}^{{tree}}")],
     )?;
-    let scope = validation_scope(host, &workspace_path, &run_id, &task_ids, commands, &tree);
-    let commands = &scope.commands;
+    let scope = validation_scope(
+        host,
+        &workspace_path,
+        &run_id,
+        &task_ids,
+        required_commands.clone(),
+        &tree,
+    );
+    let commands = with_post_sync_checks(host, input, scope.commands.clone());
 
     // Capturing optional reuse evidence must not change ordinary validation.
     let completion_policy = host
@@ -359,7 +364,7 @@ where
             == Some(before)
     });
     let references = attach_logs(host, &task_ids, &run_id, &logs)?;
-    if scope.full {
+    if scope.full && !required_commands.is_empty() {
         // Optional evidence: a host that cannot keep it validates later
         // candidates of this run in full.
         if let Err(error) = host.record_validated_tree(&ValidatedTree {
@@ -369,7 +374,7 @@ where
             head: candidate.clone(),
             tree: tree.clone(),
             base_sha: base_sha.clone(),
-            commands: commands.clone(),
+            commands: required_commands,
         }) {
             tracing::warn!(
                 target: "orbit.engine.validation",
@@ -439,12 +444,13 @@ fn unchanged_candidate(
 
 /// Put `workflow.post_sync_check_commands` ahead of `commands` when the input
 /// says base synchronization changed the candidate [ORB-34199]. A rebase onto
-/// new base commits can break the build without a conflict, and the required
-/// list may not compile, so the checks run first and a failure stops delivery
-/// through the same repair path as any required command. A candidate that
-/// synchronization left untouched, or an unset setting, adds nothing, and a
-/// check the required list also names runs once, at its post-sync position
-/// ahead of the required-only commands.
+/// new base commits can break the build without a conflict, and the selected
+/// list (full required commands or narrowed unlocked-path commands) may not
+/// compile, so the checks run first and a failure stops delivery through the
+/// same repair path as any required command. A candidate that synchronization
+/// left untouched, or an unset setting, adds nothing, and a check the
+/// selected list also names runs once, at its post-sync position ahead of the
+/// remaining commands.
 fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,

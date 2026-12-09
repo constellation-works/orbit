@@ -25,7 +25,7 @@ impl From<std::io::Error> for OrbitError {
 }
 
 // Translators for `orbit-types` errors. The orphan rule puts each `From` impl
-// in this crate, beside `OrbitError`; `scripts/check-error-translation.sh`
+// in this crate, beside `OrbitError`; `scripts/architecture/check-error-translation.sh`
 // registers them, and callers convert with `?` or `OrbitError::from`.
 
 impl From<IdentityError> for OrbitError {

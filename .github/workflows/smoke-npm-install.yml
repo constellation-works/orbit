@@ -110,4 +110,4 @@ jobs:
         shell: bash
         env:
           SMOKE_NPM_INSTALL_TAG: ${{ inputs.tag || '' }}
-        run: ./scripts/smoke-npm-install.sh
+        run: ./scripts/release/smoke-npm-install.sh

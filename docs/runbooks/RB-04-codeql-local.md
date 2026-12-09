@@ -379,7 +379,7 @@ private submodules; a stale path silently matches no calls.
 Run the opt-in behavior fixture with the same prerequisites as the local runner:
 
 ```bash
-python3 scripts/test-codeql-path-barriers.py
+python3 scripts/codeql/test-codeql-path-barriers.py
 ```
 
 It generates a separate Cargo workspace under `.orbit/tmp/`, copies the local
@@ -628,7 +628,7 @@ Linux command (`flock`, GNU `mv -T`, GNU `nproc`) as a shim and say so on
 stderr; a Linux host always runs its own:
 
 ```bash
-python3 scripts/test-codeql-rust-local.py
+python3 scripts/codeql/test-codeql-rust-local.py
 ```
 
 See GitHub's [directories to scan](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#specifying-directories-to-scan)

@@ -79,7 +79,7 @@ After adding or changing family bindings, run
 `ORBIT_UPDATE_HELP_GOLDENS=1 cargo test -p orbit-cli --test output help_goldens::`,
 review the complete text diff, then run the target without the environment
 variable. `make goldens UPDATE=1` and `make goldens` regenerate and check the
-broader corpus through `scripts/check-goldens.sh`, which selects `help_goldens::`.
+broader corpus through `scripts/test-guards/check-goldens.sh`, which selects `help_goldens::`.
 The harness uses the real binary with an isolated home and working directory,
 scrubs inherited authority, normalizes the package version, and compares the
 entire help text.

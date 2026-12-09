@@ -182,7 +182,7 @@ template:
     > a successful capability. A genuinely unavailable path or failed Chromium
     > launch remains `NOT_RUN` with the capability probe retained.
     >
-    > For repositories with `scripts/qa-full-sweep.sh`, pass the sourced kit
+    > For repositories with `scripts/qa/qa-full-sweep.sh`, pass the sourced kit
     > explicitly: `--playwright-module "$PLAYWRIGHT_MODULE"`,
     > `--playwright-browsers-path "$PLAYWRIGHT_BROWSERS_PATH"`, and, when
     > nonempty, `--browser-ld-library-path "$LD_LIBRARY_PATH"` and

@@ -764,7 +764,7 @@ restriction.
    `entry_execution_id` and refusal fields to the audit object. Update the
    `orbit audit show` rendering, `docs/design/auditability/specs/event-schema.md`, and
    the installed `orbit-setup` `applications.md` reference (then
-   `scripts/sync-plugin-skills.sh`).
+   `scripts/plugins/sync-plugin-skills.sh`).
 5. **Payload-bound auto-task callbacks.** Add the `artifact_json` constraint, and the
    `orbit.auto_task` action `add` and `orbit.auto_task` action `update` ceilings and executors. Tests: an
    add whose input differs from the artifact pointer is refused.

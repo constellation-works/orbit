@@ -166,9 +166,9 @@ paths = [
   "server.json",
   "RELEASING.md",
   "scripts/release*",
-  "scripts/check-installer-pubkey.sh",
-  "scripts/check_npm_package.py",
-  "scripts/smoke-npm-install.sh",
+  "scripts/release/check-installer-pubkey.sh",
+  "scripts/release/check_npm_package.py",
+  "scripts/release/smoke-npm-install.sh",
 ]
 
 # Store migrations.

@@ -183,7 +183,7 @@ before the command runs.
 Run the deterministic process test without compiling the workspace:
 
 ```bash
-scripts/test-build-budget.sh
+scripts/build/test-build-budget.sh
 ```
 
 It exercises separate worktree paths, a two-slot concurrency ceiling, progress after
@@ -213,7 +213,7 @@ first report does not fail the test or weaken its reporting-rate check.
 Run a bounded comparison with private targets outside the checkout:
 
 ```bash
-scripts/bench-build-budget.sh
+scripts/build/bench-build-budget.sh
 ```
 
 The default run claims a unique workdir under `/tmp`. To choose one, set
@@ -228,7 +228,7 @@ directories on exit, and leaves the result, measurement logs, timing files,
 and ownership marker in the workdir.
 
 Those workdir refusals and owned-path cleanup run without Cargo in
-`scripts/test-bench-build-budget.py`, which drives the script with command shims.
+`scripts/build/test-bench-build-budget.py`, which drives the script with command shims.
 `make build-budget-test` runs it, and the repository guard pool runs it in full CI
 and whenever `scripts/` changes.
 

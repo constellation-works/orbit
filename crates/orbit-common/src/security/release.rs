@@ -8,7 +8,8 @@
 //! This module owns the Rust answer to both, plus the trusted key set itself,
 //! so a key rotation is one edit in the workspace rather than one per consumer
 //! (L-0044). The desktop app, a separate Cargo workspace, keeps a copy that
-//! `scripts/check-installer-pubkey.sh` holds identical. It is deliberately pure: no network, no filesystem, no clock
+//! `scripts/release/check-installer-pubkey.sh` holds identical. It is deliberately
+//! pure: no network, no filesystem, no clock
 //! reading. Callers supply the bytes and the date, which is also what makes
 //! expiry and revocation testable without freezing wall-clock time.
 
@@ -30,7 +31,7 @@ pub const RELEASE_CHECKSUMS_FILENAME: &str = "orbit-checksums.txt";
 pub const RELEASE_CHECKSUMS_SIGNATURE_FILENAME: &str = "orbit-checksums.txt.sig";
 
 /// The current release signing key. Keep this block byte-identical to
-/// `npm/release-signing.pub`; `scripts/check-installer-pubkey.sh` fails the
+/// `npm/release-signing.pub`; `scripts/release/check-installer-pubkey.sh` fails the
 /// build if any consumer drifts.
 const ORBIT_RELEASE_KEY_3_PEM: &str = r#"-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAoQGLKOvvsvXriGIQ0oxA

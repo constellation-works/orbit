@@ -1,7 +1,7 @@
 schema_version = 1
 
 [app.dashboard]
-setup = ["scripts/visual-fixture-server.sh", "{fixture}"]
+setup = ["scripts/dashboard/visual-fixture-server.sh", "{fixture}"]
 setup_timeout_s = 180
 themes = ["dark", "light"]
 # 1000px sits between 768 and 1440 on the dashboard's own `@media (max-width: 1000px)`

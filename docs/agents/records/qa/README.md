@@ -14,7 +14,7 @@ This directory holds coverage records from QA passes. Each record file maps a su
 | [mcp-tool-evidence.md](mcp-tool-evidence.md) | The behavioral evidence for each advertised MCP tool, by transport, and its verified limits |
 | [workflow-evidence.md](workflow-evidence.md) | The shipped jobs and the coverage boundaries of their named tests |
 | [mcp-apps-probe.md](mcp-apps-probe.md) | The desktop control-center (MCP Apps) reproduction and native probe; desktop validation is still deferred |
-| [mcp-apps-evidence-template.json](mcp-apps-evidence-template.json) | The evidence template `scripts/probe-mcp-apps.py` fills in |
+| [mcp-apps-evidence-template.json](mcp-apps-evidence-template.json) | The evidence template `scripts/mcp/probe-mcp-apps.py` fills in |
 | [path-leases-listener-sudo.md](path-leases-listener-sudo.md) | Disposable-guest recipe for the listener-user sudo prerequisite: warmed-timestamp reuse, and the unattended denial under `timestamp_timeout=0` |
 
 `path-leases-listener-sudo.md` is a recipe for a proposed host policy. It is not a coverage record of a shipped command. Run it only in the disposable guest it starts; it does not change a live owner's sudo policy.
