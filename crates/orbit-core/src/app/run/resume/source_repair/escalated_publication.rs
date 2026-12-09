@@ -49,20 +49,10 @@ impl crate::app::run::TaskPort<'_> {
         let Some(bound_id) = task.job_run_id.as_deref() else {
             return Ok(false);
         };
-        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
-            task_id: Some(task.id.clone()),
-            limit: Some(1),
-            include_steps: false,
-            ..Default::default()
-        })?;
-        let Some(listed) = newest
-            .first()
-            .filter(|run| run.run_id != bound_id && run.state == JobRunState::Held)
+        let Some(held) = self
+            .newest_held_delivery_run(task)?
+            .filter(|run| run.run_id != bound_id)
         else {
-            return Ok(false);
-        };
-        let Some(held) = crate::app::run::get_job_run_backend(rt, &listed.run_id)? else {
             return Ok(false);
         };
         if held_completion_retry_lineage(rt, &held, task, Some(bound_id))?.is_none() {
@@ -297,7 +287,20 @@ pub(crate) fn escalated_publication_requeue_record_with(
     observational: bool,
 ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
     let (source_id, source, lineage) =
-        escalated_publication_local_gate_with(rt, task, history, observational)?;
+        escalated_publication_local_gate_with(rt, task, history, observational).map_err(
+            |error| {
+                with_held_source_repair_route(task, error, || {
+                    let bound_id = task.job_run_id.as_deref()?;
+                    let held = crate::app::run::TaskPort(rt)
+                        .newest_held_delivery_run(task)
+                        .ok()??;
+                    (held.run_id == bound_id
+                        || held_completion_retry_lineage(rt, &held, task, Some(bound_id))
+                            .is_ok_and(|lineage| lineage.is_some()))
+                    .then_some(held.run_id)
+                })
+            },
+        )?;
     let (_, _, binding) = observe_escalated_publication_with(
         rt,
         source,
@@ -310,6 +313,35 @@ pub(crate) fn escalated_publication_requeue_record_with(
     let entry = published_owner_requeue_record_with(rt, task, &source_id, observational)?
         .ok_or_else(|| refuse("the run's publication cannot be preserved"))?;
     Ok((entry, binding))
+}
+
+/// `error` naming the route that keeps the candidate when the requeue is
+/// refused because a run is held: explicit source repair on the task's newest
+/// held run in its bound lineage, which `held_run` names (the bound run
+/// itself, or a held completion retry of it) [ORB-34198]. Any other refusal,
+/// or no such run, keeps `error` as it is.
+fn with_held_source_repair_route(
+    task: &Task,
+    error: OrbitError,
+    held_run: impl FnOnce() -> Option<String>,
+) -> OrbitError {
+    let OrbitError::SourceRepairRunStateRefused { reason, message } = error else {
+        return error;
+    };
+    let route = (reason == orbit_common::SourceRepairRunStateRefusal::NotStoppedFailed)
+        .then(held_run)
+        .flatten();
+    let message = match route {
+        Some(run_id) => format!(
+            "{message}; to keep the candidate, repair it on the newest held run \
+             `{run_id}`: `orbit tool run orbit.task.recover --input \
+             '{{\"action\":\"resume_delivery\",\"id\":\"{}\",\"run_id\":\"{run_id}\",\
+             \"diagnosis\":\"<cause and remaining work>\"}}'`",
+            task.id
+        ),
+        None => message,
+    };
+    OrbitError::SourceRepairRunStateRefused { reason, message }
 }
 
 /// Refuse unless every required check on `binding`'s pull request has

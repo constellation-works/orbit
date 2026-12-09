@@ -15,6 +15,50 @@ pub(super) enum PublicationMode {
     Explicit { allow_base_only_merge: bool },
 }
 
+impl crate::app::run::TaskPort<'_> {
+    /// The task's newest `task_pr_pipeline` run when it is `Held`.
+    pub(in crate::app::run::resume::source_repair) fn newest_held_delivery_run(
+        &self,
+        task: &Task,
+    ) -> Result<Option<JobRun>, OrbitError> {
+        let rt = self.0;
+        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
+            task_id: Some(task.id.clone()),
+            limit: Some(1),
+            include_steps: false,
+            ..Default::default()
+        })?;
+        match newest.first().filter(|run| run.state == JobRunState::Held) {
+            Some(listed) => crate::app::run::get_job_run_backend(rt, &listed.run_id),
+            None => Ok(None),
+        }
+    }
+
+    /// The task's newest delivery run with its lineage `[bound_id, ..., run]`
+    /// when it is a held completion retry of `bound_id`
+    /// ([`held_completion_retry_lineage`]). A retry the lineage refuses is
+    /// `None`: the bound run's own publication is then the one judged.
+    pub(in crate::app::run::resume::source_repair) fn newest_held_completion_retry(
+        &self,
+        task: &Task,
+        bound_id: &str,
+    ) -> Result<Option<(JobRun, Vec<String>)>, OrbitError> {
+        let Some(held) = self
+            .newest_held_delivery_run(task)?
+            .filter(|run| run.run_id != bound_id)
+        else {
+            return Ok(None);
+        };
+        Ok(
+            held_completion_retry_lineage(self.0, &held, task, Some(bound_id))
+                .ok()
+                .flatten()
+                .map(|lineage| (held, lineage)),
+        )
+    }
+}
+
 pub(super) fn observe_published_source(
     rt: &OrbitRuntime,
     source: JobRun,
@@ -123,7 +167,9 @@ fn failure_handoff_keeps_pipeline_publication(
 /// when `source` is a conclusively stopped `Held` run that reused
 /// `owner_id` (defaulting to `task.job_run_id`)'s published checkpoints
 /// without replacing that publication (no `failure_activity_checkpoint`,
-/// or only one keeping the pipeline publication).
+/// or only one keeping the pipeline publication), or that republished the
+/// owner's pull request from the owner's worktree through its own
+/// final-recovery resume.
 pub(super) fn held_completion_retry_lineage(
     rt: &OrbitRuntime,
     source: &JobRun,
@@ -227,14 +273,20 @@ pub(super) fn held_completion_retry_lineage(
     {
         return Ok(None);
     }
-    for key in [
-        "worktree",
-        "commit",
-        "prepare_branch",
-        "sync_base",
-        "push",
-        "pr_open",
-    ] {
+    if source_state.pipeline.get("worktree") != owner_state.pipeline.get("worktree") {
+        return Err(refuse(
+            "held completion retry publication checkpoints disagree with owner",
+        ));
+    }
+    // A retry whose own final recovery resumed before `commit` republished
+    // the owner's pull request from the owner's worktree [ORB-34198]. Its
+    // checkpoints then carry its own host chain, which the publication proof
+    // authenticates from its state; the owner's no longer describe it.
+    if republished_by_own_recovery(&source_state, &owner_state, &source.run_id, &task.id) {
+        chain.reverse();
+        return Ok(Some(chain));
+    }
+    for key in ["commit", "prepare_branch", "sync_base", "push", "pr_open"] {
         if source_state.pipeline.get(key) != owner_state.pipeline.get(key) {
             return Err(refuse(
                 "held completion retry publication checkpoints disagree with owner",
@@ -259,6 +311,49 @@ pub(super) fn held_completion_retry_lineage(
     }
     chain.reverse();
     Ok(Some(chain))
+}
+
+/// Whether the held retry `source_id` replaced the owner's publication
+/// checkpoints only by republishing the same pull request: its own applied
+/// final-recovery `resume` for `task_id` is recorded, and its `push` and
+/// `pr_open` name the owner's branch, pull request and base. The caller has
+/// already required the owner's worktree.
+pub(super) fn republished_by_own_recovery(
+    source_state: &PipelineState,
+    owner_state: &PipelineState,
+    source_id: &str,
+    task_id: &str,
+) -> bool {
+    use orbit_types::workflow::{FinalRecoveryCheckpointOutcome, FinalRecoveryDecision};
+    let own_resume = source_state.final_recovery.as_ref().is_some_and(|receipt| {
+        receipt.key.run_id == source_id
+            && receipt.task_id == task_id
+            && matches!(receipt.decision, Some(FinalRecoveryDecision::Resume { .. }))
+            && matches!(
+                receipt.outcome,
+                Some(FinalRecoveryCheckpointOutcome::Resume)
+            )
+    });
+    let republished = ["commit", "prepare_branch", "sync_base", "push", "pr_open"]
+        .iter()
+        .any(|key| source_state.pipeline.get(*key) != owner_state.pipeline.get(*key));
+    let same = |step: &str, keys: &[&str]| {
+        keys.iter().all(|key| {
+            let value = |state: &PipelineState| {
+                state
+                    .pipeline
+                    .get(step)
+                    .and_then(|output| output.get(*key))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            };
+            value(source_state).is_some() && value(source_state) == value(owner_state)
+        })
+    };
+    own_resume
+        && republished
+        && same("push", &["branch"])
+        && same("pr_open", &["pr_number", "pr_url", "head", "base"])
 }
 
 fn observe_publication_checkpoints(
