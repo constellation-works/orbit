@@ -254,7 +254,7 @@ impl WorkspaceFrictions {
                 submission::next_friction_sequence(tx, &params.target_workspace_id, &target_month)?;
             let target_id = format!("F{target_month}-{target_seq:03}");
             let target = FrictionRecord {
-                actor: None,
+                actor: source.record.actor.clone(),
                 id: target_id.clone(),
                 title: source.record.title.clone(),
                 model: source.record.model.clone(),
