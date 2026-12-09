@@ -70,10 +70,14 @@ for an act that needs a right this cycle lacks:
   - A synthesized `incomplete` checkpoint says nothing about any ask, so Core
     skips it: it neither counts nor ends the streak. A checkpoint that records
     only `warn-escalation` for the same subject (the escalation cycle)
-    likewise neither counts nor ends the streak. Its `warn-escalation` result
-    decides the ask's state: `ok` or `already_done` marks the ask escalated;
-    `failed` or `refused` does not, so the ask stays `escalate` and the next
-    cycle escalates it again.
+    likewise neither counts nor ends the streak. Its result decides the ask's
+    state: `ok` or `already_done` marks it escalated; `failed` or `refused`
+    leaves it `escalate`.
+  - Because `standing_warns` lists warns restated by the newest observed
+    checkpoint, an escalation-only checkpoint leaves the immediate next brief
+    without that entry. After a failed or refused attempt, restate the warn
+    with the same wording in that cycle's checkpoint; the following brief
+    lists it again as `escalate`.
 - Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches
