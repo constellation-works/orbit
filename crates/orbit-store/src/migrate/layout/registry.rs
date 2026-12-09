@@ -10,7 +10,7 @@ use crate::contract::MigrationCompatibility;
 
 /// Highest workspace-layout version this binary knows how to produce.
 /// Bump together with a new `LAYOUT_MIGRATIONS` entry — never without one.
-pub const SUPPORTED_LAYOUT_VERSION: u32 = 11;
+pub const SUPPORTED_LAYOUT_VERSION: u32 = 12;
 
 /// Stable ordered registry of workspace-layout migrations. Append-only:
 /// never renumber or edit an entry that has shipped. Every breaking
@@ -123,6 +123,14 @@ pub(crate) const LAYOUT_MIGRATIONS: &[LayoutMigration] = &[
         version: 11,
         name: "compressed-audit-blobs",
         description: "require readers that can decode compressed audit blobs",
+        compat: MigrationCompatibility::Breaking,
+        apply: apply_baseline_layout,
+    },
+    LayoutMigration {
+        version: 12,
+        name: "record-provenance",
+        description: "fence readers that reject actor fields; preserve existing records",
+        // Earlier readers reject extra fields in these strict task records.
         compat: MigrationCompatibility::Breaking,
         apply: apply_baseline_layout,
     },

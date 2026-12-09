@@ -5,6 +5,7 @@
 // request: an open one is answered on its task, so only closed ones are
 // listed, and an earlier answer is shown as evidence with no authority.
 
+import { recordActorValue } from './record-actor.js';
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
   isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
@@ -617,14 +618,10 @@ function metaRow(kind, label, value) {
   ]);
 }
 
-function textValue(text) {
-  return el("span", { class: "value", text });
-}
-
-function answeredText(resolution) {
-  const by = resolution.answered_by || "unknown";
-  const via = resolution.provenance ? ` through ${resolution.provenance}` : "";
-  return `${by}${via} · ${formatDateTime(resolution.answered_at)}`;
+function answeredValue(resolution) {
+  const context = [resolution.provenance, formatDateTime(resolution.answered_at)]
+    .filter(Boolean).join(" · ");
+  return recordActorValue(resolution.actor, resolution.answered_by || "unknown", context);
 }
 
 function buildOptions(request) {
@@ -716,9 +713,11 @@ function paintRequest(container, detail) {
 
   const rows = [
     metaRow("task relation", "Task", el("span", { class: "value task-delivery-relations" }, [taskLink(request.task_id)])),
-    metaRow("raised", "Raised", textValue(`${request.filer || request.raised_by || "unknown"} · ${formatDateTime(request.raised_at)}`)),
+    metaRow("raised", "Raised", recordActorValue(
+      request.actor, request.filer || request.raised_by || "unknown", formatDateTime(request.raised_at),
+    )),
   ];
-  if (resolution) rows.push(metaRow("answered", "Answered", textValue(answeredText(resolution))));
+  if (resolution) rows.push(metaRow("answered", "Answered", answeredValue(resolution)));
 
   const content = el("div", { class: "row-detail task-detail decision-content" });
   if (request.state === "open") {

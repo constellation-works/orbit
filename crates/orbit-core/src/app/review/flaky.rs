@@ -28,6 +28,7 @@ pub(crate) fn record_frictions(
             sha256_hex(format!("{}\0{failure}", record.command.trim()).as_bytes())
         ))?;
         store.add_or_reuse_with_key(&key, FrictionAddParams {
+            actor: Some(Box::new(runtime.automated_record_actor(None))),
             applicable_workspace_ids: Vec::new(),
             model: "system".into(),
             title: Some(format!("Flaky test: {}", failure.strip_prefix("test ").unwrap_or(failure))),

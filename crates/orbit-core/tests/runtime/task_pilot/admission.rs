@@ -200,12 +200,14 @@ fn seed_legacy(workspace: &Workspace, task: &Task, audit: &serde_json::Value, op
         TaskHistoryUpdateParams {
             actor: "task-pilot".into(),
             append_comments: vec![TaskComment {
+                actor: None,
                 at,
                 by: "task-pilot".into(),
                 message: format!("operation_id={operation}\n{audit}"),
                 operation_id: None,
             }],
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at,
                 by: "task-pilot".into(),
                 event: "task_pilot_applied".into(),
@@ -710,6 +712,7 @@ fn legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again
         &workspace,
         &task,
         TaskHistoryEntry {
+            actor: None,
             at: chrono::Utc::now(),
             by: "system".into(),
             event: "host_operational_held".into(),
@@ -1474,6 +1477,7 @@ fn recorded_requirements_edit_stales_only_the_receipt_it_names() {
             TaskHistoryUpdateParams {
                 actor: "human:fixture".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: chrono::Utc::now(),
                     by: "human:fixture".into(),
                     event: event.into(),

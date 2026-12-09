@@ -67,6 +67,7 @@ fn fail() -> ClaimMutation {
 
 fn friction() -> ClaimMutation {
     ClaimMutation::Friction(FrictionAddParams {
+        actor: None,
         model: "codex".into(),
         title: None,
         body: "the leaf hit a gotcha".into(),
@@ -146,6 +147,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     let attempt = owner.bound_attempt("reporting");
     let token = format!("ghp_{}", "b".repeat(36));
     let params = FrictionAddParams {
+        actor: None,
         model: "gpt-6.1-sol".into(),
         title: Some(format!("Build exposed GITHUB_TOKEN={token}")),
         body: "Private claim evidence must stay out of live tracing".into(),
@@ -251,6 +253,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         &files_root,
         &typed_key,
         FrictionAddParams {
+            actor: None,
             model: record.model.clone(),
             title: Some(format!("Typed key exposed GITHUB_TOKEN={token}")),
             body: "Private typed evidence without any embedded marker".into(),
@@ -278,6 +281,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         &files_root,
         &typed_key,
         FrictionAddParams {
+            actor: None,
             model: record.model.clone(),
             title: Some("Replay after edit".into()),
             body: "Different body".into(),
@@ -300,6 +304,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     )
     .unwrap();
     let failed = FrictionAddParams {
+        actor: None,
         model: record.model.clone(),
         title: None,
         body: "Refused insert".into(),
@@ -509,6 +514,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
 
     // Retry via typed and string-entry APIs reuses the oldest legacy match without logging.
     let retry_params = FrictionAddParams {
+        actor: None,
         model: "system".into(),
         title: Some("Retry".into()),
         body: "Retry body without marker".into(),
@@ -547,6 +553,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
 
     // Coexistence: newer typed row beside older legacy row still selects the older legacy row.
     let newer_typed = FrictionRecord {
+        actor: None,
         id: "F2026-09-004".into(),
         title: Some("Newer typed".into()),
         model: "system".into(),
@@ -588,6 +595,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
     // Coexistence: older typed row beside newer legacy row selects the older typed row.
     let coexist_key = FrictionDedupeKey::new("coexist-key").unwrap();
     let older_typed = FrictionRecord {
+        actor: None,
         id: "F2026-09-005".into(),
         title: Some("Older typed".into()),
         model: "system".into(),
@@ -601,6 +609,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         body: "Typed row without body marker\ndedupe-key: decoy-only-in-body\n".into(),
     };
     let newer_legacy = FrictionRecord {
+        actor: None,
         id: "F2026-09-006".into(),
         title: Some("Newer legacy".into()),
         model: "system".into(),

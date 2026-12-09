@@ -15,6 +15,7 @@ fn seed_cycle_change(fx: &Fixture, mandate: &str, at: DateTime<Utc>, note: &str)
             orbit_store::contract::TaskHistoryUpdateParams {
                 actor: "fixture".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at,
                     by: "system".into(),
                     event: RESIDENT_CYCLE_CHANGED_EVENT.into(),
@@ -250,6 +251,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "fixture".into(),
                     append_comments: vec![orbit_types::task::TaskComment {
+                        actor: None,
                         at: now,
                         by: "fixture".into(),
                         message: legacy.to_string(),

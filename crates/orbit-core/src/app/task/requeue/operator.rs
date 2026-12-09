@@ -291,6 +291,7 @@ fn requeue_task_by(
         }
         let now = Utc::now();
         let comment = TaskComment {
+            actor: None,
             at: now,
             by: actor.clone(),
             message: format!(

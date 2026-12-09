@@ -54,6 +54,7 @@ impl SimulatedOwner {
     /// An operator's comment on the owner's record.
     fn operator_comment(&self, message: &str) {
         self.comments.lock().unwrap().push(TaskComment {
+            actor: None,
             at: Utc::now(),
             by: "human:operator".into(),
             message: message.into(),

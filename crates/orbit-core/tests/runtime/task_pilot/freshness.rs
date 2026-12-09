@@ -550,6 +550,7 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![orbit_types::task::TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: "task_pilot_unresolved".into(),

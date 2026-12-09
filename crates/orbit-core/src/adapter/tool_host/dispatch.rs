@@ -213,15 +213,37 @@ pub(super) fn execute(
         ResidentCallAdmission::Ledgered(ticket) => Some(ticket),
         ResidentCallAdmission::AlreadyDone(answer) => return Ok(answer),
     };
-    let mut result = execute_admitted(
-        core,
-        task_scope,
-        caller,
-        action,
-        input,
-        ticket.as_ref().map(|ticket| (ticket, brokered_resident)),
-        &mut redaction_report,
+    let mut provenance = session_write_provenance(
+        caller.session_context,
+        session_write_surface(caller.session_context),
     );
+    let actor = runtime.session_record_actor(
+        caller.session_context,
+        task_scope.run_id.as_deref(),
+        caller
+            .activity
+            .and_then(|activity| activity.task_id.as_deref())
+            .or(task_scope.task_id.as_deref()),
+        caller.agent.as_deref(),
+        caller.model.as_deref(),
+    );
+    provenance.actor = Some(
+        task::current_task_write_provenance()
+            .and_then(|write| write.actor)
+            .filter(|outer| outer.job_run_id.is_some() && actor.job_run_id.is_none())
+            .unwrap_or_else(|| Box::new(actor)),
+    );
+    let mut result = with_task_write_provenance(provenance, || {
+        execute_admitted(
+            core,
+            task_scope,
+            caller,
+            action,
+            input,
+            ticket.as_ref().map(|ticket| (ticket, brokered_resident)),
+            &mut redaction_report,
+        )
+    });
     if let Some(ticket) = ticket {
         resident::close_resident_action(runtime, ticket, &mut result)?;
     }

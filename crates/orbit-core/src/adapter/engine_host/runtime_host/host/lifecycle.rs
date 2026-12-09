@@ -16,6 +16,18 @@ use super::EngineHost;
 use crate::adapter::engine_host::runtime_host::{claims, executors, task_automation};
 use crate::app::task;
 
+impl EngineHost<'_> {
+    fn with_task_run_provenance<T>(&self, write: impl FnOnce() -> T) -> T {
+        let actor = self.runtime.automated_record_actor(self.bound_run_id());
+        if actor.job_run_id.is_none() {
+            return write();
+        }
+        let mut provenance = task::current_task_write_provenance().unwrap_or_default();
+        provenance.actor = Some(Box::new(actor));
+        task::with_task_write_provenance(provenance, write)
+    }
+}
+
 impl RunLifecycle for EngineHost<'_> {
     fn record_resident_model_launch(&self, run_id: &str) -> Result<(), OrbitError> {
         crate::app::resident::record_resident_cycle_event_for_run(
@@ -217,7 +229,9 @@ impl RunLifecycle for EngineHost<'_> {
         comment: Option<String>,
     ) -> Result<Task, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        task::start_task_as_system(self.runtime, task_id, note, comment)
+        self.with_task_run_provenance(|| {
+            task::start_task_as_system(self.runtime, task_id, note, comment)
+        })
     }
 
     /// Admit a task into a pipeline that is about to build its worktree.
@@ -233,7 +247,9 @@ impl RunLifecycle for EngineHost<'_> {
     /// run keeps the pre-existing local admission unchanged.
     fn admit_task_for_workflow(&self, task_id: &str, workflow: &str) -> Result<Task, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        claims::admit_task_for_workflow(self.runtime, task_id, workflow)
+        self.with_task_run_provenance(|| {
+            claims::admit_task_for_workflow(self.runtime, task_id, workflow)
+        })
     }
 
     fn update_task_from_activity(
@@ -242,7 +258,9 @@ impl RunLifecycle for EngineHost<'_> {
         update: TaskActivityUpdate,
     ) -> Result<Task, OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        claims::update_task_from_activity(self.runtime, task_id, update)
+        self.with_task_run_provenance(|| {
+            claims::update_task_from_activity(self.runtime, task_id, update)
+        })
     }
 
     fn reject_invalid_finding(
@@ -273,11 +291,13 @@ impl RunLifecycle for EngineHost<'_> {
         task_id: &str,
         update: TaskAutomationUpdate,
     ) -> Result<(), OrbitError> {
-        task_automation::apply_task_automation_update(
-            self.runtime,
-            task_id,
-            update,
-            self.bound_run_id(),
-        )
+        self.with_task_run_provenance(|| {
+            task_automation::apply_task_automation_update(
+                self.runtime,
+                task_id,
+                update,
+                self.bound_run_id(),
+            )
+        })
     }
 }

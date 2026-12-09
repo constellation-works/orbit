@@ -310,6 +310,7 @@ impl_test_host! {
         drop(tasks);
         if let Some(event) = update.status_event {
             let entry = TaskHistoryEntry {
+                actor: None,
                 note: update.status_note,
                 ..history_entry(Utc::now(), "system", &event)
             };

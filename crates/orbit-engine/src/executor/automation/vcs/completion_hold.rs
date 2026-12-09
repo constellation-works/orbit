@@ -320,6 +320,7 @@ fn completion_hold_record<H: RunLifecycle + ?Sized>(
     let summary = record.summary();
     let now = chrono::Utc::now();
     let comment = TaskComment {
+        actor: None,
         at: now,
         by: "system".to_string(),
         message: format!(

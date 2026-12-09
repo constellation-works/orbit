@@ -182,6 +182,10 @@ impl TaskV2Store {
             .iter()
             .enumerate()
             .map(|(index, comment)| orbit_types::task::TaskCommentRowV2 {
+                actor: params
+                    .write_provenance
+                    .as_ref()
+                    .and_then(|write| write.actor.clone()),
                 schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
                 comment_id: format!("C-{number:04}", number = index + 1),
                 at: comment.at,
@@ -191,6 +195,7 @@ impl TaskV2Store {
             })
             .collect();
         let mut events = vec![orbit_types::task::TaskEventRowV2 {
+            actor: None,
             schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
             event_id: "EV-0001".to_string(),
             at: now,
@@ -227,6 +232,7 @@ impl TaskV2Store {
                 grant.generation = Some(event_id.clone());
             }
             events.push(orbit_types::task::TaskEventRowV2 {
+                actor: None,
                 schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
                 event_id,
                 at: now,
@@ -250,6 +256,7 @@ impl TaskV2Store {
         if !granted_tools.is_empty() {
             let event_id = next_event_id(&events);
             events.push(orbit_types::task::TaskEventRowV2 {
+                actor: None,
                 schema_version: orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION,
                 event_id,
                 at: now,

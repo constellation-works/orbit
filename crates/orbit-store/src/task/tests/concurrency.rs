@@ -85,6 +85,7 @@ fn a_reader_never_observes_a_transition_between_its_event_and_its_envelope() {
 /// reflect — the exact row `update_task_history` appends before republishing.
 fn transition_event(bundle: &TaskBundleV2) -> TaskEventRowV2 {
     TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", bundle.events.len() + 1),
         at: Utc::now(),

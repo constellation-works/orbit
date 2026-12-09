@@ -614,6 +614,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
         &note_lifted,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".into(),
                 event: BASELINE_RED_HOLD_VERDICT_EVENT.into(),

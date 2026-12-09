@@ -128,6 +128,7 @@ pub(super) fn conclude(
                     &application.task_id,
                     TaskAutomationUpdate {
                         append_comments: vec![orbit_types::task::TaskComment {
+                            actor: None,
                             at: chrono::Utc::now(),
                             by: "system".to_string(),
                             message: format!("Final recovery for run `{}`: {detail}.", ctx.run_id),

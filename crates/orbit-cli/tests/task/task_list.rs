@@ -65,13 +65,19 @@ fn task_grants_are_visible_beside_requirements_and_in_history() {
         .iter()
         .find(|entry| entry["event"] == "granted_tools_changed")
         .unwrap();
-    assert!(text.contains(grant["by"].as_str().unwrap()), "{text}");
+    assert_eq!(grant["actor"]["actor_kind"], "human", "{grant}");
+    let actor = grant["actor"]["label"].as_str().unwrap();
+    let grant_line = text
+        .lines()
+        .find(|line| line.contains("granted_tools_changed"))
+        .unwrap_or_else(|| panic!("missing grant history: {text}"));
+    assert!(grant_line.contains(actor), "{text}");
     // The grant is minutes old, so the short UTC form is its `HH:MM`.
     assert!(
-        text.contains(&grant["at"].as_str().unwrap()[11..16]),
+        grant_line.contains(&grant["at"].as_str().unwrap()[11..16]),
         "{text}"
     );
-    assert!(text.contains("orbit.auto_task:update"), "{text}");
+    assert!(grant_line.contains("orbit.auto_task:update"), "{text}");
 
     let mut denied = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {

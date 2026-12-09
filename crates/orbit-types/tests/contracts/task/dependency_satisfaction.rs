@@ -50,6 +50,7 @@ fn history(statuses: &[TaskStatus]) -> Vec<TaskHistoryEntry> {
     let mut entries = Vec::new();
     for status in statuses {
         entries.push(TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "fixture".to_string(),
             event: "status_changed".to_string(),
@@ -62,6 +63,7 @@ fn history(statuses: &[TaskStatus]) -> Vec<TaskHistoryEntry> {
             caller: None,
         });
         entries.push(TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "fixture".to_string(),
             event: "comment_added".to_string(),

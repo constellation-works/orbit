@@ -176,6 +176,13 @@ pub(crate) fn run_show_payload(
 
     let mut header =
         run_header_text_with_lock_holders(&run, state.as_ref(), &lock_holders, url.as_deref());
+    if let Some(actor) = state
+        .as_ref()
+        .and_then(|state| state.trigger.as_ref())
+        .and_then(|trigger| trigger.actor.as_deref())
+    {
+        header.push_str(&format!("\nStarted by: {actor}"));
+    }
     if checkpoint_unreadable {
         header.push_str(&format!(
             "\n{} pipeline checkpoint unreadable; pipeline state omitted",

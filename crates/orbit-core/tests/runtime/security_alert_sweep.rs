@@ -1568,6 +1568,7 @@ fn complete_with_landing_history(runtime: &OrbitRuntime, task_id: &str, candidat
             execution_summary: Some("The source check and its evidence are attached.".into()),
             status_note: Some("completed".into()),
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".into(),
                 event: "landing_completed".into(),

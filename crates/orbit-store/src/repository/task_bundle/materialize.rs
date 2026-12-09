@@ -30,12 +30,14 @@ pub(crate) fn task_history_from_events(events: Vec<TaskEventRowV2>) -> Vec<TaskH
     events
         .into_iter()
         .map(|event| {
-            TaskHistoryEntry::new(event.at, event.by, event.event_type)
+            let mut entry = TaskHistoryEntry::new(event.at, event.by, event.event_type)
                 .with_note(event.note)
                 .with_status_change(event.from_status, event.to_status)
                 .with_operation_id(event.operation_id)
                 .with_decision(event.decision)
-                .with_provenance(event.surface, event.caller)
+                .with_provenance(event.surface, event.caller);
+            entry.actor = event.actor;
+            entry
         })
         .collect()
 }
@@ -43,6 +45,7 @@ pub(crate) fn task_history_from_events(events: Vec<TaskEventRowV2>) -> Vec<TaskH
 /// Project a bundle's comment row as the task comment read surface.
 pub(crate) fn task_comment_from_row(comment: TaskCommentRowV2) -> TaskComment {
     TaskComment {
+        actor: comment.actor,
         at: comment.at,
         by: comment.by,
         message: comment.body,

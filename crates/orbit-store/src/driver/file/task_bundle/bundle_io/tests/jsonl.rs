@@ -39,6 +39,7 @@ fn append_under_symlinked_bundle_dir_leaves_target_directory_untouched() {
         .append_comments(
             "ORB-00000",
             &[TaskCommentRowV2 {
+                actor: None,
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                 comment_id: "comment-1".into(),
                 at: chrono::Utc::now(),

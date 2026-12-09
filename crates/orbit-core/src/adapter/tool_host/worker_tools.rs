@@ -227,6 +227,7 @@ fn worker_friction_add(
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
     let model = claimed_friction_model(runtime, binding);
     let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
+    params.actor = task::record_actor::write_provenance(runtime.actor_label()).actor;
     params.during_task = Some(binding.task_id.clone());
     let taxonomy = crate::runtime::stored::friction::store_for(runtime)?.tags()?;
     crate::app::friction::resolve_applicability(runtime, &mut params, &taxonomy)?;

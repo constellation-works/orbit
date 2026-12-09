@@ -88,6 +88,7 @@ impl TaskV2Store {
             };
             record_event(&mut bundle, &mut pending_events, event);
             let comment = TaskCommentRowV2 {
+                actor: None,
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                 comment_id: format!("C-{:04}", next_sequence(&bundle.comments, "C-")),
                 at: now,
@@ -449,7 +450,15 @@ impl TaskV2Store {
             fields.append_history.iter().chain(&pending_resolves),
             &mut pending_events,
         );
-        append_comment_rows(&mut bundle, &fields.append_comments, &mut pending_comments);
+        append_comment_rows(
+            &mut bundle,
+            &fields.append_comments,
+            &mut pending_comments,
+            fields
+                .write_provenance
+                .as_ref()
+                .and_then(|write| write.actor.as_deref()),
+        );
         append_status_event(
             &mut bundle,
             fields,
@@ -673,6 +682,7 @@ fn append_comment_rows(
     bundle: &mut TaskBundleV2,
     comments: &[TaskComment],
     pending_comments: &mut Vec<TaskCommentRowV2>,
+    actor: Option<&orbit_types::identity::RecordActor>,
 ) {
     for comment in comments {
         if comment.operation_id.as_ref().is_some_and(|operation_id| {
@@ -685,6 +695,7 @@ fn append_comment_rows(
             continue;
         }
         let row = TaskCommentRowV2 {
+            actor: actor.cloned().map(Box::new),
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
             comment_id: format!("C-{:04}", next_sequence(&bundle.comments, "C-")),
             at: comment.at,

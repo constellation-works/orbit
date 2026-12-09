@@ -49,6 +49,7 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
             &completion_held.task,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: COMPLETION_HELD_EVENT.into(),

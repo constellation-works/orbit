@@ -828,6 +828,7 @@ fn commit_verifier_refusal_names_the_differing_already_landed_scope_key() {
     host.set_comments(
         TASK_ID,
         vec![TaskComment {
+            actor: None,
             at,
             by: "task-pilot".into(),
             message: "secret-comment-text".into(),

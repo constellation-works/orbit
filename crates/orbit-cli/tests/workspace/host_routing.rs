@@ -1640,11 +1640,27 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
         "{added}"
     );
 
-    // Environment: `ORBIT_AGENT_MODEL` with no flag attributes the same way.
+    // The owner receives the launcher's native session metadata over SSH.
+    let session_id = "native-session-on-launching-host";
+    let formation = routed.fleet.local.home.join(".formation");
+    let room = formation.join("rooms/planning");
+    fs::create_dir_all(formation.join("sessions")).expect("Formation sessions");
+    fs::create_dir_all(&room).expect("Formation room");
+    fs::write(formation.join("sessions").join(session_id), "planning\n").expect("room pointer");
+    let inbox = rusqlite::Connection::open(room.join("inbox.sqlite3")).expect("room inbox");
+    inbox
+        .execute("CREATE TABLE seats(name TEXT, session_id TEXT)", [])
+        .expect("seat table");
+    inbox
+        .execute("INSERT INTO seats VALUES (?1, ?2)", ["planner", session_id])
+        .expect("bind launcher seat");
     let (added, _) = run_add(
         "routed model env",
         &[],
-        &[("ORBIT_AGENT_MODEL", "claude-fable-5-2")],
+        &[
+            ("ORBIT_AGENT_MODEL", "claude-fable-5-2"),
+            ("CLAUDE_CODE_SESSION_ID", session_id),
+        ],
     );
     let task = owner_task(&added);
     assert_eq!(task.created_by.as_deref(), Some("claude"), "{added}");
@@ -1653,6 +1669,11 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
         Some("claude-fable-5-2"),
         "{added}"
     );
+    let shown = routed.json(&["task", "show", &task.id, "--json"]);
+    assert_eq!(shown["actor"]["session_id"], session_id);
+    assert_eq!(shown["actor"]["formation_room"], "planning");
+    assert_eq!(shown["actor"]["seat"], "planner");
+    assert_eq!(shown["actor"]["provider"], "anthropic");
 
     // An input `model` keeps its precedence over the flag: only it is sent.
     let input_model = json!({

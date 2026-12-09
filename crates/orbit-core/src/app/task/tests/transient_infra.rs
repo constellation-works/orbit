@@ -102,6 +102,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                 actor: "system".into(),
                 append_history: vec![
                     TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: TRANSIENT_INFRA_BLOCKED_EVENT.into(),
@@ -114,6 +115,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                         caller: None,
                     },
                     TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: "final_recovery_decided".into(),

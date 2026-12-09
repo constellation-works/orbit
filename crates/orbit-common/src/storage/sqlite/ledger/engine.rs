@@ -208,7 +208,7 @@ fn apply_one(
     tx.commit()
         .map_err(|error| commit_migration_error(migration, error))?;
 
-    tracing::info!(
+    tracing::debug!(
         target: "orbit.store.sqlite",
         database = database.noun,
         version = migration.version,

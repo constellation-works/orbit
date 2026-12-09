@@ -6,6 +6,7 @@ use super::*;
 
 fn pushed(pr: &str, run: &str, from: &str, to: &str) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: PR_AUTO_FIX_PUSHED_EVENT.into(),

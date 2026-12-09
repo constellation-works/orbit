@@ -138,6 +138,7 @@ fn seed_pilot_receipt(fx: &Fixture, task: &str) {
             TaskHistoryUpdateParams {
                 actor: "task-pilot".into(),
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: chrono::Utc::now(),
                     by: "task-pilot".into(),
                     message: format!("operation_id=fixture-pilot\n{reference}"),

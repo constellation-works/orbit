@@ -56,6 +56,7 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
         .map(|(index, tags)| {
             store
                 .add(FrictionAddParams {
+                    actor: None,
                     model: "codex".into(),
                     title: Some(format!("Fixture {index} {TERM}")),
                     body: format!("Friction body {index}"),

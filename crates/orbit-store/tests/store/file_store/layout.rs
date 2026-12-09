@@ -4,6 +4,7 @@ use orbit_store::contract::{
     CompatibilityRecord, CompatibilityRefusal, StateComponent, evaluate_newer_state,
 };
 use orbit_store::migrate::layout::upgrade_workspace_layout;
+use orbit_types::task::TaskEventRowV2;
 use std::fs;
 
 use super::*;
@@ -54,6 +55,43 @@ fn skipped_step_checkpoints_fence_layout_v8_writers() {
     let reopened = upgrade_workspace_layout(temp.path()).expect("new writer reopens");
     assert_eq!(reopened.to_version, report.to_version);
     assert!(reopened.applied.is_empty());
+}
+
+#[test]
+fn record_provenance_fences_old_readers_and_preserves_history() {
+    if !support::isolated("layout::record_provenance_fences_old_readers_and_preserves_history") {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("workspace layout");
+    let history = temp.path().join("tasks/ORB-00001/events.jsonl");
+    let old_event = concat!(
+        r#"{"schema_version":1,"event_id":"EV-0001","at":"2026-11-01T00:00:00Z","#,
+        r#""by":"claude","type":"created"}"#,
+        "\n",
+    );
+    fs::create_dir_all(history.parent().expect("history parent")).expect("task bundle");
+    fs::write(&history, old_event).expect("legacy history");
+    fs::create_dir_all(temp.path().join("state")).expect("state directory");
+    fs::write(temp.path().join("state/layout.version"), "11\n").expect("old layout marker");
+
+    let report = upgrade_workspace_layout(temp.path()).expect("upgrade v11 workspace");
+    let raw = fs::read_to_string(temp.path().join("state/layout.compat")).expect("layout record");
+    let record = CompatibilityRecord::decode(&raw).expect("decode compatibility record");
+    let refusal = evaluate_newer_state(
+        StateComponent::WorkspaceLayout,
+        report.to_version,
+        11,
+        Some(record),
+        false,
+    )
+    .expect_err("older readers must refuse the new task record layout");
+    assert!(matches!(refusal, CompatibilityRefusal::Breaking(ref entry)
+        if entry.version == 12 && entry.name == "record-provenance"));
+    let kept = fs::read_to_string(history).expect("history survives upgrade");
+    assert_eq!(kept, old_event);
+    let event: TaskEventRowV2 = serde_json::from_str(&kept).expect("read legacy history");
+    assert_eq!(event.by, "claude");
+    assert!(event.actor.is_none());
 }
 
 #[cfg(unix)]

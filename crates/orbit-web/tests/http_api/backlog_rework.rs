@@ -351,6 +351,7 @@ fn widened(fixture: &Fixture, id: &str, at: DateTime<Utc>, selectors: &[&str]) {
             TaskHistoryUpdateParams {
                 actor: "fixture".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at,
                     by: "system".into(),
                     event: CONTEXT_FILES_WIDENED_EVENT.into(),

@@ -198,6 +198,7 @@ fn supported_retry_refuses_source_audits_and_mutation_history() {
                     &f.task,
                     TaskAutomationUpdate {
                         append_history: vec![orbit_types::task::TaskHistoryEntry {
+                            actor: None,
                             at: retry.created_at,
                             by: "system".into(),
                             event: case.into(),

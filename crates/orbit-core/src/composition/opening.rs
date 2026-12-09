@@ -173,6 +173,10 @@ impl Opening {
         self.map(|runtime| crate::runtime::with_opened_registered_workspace(runtime, identity))
     }
 
+    pub fn with_unregistered_write_owner(self, owner: Option<String>) -> Self {
+        self.map(|runtime| crate::runtime::with_unregistered_write_owner(runtime, owner))
+    }
+
     pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {
         self.map(|runtime| crate::runtime::with_workspace_forward_warning(runtime, warning))
     }
@@ -204,6 +208,11 @@ impl Opening {
         transport: Arc<dyn orbit_tools::DrainOwnerTransport>,
     ) -> Self {
         self.map(|runtime| crate::runtime::with_drain_owner_transport(runtime, transport))
+    }
+
+    /// The process environment used to open this workspace.
+    pub fn env(&self) -> &Env {
+        self.runtime.env()
     }
 
     /// The opened checkout's repository root.
@@ -248,7 +257,13 @@ impl Opening {
 
     /// The `Core` of a process that runs one command and exits.
     pub fn into_command_core(self) -> Core {
-        core_for_command(self.runtime)
+        let session = super::record_session::native_record_session(self.runtime.env());
+        let runtime = if let Some((id, metadata)) = session {
+            crate::runtime::with_native_record_session(self.runtime, id, metadata)
+        } else {
+            self.runtime
+        };
+        core_for_command(runtime)
     }
 
     /// The `Core` a long-lived server keeps for this workspace.

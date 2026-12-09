@@ -319,7 +319,13 @@ pub fn add_task_with_options(
             "initial status {initial_status} cannot carry an orchestrator; orchestrator can only be set while proposed or backlog"
         )));
     }
-    let created_by_model = creation_creator_model(uses_system_identity, canonical_model.as_deref());
+    let record_actor = task::current_task_write_provenance().and_then(|write| write.actor);
+    let created_by_model = creation_creator_model(
+        uses_system_identity,
+        canonical_model
+            .as_deref()
+            .or_else(|| record_actor.as_ref()?.model.as_deref()),
+    );
     let (orchestrator_model, orchestrator_model_source) =
         creation_orchestrator_model(orchestrator.as_ref(), params.orchestrator_model.as_deref())?
             .unzip();
@@ -342,7 +348,16 @@ pub fn add_task_with_options(
 
     let (task, replayed) = rt.stores().task_records().create_guarded(
         StoreTaskCreateParams {
-            write_provenance: None,
+            write_provenance: Some({
+                let mut provenance = task::record_actor::write_provenance(&create_label);
+                if record_actor.is_none() {
+                    let actor = rt.local_record_actor();
+                    if actor.job_run_id.is_some() {
+                        provenance.actor = Some(Box::new(actor));
+                    }
+                }
+                provenance
+            }),
             actor: create_label.clone(),
             parent_id: params.parent_id.clone(),
             title: params.title.clone(),

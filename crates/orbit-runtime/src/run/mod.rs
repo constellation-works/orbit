@@ -3,6 +3,7 @@
 
 pub mod cost;
 pub mod engine;
+pub mod record_actor;
 pub mod recovery_decision;
 pub mod run_input;
 pub mod task_coupling;

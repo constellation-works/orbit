@@ -176,6 +176,7 @@ impl_test_host! {
                     .lock()
                     .unwrap()
                     .push(orbit_types::task::TaskHistoryEntry {
+                        actor: None,
                         at: chrono::Utc::now(),
                         by: "system".into(),
                         event,

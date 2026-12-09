@@ -342,6 +342,7 @@ pub(super) fn plan_friction_reported(
             FrictionRef::File { title, body } => (
                 store
                     .add(FrictionAddParams {
+                        actor: Some(Box::new(rt.automated_record_actor(None))),
                         model: "final-recovery".to_string(),
                         title: Some(
                             normalize_title(title)

@@ -685,6 +685,7 @@ pub(in super::super) fn apply_update(
 /// A history entry of `event`, recorded now by the system, carrying `note`.
 pub(in super::super) fn history_entry(event: &str, note: String) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: Utc::now(),
         by: "system".into(),
         event: event.into(),

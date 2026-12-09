@@ -117,6 +117,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         &task.id,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".into(),
                 event: PR_INFRASTRUCTURE_RESERVED_EVENT.into(),
@@ -255,6 +256,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         &task.id,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "fixture".into(),
                 event: PR_BASE_UPDATE_RESERVED_EVENT.into(),

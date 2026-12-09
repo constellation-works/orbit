@@ -296,6 +296,7 @@ fn completion_outcome(
                 &task,
                 TaskAutomationUpdate {
                     append_history: vec![orbit_types::task::TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: event.into(),

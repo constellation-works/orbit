@@ -121,6 +121,8 @@ impl FromStr for FrictionStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FrictionRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     pub id: String,
     /// The record's handle in lists, tables, and search.
     ///

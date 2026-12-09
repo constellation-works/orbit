@@ -288,6 +288,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
                         &f.task,
                         TaskAutomationUpdate {
                             append_history: vec![TaskHistoryEntry {
+                                actor: None,
                                 at: Utc::now(),
                                 by: "system".into(),
                                 event: "published_owner_requeued".into(),

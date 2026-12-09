@@ -185,6 +185,7 @@ fn record_base_red(fx: &Fixture, task: &str, head: &str, storage: BaseRedStorage
         task,
         TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at: chrono::Utc::now(),
                 by: "system".into(),
                 event: PR_AUTO_FIX_BASE_RED_EVENT.into(),

@@ -445,6 +445,7 @@ fn append_system_resident_checkpoint(
         TaskRecordUpdateParams {
             actor: "system".into(),
             append_comments: vec![TaskComment {
+                actor: None,
                 at,
                 by: "system".into(),
                 message,

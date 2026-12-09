@@ -75,6 +75,7 @@ impl CommitTestHost {
         self.history.lock().unwrap().push((
             task_id.to_string(),
             TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 event: event.to_string(),
@@ -135,6 +136,7 @@ impl CommitTestHost {
         self.history.lock().unwrap().push((
             task_id.to_string(),
             TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 event: REVIEW_SETTLED_EVENT.to_string(),
@@ -158,6 +160,7 @@ impl CommitTestHost {
         self.comments.lock().unwrap().push((
             task_id.to_string(),
             TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: by.to_string(),
                 message: format!(
@@ -366,6 +369,7 @@ impl_test_host! {
             self.history.lock().unwrap().push((
                 task_id.to_string(),
                 TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".to_string(),
                     event: CONTEXT_FILES_WIDENED_EVENT.to_string(),

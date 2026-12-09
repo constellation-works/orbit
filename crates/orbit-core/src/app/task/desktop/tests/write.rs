@@ -131,6 +131,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     .expect("friction store");
     let friction = frictions
         .add(FrictionAddParams {
+            actor: None,
             model: "codex".to_string(),
             title: None,
             body: "Desktop completion resolves this target".to_string(),
@@ -145,6 +146,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         .id;
     let text_friction = frictions
         .add(FrictionAddParams {
+            actor: None,
             model: "codex".to_string(),
             title: None,
             body: "Named only in the task text".to_string(),

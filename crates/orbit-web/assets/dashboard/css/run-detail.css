@@ -90,7 +90,7 @@ a.failure-id-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.run-meta-grid .value { color: var(--fg); }
+.run-meta-grid .value { color: var(--fg); overflow-wrap: anywhere; }
 .run-meta-grid .duration { white-space: nowrap; }
 .run-meta-task { grid-column: 1 / -1; }
 

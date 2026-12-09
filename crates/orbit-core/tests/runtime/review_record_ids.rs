@@ -133,6 +133,7 @@ fn store_report_artifacts(fixture: &Fixture, report_bytes: Vec<u8>, history_byte
         std::fs::write(artifacts.join(&blob), &bytes).unwrap();
         manifest.files.retain(|file| file.path != path);
         manifest.files.push(ArtifactManifestFileV2 {
+            actor: None,
             origin: None,
             writer: None,
             path: path.into(),

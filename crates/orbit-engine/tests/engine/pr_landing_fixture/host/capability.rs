@@ -681,6 +681,7 @@ impl_test_host! {
                 task_id,
                 TaskAutomationUpdate {
                     append_history: vec![TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: FLAKY_VALIDATION_EVENT.into(),

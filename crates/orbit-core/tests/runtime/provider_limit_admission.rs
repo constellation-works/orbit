@@ -1066,6 +1066,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
             TaskHistoryUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: prior_reassignment_at,
                     by: "system".into(),
                     event: CREW_ASSIGNED_EVENT.into(),
@@ -1094,6 +1095,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                     caller: None,
                 }],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: prior_reassignment_at,
                     by: "system".into(),
                     message: "Reworded display notice: crew moved from opus to sol.".into(),
@@ -1140,6 +1142,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                         actor: "system".into(),
                         append_history: vec![
                             TaskHistoryEntry {
+                                actor: None,
                                 at: reassigned_at,
                                 by: "system".into(),
                                 event: CREW_ASSIGNED_EVENT.into(),
@@ -1168,6 +1171,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                                 caller: None,
                             },
                             TaskHistoryEntry {
+                                actor: None,
                                 at: override_at,
                                 by: "codex".into(),
                                 event: CREW_ASSIGNED_EVENT.into(),
@@ -1194,6 +1198,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                             },
                         ],
                         append_comments: vec![TaskComment {
+                            actor: None,
                             at: reassigned_at,
                             by: "system".into(),
                             message: "Reworded display notice: crew moved from opus to sol.".into(),
@@ -1261,6 +1266,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
             TaskHistoryUpdateParams {
                 actor: "system".into(),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: legacy_at,
                     by: "system".into(),
                     event: CREW_ASSIGNED_EVENT.into(),
@@ -1283,6 +1289,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
                     caller: None,
                 }],
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: legacy_at,
                     by: "system".into(),
                     message: "Provider-limit reassignment: warning: crew `opus` \

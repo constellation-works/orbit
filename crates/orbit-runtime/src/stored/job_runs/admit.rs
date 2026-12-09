@@ -31,6 +31,16 @@ struct NewRun {
 }
 
 impl JobRuns {
+    fn initial_submission_state(&self, run: &JobRun) -> Option<PipelineState> {
+        let mut state = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input.clone().unwrap_or_else(|| serde_json::json!({})),
+        );
+        state.trigger = Some(self.submission_trigger.clone()?);
+        Some(state)
+    }
+
     fn pending_run(&self, new: NewRun) -> JobRun {
         JobRun {
             build: Some(current_orbit_build()),
@@ -76,7 +86,11 @@ impl JobRuns {
                 input,
                 retry_source_run_id,
             });
-            runs.put(&self.workspace_id, &run, None)?;
+            runs.put(
+                &self.workspace_id,
+                &run,
+                self.initial_submission_state(&run).as_ref(),
+            )?;
             Ok(run)
         })
     }
@@ -118,7 +132,11 @@ impl JobRuns {
                 input,
                 retry_source_run_id: Some(retry_source_run_id.to_string()),
             });
-            runs.put(&self.workspace_id, &run, None)?;
+            runs.put(
+                &self.workspace_id,
+                &run,
+                self.initial_submission_state(&run).as_ref(),
+            )?;
             Ok(run)
         })
     }
@@ -181,7 +199,11 @@ impl JobRuns {
                 input: Some(params.input.clone()),
                 retry_source_run_id: None,
             });
-            runs.put(&self.workspace_id, &run, None)?;
+            runs.put(
+                &self.workspace_id,
+                &run,
+                self.initial_submission_state(&run).as_ref(),
+            )?;
             Ok(KeyedJobRunAdmission::Admitted(Box::new(run)))
         })
     }
@@ -222,7 +244,9 @@ impl JobRuns {
                 input: Some(input.clone()),
                 retry_source_run_id: None,
             });
-            let state = PipelineState::new(id.clone(), job_id.into(), input);
+            let state = self
+                .initial_submission_state(&run)
+                .unwrap_or_else(|| PipelineState::new(id.clone(), job_id.into(), input));
             runs.put(&self.workspace_id, &run, Some(&state))?;
             runs.put_automation_key(&self.workspace_id, key, &id)?;
             Ok(KeyedJobRunAdmission::Admitted(Box::new(run)))

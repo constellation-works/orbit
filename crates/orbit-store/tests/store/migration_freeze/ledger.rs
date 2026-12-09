@@ -869,6 +869,7 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0109".to_string(),
                 "prune_unused_command_audit_indexes".to_string()
             ),
+            ("migration.v0110".to_string(), "friction_actor".to_string()),
         ]
     );
 }

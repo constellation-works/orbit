@@ -1283,6 +1283,7 @@ fn set_times(forge: &FakeForge, times: &[(u64, &str, &str)]) {
 
 fn history_row(by: &str, event: &str, note: Option<String>) -> TaskHistoryEntry {
     TaskHistoryEntry {
+        actor: None,
         at: chrono::Utc::now(),
         by: by.into(),
         event: event.into(),
