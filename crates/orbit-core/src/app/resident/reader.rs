@@ -539,7 +539,7 @@ impl ConsensusReader<'_> {
         let Some(catalog) = rt.workspace_catalog() else {
             return Ok(workspaces);
         };
-        let home_ids = super::guard::canonical_workspace_ids(rt)?;
+        let home_ids = super::guard::canonical_workspace_ids(rt.base())?;
         for target in catalog.resolve_scope(&WorkspaceScope::AllRegistered)? {
             if home_ids.contains(&target.workspace_id) {
                 continue;

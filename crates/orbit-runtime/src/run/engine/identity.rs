@@ -2,6 +2,22 @@ use orbit_common::OrbitError;
 use orbit_types::identity::{AgentModelPair, normalize_agent_family_for_model};
 
 use crate::RuntimeKernel;
+use crate::base::Base;
+
+impl Base {
+    pub fn try_canonical_agent_model_identity(
+        &self,
+        agent_cli: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), OrbitError> {
+        let agent = normalize_agent_family_for_model(agent_cli, model)?;
+        let model = model
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        Ok((agent, model))
+    }
+}
 
 impl RuntimeKernel {
     pub fn configured_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
@@ -72,12 +88,8 @@ impl RuntimeKernel {
         agent_cli: Option<&str>,
         model: Option<&str>,
     ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        let agent = normalize_agent_family_for_model(agent_cli, model)?;
-        let model = model
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned);
-        Ok((agent, model))
+        self.base()
+            .try_canonical_agent_model_identity(agent_cli, model)
     }
 
     fn legacy_canonical_agent_model_identity(

@@ -185,8 +185,8 @@ pub fn reconcile_stale_owned_reservations_for_files(
         .stores()
         .task_reservations()
         .list_owned_task_reservation_conflicts(TaskReservationOwnedConflictsParams {
-            workspace_orbit_dir: workspace_orbit_dir(rt),
-            workspace_id: workspace_task_reservation_id(rt)?,
+            workspace_orbit_dir: workspace_orbit_dir(rt.base()),
+            workspace_id: workspace_task_reservation_id(rt.base())?,
             requested_files: requested_files.to_vec(),
             limit,
         })?;
@@ -532,7 +532,7 @@ where
         ),
     );
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunCompleted {
             job_id: current.job_id.clone(),
             run_id: current.run_id.clone(),

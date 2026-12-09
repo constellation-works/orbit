@@ -24,6 +24,7 @@ use crate::app::task::{
     TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
     human_task_format_warnings,
 };
+use crate::runtime::Base;
 use crate::runtime::run_input::managed_run_context_run_id_from_env;
 
 /// How a surface's task write screens its `context_files`, and the managed
@@ -147,11 +148,11 @@ pub(crate) fn add_task_screened_guarded(
     digest: Option<&str>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    admit_regression_sites(rt, Some(&mut params.relations), None)?;
+    admit_regression_sites(rt.base(), Some(&mut params.relations), None)?;
     params.context_creation = if screen.allow_missing_context {
-        task::authorize_missing_context(rt, &params.context_files)?
+        task::authorize_missing_context(rt.base(), &params.context_files)?
     } else {
-        task::authorize_files_with_existing_parents(rt, &params.context_files)?
+        task::authorize_files_with_existing_parents(rt.base(), &params.context_files)?
     };
     let creation_warnings = automatic_creation_warnings(&params.context_creation, screen);
     let parent_warning = params
@@ -404,7 +405,7 @@ fn write_screened_update(
         params.crew = Some(Some(crew));
     }
     if let (Some(relations), Some(stored)) = (params.relations.as_mut(), stored.as_ref()) {
-        admit_regression_sites(rt, Some(relations), Some(&stored.relations))?;
+        admit_regression_sites(rt.base(), Some(relations), Some(&stored.relations))?;
     }
     if writes_coverage
         && let Some(stored) = stored.as_ref()
@@ -429,7 +430,7 @@ fn write_screened_update(
     let mut context_files_unverified = Vec::new();
     if let Some(candidates) = params.context_files.as_deref() {
         params.context_creation = if screen.allow_missing_context {
-            task::authorize_missing_context(rt, candidates)?
+            task::authorize_missing_context(rt.base(), candidates)?
         } else {
             let (unverified, authorization) = task::ensure_context_selectors_exist_for_task_write(
                 rt,
@@ -522,7 +523,7 @@ fn write_screened_update(
 /// `operator` or `backfill`. Only finding verification records
 /// `verified`.
 fn admit_regression_sites(
-    rt: &OrbitRuntime,
+    rt: &Base,
     relations: Option<&mut Vec<TaskRelation>>,
     stored: Option<&[TaskRelation]>,
 ) -> Result<(), OrbitError> {

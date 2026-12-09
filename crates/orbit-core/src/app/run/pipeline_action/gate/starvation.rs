@@ -315,7 +315,7 @@ fn blocking_lock_holders(
     if reservations.is_empty() {
         return Ok(blocking);
     }
-    let workspace_id = workspace_task_reservation_id(runtime).map_err(|err| {
+    let workspace_id = workspace_task_reservation_id(runtime.base()).map_err(|err| {
         DispatchError::action_failed(action, format!("resolve reservation workspace: {err}"))
     })?;
     for reservation_id in reservations {
@@ -323,7 +323,7 @@ fn blocking_lock_holders(
             .stores()
             .task_reservations()
             .inspect_active_task_reservation(
-                &workspace_orbit_dir(runtime),
+                &workspace_orbit_dir(runtime.base()),
                 workspace_id.as_deref(),
                 &reservation_id,
             )

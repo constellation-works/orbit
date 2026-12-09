@@ -64,6 +64,7 @@ use orbit_types::workflow::{
 };
 
 use crate::RuntimeKernel;
+use crate::base::Base;
 use crate::base::managed_env::non_empty;
 
 const BACKOFF_MEMORY: Duration = Duration::hours(24);
@@ -80,6 +81,19 @@ struct ProviderFailure<'a> {
     class: ProviderFailureClass,
     error_message: Option<&'a str>,
     machine: Option<&'a str>,
+}
+
+impl Base {
+    /// [`RuntimeKernel::provider_hold_on`] from history the caller already read, so
+    /// an admission pass that has the task's bundle does not read it again.
+    pub fn provider_hold_on_from_history(
+        &self,
+        task: &Task,
+        history: &[TaskHistoryEntry],
+        machine: Option<&str>,
+    ) -> Option<ProviderFailureHold> {
+        standing_provider_hold_from_history(task, history, Utc::now())?.on_machine(machine)
+    }
 }
 
 impl RuntimeKernel {
@@ -113,15 +127,14 @@ impl RuntimeKernel {
             .on_machine(machine)
     }
 
-    /// [`Self::provider_hold_on`] from history the caller already read, so
-    /// an admission pass that has the task's bundle does not read it again.
     pub fn provider_hold_on_from_history(
         &self,
         task: &Task,
         history: &[TaskHistoryEntry],
         machine: Option<&str>,
     ) -> Option<ProviderFailureHold> {
-        standing_provider_hold_from_history(task, history, Utc::now())?.on_machine(machine)
+        self.base()
+            .provider_hold_on_from_history(task, history, machine)
     }
 
     /// The hold a run that failed with `class` places on `task`.

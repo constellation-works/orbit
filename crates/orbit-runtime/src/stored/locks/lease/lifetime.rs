@@ -12,6 +12,7 @@ use std::time::Instant;
 use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
 use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use crate::RuntimeKernel;
+use crate::base::Base;
 
 /// Looks up the merged state, base branch and number of a bound pull request.
 pub type LandingProbe<'a> =
@@ -30,8 +31,8 @@ pub fn sweep_lease_lifetimes(
     if runtime.role().is_replica() {
         return Ok(());
     }
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let store = runtime.stores().task_reservations();
     let listed = store.sweep_lease_lifetimes(&orbit_dir, workspace_id.as_deref())?;
     emit_expired_lease_events(runtime, "orbit.clock.tick", &listed.expired_leases)?;
@@ -39,7 +40,7 @@ pub fn sweep_lease_lifetimes(
         if Instant::now() >= deadline {
             break;
         }
-        let landing = match lease_landing(runtime, &lease, landing_probe) {
+        let landing = match lease_landing(runtime.base(), &lease, landing_probe) {
             Ok(Some(landing)) => landing,
             Ok(None) => continue,
             Err(error) => {
@@ -71,7 +72,7 @@ pub fn sweep_lease_lifetimes(
 }
 
 fn lease_landing(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     lease: &LeaseRecord,
     landing_probe: &LandingProbe<'_>,
 ) -> Result<Option<serde_json::Value>, OrbitError> {

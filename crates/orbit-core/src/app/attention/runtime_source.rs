@@ -161,7 +161,8 @@ impl RuntimeAttention<'_> {
             return Ok(false);
         }
         Ok(
-            crate::app::run::read_run_definition_snapshot(self.runtime, &run.run_id)?.is_some()
+            crate::app::run::read_run_definition_snapshot(self.runtime.base(), &run.run_id)?
+                .is_some()
                 || crate::app::run::load_v2_job_asset_by_name(self.runtime, &run.job_id).is_ok(),
         )
     }

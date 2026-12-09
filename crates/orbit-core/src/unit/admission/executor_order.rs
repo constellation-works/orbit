@@ -157,7 +157,7 @@ pub(crate) fn record_owner_census(rt: &OrbitRuntime, run_id: &str) {
     let entry = ExecutorCensusEntry {
         machine_id: owner.to_string(),
         capability: ExecutorCapability {
-            os: crate::runtime::host_os(rt),
+            os: crate::runtime::host_os(rt.base()),
             crews,
             browser_kit: rt.browser_kit_verified(),
             labels: rt.machine_labels().to_vec(),

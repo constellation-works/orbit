@@ -18,12 +18,12 @@ impl RuntimeKernel {
     /// expiry, recovery, index repair or audit write occurs. This snapshot is
     /// informational; admission continues to use its coordinated checks.
     pub fn task_locks_snapshot(&self) -> Result<Value, OrbitError> {
-        let workspace_id = workspace_task_reservation_id(self)?;
+        let workspace_id = workspace_task_reservation_id(self.base())?;
         let reservations = self
             .stores()
             .task_reservations()
             .inspect_active_task_reservations(
-                &workspace_orbit_dir(self),
+                &workspace_orbit_dir(self.base()),
                 workspace_id.as_deref(),
             )?;
         // One population serves both holders and requesters. History and
@@ -106,11 +106,14 @@ impl RuntimeKernel {
     /// reads. Observational like [`Self::task_locks_snapshot`]: no expiry,
     /// recovery or audit write.
     pub fn active_task_reservation_keys(&self) -> Result<Vec<String>, OrbitError> {
-        let workspace_id = workspace_task_reservation_id(self)?;
+        let workspace_id = workspace_task_reservation_id(self.base())?;
         let mut keys = self
             .stores()
             .task_reservations()
-            .inspect_active_task_reservations(&workspace_orbit_dir(self), workspace_id.as_deref())?
+            .inspect_active_task_reservations(
+                &workspace_orbit_dir(self.base()),
+                workspace_id.as_deref(),
+            )?
             .into_iter()
             .map(|reservation| {
                 format!(

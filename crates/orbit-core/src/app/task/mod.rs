@@ -1483,7 +1483,7 @@ impl<'a> App for TaskApp<'a> {
                 selection,
                 output,
             } => crate::migrate::task_bundle::export_tasks(
-                runtime,
+                runtime.base(),
                 task_workspace.as_deref(),
                 selection,
                 &output,
@@ -1494,17 +1494,18 @@ impl<'a> App for TaskApp<'a> {
                 task_workspace,
                 on_conflict,
             } => crate::migrate::task_bundle::import_tasks(
-                runtime,
+                runtime.base(),
                 &archive,
                 task_workspace.as_deref(),
                 on_conflict,
             )
             .map(Outcome::Imported),
-            Command::Reindex { task_workspace } => {
-                crate::migrate::task_bundle::reindex_tasks(runtime, task_workspace.as_deref())
-                    .map(Outcome::Reindexed)
-            }
-            Command::Publication(command) => publication::run(runtime, command),
+            Command::Reindex { task_workspace } => crate::migrate::task_bundle::reindex_tasks(
+                runtime.base(),
+                task_workspace.as_deref(),
+            )
+            .map(Outcome::Reindexed),
+            Command::Publication(command) => publication::run(runtime.base(), command),
             Command::Record(write) => web::write(runtime, write),
             Command::Read(read) => web::read(runtime, read),
         }

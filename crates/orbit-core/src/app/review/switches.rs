@@ -376,7 +376,7 @@ fn review_switches_under(
 /// can while any member resolves [ORB-15195].
 fn crew_problems(runtime: &OrbitRuntime, policy: &OperationPolicy) -> Vec<String> {
     let pool = policy.pre_landing_review_pool();
-    let members = match configured_pool_members(runtime, pool.entries, pool.key) {
+    let members = match configured_pool_members(runtime.base(), pool.entries, pool.key) {
         Ok(members) => members,
         Err(error) => {
             return vec![format!("{} does not resolve: {error}", pool.key)];

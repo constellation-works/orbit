@@ -14,6 +14,7 @@ use super::runtime_grants::{
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::worktree::{active_worktree_root, recovery_checkout_root};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 pub(crate) fn resolve_executor_sandbox(
     runtime: &OrbitRuntime,
@@ -82,7 +83,8 @@ fn resolve_executor_sandbox_on_with_env(
         ));
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let recovery_checkout = subprocess_cwd.and_then(|cwd| recovery_checkout_root(runtime, cwd));
+    let recovery_checkout =
+        subprocess_cwd.and_then(|cwd| recovery_checkout_root(runtime.base(), cwd));
     match kind {
         // Carry explicit off through preparation so the runner can suppress
         // provider-inner sandboxing and audit the choice without probing an OS
@@ -122,7 +124,7 @@ fn resolve_executor_sandbox_on_with_env(
                     None
                 };
                 let resolve_profile = |root: Option<&Path>| {
-                    resolve_fs_profile_absolute(runtime, fs_profile, root).map_err(|err| {
+                    resolve_fs_profile_absolute(runtime.base(), fs_profile, root).map_err(|err| {
                         DispatchError::CliInvocationFailed(format!(
                             "resolve fsProfile for sandbox: {err}"
                         ))
@@ -137,7 +139,7 @@ fn resolve_executor_sandbox_on_with_env(
                 // override them all under SBPL last-match-wins.
                 if profile_root.is_none()
                     && let Some(worktree) =
-                        subprocess_cwd.and_then(|cwd| active_worktree_root(runtime, cwd))
+                        subprocess_cwd.and_then(|cwd| active_worktree_root(runtime.base(), cwd))
                 {
                     let (worktree_profile, worktree_scope) = resolve_profile(Some(&worktree))?;
                     resolved.modify = worktree_profile.modify;
@@ -153,10 +155,10 @@ fn resolve_executor_sandbox_on_with_env(
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
                 if grants_workspace_modify {
-                    append_codex_side_write_roots(runtime, provider, &mut resolved)?;
+                    append_codex_side_write_roots(runtime.base(), provider, &mut resolved)?;
                 }
                 append_orbit_child_runtime_write_roots(
-                    runtime,
+                    runtime.base(),
                     grants_workspace_modify,
                     &mut resolved,
                 );
@@ -164,9 +166,9 @@ fn resolve_executor_sandbox_on_with_env(
                 // host-clock stores in the policy carve-outs. Deny them after
                 // the Codex side roots and runtime grants from every cwd; a
                 // worktree anchor keeps the carve-outs on its own `.orbit`.
-                deny_registered_checkout_host_stores(runtime, &mut resolved);
+                deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
                 append_terminal_denies(
-                    runtime,
+                    runtime.base(),
                     subprocess_cwd,
                     recovery_checkout.as_deref(),
                     &mut resolved,
@@ -178,7 +180,7 @@ fn resolve_executor_sandbox_on_with_env(
                     allow_fallback: executor.allow_fallback,
                     managed_worktree: recovery_checkout.is_some(),
                     runtime_write_authority: Vec::new(),
-                    mask: Some(agent_sandbox_mask(runtime)?),
+                    mask: Some(agent_sandbox_mask(runtime.base())?),
                 }))
             }
         }
@@ -192,13 +194,12 @@ fn resolve_executor_sandbox_on_with_env(
             #[cfg(target_os = "linux")]
             {
                 let (mut resolved, workspace_write_scope) =
-                    resolve_fs_profile_absolute(runtime, fs_profile, subprocess_cwd).map_err(
-                        |err| {
+                    resolve_fs_profile_absolute(runtime.base(), fs_profile, subprocess_cwd)
+                        .map_err(|err| {
                             DispatchError::CliInvocationFailed(format!(
                                 "resolve fsProfile for linux-bwrap: {err}"
                             ))
-                        },
-                    )?;
+                        })?;
                 // Runtime and provider conveniences must not turn an activity
                 // profile with an empty modify surface into a workspace writer.
                 // Besides violating that profile, workspace re-allows make a
@@ -211,14 +212,14 @@ fn resolve_executor_sandbox_on_with_env(
                 let mut runtime_write_authority = Vec::new();
                 if grants_workspace_modify {
                     append_linux_codex_side_write_roots(
-                        runtime,
+                        runtime.base(),
                         provider,
                         &mut resolved,
                         &mut runtime_write_authority,
                     )?;
                 }
                 append_linux_runtime_write_roots(
-                    runtime,
+                    runtime.base(),
                     subprocess_cwd,
                     grants_workspace_modify,
                     &mut resolved,
@@ -230,11 +231,11 @@ fn resolve_executor_sandbox_on_with_env(
                 // carve-outs would grant its live host-clock stores. No grant
                 // above reaches those stores from a worktree cwd: Codex side
                 // roots and runtime grants are path-shaped stores only.
-                if anchored_at_registered_checkout(runtime, subprocess_cwd) {
-                    deny_registered_checkout_host_stores(runtime, &mut resolved);
+                if anchored_at_registered_checkout(runtime.base(), subprocess_cwd) {
+                    deny_registered_checkout_host_stores(runtime.base(), &mut resolved);
                 }
                 append_terminal_denies(
-                    runtime,
+                    runtime.base(),
                     subprocess_cwd,
                     recovery_checkout.as_deref(),
                     &mut resolved,
@@ -244,7 +245,7 @@ fn resolve_executor_sandbox_on_with_env(
                 // worktree, even after the .orbit mount anchor exists.
                 let managed_worktree = recovery_checkout.is_some()
                     || subprocess_cwd
-                        .and_then(|cwd| active_worktree_root(runtime, cwd))
+                        .and_then(|cwd| active_worktree_root(runtime.base(), cwd))
                         .is_some();
                 Ok(Some(ResolvedSandbox {
                     kind,
@@ -253,7 +254,7 @@ fn resolve_executor_sandbox_on_with_env(
                     allow_fallback: executor.allow_fallback,
                     managed_worktree,
                     runtime_write_authority,
-                    mask: Some(agent_sandbox_mask(runtime)?),
+                    mask: Some(agent_sandbox_mask(runtime.base())?),
                 }))
             }
         }
@@ -264,7 +265,7 @@ fn resolve_executor_sandbox_on_with_env(
 /// Preserve their order and first-error behavior on both supported platforms.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn append_terminal_denies(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     subprocess_cwd: Option<&Path>,
     recovery_checkout: Option<&Path>,
     resolved: &mut ResolvedFsProfile,
@@ -358,7 +359,7 @@ fn sandbox_unavailable_message(provider: &str, kind: ExecutorSandboxKind, host_o
 /// which need not be `~/.orbit`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn agent_sandbox_mask(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
 ) -> Result<orbit_engine::SandboxMask, DispatchError> {
     let global_root = runtime.global_root();
     let prepared =
@@ -386,7 +387,7 @@ pub(super) fn agent_sandbox_mask(
 /// payload `sandbox-exec` can enforce.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn resolve_fs_profile_absolute(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     fs_profile: Option<&str>,
     workspace_override: Option<&Path>,
 ) -> Result<(ResolvedFsProfile, WorkspaceWriteScope), orbit_common::OrbitError> {
@@ -427,7 +428,7 @@ pub(super) fn resolve_fs_profile_absolute(
 /// absolute paths. Each OS grants them only as runtime stores, through
 /// [`side_root_store`].
 pub(super) fn codex_side_write_roots(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     provider: &str,
 ) -> Result<Vec<PathBuf>, DispatchError> {
     // Codex is the only `backend: cli` provider that ships its own writable
@@ -497,7 +498,7 @@ pub(super) fn side_root_store<'a>(roots: &[&'a Path], dir: &Path) -> Option<(&'a
 /// macOS grant for Codex's side roots: each one as a contained runtime store.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
 pub(super) fn append_codex_side_write_roots(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     provider: &str,
     resolved: &mut ResolvedFsProfile,
 ) -> Result<(), DispatchError> {
@@ -545,7 +546,7 @@ pub(super) fn append_codex_side_write_roots(
 /// after symlink resolution.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
 pub(super) fn append_orbit_child_runtime_write_roots(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     grants_workspace_modify: bool,
     resolved: &mut ResolvedFsProfile,
 ) {
@@ -646,7 +647,7 @@ fn contained_runtime_store(root: &Path, relative: &str) -> Option<PathBuf> {
 /// `.orbit/tmp/**` stays the worker scratch exception.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn deny_registered_checkout_host_stores(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     resolved: &mut ResolvedFsProfile,
 ) {
     let workspace_orbit = runtime
@@ -703,7 +704,7 @@ fn rule_names_registered_store(rule: &str, store: &str) -> bool {
 /// checkout, or any other directory does not, so their versioned `.orbit`
 /// exceptions stay local to that directory.
 #[cfg(target_os = "linux")]
-fn anchored_at_registered_checkout(runtime: &OrbitRuntime, subprocess_cwd: Option<&Path>) -> bool {
+fn anchored_at_registered_checkout(runtime: &Base, subprocess_cwd: Option<&Path>) -> bool {
     let repo = canonical_or_lexical(&runtime.paths().repo_root);
     match subprocess_cwd {
         None => true,
@@ -722,7 +723,7 @@ fn canonical_or_lexical(path: &Path) -> PathBuf {
 /// future broadening of the `<global>` grants from reopening it. Both sandbox
 /// kinds get it: the boundary is a property of the store, not of one OS.
 fn append_recovery_authority_deny(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     resolved: &mut ResolvedFsProfile,
 ) -> Result<(), DispatchError> {
     crate::runtime::recovery_authority::append_recovery_authority_denies(

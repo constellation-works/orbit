@@ -9,6 +9,7 @@ use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use crate::runtime::Base;
 use crate::runtime::RuntimeKernel;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
@@ -60,14 +61,14 @@ impl ReadOptions {
         let mut origins = BTreeMap::from([(own.clone(), current)]);
         let mut roots = BTreeMap::from([(
             own.clone(),
-            crate::runtime::stored::friction::files_root(runtime),
+            crate::runtime::stored::friction::files_root(runtime.base()),
         )]);
         if shared
             && hub_granted
             && let Some(catalog) = runtime.workspace_catalog()
         {
             for target in catalog.resolve_scope(&WorkspaceScope::AllRegistered)? {
-                if is_current(runtime, &own, &target.workspace_id) {
+                if is_current(runtime.base(), &own, &target.workspace_id) {
                     origins.insert(own.clone(), Some(target));
                     continue;
                 }
@@ -81,9 +82,9 @@ impl ReadOptions {
                 let owner = catalog.open_observational(&target)?;
                 if !owner.role().is_replica() && !owner.role().is_worker() {
                     let id = owner.workspace_id()?;
-                    roots
-                        .entry(id.clone())
-                        .or_insert_with(|| crate::runtime::stored::friction::files_root(&owner));
+                    roots.entry(id.clone()).or_insert_with(|| {
+                        crate::runtime::stored::friction::files_root(owner.base())
+                    });
                     origins.entry(id).or_insert(Some(target));
                 }
             }
@@ -94,7 +95,7 @@ impl ReadOptions {
             origins.retain(|id, target| {
                 id == selector
                     || (id == &own
-                        && (is_current(runtime, &own, selector)
+                        && (is_current(runtime.base(), &own, selector)
                             || runtime.workspace_label() == *selector))
                     || target
                         .as_ref()
@@ -159,7 +160,7 @@ impl ReadScope {
     }
 }
 
-fn is_current(runtime: &RuntimeKernel, own: &str, selector: &str) -> bool {
+fn is_current(runtime: &Base, own: &str, selector: &str) -> bool {
     selector == own
         || runtime
             .workspace_runtime_binding()
@@ -179,7 +180,7 @@ pub(crate) fn workspace_tag_id(
 ) -> Result<String, OrbitError> {
     let own = runtime.workspace_id()?;
     if let Some(binding) = runtime.workspace_runtime_binding()
-        && (is_current(runtime, &own, selector) || runtime.workspace_label() == selector)
+        && (is_current(runtime.base(), &own, selector) || runtime.workspace_label() == selector)
     {
         return Ok(binding.logical_workspace_id.clone());
     }

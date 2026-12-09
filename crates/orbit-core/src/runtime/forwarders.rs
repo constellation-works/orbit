@@ -9,18 +9,18 @@ use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::tool::WorkerInvocation;
 use std::path::PathBuf;
 
-use super::OrbitRuntime;
+use super::{Base, OrbitRuntime};
 
 // These kernel methods share a name with a method of a trait this crate
 // implements for `OrbitRuntime` (`RuntimeHost`, `PipelineRunHost`). Method
 // calls find a trait method on `OrbitRuntime` before a kernel method behind
 // `Deref`, so these functions keep such calls on the kernel method.
-pub fn data_root(rt: &OrbitRuntime) -> PathBuf {
-    rt.kernel.data_root()
+pub fn data_root(rt: &Base) -> PathBuf {
+    rt.data_root()
 }
 
-pub fn host_os(rt: &OrbitRuntime) -> Option<HostOs> {
-    rt.kernel.host_os()
+pub fn host_os(rt: &Base) -> Option<HostOs> {
+    rt.host_os()
 }
 
 pub fn invocation_records(
@@ -30,12 +30,12 @@ pub fn invocation_records(
     rt.kernel.invocation_records(filter)
 }
 
-pub fn pr_config(rt: &OrbitRuntime) -> &orbit_engine::PrConfig {
-    rt.kernel.pr_config()
+pub fn pr_config(rt: &Base) -> &orbit_engine::PrConfig {
+    rt.pr_config()
 }
 
-pub fn record_event(rt: &OrbitRuntime, event: OrbitEvent) -> Result<(), OrbitError> {
-    rt.kernel.record_event(event)
+pub fn record_event(rt: &Base, event: OrbitEvent) -> Result<(), OrbitError> {
+    rt.record_event(event)
 }
 
 pub fn record_provider_limit(
@@ -45,8 +45,8 @@ pub fn record_provider_limit(
     rt.kernel.record_provider_limit(observation)
 }
 
-pub fn review_baseline_commands(rt: &OrbitRuntime) -> &[String] {
-    rt.kernel.review_baseline_commands()
+pub fn review_baseline_commands(rt: &Base) -> &[String] {
+    rt.review_baseline_commands()
 }
 
 /// The claim this process is bound to, for the engine's `RuntimeHost`

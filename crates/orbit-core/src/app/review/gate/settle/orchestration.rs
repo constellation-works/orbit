@@ -389,14 +389,18 @@ fn settle(
     // [ORB-15630] Linux CodeQL a macOS host cannot run is the owner's and
     // the pull request's hosted CI's on a before-landing review, when its
     // rule names the hosted check that runs it [ORB-15677].
-    let defers = defers_linux_codeql(runtime, context);
+    let defers = defers_linux_codeql(runtime.base(), context);
     let (owed, owner_owed) = match &held {
         Some((_, certificate)) => (
             certificate.owed_evidence.clone(),
             certificate.owner_owed_evidence.clone(),
         ),
         None => {
-            let mut owed = owed_evidence(runtime, context, reviewed.commits.iter().chain(&repair))?;
+            let mut owed = owed_evidence(
+                runtime.base(),
+                context,
+                reviewed.commits.iter().chain(&repair),
+            )?;
             // [ORB-24656] A Bubblewrap deferral in a required pass is owed
             // host evidence even when the reviewer named none, [ORB-25096]
             // unless the candidate cannot reach the deferred test.

@@ -17,7 +17,7 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
     let total = SESSION_EVENT_CAPACITY * 3 + 17;
     for id in 1..=total {
         orbit_core::runtime::record_event(
-            &runtime,
+            runtime.base(),
             OrbitEvent::ToolExecuted {
                 name: format!("fixture.tool.{id}"),
             },

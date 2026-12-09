@@ -31,6 +31,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 const PRODUCER_RECORD: &str = "producer.json";
 
@@ -90,11 +91,11 @@ struct AdmittedEntry {
 }
 
 /// Where every output set of this workspace lives.
-fn outputs_root(runtime: &OrbitRuntime) -> PathBuf {
+fn outputs_root(runtime: &Base) -> PathBuf {
     runtime.paths().state_dir.join("scripts").join("outputs")
 }
 
-fn run_dir(runtime: &OrbitRuntime, run_id: &str) -> PathBuf {
+fn run_dir(runtime: &Base, run_id: &str) -> PathBuf {
     outputs_root(runtime).join(super::execution::path_segment(run_id))
 }
 
@@ -112,7 +113,7 @@ fn is_set_id(set_id: &str) -> bool {
 /// output check), keeps anything; every other attempt leaves
 /// [`ScriptStepOutputs::None`] and its `out/` is discarded with the scratch.
 pub(crate) fn keep_declared_outputs(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     declared: &ScriptFileOutputs,
     grant: &ScriptGrant,
     request: &ScriptStepRequest,
@@ -139,7 +140,7 @@ pub(crate) fn keep_declared_outputs(
 
 /// Keep the files of `out_dir` as one output set, or reject the whole set.
 fn keep_script_outputs(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     out_dir: &Path,
     producer: &ScriptOutputProducer<'_>,
     caps: ScriptOutputCaps,
@@ -452,7 +453,7 @@ pub(crate) fn verify_script_output_set(
             set.run_id
         ));
     }
-    let dir = run_dir(runtime, &set.run_id).join(&set.set_id);
+    let dir = run_dir(runtime.base(), &set.run_id).join(&set.set_id);
     verify_stored_set(&dir, set)
 }
 
@@ -540,7 +541,7 @@ fn hash_stored_file(path: &Path) -> std::io::Result<(u64, String)> {
 /// and checked against the recorded size and SHA-256. `Err` names the file
 /// when it is gone, over `max_bytes`, or no longer matches its digest.
 pub(crate) fn read_verified_script_output(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     set: &ScriptOutputSet,
     file: &ScriptOutputFile,
     max_bytes: u64,

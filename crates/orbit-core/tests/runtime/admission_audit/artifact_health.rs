@@ -574,7 +574,7 @@ fn doctor_retirement_confines_linked_and_regular_skill_assets() {
     .expect("write retired provenance");
 
     assert_eq!(
-        remove_stale_definition_artifacts(&runtime).expect("doctor retirement pass"),
+        remove_stale_definition_artifacts(runtime.base()).expect("doctor retirement pass"),
         2,
         "only confined files may leave the catalog"
     );
@@ -633,7 +633,7 @@ fn doctor_retirement_confines_linked_and_regular_skill_assets() {
         );
     }
     assert_eq!(
-        remove_stale_definition_artifacts(&runtime).expect("second doctor pass"),
+        remove_stale_definition_artifacts(runtime.base()).expect("second doctor pass"),
         0
     );
 }

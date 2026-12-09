@@ -37,8 +37,8 @@ pub fn renew(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError>
         .stores()
         .task_reservations()
         .renew_lease(LeaseRenewParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             lease_id: lease_id.clone(),
             ttl_seconds,
         })?;
@@ -88,13 +88,13 @@ pub fn release(
 ) -> Result<Value, OrbitError> {
     runtime.lease_policy().ensure_enabled()?;
     let lease_id = required_lease_id(&input)?;
-    let released_by = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let released_by = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     let result = runtime
         .stores()
         .task_reservations()
         .release_lease(LeaseReleaseParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)?,
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())?,
             lease_id,
             release_reason: TaskReservationReleaseReason::Explicit,
             release_metadata_json: Some(json!({"released_by": released_by}).to_string()),
@@ -128,8 +128,8 @@ pub fn release(
 pub fn show(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> {
     runtime.lease_policy().ensure_enabled()?;
     let lease_id = required_lease_id(&input)?;
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let leases = runtime.stores().task_reservations();
     let listed = leases.list_active_leases(&orbit_dir, workspace_id.as_deref())?;
     emit_expired_lease_events(runtime, SHOW_TOOL, &listed.expired_leases)?;
@@ -148,8 +148,8 @@ pub fn show(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError> 
 pub fn list(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
     runtime.lease_policy().ensure_enabled()?;
     let store = runtime.stores().task_reservations();
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let mut listed = store.list_active_leases(&orbit_dir, workspace_id.as_deref())?;
     emit_expired_lease_events(runtime, LIST_TOOL, &listed.expired_leases)?;
     if !listed.expired_leases.is_empty() && !queue::grant_queued(runtime, LIST_TOOL)?.is_empty() {
@@ -191,8 +191,8 @@ pub fn notices(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitErro
         validate_lease_id_form(id)?;
     }
     let notices = runtime.stores().host_store().read()?.lease_notice().list(
-        &workspace_orbit_dir(runtime),
-        workspace_task_reservation_id(runtime)?.as_deref(),
+        &workspace_orbit_dir(runtime.base()),
+        workspace_task_reservation_id(runtime.base())?.as_deref(),
         lease_id.as_deref(),
         after,
         limit as u32,
@@ -218,8 +218,8 @@ pub fn check(runtime: &RuntimeKernel, input: Value) -> Result<Value, OrbitError>
             .stores()
             .task_reservations()
             .get_lease(
-                &workspace_orbit_dir(runtime),
-                workspace_task_reservation_id(runtime)?.as_deref(),
+                &workspace_orbit_dir(runtime.base()),
+                workspace_task_reservation_id(runtime.base())?.as_deref(),
                 lease_id,
             )?
             .filter(lease_active),

@@ -150,7 +150,7 @@ impl ResidentWouldWake<'_> {
         &self,
         effective: &ResidentEffectiveAuthority,
     ) -> (BTreeSet<String>, Vec<String>, bool) {
-        let mut covered = super::guard::canonical_workspace_ids(self.0).unwrap_or_default();
+        let mut covered = super::guard::canonical_workspace_ids(self.0.base()).unwrap_or_default();
         let mut selectors = Vec::new();
         let mut unresolved = false;
         let home = self

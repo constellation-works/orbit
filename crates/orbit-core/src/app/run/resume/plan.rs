@@ -372,8 +372,9 @@ fn plan_resume(
     // a catalog asset here would refuse a resume after the source file is
     // gone, and a later catalog submission would let a different same-name
     // asset replace that snapshot. Catalog-backed runs still resolve by name.
-    let pinned_definition = crate::app::run::read_run_definition_snapshot(rt, &source.run_id)?
-        .map(|(spec, yaml)| PinnedRunDefinition { spec, yaml });
+    let pinned_definition =
+        crate::app::run::read_run_definition_snapshot(rt.base(), &source.run_id)?
+            .map(|(spec, yaml)| PinnedRunDefinition { spec, yaml });
     let mut definition = match &pinned_definition {
         Some(pinned) => pinned.spec.clone(),
         None => crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?.1,

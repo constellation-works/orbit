@@ -1,22 +1,18 @@
 //! Workflow, validation, and operation configuration.
 
 use crate::RuntimeKernel;
+use crate::base::Base;
 
-impl RuntimeKernel {
-    /// Effective host resource throttle policy for this runtime.
-    pub fn resource_throttle_settings(&self) -> &orbit_config::ResourceThrottleSettings {
-        self.base().settings().resource_throttle()
-    }
-
+impl Base {
     pub fn pr_config(&self) -> &orbit_engine::PrConfig {
-        self.base().settings().pr_config()
+        self.settings().pr_config()
     }
 
     /// Config-only `[workflow] base_branch` fallback (default `"main"`).
     /// Delivery defaults must use [`Self::workspace_base_branch`], which
     /// prefers the registered workspace base branch when a binding exists.
     pub fn workflow_base_branch(&self) -> &str {
-        self.base().settings().workflow_base_branch()
+        self.settings().workflow_base_branch()
     }
 
     /// Commands every delivered candidate must pass on its exact commit
@@ -25,9 +21,7 @@ impl RuntimeKernel {
     /// a passing log for each. Empty means no required check on any path: no
     /// command runs and a handoff carries no validation logs.
     pub fn workflow_required_validation_commands(&self) -> &[String] {
-        self.base()
-            .settings()
-            .workflow_required_validation_commands()
+        self.settings().workflow_required_validation_commands()
     }
 
     /// Commands before-PR review settlement may rerun on the host to confirm
@@ -35,25 +29,12 @@ impl RuntimeKernel {
     /// the required validation commands [ORB-14434]. A review admission
     /// captures them, and a failure of one is never a diagnostic [ORB-14684].
     pub fn review_baseline_commands(&self) -> &[String] {
-        self.base().settings().review_baseline_commands()
-    }
-
-    /// The note a drain submission shows when this host declares no required
-    /// validation commands, so "no check" reads as a configured choice rather
-    /// than a silent gap. `None` when commands are configured.
-    pub fn required_validation_note(&self) -> Option<String> {
-        self.workflow_required_validation_commands()
-            .is_empty()
-            .then(|| {
-                "no `workflow.required_validation_commands` configured; delivered candidates \
-                 run no required validation here"
-                    .to_string()
-            })
+        self.settings().review_baseline_commands()
     }
 
     /// `[workflow.validation_env]` as admitted [ORB-13987].
     pub fn validation_env_policy(&self) -> &orbit_exec::ValidationEnvPolicy {
-        self.base().settings().validation_env()
+        self.settings().validation_env()
     }
 
     /// The environment owner-side repository tooling runs in: the allowlisted
@@ -103,6 +84,156 @@ impl RuntimeKernel {
             .extend_agent_environment(self.agent_environment(extras))
     }
 
+    /// The `execution.env.pass` names this workspace's agents may receive.
+    pub fn env_pass_names(&self) -> Vec<String> {
+        self.execution_env_policy().pass_names().to_vec()
+    }
+
+    /// `[workflow] distributed_completion`: `review` or `done`.
+    pub fn workflow_distributed_completion(&self) -> &str {
+        self.settings().workflow_distributed_completion()
+    }
+
+    /// `[workflow.task_pilot_freshness]`, before any routine override.
+    pub fn task_pilot_freshness(
+        &self,
+    ) -> &orbit_types::workflow::automation::members::PreparationFreshness {
+        self.settings().task_pilot_freshness()
+    }
+
+    /// The branch this workspace integrates into: the registered workspace
+    /// base branch when a registry binding exists, else `[workflow]
+    /// base_branch`. Delivery automation defaults are seeded against it.
+    pub fn workspace_base_branch(&self) -> &str {
+        self.workspace_runtime_binding()
+            .and_then(|binding| binding.base_branch.as_deref())
+            .unwrap_or_else(|| self.workflow_base_branch())
+    }
+
+    /// `workflow.unlocked_context_paths` as admitted: the declared context
+    /// a task's lock surface leaves out.
+    pub fn unlocked_context_paths(&self) -> &crate::base::config::unlocked::UnlockedContextPaths {
+        self.settings().unlocked_context_paths()
+    }
+
+    /// `workflow.lock_modes` as admitted: the paths where a footprint
+    /// overlap is shared rather than blocking.
+    pub fn footprint_lock_modes(&self) -> &orbit_common::fs::lock_mode::FootprintLockModes {
+        self.settings().footprint_lock_modes()
+    }
+
+    /// `workflow.light_delivery_paths`: the paths a candidate may change
+    /// and keep its `skip-review` or `skip-validation` tag [ORB-16855].
+    pub fn workflow_light_delivery_paths(&self) -> &[String] {
+        self.settings().light_delivery_paths()
+    }
+
+    /// `workflow.test_paths` as a compiled filter: the landed-diff paths
+    /// counted as tests.
+    pub fn diff_test_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
+        self.settings().diff_test_paths()
+    }
+
+    /// `workflow.non_code_paths` as a compiled filter: the landed-diff paths
+    /// that are not tests and count as other rather than code.
+    pub fn diff_non_code_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
+        self.settings().diff_non_code_paths()
+    }
+
+    /// `workflow.non_reviewable_paths` as a compiled filter: paths left out
+    /// of the reviewable-lines denominator. Docs and config stay reviewable
+    /// until a workspace lists them.
+    pub fn diff_non_reviewable_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
+        self.settings().diff_non_reviewable_paths()
+    }
+
+    /// `[workflow.tag_instructions]` as admitted.
+    pub fn tag_instruction_settings(&self) -> &orbit_config::TagInstructionSettings {
+        self.settings().tag_instructions()
+    }
+
+    /// `[workflow.pilot_notes]` as admitted.
+    pub fn pilot_note_settings(&self) -> &orbit_config::PilotNoteSettings {
+        self.settings().pilot_notes()
+    }
+
+    /// Additional host capability requirements keyed by normalized task tag.
+    pub fn tag_label_requirements(&self) -> &orbit_types::task::TagLabelRequirements {
+        self.settings().tag_label_requirements()
+    }
+
+    /// The mapped review-skip profiles by tag, for capture in a claim's
+    /// validation gates.
+    pub fn review_skip_profiles(
+        &self,
+    ) -> std::collections::BTreeMap<String, orbit_types::task::ReviewSkipProfile> {
+        self.settings().review_skip_tags().as_map()
+    }
+
+    /// `workflow.regression_layers` as admitted: the ordered path layers
+    /// codebase regression analytics classify a fix by.
+    pub fn regression_layers(&self) -> &[orbit_config::RegressionLayerDefinition] {
+        self.settings().regression_layers()
+    }
+
+    /// The resolved `[operation]` review preferences (layered over the
+    /// built-in no-review defaults) with per-field provenance [ORB-11333].
+    pub fn operation_policy(&self) -> &orbit_config::OperationPolicy {
+        self.settings().operation()
+    }
+}
+
+impl RuntimeKernel {
+    /// Effective host resource throttle policy for this runtime.
+    pub fn resource_throttle_settings(&self) -> &orbit_config::ResourceThrottleSettings {
+        self.base().settings().resource_throttle()
+    }
+
+    pub fn pr_config(&self) -> &orbit_engine::PrConfig {
+        self.base().pr_config()
+    }
+
+    pub fn workflow_base_branch(&self) -> &str {
+        self.base().workflow_base_branch()
+    }
+
+    pub fn workflow_required_validation_commands(&self) -> &[String] {
+        self.base().workflow_required_validation_commands()
+    }
+
+    pub fn review_baseline_commands(&self) -> &[String] {
+        self.base().review_baseline_commands()
+    }
+
+    /// The note a drain submission shows when this host declares no required
+    /// validation commands, so "no check" reads as a configured choice rather
+    /// than a silent gap. `None` when commands are configured.
+    pub fn required_validation_note(&self) -> Option<String> {
+        self.workflow_required_validation_commands()
+            .is_empty()
+            .then(|| {
+                "no `workflow.required_validation_commands` configured; delivered candidates \
+                 run no required validation here"
+                    .to_string()
+            })
+    }
+
+    pub fn validation_env_policy(&self) -> &orbit_exec::ValidationEnvPolicy {
+        self.base().validation_env_policy()
+    }
+
+    pub fn validation_environment(&self) -> orbit_exec::ValidationEnvironment {
+        self.base().validation_environment()
+    }
+
+    pub fn agent_environment(&self, extras: &[&str]) -> Vec<(String, String)> {
+        self.base().agent_environment(extras)
+    }
+
+    pub fn agent_session_environment(&self, extras: &[&str]) -> Vec<(String, String)> {
+        self.base().agent_session_environment(extras)
+    }
+
     /// [`Self::agent_session_environment`] for an agent of a crew with
     /// `[crews.<name>] env` entries: the crew's names carry their sources'
     /// values (runtime defaults such as `clock.env` included) and win over
@@ -142,9 +273,8 @@ impl RuntimeKernel {
         self.execution_env_policy().unset_pass_names()
     }
 
-    /// The `execution.env.pass` names this workspace's agents may receive.
     pub fn env_pass_names(&self) -> Vec<String> {
-        self.execution_env_policy().pass_names().to_vec()
+        self.base().env_pass_names()
     }
 
     /// The names a runtime default such as `clock.env` may supply: the
@@ -165,31 +295,22 @@ impl RuntimeKernel {
         self.base().settings().final_recovery_wait_hours()
     }
 
-    /// `[workflow] distributed_completion`: `review` or `done`.
     pub fn workflow_distributed_completion(&self) -> &str {
-        self.base().settings().workflow_distributed_completion()
+        self.base().workflow_distributed_completion()
     }
 
-    /// `[workflow.task_pilot_freshness]`, before any routine override.
     pub fn task_pilot_freshness(
         &self,
     ) -> &orbit_types::workflow::automation::members::PreparationFreshness {
-        self.base().settings().task_pilot_freshness()
+        self.base().task_pilot_freshness()
     }
 
-    /// The branch this workspace integrates into: the registered workspace
-    /// base branch when a registry binding exists, else `[workflow]
-    /// base_branch`. Delivery automation defaults are seeded against it.
     pub fn workspace_base_branch(&self) -> &str {
-        self.workspace_runtime_binding()
-            .and_then(|binding| binding.base_branch.as_deref())
-            .unwrap_or_else(|| self.workflow_base_branch())
+        self.base().workspace_base_branch()
     }
 
-    /// `workflow.unlocked_context_paths` as admitted: the declared context
-    /// a task's lock surface leaves out.
     pub fn unlocked_context_paths(&self) -> &crate::base::config::unlocked::UnlockedContextPaths {
-        self.base().settings().unlocked_context_paths()
+        self.base().unlocked_context_paths()
     }
 
     /// The lease policy this runtime opened with: whether path leases are
@@ -204,16 +325,12 @@ impl RuntimeKernel {
         self.lease_policy().enabled()
     }
 
-    /// `workflow.lock_modes` as admitted: the paths where a footprint
-    /// overlap is shared rather than blocking.
     pub fn footprint_lock_modes(&self) -> &orbit_common::fs::lock_mode::FootprintLockModes {
-        self.base().settings().footprint_lock_modes()
+        self.base().footprint_lock_modes()
     }
 
-    /// `workflow.light_delivery_paths`: the paths a candidate may change
-    /// and keep its `skip-review` or `skip-validation` tag [ORB-16855].
     pub fn workflow_light_delivery_paths(&self) -> &[String] {
-        self.base().settings().light_delivery_paths()
+        self.base().workflow_light_delivery_paths()
     }
 
     /// `completion.hold`: the admitted rules that keep a
@@ -222,28 +339,20 @@ impl RuntimeKernel {
         self.base().settings().completion_hold()
     }
 
-    /// `workflow.test_paths` as a compiled filter: the landed-diff paths
-    /// counted as tests.
     pub fn diff_test_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
-        self.base().settings().diff_test_paths()
+        self.base().diff_test_paths()
     }
 
-    /// `workflow.non_code_paths` as a compiled filter: the landed-diff paths
-    /// that are not tests and count as other rather than code.
     pub fn diff_non_code_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
-        self.base().settings().diff_non_code_paths()
+        self.base().diff_non_code_paths()
     }
 
-    /// `workflow.non_reviewable_paths` as a compiled filter: paths left out
-    /// of the reviewable-lines denominator. Docs and config stay reviewable
-    /// until a workspace lists them.
     pub fn diff_non_reviewable_paths(&self) -> &orbit_common::fs::path_filter::PathFilter {
-        self.base().settings().diff_non_reviewable_paths()
+        self.base().diff_non_reviewable_paths()
     }
 
-    /// `[workflow.tag_instructions]` as admitted.
     pub fn tag_instruction_settings(&self) -> &orbit_config::TagInstructionSettings {
-        self.base().settings().tag_instructions()
+        self.base().tag_instruction_settings()
     }
 
     /// Legacy issue-directory mapping for workspace-local corpus audits.
@@ -251,14 +360,12 @@ impl RuntimeKernel {
         self.base().settings().legacy_pilot_corpus_mapping()
     }
 
-    /// `[workflow.pilot_notes]` as admitted.
     pub fn pilot_note_settings(&self) -> &orbit_config::PilotNoteSettings {
-        self.base().settings().pilot_notes()
+        self.base().pilot_note_settings()
     }
 
-    /// Additional host capability requirements keyed by normalized task tag.
     pub fn tag_label_requirements(&self) -> &orbit_types::task::TagLabelRequirements {
-        self.base().settings().tag_label_requirements()
+        self.base().tag_label_requirements()
     }
 
     /// `[workflow.review_skip_tags]` as admitted.
@@ -272,12 +379,10 @@ impl RuntimeKernel {
         self.base().settings().consensus()
     }
 
-    /// The mapped review-skip profiles by tag, for capture in a claim's
-    /// validation gates.
     pub fn review_skip_profiles(
         &self,
     ) -> std::collections::BTreeMap<String, orbit_types::task::ReviewSkipProfile> {
-        self.base().settings().review_skip_tags().as_map()
+        self.base().review_skip_profiles()
     }
 
     /// `workflow.task_types` as admitted: the ordered task types type pools
@@ -286,16 +391,12 @@ impl RuntimeKernel {
         self.base().settings().task_types()
     }
 
-    /// `workflow.regression_layers` as admitted: the ordered path layers
-    /// codebase regression analytics classify a fix by.
     pub fn regression_layers(&self) -> &[orbit_config::RegressionLayerDefinition] {
-        self.base().settings().regression_layers()
+        self.base().regression_layers()
     }
 
-    /// The resolved `[operation]` review preferences (layered over the
-    /// built-in no-review defaults) with per-field provenance [ORB-11333].
     pub fn operation_policy(&self) -> &orbit_config::OperationPolicy {
-        self.base().settings().operation()
+        self.base().operation_policy()
     }
 
     /// Whether `[decision_channel] enabled` raises decision requests for

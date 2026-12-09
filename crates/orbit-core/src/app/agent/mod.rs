@@ -361,7 +361,7 @@ impl App for AgentApp {
             )?),
             Command::Scan => Outcome::Scan(Box::new(api::agent_scan(runtime)?)),
             Command::TaskTypes => Outcome::TaskTypes(runtime.task_types().to_vec()),
-            Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime)?),
+            Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime.base())?),
             Command::CiFailures(query) => {
                 Outcome::Value(ci_failure::ci_failure_records(runtime, &query)?)
             }

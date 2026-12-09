@@ -30,7 +30,7 @@ pub fn serve_claim_settle(
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.settle")?;
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    let machine = super::identity::session_caller_machine(rt, session)?;
+    let machine = super::identity::session_caller_machine(rt.base(), session)?;
     let claim = super::identity::current_claim(rt, claim_id)?;
     let run = run_id
         .map(str::trim)
@@ -73,7 +73,7 @@ pub fn serve_claim_settle(
     let outcome = match settlement {
         ClaimMutation::Fail(evidence) => {
             crate::unit::distributed::claimed_review::validate_claimed_review_carry(
-                rt,
+                rt.base(),
                 &claim,
                 evidence.claimed_review.as_ref(),
             )?;
@@ -106,7 +106,7 @@ pub fn serve_claim_settle(
         }
         ClaimMutation::Release(evidence) => {
             crate::unit::distributed::claimed_review::validate_claimed_review_carry(
-                rt,
+                rt.base(),
                 &claim,
                 evidence.claimed_review.as_ref(),
             )?;

@@ -171,14 +171,14 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &StepRecoveryDecisionRequest,
     ) -> Result<Option<StepRecoveryDecisionSlot>, OrbitError> {
-        recovery::allocate_step_recovery_decision(self.runtime, request)
+        recovery::allocate_step_recovery_decision(self.runtime.base(), request)
     }
 
     fn read_step_recovery_decision(
         &self,
         slot: &StepRecoveryDecisionSlot,
     ) -> Result<StepRecoveryDecisionRead, OrbitError> {
-        recovery::read_step_recovery_decision(self.runtime, slot)
+        recovery::read_step_recovery_decision(self.runtime.base(), slot)
     }
 
     fn source_repair_admission(

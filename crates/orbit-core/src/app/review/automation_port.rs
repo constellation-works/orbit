@@ -35,7 +35,7 @@ impl AutomationReviewPort for AutomationPort<'_> {
         entries: &[String],
         key: &str,
     ) -> Result<Vec<ReviewCrewPoolMember>, OrbitError> {
-        configured_pool_members(self.0, entries, key)
+        configured_pool_members(self.0.base(), entries, key)
     }
 
     fn review_pool_split_by_os(

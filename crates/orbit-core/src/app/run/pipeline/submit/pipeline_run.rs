@@ -1,6 +1,7 @@
 use crate::app::run::pipeline::admission::SubmissionAuditOutcome;
 use crate::app::run::pipeline::*;
 use crate::app::task::RetryKey;
+use crate::runtime::Base;
 
 /// One durable pipeline submission: what to run, with what input, and how the
 /// detached worker will find the definition again.
@@ -115,7 +116,7 @@ pub fn submit_job_run(
         return submit_catalog_job_run(rt, job_ref, input, actor, JobRunTrigger::cli());
     }
 
-    let (job_name, spec, yaml) = load_direct_job_definition(rt, direct_path)?;
+    let (job_name, spec, yaml) = load_direct_job_definition(rt.base(), direct_path)?;
     let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
         rt,
         PipelineSubmission {
@@ -180,7 +181,7 @@ pub fn submit_catalog_job_run(
 /// Read and fully validate a direct-path job definition in the submitting
 /// process, so a broken asset is refused before any run is persisted.
 fn load_direct_job_definition(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     yaml_path: &Path,
 ) -> Result<(String, JobV2, String), OrbitError> {
     let yaml = std::fs::read_to_string(yaml_path).map_err(|error| {

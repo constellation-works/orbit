@@ -30,6 +30,7 @@ use orbit_types::workflow::activity_job::Provider;
 
 use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Base;
 
 /// Why a crew cannot run on this host.
 enum Unrunnable {
@@ -72,7 +73,7 @@ fn crew_unrunnable(rt: &OrbitRuntime, crew: &Crew) -> Option<Unrunnable> {
 /// Declared source names for enabled crews, for shell and managed-service
 /// diagnostics. Contains configuration identifiers only, never values.
 pub fn configured_crew_env_sources(
-    rt: &OrbitRuntime,
+    rt: &Base,
 ) -> Vec<(String, Vec<orbit_types::identity::CrewEnvVar>)> {
     rt.settings()
         .crews()
@@ -188,7 +189,7 @@ pub(crate) fn drain_crews_runnable_here(
 /// `env` sets its own Claude credential is never named. Only names are
 /// compared, never values.
 pub(crate) fn claude_crews_without_recorded_credential(
-    rt: &OrbitRuntime,
+    rt: &Base,
     window: &[String],
     env_pass_unset: &[String],
 ) -> Vec<String> {

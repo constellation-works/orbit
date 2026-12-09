@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::summary::PluginPermissionSummary;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The sandbox and diagnostic environment projection for the selected
 /// workspace on this host. Credential values are redacted for inspection.
@@ -35,7 +35,7 @@ pub struct PluginRenderedEnvironment {
 }
 
 pub(super) fn render_backend_profile(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     plugin: &LoadedPlugin,
     backend: &PluginBackend,
     workspace: &Path,

@@ -15,6 +15,7 @@ use super::super::step_observation::StepContext;
 use super::{adapter, contract, trust};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
 
 enum BoundCompletion {
     /// Neither the step nor the definition declares a contract.
@@ -64,7 +65,7 @@ fn bound_completion_outcome(
     let required = step.checked.require_result.as_deref();
     // A definition gone since the mint leaves a step that requires no result
     // ordinary: only a step that asked for proof can be short of it.
-    let definition = match (step.minting_definition(runtime, now), required) {
+    let definition = match (step.minting_definition(runtime.base(), now), required) {
         (Ok(Some(definition)), _) => definition,
         (_, None) => return BoundCompletion::Ordinary,
         (Ok(None), Some(_)) => {
@@ -175,7 +176,7 @@ pub(super) fn binding_mismatch(
 /// The instructions a contract adds to a task it mints: what the owner will
 /// compare the evidence with. The task and run ids are the worker's own.
 pub(in crate::app::auto_task) fn evidence_binding_note(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     step: &StepContext,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {

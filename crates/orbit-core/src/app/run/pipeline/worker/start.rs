@@ -2,6 +2,7 @@
 //! the spawn delegations to the supervisor.
 
 use super::*;
+use crate::runtime::Base;
 
 /// [ORB-11998] A routine-dispatched run declares the `.orbit` directory of
 /// the workspace that owns it (see [`ROUTINE_DISPATCH_ORBIT_DIR_FIELD`]).
@@ -22,10 +23,7 @@ use super::*;
 /// contract change than this diagnostics fix and is deliberately left
 /// alone; see [`record_routine_dispatch_workspace_mismatch`] for the
 /// diagnostic itself.
-pub(super) fn verify_routine_dispatch_workspace(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<(), OrbitError> {
+pub(super) fn verify_routine_dispatch_workspace(rt: &Base, run: &JobRun) -> Result<(), OrbitError> {
     let Some(declared) = run
         .input
         .as_ref()
@@ -90,7 +88,7 @@ pub(super) fn record_routine_dispatch_workspace_mismatch(
 /// open read-only, which a run that must write cannot use (ORB-12434).
 /// Invocation persistence still reopens independently, but it can no
 /// longer be the first compatibility check after useful work completes.
-pub(crate) fn preflight_pipeline_worker_store(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub(crate) fn preflight_pipeline_worker_store(rt: &Base) -> Result<(), OrbitError> {
     rt.ensure_persistence_ready()?;
     Ok(())
 }

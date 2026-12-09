@@ -1222,7 +1222,7 @@ pub(crate) fn baselined_delivery_consumer(
         ActorIdentity::human("fixture"),
     );
     let definition =
-        orbit_core::app::auto_task::auto_task_show(&runtime, "fixture-delivery-consumer")
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "fixture-delivery-consumer")
             .unwrap()
             .unwrap();
     // A configured origin is observed by fetching it. Publish the branch first

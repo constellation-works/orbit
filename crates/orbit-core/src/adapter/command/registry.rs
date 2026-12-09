@@ -9,6 +9,7 @@ use orbit_types::tool::{McpToolDefinition, StoredTool, ToolParam};
 use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 #[derive(Debug, Clone)]
 pub struct ToolInfo {
@@ -266,7 +267,7 @@ pub(crate) fn ensure_tool_agent_facing_with_context(
     // A plugin this workspace switched off registers nothing, so its
     // tools would otherwise read as unknown. Name the toggle instead.
     if let Some(owner) = rt.plugin_load().workspace_disabled_owner(name) {
-        return Err(plugin_disabled_in_workspace(rt, &owner.name));
+        return Err(plugin_disabled_in_workspace(rt.base(), &owner.name));
     }
     // Catalog/read failures suppress guidance rather than changing the refusal.
     let definitions = list_mcp_tool_definitions(rt).unwrap_or_default();
@@ -287,7 +288,7 @@ pub(crate) fn ensure_plugin_enabled_in_workspace(
     namespace: &str,
 ) -> Result<(), OrbitError> {
     if rt.plugin_load().is_disabled_in_workspace(namespace) {
-        return Err(plugin_disabled_in_workspace(rt, namespace));
+        return Err(plugin_disabled_in_workspace(rt.base(), namespace));
     }
     Ok(())
 }
@@ -342,7 +343,7 @@ fn list_tools_with_inactive(
     Ok(tools)
 }
 
-fn plugin_disabled_in_workspace(rt: &OrbitRuntime, plugin: &str) -> OrbitError {
+fn plugin_disabled_in_workspace(rt: &Base, plugin: &str) -> OrbitError {
     OrbitError::PluginDisabledInWorkspace {
         plugin: plugin.to_string(),
         workspace: rt.workspace_label(),

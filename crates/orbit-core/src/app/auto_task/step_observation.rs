@@ -20,6 +20,7 @@ use super::completion::contract_admission_hold;
 use super::job_step::{bound_task, parse_frozen_job, resolve_target};
 use crate::OrbitRuntime;
 use crate::app::automation::condition::{evaluate_guard, facts};
+use crate::runtime::Base;
 
 /// The observation cadence while a frozen step waits.
 const RECHECK_SECONDS: i64 = 60;
@@ -103,7 +104,7 @@ impl StepContext {
     /// current one, which the reservation checkpoint then freezes.
     pub(super) fn minting_definition(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Base,
         now: DateTime<Utc>,
     ) -> Result<Option<AutoTaskDefinition>, OrbitError> {
         match self.checkpoint.frozen_targets.get(&self.checked.auto_task) {
@@ -279,7 +280,7 @@ pub(super) fn observe_with(
     let name = &step.checked.auto_task;
     let frozen = match step.checkpoint.frozen_targets.get(name) {
         Some(frozen) => Some(frozen.clone()),
-        None => resolve_target(runtime, name, now)?.map(|(_, frozen)| frozen),
+        None => resolve_target(runtime.base(), name, now)?.map(|(_, frozen)| frozen),
     };
     let input_digest = step_input_digest(
         name,
@@ -374,7 +375,7 @@ fn definition_hold(
     now: DateTime<Utc>,
 ) -> Option<String> {
     let name = &step.checked.auto_task;
-    let definition = match super::crud::auto_task_show(runtime, name) {
+    let definition = match super::crud::auto_task_show(runtime.base(), name) {
         Ok(Some(definition)) => definition,
         Ok(None) => return Some(format!("auto-task `{name}` is missing")),
         Err(error) => return Some(format!("auto-task `{name}` is unreadable: {error}")),
@@ -473,7 +474,7 @@ pub(super) fn reuse_verdict(
         return Ok(ReuseVerdict::NoMatch);
     };
     let name = &step.checked.auto_task;
-    let receipt = match super::scheduler::auto_task_accepted_history(runtime, name) {
+    let receipt = match super::scheduler::auto_task_accepted_history(runtime.base(), name) {
         AutoTaskAcceptedHistory::Missing => return Ok(ReuseVerdict::NoMatch),
         AutoTaskAcceptedHistory::Unreadable(why) => {
             return Ok(ReuseVerdict::Held(format!(

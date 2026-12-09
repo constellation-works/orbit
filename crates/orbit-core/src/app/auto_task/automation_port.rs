@@ -24,15 +24,15 @@ impl AutomationAutoTaskPort for AutomationPort<'_> {
         &self,
         name: &str,
     ) -> Result<Option<AutoTaskDefinition>, OrbitError> {
-        super::crud::auto_task_show(self.0, name)
+        super::crud::auto_task_show(self.0.base(), name)
     }
 
     fn auto_task_discovery_path(&self, name: &str) -> Result<Option<PathBuf>, OrbitError> {
-        Ok(super::read::auto_task_read_source(self.0, name)?.map(|(_, path)| path))
+        Ok(super::read::auto_task_read_source(self.0.base(), name)?.map(|(_, path)| path))
     }
 
     fn auto_task_completion_history(&self, name: &str) -> AutoTaskAcceptedHistory {
-        super::scheduler::auto_task_accepted_history(self.0, name)
+        super::scheduler::auto_task_accepted_history(self.0.base(), name)
     }
 
     fn open_auto_task_instance_id(
@@ -60,6 +60,6 @@ impl AutomationAutoTaskPort for AutomationPort<'_> {
         &self,
         definition: &AutoTaskDefinition,
     ) -> Result<(), OrbitError> {
-        super::setting::refuse_stale_auto_task_contract(self.0, definition)
+        super::setting::refuse_stale_auto_task_contract(self.0.base(), definition)
     }
 }

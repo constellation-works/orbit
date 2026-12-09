@@ -70,7 +70,7 @@ impl JobDrainPort for JobPort<'_> {
     }
 
     fn handoff_completion_authority(&self) -> Option<String> {
-        super::contract::owner_completion_authority(self.0)
+        super::contract::owner_completion_authority(self.0.base())
     }
 
     fn owner_task_coordination(&self) -> Result<TaskCoordination, OrbitError> {

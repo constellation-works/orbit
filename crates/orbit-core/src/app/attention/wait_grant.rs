@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Prefix of a wait token, so a captured one is recognisable.
 const WAIT_TOKEN_PREFIX: &str = "oatw_";
@@ -123,10 +123,7 @@ fn refusal(reason: &str) -> OrbitError {
 
 /// Attach a freshly minted grant, for exactly the workspaces `response` read,
 /// as its `wait_grant` field. An unreadable workspace scope mints nothing.
-pub(crate) fn with_wait_grant(
-    runtime: &OrbitRuntime,
-    mut response: Value,
-) -> Result<Value, OrbitError> {
+pub(crate) fn with_wait_grant(runtime: &Base, mut response: Value) -> Result<Value, OrbitError> {
     let workspaces = response["filters"]["workspace"]
         .as_array()
         .into_iter()

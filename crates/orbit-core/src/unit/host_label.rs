@@ -19,6 +19,7 @@ use orbit_types::task::{
 use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Days a census declaration counts as a host serving this workspace, the
 /// same window claim evidence uses for creation-time crew draws.
@@ -65,7 +66,7 @@ impl FleetLabelHost {
 
 /// Explicit task labels combined with every matching workspace tag rule.
 pub(crate) fn effective_task_host_labels(
-    rt: &OrbitRuntime,
+    rt: &Base,
     tags: &[String],
     explicit: &[String],
 ) -> Vec<String> {
@@ -81,7 +82,7 @@ pub(crate) fn fleet_label_hosts(rt: &OrbitRuntime) -> Vec<FleetLabelHost> {
     let mut hosts = vec![FleetLabelHost {
         machine: own.clone().unwrap_or_else(|| LOCAL_HOST.to_string()),
         local: true,
-        os: crate::runtime::host_os(rt),
+        os: crate::runtime::host_os(rt.base()),
         labels: rt.host_labels(),
         live: true,
         seen_at: None,
@@ -134,7 +135,7 @@ pub(crate) fn refuse_unservable_labels(
     tags: &[String],
     requires_labels: &[String],
 ) -> Result<(), OrbitError> {
-    let required = effective_task_host_labels(rt, tags, requires_labels);
+    let required = effective_task_host_labels(rt.base(), tags, requires_labels);
     let requires_labels = required.as_slice();
     if requires_labels.is_empty() {
         return Ok(());
@@ -170,7 +171,7 @@ pub(crate) fn refuse_unservable_labels(
 /// Why this host may not start `task` for its labels, or `None` when it
 /// carries every one. When a grant pins the task here, the wait names
 /// both the grant and the missing labels.
-pub fn task_host_labels_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+pub fn task_host_labels_wait(rt: &Base, task: &Task) -> Option<String> {
     let required = effective_task_host_labels(rt, &task.tags, &task.requires_labels);
     if required.is_empty() {
         return None;
@@ -181,7 +182,7 @@ pub fn task_host_labels_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
 /// The named wait for `task` while no live host can run it for its
 /// labels, reading the fleet once.
 pub fn task_placement_wait(rt: &OrbitRuntime, task: &Task) -> Option<String> {
-    let required = effective_task_host_labels(rt, &task.tags, &task.requires_labels);
+    let required = effective_task_host_labels(rt.base(), &task.tags, &task.requires_labels);
     if required.is_empty() {
         return None;
     }

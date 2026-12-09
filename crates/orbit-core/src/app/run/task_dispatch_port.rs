@@ -59,7 +59,7 @@ impl TaskDispatchPort for TaskPort<'_> {
     }
 
     fn pr_route_lacks_forge(&self, forge: &PrForgeCheck, tags: &[String], mode: ShipMode) -> bool {
-        tags_route_through_pr_pipeline(tags, mode) && forge.require(self.0).is_err()
+        tags_route_through_pr_pipeline(tags, mode) && forge.require(self.0.base()).is_err()
     }
 
     fn submit_routine_run(

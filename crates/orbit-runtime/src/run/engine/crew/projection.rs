@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::RuntimeKernel;
+use crate::base::Base;
 
 /// Runtime crew registry projection for dashboard/API consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -103,6 +104,41 @@ impl TaskCrewRead {
     }
 }
 
+impl Base {
+    pub fn configured_crew_registry_projection(&self) -> ConfiguredCrewRegistryProjection {
+        let default_crew = self.settings().default_crew().map(ToString::to_string);
+        let mut crews = self
+            .settings()
+            .crews()
+            .values()
+            .map(|crew| {
+                ConfiguredCrewProjection::from_crew(
+                    crew,
+                    default_crew.as_deref() == Some(crew.name.as_str()),
+                )
+            })
+            .collect::<Vec<_>>();
+        crews.sort_by(|left, right| left.name.cmp(&right.name));
+        let human_crews = self
+            .settings()
+            .human_crews()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let viewer_human_crew = match human_crews.as_slice() {
+            [only] => Some(only.name.clone()),
+            _ => orbit_config::os_user_human_crew_name(self.env())
+                .filter(|name| human_crews.iter().any(|human| human.name == *name)),
+        };
+        ConfiguredCrewRegistryProjection {
+            default_crew,
+            crews,
+            human_crews,
+            viewer_human_crew,
+        }
+    }
+}
+
 impl RuntimeKernel {
     /// Project the selected runtime's effective crew configuration for clients.
     ///
@@ -130,42 +166,7 @@ impl RuntimeKernel {
     }
 
     pub fn configured_crew_registry_projection(&self) -> ConfiguredCrewRegistryProjection {
-        let default_crew = self
-            .base()
-            .settings()
-            .default_crew()
-            .map(ToString::to_string);
-        let mut crews = self
-            .base()
-            .settings()
-            .crews()
-            .values()
-            .map(|crew| {
-                ConfiguredCrewProjection::from_crew(
-                    crew,
-                    default_crew.as_deref() == Some(crew.name.as_str()),
-                )
-            })
-            .collect::<Vec<_>>();
-        crews.sort_by(|left, right| left.name.cmp(&right.name));
-        let human_crews = self
-            .base()
-            .settings()
-            .human_crews()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        let viewer_human_crew = match human_crews.as_slice() {
-            [only] => Some(only.name.clone()),
-            _ => orbit_config::os_user_human_crew_name(self.env())
-                .filter(|name| human_crews.iter().any(|human| human.name == *name)),
-        };
-        ConfiguredCrewRegistryProjection {
-            default_crew,
-            crews,
-            human_crews,
-            viewer_human_crew,
-        }
+        self.base().configured_crew_registry_projection()
     }
 
     /// Resolve a crew/role-model projection for `orbit.task.show` consumers.

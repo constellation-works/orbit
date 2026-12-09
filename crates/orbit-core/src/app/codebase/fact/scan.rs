@@ -157,7 +157,8 @@ pub(in crate::app::codebase) fn scan(
     let task_ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
     let mut stored = super::super::stored::StoredFacts::load(runtime, &task_ids, stamps);
     let mut facts = Vec::with_capacity(tasks.len());
-    let mut landed_scan = include_landed.then(|| super::super::landed::Scanner::new(runtime));
+    let mut landed_scan =
+        include_landed.then(|| crate::app::codebase::landed::Scanner::new(runtime.base()));
     let notice_bases: std::collections::BTreeSet<_> = if include_landed {
         runtime
             .stores()

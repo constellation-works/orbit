@@ -40,6 +40,7 @@ use crate::Task;
 use crate::app::codebase::{PilotRuns, actor_kind};
 use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
 use crate::app::task::{self, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord};
+use crate::runtime::Base;
 
 /// A hand's verb on the task.
 const PILOTED: &str = "piloted";
@@ -139,7 +140,7 @@ pub fn task_handled_by(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Value> {
     hands.sort_by_key(|hand| hand.at);
     // The crew each hand shows: its recorded crew without the effort,
     // else the one crew running its recorded model, else none.
-    let names = crew_names(rt);
+    let names = crew_names(rt.base());
     for hand in &mut hands {
         hand.crew = names.recorded(hand.crew.as_deref(), hand.model.as_deref());
     }
@@ -151,7 +152,7 @@ pub fn task_handled_by(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Value> {
 /// `implemented_by` and `orchestrator`, each present only when the
 /// stored record establishes a crew. The task's current `crew` is never
 /// consulted, so a reassignment cannot rewrite who did earlier work.
-pub(crate) fn task_recorded_crews(rt: &OrbitRuntime, task: &Task) -> Map<String, Value> {
+pub(crate) fn task_recorded_crews(rt: &Base, task: &Task) -> Map<String, Value> {
     let names = crew_names(rt);
     let mut crews = Map::new();
     let mut put = |field: &str, crew: Option<String>| {
@@ -363,7 +364,7 @@ fn recovery_model(rt: &OrbitRuntime, run_id: &str, at: DateTime<Utc>) -> Option<
 }
 
 /// The configured crews that recorded attribution is matched against.
-fn crew_names(rt: &OrbitRuntime) -> CrewNames {
+fn crew_names(rt: &Base) -> CrewNames {
     CrewNames::from_registry(&rt.configured_crew_registry_projection())
 }
 

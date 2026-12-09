@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::auth_recovery::relogin_hint;
 use crate::OrbitRuntime;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
+use crate::runtime::Base;
 use crate::unit::crew_pool::canonical_provider;
 use crate::unit::crew_pool::complexity_crews_key;
 
@@ -206,13 +207,13 @@ fn project_provider_auth_failures(
     }
     for run in &successes {
         for crew in crews.crews(run, None) {
-            let Some(provider) = provider_of_crew(rt, &crew) else {
+            let Some(provider) = provider_of_crew(rt.base(), &crew) else {
                 continue;
             };
             let key = (
                 host_of(run, &fallback_host),
                 provider,
-                account_of_crew(rt, &crew),
+                account_of_crew(rt.base(), &crew),
             );
             let at = clearing_at(run);
             cleared_at
@@ -229,7 +230,7 @@ fn project_provider_auth_failures(
     let mut open: BTreeMap<(String, String, Option<String>), Vec<ProviderAuthFailureRun>> =
         BTreeMap::new();
     for run in &failures {
-        for (provider, account) in unavailable_providers(rt, run, &crews) {
+        for (provider, account) in unavailable_providers(rt.base(), run, &crews) {
             if observations.iter().any(|item| {
                 item.run_id == run.run_id
                     && item.provider == provider
@@ -285,7 +286,7 @@ fn project_provider_auth_failures(
             continue;
         }
         let fix_command = match &account {
-            Some(account) => super::auth_recovery::account_relogin_hint(rt, account),
+            Some(account) => super::auth_recovery::account_relogin_hint(rt.base(), account),
             None => fix_command(rt, &provider),
         };
         items.push(ProviderAuthFailure {
@@ -303,7 +304,7 @@ fn project_provider_auth_failures(
 /// recorded agent assignments of that failure. Ordinary jobs use their
 /// resolved crew.
 fn unavailable_providers(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run: &JobRun,
     crews: &RunCrewLookup,
 ) -> Vec<(String, Option<String>)> {
@@ -358,7 +359,7 @@ pub(crate) fn recorded_run_crews<'a>(
     ))
 }
 
-pub(crate) fn provider_of_crew(rt: &OrbitRuntime, name: &str) -> Option<String> {
+pub(crate) fn provider_of_crew(rt: &Base, name: &str) -> Option<String> {
     let crew = orbit_types::identity::find_crew(name, rt.settings().crews())?;
     Some(canonical_provider(&crew.assignment.provider))
 }
@@ -366,7 +367,7 @@ pub(crate) fn provider_of_crew(rt: &OrbitRuntime, name: &str) -> Option<String> 
 /// [ORB-17288] The provider account crew `name` runs on: its own name
 /// when it sets `env`, `None` for its provider's default login or a crew
 /// this host does not define.
-pub(crate) fn account_of_crew(rt: &OrbitRuntime, name: &str) -> Option<String> {
+pub(crate) fn account_of_crew(rt: &Base, name: &str) -> Option<String> {
     orbit_types::identity::find_crew(name, rt.settings().crews())?
         .account()
         .map(ToOwned::to_owned)

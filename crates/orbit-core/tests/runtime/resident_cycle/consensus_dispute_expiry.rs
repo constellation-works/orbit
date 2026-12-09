@@ -231,7 +231,7 @@ fn a_disputed_request_keeps_its_channel_token_after_it_is_answered() {
         assert_eq!(open.expires_at, disputed.extended_expiry());
     }
     task::register_decision_channel(
-        rt,
+        rt.base(),
         CHANNEL,
         "human:operator",
         PLUGIN,

@@ -23,6 +23,7 @@ use super::{
     cursor_state_path, cursor_store,
 };
 use crate::app::task;
+use crate::runtime::Base;
 use crate::{Core, OrbitRuntime};
 
 /// A field-scoped template edit: absent fields are unchanged and present
@@ -158,21 +159,22 @@ fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
 /// host-local scheduler cursor, and a delivery definition's automation state.
 fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
-    let definition = existing_definition(runtime, &name)?;
+    let definition = existing_definition(runtime.base(), &name)?;
     // A definition listings hide still resolves here, marked inactive.
     let listed = super::scheduler::listed_auto_task(runtime, definition);
     let mut value = projection::auto_task_definition_document(
         &listed,
-        crate::app::automation::auto_task_enabled(runtime, &listed.definition),
+        crate::app::automation::auto_task_enabled(runtime.base(), &listed.definition),
         listed.skipped_reason.as_deref(),
     )?;
-    let (definition_root, definition_path) = super::read::auto_task_read_source(runtime, &name)?
-        .ok_or_else(|| super::read::auto_task_missing(runtime, &name, true))?;
+    let (definition_root, definition_path) =
+        super::read::auto_task_read_source(runtime.base(), &name)?
+            .ok_or_else(|| super::read::auto_task_missing(runtime.base(), &name, true))?;
     value["definition_source"] = json!({
         "root": definition_root,
         "path": definition_path,
     });
-    match super::setting::auto_task_layering(runtime, &name) {
+    match super::setting::auto_task_layering(runtime.base(), &name) {
         Ok(layering) => value["layering"] = json!(layering),
         Err(error) => value["layering_error"] = json!(error.to_string()),
     }
@@ -194,7 +196,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     }
     let definition = listed.definition;
     if let Some(note) =
-        crate::app::automation::review_crew_overrides_definition(runtime, &definition)
+        crate::app::automation::review_crew_overrides_definition(runtime.base(), &definition)
     {
         value["crew_overridden"] = json!(note);
     }
@@ -252,13 +254,13 @@ fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     let definition = super::crud::auto_task_update(runtime, &name, params)?;
     let mut response = to_json(&definition)?;
     response["effective_enabled"] = json!(crate::app::automation::auto_task_enabled(
-        runtime,
+        runtime.base(),
         &definition
     ));
     let mut warnings = super::crud::auto_task_update_tool_warnings(runtime, &definition, waived)?;
     // An edited crew the review pool replaces would otherwise read as applied.
     warnings.extend(crate::app::automation::review_crew_overrides_definition(
-        runtime,
+        runtime.base(),
         &definition,
     ));
     with_warnings(response, warnings)
@@ -275,7 +277,7 @@ fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
             )));
         }
     };
-    let condition = super::crud::auto_task_show(runtime, &name)?.is_some_and(|definition| {
+    let condition = super::crud::auto_task_show(runtime.base(), &name)?.is_some_and(|definition| {
         matches!(definition.schedule, AutoTaskSchedule::Condition { .. })
     });
     if input.optional_bool("dry_run")?.unwrap_or(false) {
@@ -341,9 +343,9 @@ fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbi
         ));
     }
     let definition = if request.mutates() {
-        super::crud::require_local_auto_task(runtime, &name)?
+        super::crud::require_local_auto_task(runtime.base(), &name)?
     } else {
-        existing_definition(runtime, &name)?
+        existing_definition(runtime.base(), &name)?
     };
     let preview = crate::app::automation::recover_auto_task(
         runtime,
@@ -363,9 +365,9 @@ fn reset(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitE
         force: input.optional_bool("force")?.unwrap_or(false),
     };
     let definition = if request.mutates() {
-        super::crud::require_local_auto_task(runtime, &name)?
+        super::crud::require_local_auto_task(runtime.base(), &name)?
     } else {
-        existing_definition(runtime, &name)?
+        existing_definition(runtime.base(), &name)?
     };
     let preview = crate::app::automation::reset_auto_task(
         runtime,
@@ -376,10 +378,7 @@ fn reset(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitE
     serde_json::to_value(&preview).map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
-fn existing_definition(
-    runtime: &OrbitRuntime,
-    name: &str,
-) -> Result<AutoTaskDefinition, OrbitError> {
+fn existing_definition(runtime: &Base, name: &str) -> Result<AutoTaskDefinition, OrbitError> {
     super::crud::auto_task_show(runtime, name)?
         .ok_or_else(|| super::read::auto_task_missing(runtime, name, true))
 }

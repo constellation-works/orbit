@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::RuntimeKernel;
+use crate::base::Base;
 
 static ACTIVE_CHECKOUT_ROOT_CACHE: OnceLock<Mutex<ActiveCheckoutRootCache>> = OnceLock::new();
 
@@ -301,7 +302,7 @@ pub fn check_tool_active(
 /// tools, making the operation idempotent while preserving fail-closed profile
 /// handling when the managed envelope omitted `ORBIT_ACTIVITY_FS_PROFILE`.
 pub fn populate_filesystem_policy_context(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     tool_context: &mut ToolContext,
 ) -> Result<(), OrbitError> {
     tool_context.env = runtime.env().clone();
@@ -322,7 +323,7 @@ pub fn populate_filesystem_policy_context(
 /// Cwd-inside-repo is not a task selector: scanning the table and returning
 /// the first row was both arbitrary and unused by root resolution.
 pub fn resolve_task_id_from_context(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     tool_context: &ToolContext,
 ) -> Result<Option<String>, OrbitError> {
     if let Some(binding) = tool_context.activity_binding.as_ref() {
@@ -336,7 +337,7 @@ pub fn resolve_task_id_from_context(
 }
 
 fn resolve_workspace_root_from_context(
-    runtime: &RuntimeKernel,
+    runtime: &Base,
     tool_context: &ToolContext,
 ) -> Result<Option<PathBuf>, OrbitError> {
     let canonical_repo_root = canonical_repo_root(runtime);
@@ -346,13 +347,12 @@ fn resolve_workspace_root_from_context(
     Ok(Some(canonical_repo_root))
 }
 
-fn canonical_repo_root(runtime: &RuntimeKernel) -> PathBuf {
+fn canonical_repo_root(runtime: &Base) -> PathBuf {
     runtime
-        .base()
         .paths()
         .repo_root
         .canonicalize()
-        .unwrap_or_else(|_| runtime.base().paths().repo_root.clone())
+        .unwrap_or_else(|_| runtime.paths().repo_root.clone())
 }
 
 fn active_checkout_root_cache() -> MutexGuard<'static, ActiveCheckoutRootCache> {

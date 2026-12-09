@@ -387,11 +387,11 @@ impl<'a> App for PluginApp<'a> {
             Command::List => Outcome::Listed(list_plugins(runtime)?),
             Command::Show(name) => Outcome::Shown {
                 plugin: show_plugin(runtime, &name)?,
-                state_visible: ensure_plugin_state_visible(runtime).is_ok(),
+                state_visible: ensure_plugin_state_visible(runtime.base()).is_ok(),
             },
             Command::Doctor => {
                 let results = plugin_doctor(runtime)?;
-                let stale_callbacks = stale_plugin_callback_session_count(runtime)?;
+                let stale_callbacks = stale_plugin_callback_session_count(runtime.base())?;
                 let issues = results
                     .iter()
                     .filter(|result| !result.intentional && !result.message.is_empty())
@@ -416,14 +416,14 @@ impl<'a> App for PluginApp<'a> {
                          file`) or run the command in a terminal to be prompted"
                     )));
                 }
-                ensure_plugin_state_visible(runtime)?;
+                ensure_plugin_state_visible(runtime.base())?;
                 Outcome::SecretSet(set_plugin_secret(runtime, &plugin, &name, &read()?)?)
             }
             Command::ListSecrets(plugin) => {
                 Outcome::SecretsListed(list_plugin_secrets(runtime, &plugin)?)
             }
             Command::RemoveSecret { plugin, name } => {
-                Outcome::SecretRemoved(remove_plugin_secret(runtime, &plugin, &name)?)
+                Outcome::SecretRemoved(remove_plugin_secret(runtime.base(), &plugin, &name)?)
             }
             Command::Validate {
                 dir,
@@ -431,7 +431,7 @@ impl<'a> App for PluginApp<'a> {
                 render,
             } => Outcome::Validated(if render {
                 validate_plugin_dir_for_workspace(
-                    runtime,
+                    runtime.base(),
                     &dir,
                     first_party,
                     Some(&runtime.paths().repo_root),
@@ -446,7 +446,7 @@ impl<'a> App for PluginApp<'a> {
                             }
                         })?
             } else {
-                validate_plugin_dir(runtime, &dir, first_party)?
+                validate_plugin_dir(runtime.base(), &dir, first_party)?
             }),
             Command::Test { dir, options } => {
                 Outcome::Tested(test_plugin_dir(runtime, &dir, &options)?)

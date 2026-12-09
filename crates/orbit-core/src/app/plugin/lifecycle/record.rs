@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::super::inspect::{PluginSummary, show_plugin, summary_for_installed};
 use super::workspace::workspace_plugin_toggles;
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, recorded_page_actions, recorded_program_grants,
     verify_install_path,
@@ -30,7 +31,7 @@ use crate::runtime::plugin::paths::read_pin_file;
 /// able to act on, so the refusal must leave the record, and the recovery the
 /// diagnostic names, intact [ORB-12800].
 pub(in crate::app::plugin) fn verified_install_path(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     installed: &InstalledPlugin,
 ) -> Result<PathBuf, OrbitError> {
     verify_install_path(&runtime.global_root(), installed).map_err(OrbitError::PolicyDenied)?;
@@ -47,7 +48,7 @@ pub(in crate::app::plugin) fn installed_plugin(
         .host_store()
         .read()
         .and_then(|snapshot| snapshot.plugin().get(name))?
-        .ok_or_else(|| missing_install(runtime, name))
+        .ok_or_else(|| missing_install(runtime.base(), name))
 }
 
 /// `programs` is the resolution an enabling command just made and
@@ -66,7 +67,7 @@ pub(super) fn set_enabled(
         .host_store()
         .read()
         .and_then(|snapshot| snapshot.plugin().get(name))?
-        .ok_or_else(|| missing_install(runtime, name))?;
+        .ok_or_else(|| missing_install(runtime.base(), name))?;
     // `None` (no `--grant` flag, or a disable/remove that never authorizes
     // grants) preserves the recorded set; `Some` — including an explicit
     // empty slice — replaces it completely.
@@ -134,7 +135,7 @@ pub(super) fn set_enabled(
             &runtime.shared_root(),
         );
         summary.diagnostic = projection.diagnostic;
-        apply_workspace_toggle(runtime, &mut summary)?;
+        apply_workspace_toggle(runtime.base(), &mut summary)?;
         return Ok(summary);
     }
     // The live runtime built its registry before this write, so report the
@@ -158,16 +159,13 @@ pub(super) fn set_enabled(
     summary.granted = grants;
     summary.diagnostic = None;
     summary.disabled_by = (!enabled).then_some(PluginDisabledLayer::Host);
-    apply_workspace_toggle(runtime, &mut summary)?;
+    apply_workspace_toggle(runtime.base(), &mut summary)?;
     Ok(summary)
 }
 
 /// Report a host lifecycle result as this workspace will see it: a host
 /// enable does not override a `false` workspace toggle.
-fn apply_workspace_toggle(
-    runtime: &OrbitRuntime,
-    summary: &mut PluginSummary,
-) -> Result<(), OrbitError> {
+fn apply_workspace_toggle(runtime: &Base, summary: &mut PluginSummary) -> Result<(), OrbitError> {
     summary.host_enabled = summary.status != PluginStatus::Disabled;
     summary.workspace_toggle = workspace_plugin_toggles(runtime)?
         .get(&summary.name)
@@ -179,7 +177,7 @@ fn apply_workspace_toggle(
     Ok(())
 }
 
-fn missing_install(runtime: &OrbitRuntime, name: &str) -> OrbitError {
+fn missing_install(runtime: &Base, name: &str) -> OrbitError {
     let pins = match read_pin_file(&runtime.shared_root()) {
         Ok(pins) => pins,
         Err(error) => return error,

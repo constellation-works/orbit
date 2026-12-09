@@ -4,6 +4,7 @@ use std::fs;
 use super::system::human_bytes;
 use super::*;
 use crate::app::gc;
+use crate::runtime::Base;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal
@@ -81,7 +82,7 @@ pub(super) fn doctor_check_plugin_builds(runtime: &OrbitRuntime) -> WorkspaceDoc
 /// A workspace registered for PR delivery whose Git remotes name no network
 /// host would fail every shipped task at `pr_open`; admission refuses those
 /// tasks with the same verdict this row reports.
-pub(super) fn doctor_check_forge_remote(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_forge_remote(runtime: &Base) -> WorkspaceDoctorResult {
     const CHECK: &str = "forge-remote";
     if runtime.automatic_delivery_ship_mode() != crate::ShipMode::Pr {
         return check(
@@ -110,7 +111,7 @@ pub(super) fn doctor_check_forge_remote(runtime: &OrbitRuntime) -> WorkspaceDoct
 
 /// Warn when git still tracks files under `.orbit/`. Sync rewrites the
 /// managed ignore block but never runs git; the operator untracks once.
-pub(super) fn doctor_check_tracked_orbit_files(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_tracked_orbit_files(runtime: &Base) -> WorkspaceDoctorResult {
     let repo_root = &runtime.paths().repo_root;
     if !repo_root.join(".git").exists() {
         return check(
@@ -198,7 +199,7 @@ pub(super) fn doctor_check_mid_run_steering(runtime: &OrbitRuntime) -> Workspace
 }
 
 /// Parse + validate the effective (workspace-over-global) `config.toml`.
-pub(super) fn doctor_check_config(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn doctor_check_config(runtime: &Base) -> Vec<WorkspaceDoctorResult> {
     let path = match runtime.config_path() {
         Ok(path) => path,
         Err(error) => {
@@ -256,7 +257,7 @@ pub(super) fn doctor_check_config(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctor
 /// Probes the configured database path with a fresh read-only handle, not the
 /// runtime's cached one: diagnostics must observe a missing or replaced file
 /// and must not repair or migrate it as a side effect.
-pub(super) fn doctor_check_database(runtime: &OrbitRuntime, deep: bool) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_database(runtime: &Base, deep: bool) -> WorkspaceDoctorResult {
     let store =
         match crate::composition::store_opener().open_read_only(&runtime.persistence().audit_db) {
             Ok(store) => store,
@@ -311,7 +312,7 @@ pub(super) fn doctor_check_database(runtime: &OrbitRuntime, deep: bool) -> Works
 }
 
 /// Free space on the volume holding the workspace `.orbit` directory.
-pub(super) fn doctor_check_disk_space(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_disk_space(runtime: &Base) -> WorkspaceDoctorResult {
     let root = runtime.local_root();
     disk_space_check(&root)
 }
@@ -343,7 +344,7 @@ pub(super) fn doctor_check_search_index(runtime: &OrbitRuntime) -> WorkspaceDoct
     }
 }
 
-pub(super) fn doctor_check_stale_locks(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_stale_locks(runtime: &Base) -> WorkspaceDoctorResult {
     let lock_files = collect_lock_files(runtime.paths());
     let mut stale = Vec::new();
     for path in &lock_files {
@@ -445,7 +446,7 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             );
         }
     };
-    let routine = match store_gc_routine(runtime) {
+    let routine = match store_gc_routine(runtime.base()) {
         Ok(routine) => routine,
         Err(error) => {
             return check(
@@ -509,7 +510,7 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             } else {
                 format!(
                     "{} Review retention effects first; VACUUM only returns free pages, not retained data.",
-                    store_gc_remediation(runtime, routine.name.as_deref())
+                    store_gc_remediation(runtime.base(), routine.name.as_deref())
                 )
             },
         );
@@ -519,7 +520,7 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
 
 /// An enabled routine is one whose definition says `enabled: true`. A pause
 /// is temporary and does not count as disabled.
-fn store_gc_routine(runtime: &OrbitRuntime) -> Result<StoreGcRoutine, OrbitError> {
+fn store_gc_routine(runtime: &Base) -> Result<StoreGcRoutine, OrbitError> {
     let dir = runtime.paths().orbit_dir.join("routines");
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -562,7 +563,7 @@ fn store_gc_routine(runtime: &OrbitRuntime) -> Result<StoreGcRoutine, OrbitError
     Ok(found)
 }
 
-fn store_gc_remediation(runtime: &OrbitRuntime, name: Option<&str>) -> String {
+fn store_gc_remediation(runtime: &Base, name: Option<&str>) -> String {
     let name = name.unwrap_or("store-gc");
     let input = serde_json::json!({
         "workspace": runtime.paths().repo_root.display().to_string(),

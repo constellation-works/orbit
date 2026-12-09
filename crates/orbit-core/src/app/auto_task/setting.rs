@@ -26,7 +26,7 @@ use std::path::Path;
 use super::body_history::historical_overrides;
 use super::loader::auto_tasks_dir;
 use super::{DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetAction, ManagedAssetLayout,
     ManagedAssetOutcome, ManagedAssetReconcileMode, load_managed_asset_manifest,
@@ -100,17 +100,14 @@ pub(crate) struct BundledFileOverrides {
     pub stale_shipped_body: bool,
 }
 
-fn auto_task_settings_dir(rt: &OrbitRuntime) -> std::path::PathBuf {
+fn auto_task_settings_dir(rt: &Base) -> std::path::PathBuf {
     auto_tasks_dir(&rt.paths().local_dir)
 }
 
 /// The managed body of shipped default `name`: its file still holds the
 /// bytes the manifest records Orbit writing. `None` for a fork, a
 /// user-authored definition, or an untracked file.
-fn managed_auto_task_body(
-    rt: &OrbitRuntime,
-    name: &str,
-) -> Result<Option<AutoTaskDefinition>, OrbitError> {
+fn managed_auto_task_body(rt: &Base, name: &str) -> Result<Option<AutoTaskDefinition>, OrbitError> {
     if rendered_bundled_body(name, rt.workspace_base_branch()).is_none() {
         return Ok(None);
     }
@@ -136,7 +133,7 @@ fn managed_auto_task_body(
 /// effective definition and its settings entry is dropped, so the file
 /// alone is authoritative.
 pub(super) fn persist_auto_task_edit(
-    rt: &OrbitRuntime,
+    rt: &Base,
     definition: &AutoTaskDefinition,
 ) -> Result<(), OrbitError> {
     let dir = auto_task_settings_dir(rt);
@@ -162,7 +159,7 @@ pub(super) fn persist_auto_task_edit(
 
 /// Drop the settings entry of a definition that no longer exists or is
 /// being created anew, so stale settings never apply to it.
-pub(super) fn drop_auto_task_settings(rt: &OrbitRuntime, name: &str) -> Result<(), OrbitError> {
+pub(super) fn drop_auto_task_settings(rt: &Base, name: &str) -> Result<(), OrbitError> {
     let dir = auto_task_settings_dir(rt);
     let mut table = load_settings_table(&dir).map_err(settings_error)?;
     if table.remove(name).is_some() {
@@ -174,7 +171,7 @@ pub(super) fn drop_auto_task_settings(rt: &OrbitRuntime, name: &str) -> Result<(
 /// How definition `name` is layered: managed, forked or user-authored
 /// body, its settings entry, and for a fork the fields that differ from
 /// the bundled default.
-pub fn auto_task_layering(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskLayering, OrbitError> {
+pub fn auto_task_layering(rt: &Base, name: &str) -> Result<AutoTaskLayering, OrbitError> {
     let (root, path) = super::read::auto_task_read_source(rt, name)?
         .ok_or_else(|| super::read::auto_task_missing(rt, name, true))?;
     let dir = auto_tasks_dir(&root);
@@ -234,7 +231,7 @@ pub fn auto_task_layering(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskLayer
 
 /// The stale bundled contract of an effective definition, if any.
 pub fn stale_auto_task_contract(
-    rt: &OrbitRuntime,
+    rt: &Base,
     definition: &AutoTaskDefinition,
 ) -> Option<StaleAutoTaskContract> {
     bundled_run_failure_definition(rt.workspace_base_branch())
@@ -244,7 +241,7 @@ pub fn stale_auto_task_contract(
 /// Hold minting a definition whose effective body omits its bundled
 /// contract, naming the reconciliation instead of minting silently.
 pub fn refuse_stale_auto_task_contract(
-    rt: &OrbitRuntime,
+    rt: &Base,
     definition: &AutoTaskDefinition,
 ) -> Result<(), OrbitError> {
     let Some(stale) = stale_auto_task_contract(rt, definition) else {

@@ -877,7 +877,10 @@ pub(super) fn classify_reuse(
             .get("native_os_hold")
             .is_some_and(|hold| !hold.is_null())
         && crate::app::task::pilot::pilot_native_hold_ignoring_pilot_skip(
-            runtime, task, &audit, &history,
+            runtime.base(),
+            task,
+            &audit,
+            &history,
         )?
         .is_some()
     {

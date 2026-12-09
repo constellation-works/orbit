@@ -6,6 +6,7 @@ use orbit_types::workflow::automation::{DeliveryOwnership, DeliveryTrigger, Owne
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Resolve the ownership, effective trigger and epoch shared by delivery
 /// auto-task evaluation, inspection, recovery and reset.
@@ -58,7 +59,7 @@ pub(super) fn resolve_delivery_routine(
 pub(crate) fn resolve(runtime: &OrbitRuntime, explicit: Option<&str>) -> DeliveryOwnership {
     let (owner_machine, authority) = match explicit {
         Some(owner) => (Some(owner.to_string()), OwnerAuthority::Definition),
-        None => registered_owner(runtime),
+        None => registered_owner(runtime.base()),
     };
 
     DeliveryOwnership {
@@ -74,7 +75,7 @@ pub(crate) fn resolve(runtime: &OrbitRuntime, explicit: Option<&str>) -> Deliver
 /// record is the authority; a replica checkout's declared owner both covers a
 /// legacy record that predates host identity and contradicts a record that
 /// disagrees with this machine's role.
-fn registered_owner(runtime: &OrbitRuntime) -> (Option<String>, OwnerAuthority) {
+fn registered_owner(runtime: &Base) -> (Option<String>, OwnerAuthority) {
     match (
         runtime.workspace_owner_machine_id(),
         runtime.role().replica_owner(),

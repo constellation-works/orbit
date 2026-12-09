@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::task_context;
+use crate::runtime::Base;
 
 /// The canonical name of `provider`, lower-cased as given when it is not a
 /// known one.
@@ -92,7 +93,7 @@ pub(super) fn activity_implementer_identity(
 }
 
 pub(super) fn provider_cli_config(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     _provider: &str,
 ) -> std::collections::HashMap<String, String> {
     super::agent::agent_provider_config(runtime)

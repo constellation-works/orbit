@@ -82,8 +82,8 @@ pub(crate) fn context_conflict_check(
         .stores()
         .task_reservations()
         .check_task_reservation_conflicts(orbit_store::contract::TaskReservationCheckParams {
-            workspace_orbit_dir: workspace_orbit_dir(runtime),
-            workspace_id: workspace_task_reservation_id(runtime)
+            workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
+            workspace_id: workspace_task_reservation_id(runtime.base())
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?,
             requested_files,
         })

@@ -88,7 +88,7 @@ pub fn auto_task_listing_state(
     include_inactive_plugins: bool,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskListing, OrbitError> {
-    let collection = super::read::collect_readable_auto_tasks(rt);
+    let collection = super::read::collect_readable_auto_tasks(rt.base());
     require_loaded(&collection)?;
     Ok(listing_from(rt, collection, include_inactive_plugins, now))
 }
@@ -100,7 +100,7 @@ pub fn auto_task_listing_state_lenient(
     include_inactive_plugins: bool,
     now: DateTime<Utc>,
 ) -> AutoTaskListing {
-    let collection = super::read::collect_readable_auto_tasks(rt);
+    let collection = super::read::collect_readable_auto_tasks(rt.base());
     listing_from(rt, collection, include_inactive_plugins, now)
 }
 
@@ -151,7 +151,8 @@ fn listing_row(
     cursor_state_unavailable: bool,
     now: DateTime<Utc>,
 ) -> AutoTaskListingRow {
-    let effective_enabled = crate::app::automation::auto_task_enabled(rt, &listed.definition);
+    let effective_enabled =
+        crate::app::automation::auto_task_enabled(rt.base(), &listed.definition);
     let (skip, skipped_reason) = match &listed.skipped_reason {
         Some(reason) => (Some(AutoTaskSkip::PluginInactive), Some(reason.clone())),
         None => match delivery_ownership_refusal(rt, &listed.definition) {

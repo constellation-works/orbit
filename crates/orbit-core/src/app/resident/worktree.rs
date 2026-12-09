@@ -34,7 +34,7 @@ use orbit_common::security::token;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 const OWNER_RECORD_VERSION: &str = "resident-cycle-worktree-owner/v1";
 
@@ -95,7 +95,7 @@ enum Ownership {
 /// sandbox marks the launch managed. The error string is the reason a
 /// worktree was not created, including a preserved pre-existing directory.
 pub(crate) fn create_resident_cycle_worktree(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run_id: &str,
 ) -> (Option<PathBuf>, Option<String>) {
     match create_resident_cycle_worktree_inner(rt, run_id) {
@@ -111,10 +111,7 @@ pub(crate) fn create_resident_cycle_worktree(
     }
 }
 
-fn create_resident_cycle_worktree_inner(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<PathBuf, OrbitError> {
+fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathBuf, OrbitError> {
     let path =
         resident_cycle_worktree_path(&rt.paths().worktrees_dir, run_id).ok_or_else(|| {
             OrbitError::InvalidInput(format!("run id '{run_id}' cannot name a worktree"))
@@ -222,10 +219,7 @@ fn create_resident_cycle_worktree_inner(
 /// after the clear, its contents are already gone while its registration
 /// remains. An unregistered directory is removed only with the owner record
 /// written when this run created it.
-pub(crate) fn remove_resident_cycle_worktree(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn remove_resident_cycle_worktree(rt: &Base, run_id: &str) -> Result<(), OrbitError> {
     let Some(path) = resident_cycle_worktree_path(&rt.paths().worktrees_dir, run_id) else {
         return Ok(());
     };
@@ -252,7 +246,7 @@ pub(crate) fn remove_resident_cycle_worktree(
 }
 
 fn remove_registered_worktree(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run_id: &str,
     path: &Path,
     target: &str,
@@ -289,7 +283,7 @@ fn remove_registered_worktree(
 /// never correctness, so a failure is recorded instead of raised.
 ///
 /// The returned string is the refusal, when the worktree was kept.
-pub(crate) fn discard_resident_cycle_worktree(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
+pub(crate) fn discard_resident_cycle_worktree(rt: &Base, run_id: &str) -> Option<String> {
     match remove_resident_cycle_worktree(rt, run_id) {
         Ok(()) => None,
         Err(error) => {

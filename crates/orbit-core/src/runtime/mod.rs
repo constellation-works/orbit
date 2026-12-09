@@ -76,7 +76,7 @@ pub fn from_kernel(kernel: RuntimeKernel) -> OrbitRuntime {
 }
 
 /// Run the sandbox's Git protection scan on the registered checkout.
-pub(crate) fn check_git_protection(rt: &OrbitRuntime) -> Result<(), orbit_common::OrbitError> {
+pub(crate) fn check_git_protection(rt: &Base) -> Result<(), orbit_common::OrbitError> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         git_sandbox::scan_checkout(&rt.paths().repo_root)
@@ -95,7 +95,7 @@ pub(crate) fn check_git_protection(rt: &OrbitRuntime) -> Result<(), orbit_common
 /// Only a clean scan is clearance. A scan that stops on another refusal or
 /// an I/O error may stop before it reaches the escape that caused the
 /// hold, so it keeps the hold and is logged for the operator.
-pub(crate) fn git_protection_unresolved(rt: &OrbitRuntime) -> Option<orbit_common::OrbitError> {
+pub(crate) fn git_protection_unresolved(rt: &Base) -> Option<orbit_common::OrbitError> {
     match check_git_protection(rt) {
         Ok(()) => None,
         Err(error) => {
@@ -113,7 +113,7 @@ pub(crate) fn git_protection_unresolved(rt: &OrbitRuntime) -> Option<orbit_commo
 
 /// Build the exact task permalink `<origin>/t/<id>` when
 /// `machine.web.public_url` is configured on this runtime's machine.
-pub(crate) fn task_permalink_url(rt: &OrbitRuntime, task_id: &str) -> Option<String> {
+pub(crate) fn task_permalink_url(rt: &Base, task_id: &str) -> Option<String> {
     permalink::build_task_permalink(&rt.global_root(), task_id)
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn run_permalink_for_location(
     workspace_override: Option<&str>,
 ) -> Option<String> {
     let machine_id = resolve_run_machine_id(rt, executed_on);
-    let workspace_id = resolve_run_workspace_id(rt, workspace_override);
+    let workspace_id = resolve_run_workspace_id(rt.base(), workspace_override);
     permalink::build_run_permalink(
         &rt.global_root(),
         run_id,
@@ -172,7 +172,7 @@ fn resolve_run_machine_id(
         })
 }
 
-fn resolve_run_workspace_id(rt: &OrbitRuntime, workspace_override: Option<&str>) -> Option<String> {
+fn resolve_run_workspace_id(rt: &Base, workspace_override: Option<&str>) -> Option<String> {
     workspace_override
         .map(str::trim)
         .filter(|id| !id.is_empty())

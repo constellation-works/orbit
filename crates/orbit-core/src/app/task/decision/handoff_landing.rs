@@ -122,7 +122,7 @@ impl AdmittedHandoffLanding<'_> {
             rt.env(),
             repo,
             std::slice::from_ref(&task),
-            crate::runtime::pr_config(rt),
+            crate::runtime::pr_config(rt.base()),
             Some(&pull.base_branch),
             &head_sha,
             number,

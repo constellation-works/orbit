@@ -77,7 +77,7 @@ pub(crate) fn run_tool_dry_run_with_session_context(
             ..Default::default()
         };
         rt.bind_worker_session(&mut context.session_context)?;
-        populate_filesystem_policy_context(rt, &mut context)?;
+        populate_filesystem_policy_context(rt.base(), &mut context)?;
         crate::adapter::tool_execution::authorize_registered_tool(
             rt,
             name,

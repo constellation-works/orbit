@@ -22,7 +22,7 @@ use orbit_policy::PolicyEngine;
 use orbit_types::tool::AgentSessionMetadata;
 use orbit_types::workspace::WorkspacePaths;
 use std::any::Any;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use self::actor::ActorIdentity;
@@ -131,24 +131,19 @@ impl Base {
         &self.role
     }
 
-    /// Replace the role a kernel builder re-resolved. Reached only through
-    /// the stores layer, which chooses its task route again for the new role.
-    pub(crate) fn set_role(&mut self, role: role::Role) {
-        self.role = role;
+    /// The shared `.orbit/` data directory.
+    pub fn shared_root(&self) -> PathBuf {
+        self.paths.orbit_dir.clone()
     }
 
-    /// Returns the shared .orbit/ data directory.
-    pub(crate) fn shared_root(&self) -> &Path {
-        &self.paths.orbit_dir
+    /// The worktree-local `.orbit/` data directory.
+    pub fn local_root(&self) -> PathBuf {
+        self.paths.local_dir.clone()
     }
 
-    /// Returns the worktree-local .orbit/ data directory.
-    pub(crate) fn local_root(&self) -> &Path {
-        &self.paths.local_dir
-    }
-
-    pub(crate) fn global_root(&self) -> &Path {
-        &self.paths.global_dir
+    /// The global `~/.orbit/` directory.
+    pub fn global_root(&self) -> PathBuf {
+        self.paths.global_dir.clone()
     }
 
     /// The resolved workspace paths.
@@ -156,12 +151,46 @@ impl Base {
         &self.paths
     }
 
+    pub fn execution_env_policy(&self) -> &ExecutionEnvPolicy {
+        &self.policy.execution_env_policy
+    }
+
+    pub fn codex_execution_policy(&self) -> &CodexExecutionPolicy {
+        &self.policy.codex_execution_policy
+    }
+
+    /// Where this workspace's state is persisted.
+    pub fn persistence(&self) -> &PersistenceConfig {
+        &self.settings.persistence
+    }
+
+    pub fn actor(&self) -> &ActorIdentity {
+        &self.settings.actor
+    }
+
+    /// The admitted settings.
+    pub fn settings(&self) -> &OrbitRuntimeSettings {
+        &self.settings
+    }
+
+    /// The shared `.orbit/` data directory, borrowed.
+    pub(crate) fn shared_root_path(&self) -> &Path {
+        &self.paths.orbit_dir
+    }
+
+    /// The global `~/.orbit/` directory, borrowed.
+    pub(crate) fn global_root_path(&self) -> &Path {
+        &self.paths.global_dir
+    }
+
     pub(crate) fn policy(&self) -> &PolicyEngine {
         &self.policy.policy
     }
 
-    pub(crate) fn execution_env_policy(&self) -> &ExecutionEnvPolicy {
-        &self.policy.execution_env_policy
+    /// Replace the role a kernel builder re-resolved. Reached only through
+    /// the stores layer, which chooses its task route again for the new role.
+    pub(crate) fn set_role(&mut self, role: role::Role) {
+        self.role = role;
     }
 
     pub(crate) fn apply_child_env_defaults(&mut self, defaults: &[(String, String)]) {
@@ -172,25 +201,7 @@ impl Base {
             .with_defaults(defaults);
     }
 
-    pub(crate) fn codex_execution_policy(&self) -> &CodexExecutionPolicy {
-        &self.policy.codex_execution_policy
-    }
-
-    /// Where this workspace's state is persisted.
-    pub fn persistence(&self) -> &PersistenceConfig {
-        &self.settings.persistence
-    }
-
-    pub(crate) fn actor(&self) -> &ActorIdentity {
-        &self.settings.actor
-    }
-
     pub(crate) fn set_actor(&mut self, actor: ActorIdentity) {
         self.settings.actor = actor;
-    }
-
-    /// The admitted settings.
-    pub fn settings(&self) -> &OrbitRuntimeSettings {
-        &self.settings
     }
 }

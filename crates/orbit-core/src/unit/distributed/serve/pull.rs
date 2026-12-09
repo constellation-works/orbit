@@ -22,7 +22,7 @@ pub fn serve_task_pull(
     ensure_distributed_mutation_available("orbit.task.pull")?;
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
     let identity = super::identity::session_admission_identity(
-        rt,
+        rt.base(),
         session,
         request.run_context.machine_name.as_deref(),
     )?;

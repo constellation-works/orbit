@@ -16,6 +16,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// An enabled delivery definition this host owns whose configured branch does
 /// not resolve in the repository. No tick can baseline it, so `orbit doctor`
@@ -155,7 +156,7 @@ pub fn unresolvable_delivery_branches(
         else {
             continue;
         };
-        if !super::auto_task_enabled(runtime, &definition)
+        if !super::auto_task_enabled(runtime.base(), &definition)
             || !ownership::resolve(runtime, declared.owner_machine.as_deref()).owned_here
         {
             continue;
@@ -188,7 +189,7 @@ pub(crate) fn delivery_ownership_refusal(
     else {
         return None;
     };
-    if !super::auto_task_enabled(runtime, definition) {
+    if !super::auto_task_enabled(runtime.base(), definition) {
         return None;
     }
 
@@ -318,7 +319,7 @@ fn inspect_auto_task_inner(
             epoch: &epoch,
             trigger: &trigger,
             ownership,
-            enabled: super::auto_task_enabled(runtime, definition),
+            enabled: super::auto_task_enabled(runtime.base(), definition),
             admission_deferred,
             adopts_settings: true,
             definition: Some(definition),
@@ -424,7 +425,14 @@ fn inspect(
             let action_terminal = definition.is_some_and(|definition| {
                 super::auto_task_action_liveness(runtime, definition, Some(state), now).terminal
             });
-            adoption_refusals(runtime, &store, state, epoch, trigger, action_terminal)?
+            adoption_refusals(
+                runtime.base(),
+                &store,
+                state,
+                epoch,
+                trigger,
+                action_terminal,
+            )?
         }
         _ => Vec::new(),
     };
@@ -495,7 +503,7 @@ fn inspect(
 /// reported on its own; judged against the recorded repository, the edit
 /// reads as the tick that resolves the branch again would find it.
 fn adoption_refusals(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     store: &orbit_store::Store,
     state: &AutomationState,
     epoch: &str,

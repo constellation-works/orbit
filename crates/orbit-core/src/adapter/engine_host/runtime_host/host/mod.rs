@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Base;
 
 /// Adapter that implements `orbit-engine`'s host traits over a borrowed
 /// [`OrbitRuntime`], holding the run settings resolved when it was built.
@@ -73,7 +74,7 @@ impl<'a> EngineHost<'a> {
                 settings.worktree_parked_reclaim_after_hours(),
             ),
             data_root: runtime.data_root_path().to_path_buf(),
-            actor_model_identity: actor_model_identity(runtime),
+            actor_model_identity: actor_model_identity(runtime.base()),
             pr_config: crate::runtime::RuntimeKernel::pr_config(runtime).clone(),
         };
         Self {
@@ -121,7 +122,7 @@ impl EngineHostPort for OrbitRuntime {
 }
 
 /// The model label an agent actor writes under, or `None` for any other actor.
-pub(super) fn actor_model_identity(runtime: &OrbitRuntime) -> Option<String> {
+pub(super) fn actor_model_identity(runtime: &Base) -> Option<String> {
     matches!(
         runtime.actor().kind,
         crate::runtime::context::ActorKind::Agent

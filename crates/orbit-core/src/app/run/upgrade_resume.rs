@@ -249,7 +249,7 @@ fn interrupt_worker_run(rt: &OrbitRuntime, run_id: &str, message: &str) -> Resul
         JobRunState::Interrupted,
     )?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunCompleted {
             job_id: run.job_id.clone(),
             run_id: run.run_id.clone(),

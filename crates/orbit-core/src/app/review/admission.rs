@@ -34,6 +34,7 @@ use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::review_layer_json_for_run;
 use crate::app::task;
 use crate::app::task::{HandoffLandingReview, TaskReviewPort};
+use crate::runtime::Base;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
@@ -57,7 +58,7 @@ impl ReviewAdmissionHook for JobPort<'_> {
         review: Option<ReviewLayer>,
         local_route: bool,
     ) -> Result<(), OrbitError> {
-        admit_review_request(self.0, input, review, local_route)
+        admit_review_request(self.0.base(), input, review, local_route)
     }
 
     fn local_route_review_refusal(&self, layer: ReviewLayer) -> String {
@@ -363,7 +364,7 @@ fn install_review_admission(
     // included. A PR leaf applies its task obligations to that snapshot.
     let mut admission = match inherited {
         Some(admission) => admission,
-        None => resolve(runtime, request)?,
+        None => resolve(runtime.base(), request)?,
     };
     if job_name == workflow::TASK_PR_PIPELINE_JOB
         && delivery_requires_security_state_review(
@@ -514,7 +515,7 @@ pub fn pull_review_request_refusal() -> &'static str {
 /// route (`local_route`), against the other workspace layer, or without a
 /// reviewer crew. Submission resolves the recorded request again.
 fn admit_review_request(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     input: &mut Value,
     review: Option<ReviewLayer>,
     local_route: bool,
@@ -546,7 +547,7 @@ fn admit_review_request(
 /// `workflow.purpose_crews.pre_landing_review`, else
 /// `workflow.purpose_crews.review`.
 pub(crate) fn resolve(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     request: Option<ReviewLayer>,
 ) -> Result<ReviewAdmission, OrbitError> {
     let mut admission = snapshot(runtime)?;
@@ -659,7 +660,7 @@ fn require_reviewer_crew(
 /// the key it came from. A single review crew is captured as `crew`; a pool
 /// is captured whole as `crew_pool`, and the gate chooses one member per
 /// review [ORB-15195].
-pub(crate) fn snapshot(runtime: &OrbitRuntime) -> Result<ReviewAdmission, OrbitError> {
+pub(crate) fn snapshot(runtime: &Base) -> Result<ReviewAdmission, OrbitError> {
     let policy = runtime.operation_policy();
     let mut crew_pool = super::crew::pre_landing_review_crew_pool_members(runtime)?;
     let crew = match crew_pool.as_slice() {
@@ -847,7 +848,7 @@ fn resume_admissions(
         }),
         Err(error) => return Err(error.to_string()),
     };
-    let mut current = resolve(runtime, request).map_err(|error| error.to_string())?;
+    let mut current = resolve(runtime.base(), request).map_err(|error| error.to_string())?;
     if run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && delivery_requires_security_state_review(
             runtime,

@@ -44,6 +44,7 @@ use super::wake::{
 use crate::OrbitRuntime;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
 use crate::app::task;
+use crate::runtime::Base;
 
 /// Most watched tasks one digest reads.
 const MAX_WATCHED_TASKS: usize = 200;
@@ -127,7 +128,7 @@ pub(crate) struct ResidentStall {
 }
 
 /// Whether `notice` reaches a mandate covering `workspaces`.
-fn notice_in_scope(_rt: &OrbitRuntime, notice: &Notice, workspaces: &BTreeSet<String>) -> bool {
+fn notice_in_scope(_rt: &Base, notice: &Notice, workspaces: &BTreeSet<String>) -> bool {
     notice.scope == NoticeScope::Global
         || workspaces.contains(&notice.workspace.id)
         || workspaces.contains(&notice.workspace.name)
@@ -156,7 +157,7 @@ pub(super) fn resident_notices(
     Ok(listing
         .notices
         .into_iter()
-        .filter(|notice| notice_in_scope(rt, notice, &workspaces))
+        .filter(|notice| notice_in_scope(rt.base(), notice, &workspaces))
         .collect())
 }
 

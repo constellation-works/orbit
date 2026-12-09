@@ -192,7 +192,8 @@ pub(crate) fn creation_crew_assignment(
             source,
         }));
     }
-    let required = crate::unit::host_label::effective_task_host_labels(rt, tags, requires_labels);
+    let required =
+        crate::unit::host_label::effective_task_host_labels(rt.base(), tags, requires_labels);
     let task_os = label_narrowed_os(rt, TaskOsRequirement::from_tags(tags), &required);
     if let Some(route) = task_type_pool_route(rt, complexity, tags, context_files)
         && let Some((candidates, _)) =

@@ -12,6 +12,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Read once per readiness response. Historical claims and host reachability
 /// cannot establish the capability of a currently pulling drain.
@@ -177,7 +178,7 @@ impl FollowerEvidence {
 }
 
 /// The observer's offline acknowledgements, independent of pull admission.
-pub(super) fn acknowledged_hosts(runtime: &OrbitRuntime) -> Vec<AcknowledgedHost> {
+pub(super) fn acknowledged_hosts(runtime: &Base) -> Vec<AcknowledgedHost> {
     match orbit_registry::hosts::load_host_registry(&runtime.global_root()) {
         Ok(registry) => {
             let now = Utc::now();
@@ -246,7 +247,7 @@ fn capability_refusal(
 /// Use the same normalized selectors and lock modes as local admission, with
 /// no wave selection, capacity guess or mutation of the admission snapshot.
 pub(super) fn follower_footprint_conflicts(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     task: &Task,
     holders: &crate::unit::admission::AdmissionHolders,
 ) -> Vec<crate::unit::admission::AdmissionConflict> {

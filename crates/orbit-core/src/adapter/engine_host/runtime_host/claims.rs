@@ -81,9 +81,12 @@ pub(super) fn claim_execution_context(
         // still re-derives its own requirements when it accepts the
         // handoff, so a list changed since admission produces evidence
         // the owner refuses, which is the fail-closed direction.
-        required_commands: crate::app::run::claim_validation_gates(runtime, Ok(leaf.owner_gates()))
-            .gates
-            .required_validation_commands,
+        required_commands: crate::app::run::claim_validation_gates(
+            runtime.base(),
+            Ok(leaf.owner_gates()),
+        )
+        .gates
+        .required_validation_commands,
     })
 }
 

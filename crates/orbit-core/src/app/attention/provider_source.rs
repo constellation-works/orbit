@@ -19,6 +19,7 @@ use super::source::{
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Base;
 
 const CI_BRANCH_RUN_LIMIT: usize = 100;
 
@@ -51,7 +52,7 @@ fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
 
 /// The workspace's git remote, when one is recognisable. A workspace with
 /// no remote (or no repository) contributes no `ci_red` and no degradation.
-fn workspace_remote(runtime: &OrbitRuntime) -> Option<String> {
+fn workspace_remote(runtime: &Base) -> Option<String> {
     let repo = git2::Repository::open(runtime.paths().repo_root.as_path()).ok()?;
     let remote = repo.config().ok()?.get_string("remote.origin.url").ok()?;
     let remote = remote.trim().to_string();
@@ -73,7 +74,7 @@ fn workspace_remote(runtime: &OrbitRuntime) -> Option<String> {
 /// behind it and must not shadow it. Empty when the remote-tracking ref
 /// has not been fetched; the caller degrades explicitly instead of
 /// treating a local or checked-out head as the current base head.
-fn base_head_sha(runtime: &OrbitRuntime, base_branch: &str) -> String {
+fn base_head_sha(runtime: &Base, base_branch: &str) -> String {
     let Ok(repo) = git2::Repository::open(runtime.paths().repo_root.as_path()) else {
         return String::new();
     };
@@ -373,11 +374,11 @@ pub(super) fn read_ci_attention(
             .insert("ci_red".into(), started.elapsed().as_micros());
         return;
     }
-    if workspace_remote(runtime).is_none() {
+    if workspace_remote(runtime.base()).is_none() {
         return;
     }
     let base_branch = runtime.workspace_base_branch().to_string();
-    let head_sha = base_head_sha(runtime, &base_branch);
+    let head_sha = base_head_sha(runtime.base(), &base_branch);
     if head_sha.is_empty() {
         // No fetched remote-tracking head: freshness is unknown, so no
         // run can be shown to be on the current base head. Degrade

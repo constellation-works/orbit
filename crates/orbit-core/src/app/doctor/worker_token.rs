@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 
 use super::report::routed_crew_names;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
 use crate::app::routine::{ClockUnitVerdict, inspect_clock_unit};
+use crate::runtime::Base;
 
 const CHECK: &str = "claude-worker-token";
 
@@ -221,7 +221,7 @@ pub(super) fn classify_clock_credentials(
 /// The file that admits names for this workspace: its own policy config when
 /// one sets policy, otherwise the global config (the same test `orbit config
 /// show` applies to the security-key exception).
-fn pass_home(runtime: &OrbitRuntime) -> PassHome {
+fn pass_home(runtime: &Base) -> PassHome {
     let shared_root = runtime.shared_root();
     let global_root = runtime.global_root();
     let workspace_config = shared_root.join("config.toml");
@@ -283,7 +283,7 @@ fn routed_claude_crews(config: &ResolvedConfig) -> (bool, bool, Vec<(String, Str
 }
 
 /// The `claude-worker-token` row for this workspace and host.
-pub(super) fn doctor_check_claude_worker_token(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_claude_worker_token(runtime: &Base) -> WorkspaceDoctorResult {
     let macos = cfg!(target_os = "macos");
     let global_root = runtime.global_root();
     let (claude_routed, crew_credentialed, crew_credentials, config_load_error) = if macos {

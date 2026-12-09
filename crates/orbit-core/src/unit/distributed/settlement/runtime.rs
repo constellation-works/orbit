@@ -18,6 +18,7 @@ use super::entries::{PullLeafClaim, RefusedPullSettlement};
 use crate::OrbitRuntime;
 use crate::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
 use crate::app::task;
+use crate::runtime::Base;
 
 /// The admissions a pull drain carries that still hold a slot: every one
 /// it made itself and, while it is live, those for its owner whose own
@@ -324,7 +325,7 @@ pub(crate) fn crew_window_from(
             (Some(_), Some(failure)) if failure.provider_limit && !authentication => continue,
             (Some(unavailable), _) => {
                 let crews = match unavailable.crew.as_deref() {
-                    Some(crew) if authentication => crews_sharing_account(rt, crew),
+                    Some(crew) if authentication => crews_sharing_account(rt.base(), crew),
                     Some(crew) => vec![crew.to_string()],
                     None => Vec::new(),
                 };
@@ -584,7 +585,7 @@ fn leaf_ended_at(
 /// unparsable or unknown crew stays a single name. [ORB-20400] The window
 /// matches each name by crew family, so excluding `opus` also keeps every
 /// `opus@<effort>` reference off the failed account.
-fn crews_sharing_account(rt: &OrbitRuntime, failed: &str) -> Vec<String> {
+fn crews_sharing_account(rt: &Base, failed: &str) -> Vec<String> {
     let registry = rt.settings().crews();
     let Some((provider, account)) =
         orbit_types::identity::find_crew(failed, registry).and_then(|crew| {

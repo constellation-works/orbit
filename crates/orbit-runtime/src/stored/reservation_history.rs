@@ -15,8 +15,8 @@ impl RuntimeKernel {
         self.stores()
             .task_reservations()
             .list_task_reservation_history(
-                &workspace_orbit_dir(self),
-                workspace_task_reservation_id(self)?.as_deref(),
+                &workspace_orbit_dir(self.base()),
+                workspace_task_reservation_id(self.base())?.as_deref(),
             )
     }
 }

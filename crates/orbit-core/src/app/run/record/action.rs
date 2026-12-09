@@ -391,7 +391,7 @@ where
     mark_cancelled_pipeline_state(rt, &cancelled_run)?;
     settle_child_dispatches_on_cancel(rt, &cancelled_run, request, depth)?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunCancelled {
             job_id: run.job_id.clone(),
             run_id: run_id.to_string(),
@@ -455,7 +455,7 @@ fn stop_run_provider_processes(rt: &OrbitRuntime, run: &JobRun) -> Result<usize,
 }
 
 #[cfg(not(unix))]
-fn stop_run_provider_processes(rt: &OrbitRuntime, _run: &JobRun) -> Result<usize, OrbitError> {
+fn stop_run_provider_processes(rt: &Base, _run: &JobRun) -> Result<usize, OrbitError> {
     let _ = rt;
     Ok(0)
 }
@@ -619,7 +619,7 @@ pub fn archive_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError
     }
     let job_id = rt.stores().jobs().archive_job_run(run_id)?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunArchived {
             job_id,
             run_id: run_id.to_string(),
@@ -641,7 +641,7 @@ pub fn delete_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError>
     }
     let job_id = rt.stores().jobs().delete_job_run(run_id)?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunDeleted {
             job_id,
             run_id: run_id.to_string(),

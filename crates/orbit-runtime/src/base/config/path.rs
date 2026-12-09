@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
-use crate::RuntimeKernel;
+use crate::base::Base;
 
 pub const CONFIG_TOML_FILE: &str = "config.toml";
 
@@ -12,9 +12,7 @@ pub const CONFIG_TOML_FILE: &str = "config.toml";
 /// Keeping this as a free-function boundary gives static analysis a precise
 /// callable whose return is authoritative. It does not authorize an arbitrary
 /// caller-supplied root: both roots come from the runtime's resolved context.
-pub(crate) fn validated_runtime_config_path(
-    runtime: &RuntimeKernel,
-) -> Result<PathBuf, OrbitError> {
+pub(crate) fn validated_runtime_config_path(runtime: &Base) -> Result<PathBuf, OrbitError> {
     let shared_root = runtime.shared_root();
     let global_root = runtime.global_root();
     if shared_root != global_root

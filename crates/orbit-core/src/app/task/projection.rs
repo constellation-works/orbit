@@ -79,7 +79,7 @@ impl TaskListProjection {
             preparing: OnceCell::new(),
             pilot: OnceCell::new(),
             active_triage: OnceCell::new(),
-            pull_request_links: PullRequestLinks::new(runtime),
+            pull_request_links: PullRequestLinks::new(runtime.base()),
             riskiness: None,
         }
     }

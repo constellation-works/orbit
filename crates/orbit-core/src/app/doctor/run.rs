@@ -65,7 +65,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::Graph)
     })?;
     run(repairs.stale_artifacts, &|| {
-        super::remove_stale_definition_artifacts(runtime).map(Repaired::StaleArtifacts)
+        super::remove_stale_definition_artifacts(runtime.base()).map(Repaired::StaleArtifacts)
     })?;
     run(repairs.orphan_task_stores, &|| {
         host.remove_unclaimed_task_stores(&runtime.global_root())
@@ -76,7 +76,8 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::AutomationPins)
     })?;
     run(repairs.retired_config_keys, &|| {
-        super::retired_config::remove_retired_config_keys(runtime).map(Repaired::RetiredConfigKeys)
+        super::retired_config::remove_retired_config_keys(runtime.base())
+            .map(Repaired::RetiredConfigKeys)
     })?;
     Ok(Outcome::Report {
         cpu_source,

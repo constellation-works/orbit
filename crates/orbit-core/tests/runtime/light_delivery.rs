@@ -175,8 +175,11 @@ fn delivery_state(fixture: &Fixture, consumer: &str) -> Value {
         "receipts": store.read().and_then(|snapshot| snapshot.automation().receipts(consumer, 100)).unwrap(),
         "recoveries": store.read().and_then(|snapshot| snapshot.automation().recoveries(consumer, 100)).unwrap(),
         "waivers": store.read().and_then(|snapshot| snapshot.automation().waivers(consumer, 100)).unwrap(),
-        "definition":
-            orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "preview-review").unwrap(),
+        "definition": orbit_core::app::auto_task::auto_task_show(
+            fixture.runtime.base(),
+            "preview-review",
+        )
+        .unwrap(),
     })
 }
 
@@ -227,9 +230,10 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     )
     .unwrap();
     orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "preview-review", true).unwrap();
-    let definition = orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "preview-review")
-        .unwrap()
-        .unwrap();
+    let definition =
+        orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "preview-review")
+            .unwrap()
+            .unwrap();
     let evaluate = |dry_run| {
         let now = std::time::Instant::now();
         orbit_core::test_support::with_delivery_source_clock(

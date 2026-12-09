@@ -1036,7 +1036,7 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
     .expect("fixture runtime");
     let workspace_id = runtime.workspace_id().expect("workspace identity");
     let blobs = orbit_common::storage::blob_store::BlobStore::new(
-        orbit_core::runtime::data_root(&runtime).join("state/audit/blobs"),
+        orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs"),
     );
     let long_stdout = blobs
         .write(format!("token {secret}\n{}\n", "x".repeat(8192)).as_bytes())

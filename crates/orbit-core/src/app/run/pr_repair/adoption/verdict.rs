@@ -521,7 +521,7 @@ fn observe_pull_request(
     }
     let authors = reads.authors.get_or_insert_with(|| {
         let repo_root = rt.paths().repo_root.clone();
-        task::delivery_authors(rt, rt.task_pr_forge(), &repo_root)
+        task::delivery_authors(rt.base(), rt.task_pr_forge(), &repo_root)
             .map_err(|error| error.to_string())
     });
     match authors {

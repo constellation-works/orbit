@@ -311,7 +311,7 @@ pub(crate) fn complete_graceful_drain_cancel(
     )?;
     super::action::mark_cancelled_pipeline_state(rt, &cancelled)?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunCancelled {
             job_id: run.job_id.clone(),
             run_id: run_id.to_string(),

@@ -24,7 +24,7 @@ use orbit_types::plugin::{
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::paths::{plugin_namespace_dir, read_pin_file};
 use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
 
@@ -60,7 +60,7 @@ fn first_unattended_env(env: &Env) -> Option<&'static str> {
 /// the source builds and the operator consented. `None` when nothing is
 /// built. Runs before the namespace lock, as source resolution does.
 pub(super) fn prepare_build(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     plugin: &LoadedPlugin,
     resolved: &ResolvedSource,
     source: &str,
@@ -146,7 +146,7 @@ pub(super) fn prepare_build(
 /// Copy the outputs into `staging`, check them against the workspace pin,
 /// and return the record the row and witness keep (§3.6, §3.7).
 pub(super) fn finish_build(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     name: &str,
     prepared: PreparedBuild,
     staging: &Path,
@@ -217,10 +217,7 @@ fn unattended_reason(global_root: &Path, env: &Env) -> Option<String> {
 }
 
 /// The `artifact_digest` the current workspace pins `name` to, if any.
-fn pinned_artifact_digest(
-    runtime: &OrbitRuntime,
-    name: &str,
-) -> Result<Option<String>, OrbitError> {
+fn pinned_artifact_digest(runtime: &Base, name: &str) -> Result<Option<String>, OrbitError> {
     let Some(pins) = read_pin_file(&runtime.shared_root())? else {
         return Ok(None);
     };

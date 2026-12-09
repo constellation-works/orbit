@@ -827,7 +827,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     )
     .expect("apply");
     assert_eq!(outcome, FinalRecoveryOutcome::Requeued);
-    remove_recovery_checkout(&runtime, &run_id).expect("remove checkout");
+    remove_recovery_checkout(runtime.base(), &run_id).expect("remove checkout");
     assert!(!prepared.checkout.exists());
     assert_eq!(
         task::get_task(&runtime, &requeued.id).expect("task").status,
@@ -1024,7 +1024,7 @@ fn an_empty_crew_pool_turns_the_backstop_off() {
     .expect("tick");
     assert!(tick.skipped.is_some());
     assert!(tick.dispatched.is_empty());
-    assert!(blocked_task_recovery_disabled_reason(&runtime).is_some());
+    assert!(blocked_task_recovery_disabled_reason(runtime.base()).is_some());
 }
 
 #[test]
@@ -1045,14 +1045,14 @@ fn a_recovery_checkout_never_resolves_outside_its_directory() {
     for hostile in ["../outside", "..", "a/../../outside", "/tmp", ""] {
         assert!(
             matches!(
-                remove_recovery_checkout(&runtime, hostile),
+                remove_recovery_checkout(runtime.base(), hostile),
                 Err(OrbitError::InvalidInput(_))
             ),
             "removal must refuse run id {hostile:?}"
         );
         assert!(
             matches!(
-                create_recovery_checkout(&runtime, hostile, &head),
+                create_recovery_checkout(runtime.base(), hostile, &head),
                 Err(OrbitError::InvalidInput(_))
             ),
             "creation must refuse run id {hostile:?}"
@@ -1064,13 +1064,13 @@ fn a_recovery_checkout_never_resolves_outside_its_directory() {
     );
 
     let checkout =
-        create_recovery_checkout(&runtime, "jrun-legit_1", &head).expect("create checkout");
+        create_recovery_checkout(runtime.base(), "jrun-legit_1", &head).expect("create checkout");
     let checkouts = state_dir
         .join("recovery-checkouts")
         .canonicalize()
         .expect("checkouts dir");
     assert_eq!(checkout.parent(), Some(checkouts.as_path()));
-    remove_recovery_checkout(&runtime, "jrun-legit_1").expect("remove checkout");
+    remove_recovery_checkout(runtime.base(), "jrun-legit_1").expect("remove checkout");
     assert!(!checkout.exists());
 }
 
@@ -1315,7 +1315,7 @@ fn complete_no_diff_needs_a_covering_commit_on_the_base() {
             })),
         )
         .expect("apply");
-        remove_recovery_checkout(&runtime, run_id).expect("remove checkout");
+        remove_recovery_checkout(runtime.base(), run_id).expect("remove checkout");
         (prepared, outcome)
     };
 

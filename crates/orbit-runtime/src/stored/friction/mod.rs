@@ -14,6 +14,7 @@ use orbit_types::record::FrictionStatus;
 use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
+use crate::base::Base;
 use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
@@ -138,7 +139,7 @@ impl RuntimeKernel {
         };
         Ok(FrictionRehomeParams {
             target_workspace_id: owner.workspace_id()?,
-            target_files_root: files_root(&owner),
+            target_files_root: files_root(owner.base()),
             target_label: target.workspace_id,
             source_label,
             rehomed_at: Utc::now(),
@@ -155,7 +156,7 @@ pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitErr
     .entered();
     let store = runtime.sqlite_store()?;
     let workspace_id = runtime.workspace_id()?;
-    let files_root = files_root(runtime);
+    let files_root = files_root(runtime.base());
     prepare_workspace_frictions(&store, &workspace_id, &files_root)?;
     WorkspaceFrictions::open(store, workspace_id, files_root)
 }
@@ -174,6 +175,6 @@ pub fn prepare_partition(
 }
 
 /// Where this runtime's workspace keeps its legacy reports and tag taxonomy.
-pub fn files_root(runtime: &RuntimeKernel) -> PathBuf {
+pub fn files_root(runtime: &Base) -> PathBuf {
     runtime.data_root().join("frictions")
 }

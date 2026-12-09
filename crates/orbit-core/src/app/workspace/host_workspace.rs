@@ -6,8 +6,8 @@
 //! instead of staying behind unnoticed.
 
 use super::{WorkspaceConvergenceError, WorkspaceConvergenceOutcome, WorkspaceSyncMode};
-use crate::OrbitRuntime;
 use crate::app::doctor::{WorkspaceConvergencePort, WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::runtime::Base;
 
 const CHECK: &str = "workspace-convergence";
 
@@ -15,7 +15,7 @@ const SYNC_ALL: &str =
     "Run `orbit workspace sync --all` on this host (preview with `--check --all`).";
 
 /// Workspace-backed implementation of the doctor convergence probe.
-pub(crate) struct DoctorWorkspaceConvergence<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct DoctorWorkspaceConvergence<'a>(pub(crate) &'a Base);
 
 impl WorkspaceConvergencePort for DoctorWorkspaceConvergence<'_> {
     fn host_workspace_convergence_row(&self) -> WorkspaceDoctorResult {
@@ -23,7 +23,7 @@ impl WorkspaceConvergencePort for DoctorWorkspaceConvergence<'_> {
     }
 }
 
-pub(crate) fn host_workspace_convergence_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(crate) fn host_workspace_convergence_row(runtime: &Base) -> WorkspaceDoctorResult {
     let records =
         match super::converge_host_workspaces(&runtime.global_root(), WorkspaceSyncMode::Check) {
             Ok(records) => records,

@@ -66,7 +66,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     let frictions = FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        crate::runtime::data_root(&runtime).join("frictions"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
 
@@ -206,7 +206,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let frictions = FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        crate::runtime::data_root(&runtime).join("frictions"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
     let add = || {

@@ -92,7 +92,7 @@ fn with_task_show_extras_with_pilot(
     {
         object.insert("pilot_notes".into(), notes);
     }
-    if let Some(url) = crate::runtime::task_permalink_url(rt, &row.task.id) {
+    if let Some(url) = crate::runtime::task_permalink_url(rt.base(), &row.task.id) {
         object.insert("url".to_string(), Value::String(url));
     }
     Ok(object)

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::run::WorkerScopeCgroup;
+use crate::runtime::Base;
 
 /// The bounded process snapshot captured when this run's watchdog tripped.
 /// Resource evidence is workspace-scoped and contains no argv or env.
@@ -69,7 +70,7 @@ pub(super) fn record_worker_resource_limit(
 /// After a successful open, `Ok(Some(...))` retains the path; `content: None`
 /// means the tail could not be read or yielded no content or diagnostics.
 pub fn read_pipeline_worker_log(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run_id: &str,
 ) -> Result<Option<PipelineWorkerLogSnapshot>, OrbitError> {
     let path = pipeline_worker_log_path(&rt.paths().logs_dir, run_id)?;

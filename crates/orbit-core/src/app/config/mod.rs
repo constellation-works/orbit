@@ -158,7 +158,7 @@ impl App for ConfigApp {
             Command::Keys => Outcome::Keys(view::key_catalog()),
             Command::Path { global } => Outcome::Path(read::config_path(core, global)?),
             Command::EffectiveView => Outcome::View(view::effective_view(runtime)?),
-            Command::FileView { scope } => Outcome::View(view::file_view(runtime, scope)?),
+            Command::FileView { scope } => Outcome::View(view::file_view(runtime.base(), scope)?),
             Command::DashboardWrite(write) => {
                 Outcome::DashboardWritten(dashboard::write(core, write)?)
             }

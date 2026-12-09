@@ -122,7 +122,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
     let store = FrictionStore::open(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(owner).join("frictions"),
+        orbit_core::runtime::data_root(owner.base()).join("frictions"),
     )
     .unwrap();
     assert_eq!(

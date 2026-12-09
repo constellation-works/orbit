@@ -106,7 +106,7 @@ fn concurrent_reporters_for_one_divergence_persist_one_friction() {
     let (_root, runtime) = runtime();
     let store = runtime.sqlite_store().expect("store");
     let workspace_id = runtime.workspace_id().expect("workspace");
-    let files_root = crate::runtime::data_root(&runtime).join("frictions");
+    let files_root = crate::runtime::data_root(runtime.base()).join("frictions");
     let saw_empty = Arc::new(AtomicBool::new(false));
     let gate = Arc::new((
         Mutex::new(Gate {
@@ -220,7 +220,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
     let (root, runtime) = runtime();
     let store = runtime.sqlite_store().expect("store");
     let workspace_id = runtime.workspace_id().expect("workspace");
-    let files_root = crate::runtime::data_root(&runtime).join("frictions");
+    let files_root = crate::runtime::data_root(runtime.base()).join("frictions");
     let frictions =
         FrictionStore::open(store.clone(), &workspace_id, &files_root).expect("open friction");
     let at = Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap();

@@ -17,6 +17,7 @@ use crate::app::run::{
 };
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
+use crate::runtime::Base;
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
 };
@@ -74,7 +75,7 @@ fn dispatch(
             runtime,
             input,
             trigger,
-            &actor(runtime, agent.as_deref(), model.as_deref()),
+            &actor(runtime.base(), agent.as_deref(), model.as_deref()),
         ),
         WorkflowVerb::RunList => list(runtime, input),
         WorkflowVerb::RunResume if input.get("source_repair").is_some() => {
@@ -90,7 +91,7 @@ fn dispatch(
                 &["task_id"],
                 "task_id",
             )?;
-            let actor = actor(runtime, agent.as_deref(), model.as_deref());
+            let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
             let landing = crate::app::task::land_task_pull_request(runtime, &id, Some(&actor))?;
             serde_json::to_value(landing).map_err(serialize_error("serialize landing"))
         }
@@ -100,7 +101,7 @@ fn dispatch(
                 &["task_id"],
                 "task_id",
             )?;
-            let actor = actor(runtime, agent.as_deref(), model.as_deref());
+            let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
             let refresh = crate::app::task::refresh_task_pull_request(runtime, &id, Some(&actor))?;
             serde_json::to_value(refresh).map_err(serialize_error("serialize refresh"))
         }
@@ -125,13 +126,13 @@ fn ship(
         .map(|raw| ShipMode::parse(&raw))
         .transpose()?;
     let mode = crate::app::run::resolve_ship_mode(
-        runtime,
+        runtime.base(),
         explicit,
         ShipModeResolutionProfile::BoundRuntimeOnly,
     )?;
     let base = optional_string(&input, "base")?;
     let allowed_crews = parse_optional_string_array_field(&input, "allowed_crews")?;
-    let actor = actor(runtime, agent.as_deref(), model.as_deref());
+    let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
     let claim_token = optional_string(&input, "claim_token")?;
     let review = review_layer(&input)?;
     let receipt = super::submission::submit_ship(
@@ -319,7 +320,7 @@ fn resume(
     model: Option<String>,
 ) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
-    let actor = actor(runtime, agent.as_deref(), model.as_deref());
+    let actor = actor(runtime.base(), agent.as_deref(), model.as_deref());
     let claim_token = optional_string(&input, "claim_token")?;
     let invoke =
         crate::app::run::submit_resume_run(runtime, &id, Some(&actor), claim_token.as_deref())?;
@@ -330,7 +331,7 @@ fn optional_string(input: &Value, field: &str) -> Result<Option<String>, OrbitEr
     orbit_common::protocol::tool_input::optional_string(input, field)
 }
 
-fn actor(runtime: &OrbitRuntime, agent: Option<&str>, model: Option<&str>) -> String {
+fn actor(runtime: &Base, agent: Option<&str>, model: Option<&str>) -> String {
     normalize_optional_attribution_label(model.or(agent), model)
         .unwrap_or_else(|| runtime.actor_label().to_string())
 }

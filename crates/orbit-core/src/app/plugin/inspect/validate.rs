@@ -9,7 +9,7 @@ use orbit_types::plugin::{PluginSandbox, plugin_tool_name};
 use std::path::Path;
 
 use super::profile::{PluginRenderedProfile, render_backend_profile};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_section;
 use crate::runtime::plugin::paths::plugin_state_dir;
@@ -44,7 +44,7 @@ pub struct PluginValidatedPage {
 /// Validate a plugin source directory without installing it. `dir` is a
 /// checkout holding `.orbit-plugin/` or that directory itself.
 pub fn validate_plugin_dir(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     dir: &Path,
     first_party_verified: bool,
 ) -> Result<PluginValidationReport, OrbitError> {
@@ -53,7 +53,7 @@ pub fn validate_plugin_dir(
 
 /// Validate and optionally render the effective profile for one workspace.
 pub fn validate_plugin_dir_for_workspace(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     dir: &Path,
     first_party_verified: bool,
     workspace: Option<&Path>,

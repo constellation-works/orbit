@@ -36,7 +36,7 @@ fn frictions(runtime: &OrbitRuntime) -> FrictionStore {
     FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        orbit_core::runtime::data_root(runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("open friction store")
 }

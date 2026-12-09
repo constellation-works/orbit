@@ -37,6 +37,7 @@ use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::task;
 use crate::app::task::TaskCodebasePort;
+use crate::runtime::Base;
 
 /// Done tasks one backfill diffs and records at most.
 pub const DIFF_STATS_BACKFILL_DEFAULT_LIMIT: usize = 500;
@@ -132,7 +133,7 @@ impl Attributed {
 /// Implements [`ReviewCandidateSizePort`] for `review` over the candidate
 /// size function.
 pub(crate) struct ReviewPort<'a> {
-    pub(crate) rt: &'a OrbitRuntime,
+    pub(crate) rt: &'a Base,
 }
 
 /// Candidate size for reviewer effort selection, through the review-owned port.
@@ -274,7 +275,7 @@ fn try_record_direct_landing(
     };
     let repo = git2::Repository::open(&rt.paths().repo_root)
         .map_err(|error| OrbitError::Execution(format!("open repository: {error}")))?;
-    let classes = diff_classes(rt);
+    let classes = diff_classes(rt.base());
     let now = Utc::now();
     let per_task: BTreeMap<String, Attributed> = match task_ids.as_slice() {
         [] => return Ok(()),
@@ -354,7 +355,7 @@ pub fn backfill_landed_diff_stats(
     };
     let repo = git2::Repository::open(&rt.paths().repo_root)
         .map_err(|error| OrbitError::Execution(format!("open repository: {error}")))?;
-    let mut scanner = super::landed::Scanner::new(rt);
+    let mut scanner = super::landed::Scanner::new(rt.base());
     for (index, task) in done.iter().enumerate() {
         if report.recorded == limit {
             report.remaining = done.len() - index;
@@ -408,7 +409,7 @@ fn record_landing(
     task: &Task,
     landing: &Landing<'_>,
 ) -> Result<bool, OrbitError> {
-    let classes = diff_classes(rt);
+    let classes = diff_classes(rt.base());
     let Some((base, counts)) =
         diff_counts(repo, landing.base_commit, landing.landed_commit, &classes)
     else {
@@ -474,7 +475,7 @@ fn write_row(
 /// Lines inserted plus deleted by `base..head`, counted as a landed row
 /// counts them. `None` when either commit is not in the checkout.
 pub(super) fn candidate_diff_lines(
-    rt: &OrbitRuntime,
+    rt: &Base,
     repo: &git2::Repository,
     base: &str,
     head: &str,
@@ -493,7 +494,7 @@ pub(super) fn candidate_diff_lines(
 /// size a reviewer's `<crew>@auto` resolves from. `None` when the
 /// repository or either commit cannot be read.
 pub(crate) fn candidate_review_size(
-    rt: &OrbitRuntime,
+    rt: &Base,
     repo_path: &std::path::Path,
     base: &str,
     head: &str,
@@ -508,7 +509,7 @@ pub(crate) fn candidate_review_size(
     Some((lines.added + lines.deleted, files))
 }
 
-fn diff_classes(rt: &OrbitRuntime) -> DiffClasses<'_> {
+fn diff_classes(rt: &Base) -> DiffClasses<'_> {
     DiffClasses {
         tests: rt.diff_test_paths(),
         non_code: rt.diff_non_code_paths(),

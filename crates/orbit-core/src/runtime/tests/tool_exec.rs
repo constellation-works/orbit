@@ -194,7 +194,7 @@ fn install_fail_first_git(root: &Path) -> PathBuf {
 
 fn resolved_root(runtime: &OrbitRuntime, cwd: &Path) -> Option<PathBuf> {
     let mut context = cwd_context(cwd, None, None);
-    populate_filesystem_policy_context(runtime, &mut context).expect("populate context");
+    populate_filesystem_policy_context(runtime.base(), &mut context).expect("populate context");
     context.workspace_root
 }
 

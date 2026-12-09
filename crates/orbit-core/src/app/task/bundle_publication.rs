@@ -12,7 +12,7 @@ use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspacePublicationBinding}
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 pub use orbit_store::migrate::task::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationFreshness,
@@ -35,7 +35,7 @@ pub const ROUTINE_SCANNER_FAILURE_BEHAVIOR: ScannerFailureBehavior = ScannerFail
 /// Both manual and scheduled publication use the same authority and
 /// destination checks and record success only against an unchanged binding.
 pub fn publish_bound_task_publication(
-    rt: &OrbitRuntime,
+    rt: &Base,
     policy: &AttachmentPolicy,
 ) -> Result<Option<(WorkspacePublicationBinding, PublicationPublishOutcome)>, OrbitError> {
     let workspace_id = rt
@@ -76,7 +76,7 @@ pub fn publish_bound_task_publication(
     Ok(Some((binding, outcome)))
 }
 
-pub(crate) fn run_task_publication(rt: &OrbitRuntime) -> Result<Value, OrbitError> {
+pub(crate) fn run_task_publication(rt: &Base) -> Result<Value, OrbitError> {
     let policy = AttachmentPolicy {
         kind: ROUTINE_ATTACHMENT_POLICY,
         max_file_bytes: 10 * 1024 * 1024,
@@ -109,7 +109,7 @@ pub(crate) fn run_task_publication(rt: &OrbitRuntime) -> Result<Value, OrbitErro
     }))
 }
 
-fn open_publication_task_registry(rt: &OrbitRuntime) -> Result<TaskRegistryStore, OrbitError> {
+fn open_publication_task_registry(rt: &Base) -> Result<TaskRegistryStore, OrbitError> {
     TaskRegistryStore::open(&task_registry_path(&rt.global_root()))
 }
 
@@ -117,7 +117,7 @@ fn open_publication_task_registry(rt: &OrbitRuntime) -> Result<TaskRegistryStore
 /// portable source identity. A previously different repository is refused;
 /// equivalent SSH and HTTPS URLs are accepted without rewriting old rows.
 pub fn record_task_publication_source(
-    rt: &OrbitRuntime,
+    rt: &Base,
     workspace_id: &str,
     source_repository_fingerprint: &str,
 ) -> Result<(), OrbitError> {
@@ -130,7 +130,7 @@ pub fn record_task_publication_source(
 /// registered source remote. Call after saving the workspace registration,
 /// under its registry lock, including on retries of an unchanged source.
 pub fn rebind_task_publication_source(
-    rt: &OrbitRuntime,
+    rt: &Base,
     task_workspace_id: &str,
     source_remote: &str,
 ) -> Result<(), OrbitError> {
@@ -141,7 +141,7 @@ pub fn rebind_task_publication_source(
 
 /// Publish a validated snapshot with a caller-resolved owner binding.
 pub fn publish_task_publication(
-    rt: &OrbitRuntime,
+    rt: &Base,
     request: PublicationPublishRequest,
     policy: &AttachmentPolicy,
 ) -> Result<PublicationPublishOutcome, OrbitError> {
@@ -151,7 +151,7 @@ pub fn publish_task_publication(
 
 /// Fetch, validate, and render a publication without mutating task state.
 pub fn inspect_task_publication(
-    rt: &OrbitRuntime,
+    rt: &Base,
     request: PublicationInspectRequest,
 ) -> Result<PublicationInspection, OrbitError> {
     inspect_publication(rt.env(), request)
@@ -159,7 +159,7 @@ pub fn inspect_task_publication(
 
 /// Restore a validated publication into the selected task registry.
 pub fn restore_task_publication(
-    rt: &OrbitRuntime,
+    rt: &Base,
     request: PublicationRestoreRequest,
 ) -> Result<PublicationRestoreOutcome, OrbitError> {
     let registry = open_publication_task_registry(rt)?;

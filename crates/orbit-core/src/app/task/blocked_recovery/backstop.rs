@@ -38,9 +38,10 @@ use crate::app::task::final_recovery::{
     apply_final_recovery, final_recovery_revision, final_recovery_revision_after,
 };
 use crate::app::task::{TaskDispatchPort, TaskPublicationPort, TaskRunReadPort};
+use crate::runtime::Base;
 
 /// Why the backstop does not run on this runtime, if it does not.
-pub fn blocked_task_recovery_disabled_reason(rt: &OrbitRuntime) -> Option<String> {
+pub fn blocked_task_recovery_disabled_reason(rt: &Base) -> Option<String> {
     if rt.role().is_worker() {
         return Some("a claimed worker never recovers tasks; its owner does".to_string());
     }
@@ -161,7 +162,7 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
             ),
         }
     }
-    if let Some(reason) = blocked_task_recovery_disabled_reason(rt) {
+    if let Some(reason) = blocked_task_recovery_disabled_reason(rt.base()) {
         tick.skipped = Some(reason);
         return Ok(tick);
     }
@@ -308,8 +309,8 @@ pub(crate) fn prepare_blocked_task_recovery(
         episode.failed_run_id.as_deref(),
         failed_run.as_ref(),
     );
-    let (base_ref, base_sha) = recovery_base(rt)?;
-    let checkout = create_recovery_checkout(rt, recovery_run_id, &base_sha)?;
+    let (base_ref, base_sha) = recovery_base(rt.base())?;
+    let checkout = create_recovery_checkout(rt.base(), recovery_run_id, &base_sha)?;
     Ok(BlockedRecoveryPreparation::Ready(Box::new(
         PreparedBlockedRecovery {
             checkout,
@@ -357,7 +358,7 @@ fn episode_candidate(rt: &OrbitRuntime, input: &BlockedRecoveryInput) -> Retaine
 /// is checked against: `origin/<base>` when it resolves, else `<base>`.
 /// Nothing is fetched; a lagging ref makes a landed commit unprovable,
 /// which escalates rather than completes.
-fn recovery_base(rt: &OrbitRuntime) -> Result<(String, String), OrbitError> {
+fn recovery_base(rt: &Base) -> Result<(String, String), OrbitError> {
     let branch = rt.workspace_base_branch().trim().to_string();
     if branch.is_empty() || branch.starts_with('-') {
         return Err(OrbitError::InvalidInput(format!(
@@ -552,7 +553,7 @@ fn backstop_unpreservable_publisher(
 /// inspects, replacing a leftover from an earlier attempt of the same run.
 /// Prepare its ignored `.orbit` deny root before any sandboxed launch.
 pub(crate) fn create_recovery_checkout(
-    rt: &OrbitRuntime,
+    rt: &Base,
     recovery_run_id: &str,
     base_sha: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -596,10 +597,7 @@ pub(crate) fn create_recovery_checkout(
 }
 
 /// Remove a recovery run's checkout, if it exists.
-pub(crate) fn remove_recovery_checkout(
-    rt: &OrbitRuntime,
-    recovery_run_id: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn remove_recovery_checkout(rt: &Base, recovery_run_id: &str) -> Result<(), OrbitError> {
     let path = recovery_checkout_path(&rt.paths().state_dir, recovery_run_id)?;
     if !path.exists() {
         return Ok(());
@@ -639,7 +637,7 @@ fn settle_undecided_recovery_run(
         return Ok(false);
     };
     let input = BlockedRecoveryInput::from_json(input).map_err(OrbitError::InvalidInput)?;
-    remove_recovery_checkout(rt, &run.run_id)?;
+    remove_recovery_checkout(rt.base(), &run.run_id)?;
     let sibling_owns_decision = runs.iter().any(|other| {
         other.run_id != run.run_id
             && run_input_field(other, EPISODE_KEY_FIELD) == Some(input.episode_key.as_str())

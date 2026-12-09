@@ -82,7 +82,7 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn provider_cli_config(&self, provider: &str) -> HashMap<String, String> {
-        invocation::provider_cli_config(self.runtime, provider)
+        invocation::provider_cli_config(self.runtime.base(), provider)
     }
 
     fn resolve_executor_sandbox(
@@ -132,7 +132,11 @@ impl Dispatch for EngineHost<'_> {
         activity_name: &str,
         input: &Value,
     ) -> Option<PilotNotesResolution> {
-        crate::unit::tag_instruction::pilot_notes_for_activity(self.runtime, activity_name, input)
+        crate::unit::tag_instruction::pilot_notes_for_activity(
+            self.runtime.base(),
+            activity_name,
+            input,
+        )
     }
 
     fn notices_for_agent_input(

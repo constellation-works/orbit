@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 /// One completed top-level step's checkpoint, as the engine hands it over.
@@ -113,7 +114,7 @@ pub(super) fn checkpoint_failure_activity(
 /// will certify. The reservation lives in the host-only authority, so neither the
 /// provider nor the shared run store can name or advance it.
 pub(super) fn begin_rebase_recovery_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     run_id: &str,
     step_id: &str,
     scope: &RebaseRecoveryAttemptScope,
@@ -182,7 +183,7 @@ pub(super) fn checkpoint_rebase_recovery(
 }
 
 pub(super) fn verify_rebase_recovery(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     run_id: &str,
     step_id: &str,
     checkpoint: &Value,
@@ -191,7 +192,7 @@ pub(super) fn verify_rebase_recovery(
 }
 
 pub(super) fn rebase_recovery_attempts(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     run_id: &str,
     step_id: &str,
 ) -> Result<Vec<RebaseRecoveryAttemptScope>, OrbitError> {

@@ -12,6 +12,7 @@ use super::{
 use super::{TaskPluginApplyPort, TaskResidentPort};
 use super::{decision_request_json, raise_plugin_decision};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 pub(super) fn dispatch(
@@ -101,7 +102,7 @@ pub(super) fn dispatch(
             crate::app::port::TaskPluginApply(runtime).plugin_enabled_in_workspace(plugin)
         }),
         DecisionVerb::Digest => {
-            let caller = submit_caller(runtime, session_context, agent, model)?;
+            let caller = submit_caller(runtime.base(), session_context, agent, model)?;
             let digest =
                 super::decision_digest(runtime, &input.required_string("channel")?, caller)?;
             let mut value = json!({
@@ -119,7 +120,7 @@ pub(super) fn dispatch(
             Ok(value)
         }
         DecisionVerb::Submit => {
-            let caller = submit_caller(runtime, session_context, agent, model)?;
+            let caller = submit_caller(runtime.base(), session_context, agent, model)?;
             let request = super::submit_decision_via_channel(runtime, DecisionSubmitParams {
                 channel: input.required_string("channel")?,
                 request_id: input.required_string("id")?,
@@ -196,7 +197,7 @@ pub(super) fn dispatch(
 /// the governed row already refused plain agent sessions, and this
 /// derivation is the handler's own statement of the same rule.
 fn submit_caller(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     session_context: &ToolSessionContext,
     agent: Option<&str>,
     model: Option<&str>,

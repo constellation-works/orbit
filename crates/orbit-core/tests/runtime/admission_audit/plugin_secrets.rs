@@ -188,7 +188,11 @@ fn a_masked_sandbox_refuses_secret_verbs_and_removal_without_changing_anything()
         "refresh_token",
         &value("y"),
     ));
-    assert_not_visible(remove_plugin_secret(&fixture.runtime, "demo", "api_key"));
+    assert_not_visible(remove_plugin_secret(
+        fixture.runtime.base(),
+        "demo",
+        "api_key",
+    ));
     for options in [
         PluginRemoveOptions::default(),
         PluginRemoveOptions {

@@ -70,6 +70,7 @@ use crate::app::skill::{
     DEFAULT_SKILL_FILES, dangling_client_skill_links, inject_skill_template_tokens,
     skill_link_remediation, skill_link_roots,
 };
+use crate::runtime::Base;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
@@ -322,12 +323,12 @@ impl ManagedCatalog {
 /// contract that one broken subsystem never hides the rest.
 pub fn inspect_definition_artifacts(rt: &OrbitRuntime) -> Result<Vec<ArtifactHealth>, OrbitError> {
     let mut report = Vec::new();
-    for mut catalog in managed_catalogs(rt) {
+    for mut catalog in managed_catalogs(rt.base()) {
         let mut health = artifact_diagnostic::diagnose_catalog(rt, &catalog);
         health
             .findings
             .extend(artifact_diagnostic::diagnose_workspace_catalog_copies(
-                rt,
+                rt.base(),
                 catalog.kind,
             ));
         if catalog.kind == ArtifactKind::AutoTask && rt.local_root() != rt.shared_root() {
@@ -391,7 +392,7 @@ pub fn inspect_definition_artifacts(rt: &OrbitRuntime) -> Result<Vec<ArtifactHea
 /// user-authored files alike — exactly as found.
 ///
 /// Returns the number of artifacts removed from the active catalog.
-pub fn remove_stale_definition_artifacts(rt: &OrbitRuntime) -> Result<usize, OrbitError> {
+pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError> {
     let mut removed = 0usize;
     for catalog in managed_catalogs(rt) {
         removed += retire_catalog(&catalog)?;
@@ -417,7 +418,7 @@ pub(super) fn init_command(kind: ArtifactKind) -> &'static str {
 /// the registry entry whose checkout claims this runtime's shared or
 /// local root as its orbit dir, when every such entry agrees on the
 /// branch. Anything else keeps the `[workflow] base_branch` fallback.
-pub(super) fn catalog_auto_task_base_branch(runtime: &OrbitRuntime) -> String {
+pub(super) fn catalog_auto_task_base_branch(runtime: &Base) -> String {
     if runtime.workspace_runtime_binding().is_some() {
         return runtime.workspace_base_branch().to_string();
     }
@@ -447,7 +448,7 @@ pub(super) fn catalog_auto_task_base_branch(runtime: &OrbitRuntime) -> String {
 }
 
 /// Every managed catalog for this runtime, in doctor display order.
-fn managed_catalogs(runtime: &OrbitRuntime) -> Vec<ManagedCatalog> {
+fn managed_catalogs(runtime: &Base) -> Vec<ManagedCatalog> {
     let global_root = runtime.global_root();
     let local_dir = runtime.paths().local_dir.clone();
     // An unreadable policy is a config fault the config check reports; the

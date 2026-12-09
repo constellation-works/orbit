@@ -973,7 +973,7 @@ fn run_logs_body(fixture: &Fixture) {
     // A legacy capture written before blobs were redacted on write.
     let blob = |name: char, text: String| {
         let blob_ref = name.to_string().repeat(64);
-        let dir = orbit_core::runtime::data_root(&fixture.runtime)
+        let dir = orbit_core::runtime::data_root(fixture.runtime.base())
             .join("state/audit/blobs")
             .join(&blob_ref[..2]);
         std::fs::create_dir_all(&dir).unwrap();

@@ -12,7 +12,7 @@ use super::git::{
     FetchLockError, fetch_origin_branch, git, git_tree_path, has_origin_remote, is_commit_id,
     is_git_work_tree, publish_remote_tracking_ref, rev_parse_commit, tree_of,
 };
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The prepared-checkpoint key that marks a run admitted under the
 /// observed-revision proof contract. Its results must carry the proof.
@@ -394,7 +394,7 @@ pub(crate) fn inspection_proof_error(
 }
 
 pub(crate) fn resolve_source_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     action: &str,
     input: &Value,
     workspace_root: &Path,
@@ -471,7 +471,7 @@ pub(crate) fn resolve_source_snapshot(
     }))
 }
 
-pub(crate) fn requested_base_branch(runtime: &OrbitRuntime, input: &Value) -> String {
+pub(crate) fn requested_base_branch(runtime: &Base, input: &Value) -> String {
     input
         .get("base_branch")
         .and_then(Value::as_str)

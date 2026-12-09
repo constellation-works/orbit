@@ -53,9 +53,10 @@ fn toggle_denies_a_caller_without_operator_capability() {
                 let operator = fixture.server(true);
                 let created = operator.send("POST", create_url, request.clone());
                 assert_eq!(created.status(), StatusCode::CREATED);
-                let saved = orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
-                    .unwrap()
-                    .unwrap();
+                let saved =
+                    orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "nightly")
+                        .unwrap()
+                        .unwrap();
                 assert!(!saved.enabled);
                 assert_eq!(saved.schedule, params.schedule);
                 assert_eq!(saved.template, params.template);
@@ -71,7 +72,7 @@ fn toggle_denies_a_caller_without_operator_capability() {
                     expected.to_string()
                 );
                 assert_eq!(
-                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
+                    orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "nightly")
                         .unwrap()
                         .unwrap(),
                     saved
@@ -88,7 +89,7 @@ fn toggle_denies_a_caller_without_operator_capability() {
             assert_eq!(json["code"], "authorization_denied");
             assert_eq!(json["operation"], "auto_task.toggle");
             assert!(
-                !orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
+                !orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "nightly")
                     .unwrap()
                     .unwrap()
                     .enabled

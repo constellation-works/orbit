@@ -31,6 +31,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
+use crate::runtime::Base;
 use crate::runtime::run::task_coupling::provider_hold::{
     same_provider, standing_provider_hold_from_history,
 };
@@ -114,7 +115,7 @@ pub(crate) fn admission_provider_hold(
     }
     let hold = rt.provider_hold_on(task, rt.automation_machine_identity());
     if let Some(outages) = pass_outages() {
-        return widen_with_outages(rt, hold, &outages);
+        return widen_with_outages(rt.base(), hold, &outages);
     }
     if hold
         .as_ref()
@@ -128,7 +129,7 @@ pub(crate) fn admission_provider_hold(
             tracing::warn!("could not read this host's provider outages: {error}");
             Vec::new()
         });
-    widen_with_outages(rt, hold, &outages)
+    widen_with_outages(rt.base(), hold, &outages)
 }
 
 /// Cache the widened hold for `id` from history the snapshot already
@@ -147,7 +148,10 @@ pub(crate) fn remember_admission_provider_holds<'a>(
     for (id, task, history) in rows {
         let standing = standing_provider_hold_from_history(task, history, now)
             .and_then(|hold| hold.on_machine(machine));
-        remembered.insert(id.to_string(), widen_with_outages(rt, standing, &outages));
+        remembered.insert(
+            id.to_string(),
+            widen_with_outages(rt.base(), standing, &outages),
+        );
     }
     PROVIDER_PASS.with(|state| {
         if let Some(pass) = state.borrow_mut().as_mut() {
@@ -335,7 +339,7 @@ fn pass_outages() -> Option<Vec<ProviderCrewOutage>> {
 /// Widen `hold` by `outages`. A hold that already excludes no crew is
 /// returned unchanged: it defers the task, so outages must not narrow it.
 fn widen_with_outages(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     hold: Option<ProviderFailureHold>,
     outages: &[ProviderCrewOutage],
 ) -> Option<ProviderFailureHold> {

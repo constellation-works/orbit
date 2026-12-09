@@ -534,7 +534,7 @@ fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
         required_validation_commands: Some(
             runtime.workflow_required_validation_commands().to_vec(),
         ),
-        baseline_commands: orbit_core::runtime::review_baseline_commands(runtime).to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(runtime.base()).to_vec(),
         selective_before_landing: None,
         captured_at: Utc::now(),
         host_evidence: Vec::new(),
@@ -795,7 +795,7 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
             "crew_source": "built-in",
             "budget": policy.review_budget(),
             "required_validation_commands": ctx.runtime.workflow_required_validation_commands(),
-            "baseline_commands": orbit_core::runtime::review_baseline_commands(&ctx.runtime),
+            "baseline_commands": orbit_core::runtime::review_baseline_commands(ctx.runtime.base()),
             "captured_at": "2026-10-01T00:00:00Z",
         }});
         let run = ctx

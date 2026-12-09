@@ -113,7 +113,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
     );
     Ok(match outcome {
         Ok(value) => DashboardWritten::Applied(value),
-        Err(error) => match super::handoff::handoff_console_refusal(runtime, &error) {
+        Err(error) => match super::handoff::handoff_console_refusal(runtime.base(), &error) {
             Some(refusal) => DashboardWritten::Refused {
                 refusal,
                 message: error.to_string(),

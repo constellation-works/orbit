@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::OrbitRuntime;
 use crate::app::resident;
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Base;
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, check_activity_tool_policy, corrupted_drain_identity,
     populate_filesystem_policy_context, resolve_task_id_from_context,
@@ -169,7 +170,7 @@ pub(crate) fn run_tool_with_context_and_capability(
         crate::adapter::command::ensure_tool_agent_facing_with_context(rt, name, &tool_context)?;
     }
     if tool_context.orbit_host.is_none() {
-        let task_id = resolve_task_id_from_context(rt, &tool_context)?;
+        let task_id = resolve_task_id_from_context(rt.base(), &tool_context)?;
         tool_context.orbit_host = Some(super::tool_host::build_orbit_tool_host(
             crate::Core::within_tool_entry(rt.clone()),
             task_id,
@@ -249,7 +250,7 @@ fn execute_registered_tool_checked(
             .map(|cwd| cwd.to_string_lossy().into_owned());
     }
 
-    populate_filesystem_policy_context(rt, &mut tool_context)?;
+    populate_filesystem_policy_context(rt.base(), &mut tool_context)?;
 
     authorize_registered_tool(rt, name, &input, &tool_context, capability_enforcement)?;
     check_activity_tool_policy(name, &tool_context).map_err(|error| match error {
@@ -260,7 +261,7 @@ fn execute_registered_tool_checked(
                 &tool_context.session_context,
                 capability_enforcement,
             );
-            deny_activity_tool(rt, name, reason)
+            deny_activity_tool(rt.base(), name, reason)
         }
         error => error,
     })?;
@@ -388,7 +389,7 @@ fn resident_cycle_liveness_passed(rt: &OrbitRuntime, tool_context: &ToolContext)
 
 /// Record an activity tool-policy refusal and build its error. An audit
 /// write failure surfaces instead, so a refusal is never unrecorded.
-fn deny_activity_tool(rt: &OrbitRuntime, name: &str, reason: String) -> OrbitError {
+fn deny_activity_tool(rt: &Base, name: &str, reason: String) -> OrbitError {
     match rt.with_mutation(|| {
         Ok((
             (),

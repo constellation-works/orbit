@@ -303,7 +303,7 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
     );
 
     // Ticks keep the batch and cursor exactly as they were.
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
@@ -493,7 +493,7 @@ fn a_linux_tagged_model_refusal_resumes_for_a_crew_that_passes_both_filters() {
         r#"["muse-wonder", "muse-alias", "haiku"]"#,
     );
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())

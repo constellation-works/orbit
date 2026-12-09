@@ -135,7 +135,7 @@ pub(super) fn observe_known_red(
     // handoff or its pull request names.
     let receipt = super::identity::claim_receipt(rt, &handoff.claim_id)?;
     let follower_os = receipt.request.os;
-    let owner_os = crate::runtime::host_os(rt);
+    let owner_os = crate::runtime::host_os(rt.base());
     // Both sides known and different: the owner's run is another
     // validation environment. An unrecorded OS stays comparable, which is
     // how a same-host admission that predates the field is still judged.

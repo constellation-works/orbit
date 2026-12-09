@@ -27,7 +27,7 @@ pub(super) struct Scales {
 /// Scan, then rank implementer models for `query` with the workspace's
 /// current season, with a cache period of zero.
 pub fn rank(rt: &OrbitRuntime, query: &RankQuery) -> Result<Value, OrbitError> {
-    let seasons = super::season::agent_rank_seasons(rt)?;
+    let seasons = super::season::agent_rank_seasons(rt.base())?;
     Ok(agent_rank(
         &crate::app::agent::api::agent_scan(rt)?,
         query,
@@ -45,9 +45,9 @@ pub(in crate::app::agent) fn agent_rank_calibrate(
     let seasons = agent_rank_calibration(
         &crate::app::agent::api::agent_scan(rt)?,
         query,
-        &super::season::agent_rank_seasons(rt)?,
+        &super::season::agent_rank_seasons(rt.base())?,
     )?;
-    super::season::write_agent_rank_seasons(rt, &seasons)?;
+    super::season::write_agent_rank_seasons(rt.base(), &seasons)?;
     Ok(json!({
         "season": seasons.newest().map(Season::json),
         "seasons_on_file": seasons.len(),

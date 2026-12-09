@@ -159,7 +159,7 @@ dashboard_reads! {
         |rt| task::decision_request_shown(rt, id, task_hint);
     /// The directory holding the audit trail's blobs.
     audit_blob_root() -> PathBuf = "audit-blob-root",
-        |rt| Ok(crate::runtime::data_root(rt).join("state").join("audit").join("blobs"));
+        |rt| Ok(crate::runtime::data_root(rt.base()).join("state").join("audit").join("blobs"));
     /// When each terminal task reached its terminal status.
     task_terminal_dates(since: Option<DateTime<Utc>>) -> TerminalTaskDates = "task-terminal-dates",
         |rt| task::task_terminal_dates(rt, since);

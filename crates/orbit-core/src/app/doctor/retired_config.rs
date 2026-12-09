@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus, actionable_check, check};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 const CHECK: &str = "retired-config-keys";
 
@@ -88,9 +88,7 @@ struct PlannedRepair<'a> {
     written_keys: Vec<String>,
 }
 
-pub(super) fn doctor_check_retired_config_keys(
-    runtime: &OrbitRuntime,
-) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn doctor_check_retired_config_keys(runtime: &Base) -> Vec<WorkspaceDoctorResult> {
     let mut warnings = Vec::new();
     for layer in config_layers(runtime) {
         match unknown_config_keys_at(&layer.path) {
@@ -154,7 +152,7 @@ pub(super) fn doctor_check_retired_config_keys(
 
 /// Report each retired script manifest still in the workspace scripts
 /// directory. A script whose entry no longer exists cannot be used.
-pub(super) fn doctor_check_retired_scripts(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn doctor_check_retired_scripts(runtime: &Base) -> Vec<WorkspaceDoctorResult> {
     let paths = runtime.paths();
     let mut warnings = Vec::new();
     for retired in RETIRED_SCRIPT_MANIFESTS {
@@ -203,9 +201,7 @@ pub(super) fn doctor_check_retired_scripts(runtime: &OrbitRuntime) -> Vec<Worksp
 }
 
 /// Back up and remove retired configuration keys, preserving translated settings.
-pub fn remove_retired_config_keys(
-    runtime: &OrbitRuntime,
-) -> Result<RetiredConfigKeyRepair, OrbitError> {
+pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepair, OrbitError> {
     let layers = config_layers(runtime);
     with_config_locks(&layers, || {
         // Plan every layer before writing either one. In particular, a workspace
@@ -286,7 +282,7 @@ fn read_document(path: &Path) -> Result<Option<toml::Value>, OrbitError> {
 /// `layer` is the workspace file, so a deprecated switch the workspace states
 /// alone is rewritten with the half it inherits there.
 fn prepare_layer<'a>(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     layer: &'a ConfigLayer,
     document: Option<toml::Value>,
     lower: Option<&toml::Value>,
@@ -354,7 +350,7 @@ fn prepare_layer<'a>(
 }
 
 fn validate_edited(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     scope: ConfigScope,
     store: &ConfigStore,
 ) -> Result<(), OrbitError> {
@@ -367,7 +363,7 @@ fn validate_edited(
     }
 }
 
-fn config_layers(runtime: &OrbitRuntime) -> Vec<ConfigLayer> {
+fn config_layers(runtime: &Base) -> Vec<ConfigLayer> {
     let global = runtime.global_root().join("config.toml");
     let workspace = runtime.shared_root().join("config.toml");
     let mut layers = vec![ConfigLayer {

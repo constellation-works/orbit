@@ -1,4 +1,4 @@
-//! Actor, workspace ownership, and composition identity on [`RuntimeKernel`].
+//! Actor, workspace ownership, and composition identity on [`Base`] and [`RuntimeKernel`].
 
 use orbit_types::tool::AgentSessionMetadata;
 use std::any::Any;
@@ -6,6 +6,29 @@ use std::sync::Arc;
 
 use super::actor::ActorIdentity;
 use crate::RuntimeKernel;
+use crate::base::Base;
+
+impl Base {
+    /// Registered owner of the bound workspace, when composition supplied a
+    /// binding that names one. Delivery automation resolves its default owner
+    /// from this rather than from cwd or the running executor.
+    pub fn workspace_owner_machine_id(&self) -> Option<&str> {
+        self.workspace_binding
+            .as_ref()
+            .and_then(|binding| binding.owner_machine_id.as_deref())
+    }
+
+    /// The `(id, name)` [`RuntimeKernel::with_opened_registered_workspace`] recorded.
+    /// The outer `None` means this open carried no registry binding; the inner
+    /// `None` is a recorded miss.
+    pub fn opened_registered_workspace(&self) -> Option<Option<(&str, &str)>> {
+        self.opened_registered_workspace.as_ref().map(|identity| {
+            identity
+                .as_ref()
+                .map(|(id, name)| (id.as_str(), name.as_str()))
+        })
+    }
+}
 
 impl RuntimeKernel {
     pub fn with_actor(mut self, actor: ActorIdentity) -> Self {
@@ -54,14 +77,8 @@ impl RuntimeKernel {
         self
     }
 
-    /// Registered owner of the bound workspace, when composition supplied a
-    /// binding that names one. Delivery automation resolves its default owner
-    /// from this rather than from cwd or the running executor.
     pub fn workspace_owner_machine_id(&self) -> Option<&str> {
-        self.base()
-            .workspace_binding
-            .as_ref()
-            .and_then(|binding| binding.owner_machine_id.as_deref())
+        self.base().workspace_owner_machine_id()
     }
 
     /// The snapshot [`Self::with_composition_snapshot`] stored, if any.
@@ -74,18 +91,8 @@ impl RuntimeKernel {
         self.base().composition_snapshot.clone()
     }
 
-    /// The `(id, name)` [`Self::with_opened_registered_workspace`] recorded.
-    /// The outer `None` means this open carried no registry binding; the inner
-    /// `None` is a recorded miss.
     pub fn opened_registered_workspace(&self) -> Option<Option<(&str, &str)>> {
-        self.base()
-            .opened_registered_workspace
-            .as_ref()
-            .map(|identity| {
-                identity
-                    .as_ref()
-                    .map(|(id, name)| (id.as_str(), name.as_str()))
-            })
+        self.base().opened_registered_workspace()
     }
 
     /// Ensure a record write in a registry-aware process uses a bound workspace.

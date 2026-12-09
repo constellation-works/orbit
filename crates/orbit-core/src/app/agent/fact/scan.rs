@@ -129,7 +129,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     for run in runs.values().flatten() {
         pulled.crew_models.note_recorded_pair(&run.runner);
     }
-    let candidates = Candidates::open(runtime);
+    let candidates = Candidates::open(runtime.base());
     let task_ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
     let mut stored = StoredFacts::load(runtime, &pulled, &task_ids);
     let mut facts = Vec::new();

@@ -101,7 +101,8 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
         "file:src/main.rs".to_string(),
         "file:src/new.rs".to_string(),
     ];
-    let context_creation = task::authorize_missing_context(&runtime, &declared).expect("declare");
+    let context_creation =
+        task::authorize_missing_context(runtime.base(), &declared).expect("declare");
     let task = task::add_task(
         &runtime,
         crate::app::task::TaskAddParams {
@@ -155,5 +156,5 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     let too_many = (0..=orbit_types::task::MAX_CONTEXT_CREATION_SELECTORS)
         .map(|index| format!("file:src/new_{index}.rs"))
         .collect::<Vec<_>>();
-    assert!(task::authorize_missing_context(&runtime, &too_many).is_err());
+    assert!(task::authorize_missing_context(runtime.base(), &too_many).is_err());
 }

@@ -203,7 +203,7 @@ pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
     if !sandboxed {
         return Ok(());
     }
-    crate::runtime::check_git_protection(rt).map_err(|error| match error {
+    crate::runtime::check_git_protection(rt.base()).map_err(|error| match error {
         OrbitError::PolicyDenied(reason) | OrbitError::GitObjectLinkEscape(reason) => {
             OrbitError::PolicyDenied(format!(
                 "this host's Git protection would refuse every sandboxed leaf, so no task was \

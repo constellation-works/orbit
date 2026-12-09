@@ -26,6 +26,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
 use crate::app::task;
+use crate::runtime::Base;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// The auto-task definition after-landing review runs through.
@@ -240,14 +241,14 @@ impl AfterLandingHealth {
 /// Whether `definition` is enabled here: its own `enabled` flag. Every
 /// delivery evaluation, inspection and listing reads this rather than
 /// the raw field, so they cannot disagree.
-pub fn auto_task_enabled(_rt: &OrbitRuntime, definition: &AutoTaskDefinition) -> bool {
+pub fn auto_task_enabled(_rt: &Base, definition: &AutoTaskDefinition) -> bool {
     definition.enabled
 }
 
 /// The crews a review task minted for `definition` is drawn from instead of
 /// the template's crew: `workflow.purpose_crews.review`, when this is the
 /// after-landing consumer and the crew is set. Empty otherwise.
-fn review_crew_pool(runtime: &OrbitRuntime, definition: &AutoTaskDefinition) -> Vec<String> {
+fn review_crew_pool(runtime: &Base, definition: &AutoTaskDefinition) -> Vec<String> {
     if definition.name != AFTER_LANDING_CONSUMER {
         return Vec::new();
     }
@@ -258,7 +259,7 @@ fn eligible_review_pool(
     runtime: &OrbitRuntime,
     definition: &AutoTaskDefinition,
 ) -> Result<ReviewPool, OrbitError> {
-    let pool = review_crew_pool(runtime, definition);
+    let pool = review_crew_pool(runtime.base(), definition);
     if pool.is_empty() {
         return Ok(ReviewPool::default());
     }
@@ -335,7 +336,7 @@ pub(crate) fn minted_review_crew(
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<Option<String>, OrbitError> {
-    let pool = review_crew_pool(runtime, definition);
+    let pool = review_crew_pool(runtime.base(), definition);
     if pool.is_empty() {
         return Ok(None);
     }
@@ -361,7 +362,7 @@ pub(crate) fn minted_review_crew(
 /// names a crew that `workflow.purpose_crews.review` replaces on every review
 /// task it mints, or `None` when the definition's crew takes effect.
 pub(crate) fn review_crew_overrides_definition(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     definition: &AutoTaskDefinition,
 ) -> Option<String> {
     let crew = definition.template.crew.as_deref()?;
@@ -420,7 +421,7 @@ pub(crate) fn after_landing_health(
 ) -> Result<Option<AfterLandingHealth>, OrbitError> {
     let definition = after_landing_definition(runtime)?;
     let requested = match &definition {
-        Some(definition) => auto_task_enabled(runtime, definition),
+        Some(definition) => auto_task_enabled(runtime.base(), definition),
         None => false,
     };
     if !requested {
@@ -472,7 +473,7 @@ pub(crate) fn after_landing_health(
         return Ok(Some(health));
     };
     health.present = true;
-    health.enabled = auto_task_enabled(runtime, &definition);
+    health.enabled = auto_task_enabled(runtime.base(), &definition);
     health.branch = Some(declared.branch.clone());
     if declared.coverage != CoverageClass::LandedCodeReviewV1 {
         health.problems.push(format!(
@@ -502,7 +503,7 @@ pub(crate) fn after_landing_health(
         ));
     }
 
-    let pool = review_crew_pool(runtime, &definition);
+    let pool = review_crew_pool(runtime.base(), &definition);
     let mut crew_hold = None;
     if pool.len() > 1 {
         let candidates = eligible_review_pool(runtime, &definition).and_then(|pool| {

@@ -326,7 +326,7 @@ fn frictions(runtime: &OrbitRuntime) -> Vec<FrictionRecord> {
     FrictionStore::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap()
     .list(&FrictionListFilter::default())

@@ -204,7 +204,7 @@ pub(super) fn land_tasks_and_evaluate(
     content: &str,
     task_ids: &[String],
 ) -> Option<String> {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
@@ -579,7 +579,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
 
     // An admitted review task that closed without coverage wedges it.
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -702,7 +702,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     retarget(&fixture, &trigger());
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -736,7 +736,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     assert_eq!(adopted.baseline, baselined.baseline);
     assert_eq!(adopted.covered, baselined.covered);
 
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -806,7 +806,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     retarget(&fixture, &moved);
     assert_doctor_fails(&fixture, "not adopted automatically: branch_changed");
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -1290,7 +1290,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let before = runtime.operation_policy().clone();
-        let repaired = remove_retired_config_keys(&runtime).unwrap();
+        let repaired = remove_retired_config_keys(runtime.base()).unwrap();
         assert!(
             repaired
                 .removed
@@ -1304,7 +1304,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         assert_eq!(reloaded.operation_policy(), &before, "{alias}");
         let saved = std::fs::read(&path).unwrap();
         assert!(
-            remove_retired_config_keys(&reloaded)
+            remove_retired_config_keys(reloaded.base())
                 .unwrap()
                 .removed
                 .is_empty()

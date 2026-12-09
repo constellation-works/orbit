@@ -97,7 +97,7 @@ pub fn auto_task_schedule_command(
             // compare against the checkout-local catalog the write edits.
             rt.ensure_coordination_task_write_permitted()
                 .map_err(AutoTaskScheduleError::Write)?;
-            let Some(current) = super::crud::find_validated_auto_task(rt, name)
+            let Some(current) = super::crud::find_validated_auto_task(rt.base(), name)
                 .map_err(AutoTaskScheduleError::Read)?
             else {
                 return Ok(AutoTaskScheduleOutcome::NotFound);

@@ -327,7 +327,7 @@ pub(crate) fn finalize_v2_pipeline_run(
         record_delivered_worktree_cleanup(rt, &run.run_id);
     }
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunCompleted {
             job_id: run.job_id.clone(),
             run_id: run.run_id.clone(),

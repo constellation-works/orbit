@@ -22,6 +22,7 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::run::JobExperimentPort;
+use crate::runtime::Base;
 
 /// One claimed leaf's admission, already checked against the trusted binding.
 pub(crate) struct ClaimedLeaf {
@@ -55,7 +56,7 @@ impl ClaimedLeaf {
 
 /// This host's own `workflow.required_validation_commands`,
 /// `review.baseline_commands` and `workflow.light_delivery_paths`.
-pub(crate) fn local_validation_gates(rt: &OrbitRuntime) -> ValidationGates {
+pub(crate) fn local_validation_gates(rt: &Base) -> ValidationGates {
     ValidationGates {
         required_validation_commands: rt.workflow_required_validation_commands().to_vec(),
         baseline_commands: crate::runtime::review_baseline_commands(rt).to_vec(),
@@ -71,10 +72,10 @@ pub(crate) fn local_validation_gates(rt: &OrbitRuntime) -> ValidationGates {
 /// owner's. Every other run applies this host's configuration.
 pub(crate) fn host_validation_gates(rt: &OrbitRuntime) -> HostValidationGates {
     if !rt.role().is_worker() {
-        return HostValidationGates::local(local_validation_gates(rt));
+        return HostValidationGates::local(local_validation_gates(rt.base()));
     }
     let owner = current_claimed_leaf(rt).map(|leaf| leaf.owner_gates());
-    claim_validation_gates(rt, owner)
+    claim_validation_gates(rt.base(), owner)
 }
 
 /// The required commands this host's final validation holds a delivered
@@ -93,7 +94,7 @@ pub(crate) fn captured_final_validation_commands(rt: &OrbitRuntime) -> Vec<Strin
 /// [`host_validation_gates`] for a claimed leaf, given what its
 /// claim captured.
 pub(crate) fn claim_validation_gates(
-    rt: &OrbitRuntime,
+    rt: &Base,
     owner: Result<Option<ValidationGates>, OrbitError>,
 ) -> HostValidationGates {
     match owner {

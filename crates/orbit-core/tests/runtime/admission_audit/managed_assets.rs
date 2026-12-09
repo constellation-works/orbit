@@ -62,7 +62,7 @@ mod artifacts {
 
         let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
             .expect("build runtime");
-        let error = remove_stale_definition_artifacts(&runtime)
+        let error = remove_stale_definition_artifacts(runtime.base())
             .expect_err("a traversing manifest key must be refused");
         assert!(
             error.to_string().contains("not a safe managed asset path"),
@@ -102,7 +102,7 @@ mod artifacts {
             let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
                 .expect("rebuild runtime");
             assert_eq!(
-                remove_stale_definition_artifacts(&runtime).expect("retire pass"),
+                remove_stale_definition_artifacts(runtime.base()).expect("retire pass"),
                 0,
                 "a symlinked artifact is not removed"
             );

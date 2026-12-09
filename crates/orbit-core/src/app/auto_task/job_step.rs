@@ -34,6 +34,7 @@ use super::{completion, cursor_state_path, scheduler};
 use crate::OrbitRuntime;
 use crate::app::automation::condition::render_placeholders;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// How long a waiting step parks before the owner observes it again.
 /// Clock skew a creation-receipt lookup tolerates before a reservation.
@@ -155,7 +156,7 @@ pub(crate) fn checkpoint_step_record(
     let frozen = crate::app::run::read_run_state(runtime, run_id)?
         .and_then(|state| state.auto_task)
         .filter(|checkpoint| !checkpoint.frozen_targets.contains_key(&record.auto_task))
-        .map(|_| resolve_target(runtime, &record.auto_task, Utc::now()))
+        .map(|_| resolve_target(runtime.base(), &record.auto_task, Utc::now()))
         .transpose()?
         .flatten()
         .map(|(_, frozen)| frozen);
@@ -167,7 +168,7 @@ pub(crate) fn checkpoint_step_record(
             .as_ref()
             .and_then(|receipt| receipt.result.as_ref())
     {
-        completion::record_accepted_result(runtime, &record.auto_task, result)?;
+        completion::record_accepted_result(runtime.base(), &record.auto_task, result)?;
     }
     update_existing_state(runtime, run_id, &mut |run_state, state| {
         let checkpoint = live_checkpoint(run_id, run_state, state)?;
@@ -328,7 +329,7 @@ fn admit_step_fenced(
             }
         }
     }
-    let Some(definition) = step.minting_definition(runtime, now)? else {
+    let Some(definition) = step.minting_definition(runtime.base(), now)? else {
         return Ok(AutoTaskAdmission::Held(format!(
             "auto-task `{}` did not resolve",
             record.auto_task
@@ -363,7 +364,7 @@ fn admit_step_fenced(
         params.title = render_placeholders(&params.title, None);
         params.description = render_placeholders(&params.description, None);
     }
-    if let Some(note) = completion::evidence_binding_note(runtime, &step, &definition)? {
+    if let Some(note) = completion::evidence_binding_note(runtime.base(), &step, &definition)? {
         params.description.push_str(&note);
     }
     params.creation_decision = Some(TaskDecision::JobStepInvocation(JobStepInvocation {
@@ -641,7 +642,7 @@ pub(super) fn creation_receipt(history: &[TaskHistoryEntry]) -> Option<&JobStepI
 /// Resolve the named definition now, with the digest of its file and its
 /// resolved body for freezing. `None` when it does not exist.
 pub(super) fn resolve_target(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     name: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<(AutoTaskDefinition, FrozenAutoTaskTarget)>, OrbitError> {

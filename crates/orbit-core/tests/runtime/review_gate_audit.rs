@@ -270,7 +270,8 @@ impl Fixture {
             required_validation_commands: Some(
                 runtime.workflow_required_validation_commands().to_vec(),
             ),
-            baseline_commands: orbit_core::runtime::review_baseline_commands(&runtime).to_vec(),
+            baseline_commands: orbit_core::runtime::review_baseline_commands(runtime.base())
+                .to_vec(),
             selective_before_landing: None,
             captured_at: Utc::now(),
             host_evidence: Vec::new(),

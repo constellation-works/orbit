@@ -24,7 +24,7 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
         let runtime = core.runtime();
         let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         let role = role.unwrap_or_else(|| {
-            task::resolve_task_mutation_audit_role(runtime, None, model.as_deref())
+            task::resolve_task_mutation_audit_role(runtime.base(), None, model.as_deref())
         });
         let (target_id, status, error_message) = match result {
             Ok(outcome) => (

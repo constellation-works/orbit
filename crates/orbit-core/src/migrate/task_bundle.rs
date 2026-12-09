@@ -18,6 +18,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 // Re-export the engine's public types so `orbit-cli` (which depends on
 // orbit-core, not orbit-store) can name them without crossing the crate
@@ -28,7 +29,7 @@ pub use orbit_store::migrate::task::{
     ImportedTask, ReindexOutcome, RelationAudit,
 };
 
-fn open_task_registry(rt: &OrbitRuntime) -> Result<TaskRegistryStore, OrbitError> {
+fn open_task_registry(rt: &Base) -> Result<TaskRegistryStore, OrbitError> {
     TaskRegistryStore::open(&task_registry_path(&rt.global_root()))
 }
 
@@ -36,7 +37,7 @@ fn open_task_registry(rt: &OrbitRuntime) -> Result<TaskRegistryStore, OrbitError
 /// `--task-workspace <id>` (a task-registry workspace id like `orbit-8fb91e`) or,
 /// when absent, the current workspace.
 fn resolve_migration_workspace(
-    rt: &OrbitRuntime,
+    rt: &Base,
     workspace_id: Option<&str>,
 ) -> Result<String, OrbitError> {
     match workspace_id {
@@ -52,7 +53,7 @@ fn resolve_migration_workspace(
 /// Rebuild the selected checkout's task-registry binding when an explicit
 /// root recreated `tasks/index.sqlite` without restoring its rows.
 fn ensure_migration_workspace_binding(
-    rt: &OrbitRuntime,
+    rt: &Base,
     registry: &TaskRegistryStore,
     workspace_id: &str,
 ) -> Result<(), OrbitError> {
@@ -86,7 +87,7 @@ fn ensure_migration_workspace_binding(
 
 /// Export the selected tasks of a workspace to a tar.zst archive.
 pub fn export_tasks(
-    rt: &OrbitRuntime,
+    rt: &Base,
     workspace_id: Option<&str>,
     selection: ExportSelection,
     out_path: &Path,
@@ -98,7 +99,7 @@ pub fn export_tasks(
 
 /// Import tasks from a tar.zst archive into the local registry.
 pub fn import_tasks(
-    rt: &OrbitRuntime,
+    rt: &Base,
     archive_path: &Path,
     target_workspace_id: Option<&str>,
     policy: ImportConflictPolicy,
@@ -108,10 +109,7 @@ pub fn import_tasks(
 }
 
 /// Rebuild `index.sqlite` rows for a workspace from its on-disk bundles.
-pub fn reindex_tasks(
-    rt: &OrbitRuntime,
-    workspace_id: Option<&str>,
-) -> Result<ReindexOutcome, OrbitError> {
+pub fn reindex_tasks(rt: &Base, workspace_id: Option<&str>) -> Result<ReindexOutcome, OrbitError> {
     let registry = open_task_registry(rt)?;
     let workspace_id = resolve_migration_workspace(rt, workspace_id)?;
     ensure_migration_workspace_binding(rt, &registry, &workspace_id)?;
@@ -134,7 +132,7 @@ pub fn unindexed_task_bundle_count(rt: &OrbitRuntime) -> Result<usize, OrbitErro
             .map(|config| config.workspace_id)
             .unwrap_or_else(|| crate::runtime::UNBOUND_DATA_DIR_PARTITION_ID.to_string())
         } else {
-            resolve_migration_workspace(rt, None)?
+            resolve_migration_workspace(rt.base(), None)?
         };
     let registry = TaskRegistryStore::open_read_only(&task_registry_path(&rt.global_root()))?;
     let indexed = registry
@@ -180,7 +178,7 @@ pub fn unindexed_task_bundle_count(rt: &OrbitRuntime) -> Result<usize, OrbitErro
 /// creates, hardens or migrates it. A missing or older registry is an
 /// error naming the setup it needs.
 pub fn audit_dangling_relations(
-    rt: &OrbitRuntime,
+    rt: &Base,
     workspace_id: Option<&str>,
 ) -> Result<RelationAudit, OrbitError> {
     let path = task_registry_path(&rt.global_root());

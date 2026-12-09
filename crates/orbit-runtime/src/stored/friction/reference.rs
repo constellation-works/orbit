@@ -154,7 +154,7 @@ impl RuntimeKernel {
         }
         let owner = self.registered_friction_owner(&resolved.workspace_id)?;
         let files_root = match &owner {
-            Some(owner) => files_root(owner),
+            Some(owner) => files_root(owner.base()),
             // A retired workspace has no taxonomy to load; its reports stay
             // readable, and writes are refused before they need one.
             None => self.data_root().join("frictions"),

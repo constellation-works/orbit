@@ -74,7 +74,7 @@ pub fn remove_plugin(
     let owns_install = if options.record_only {
         false
     } else {
-        verified_install_path(runtime, &installed)?;
+        verified_install_path(runtime.base(), &installed)?;
         true
     };
     let state_dir = plugin_state_dir(&runtime.global_root(), name);
@@ -117,7 +117,7 @@ pub fn remove_plugin(
     // tree first would leave those links dangling with no plugin row left for
     // doctor to inspect.
     set_enabled(runtime, name, false, None, None, None)?;
-    unlink_namespace_skills(runtime, name)?;
+    unlink_namespace_skills(runtime.base(), name)?;
 
     // Keep the row available for a retry if state removal fails. All path
     // checks above ran before the first lifecycle mutation.

@@ -22,6 +22,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Linked `.yaml`/`.yml` file below a catalog root.
 const LINKED_FILE: &str = "symbolic link below the catalog root; activity health reads only regular files inside the catalog, so it was not inspected";
@@ -65,7 +66,7 @@ pub(crate) fn collect_activity_catalog_faults(
 ) -> (usize, Vec<ActivityCatalogFault>) {
     let registered_tools = runtime.allowlist_known_tool_names();
     let registered: Vec<&str> = registered_tools.iter().map(String::as_str).collect();
-    let entries = activity_catalog_entries(runtime);
+    let entries = activity_catalog_entries(runtime.base());
     let scanned = entries.len();
     let mut faults = Vec::new();
     let mut names = BTreeMap::<(PathBuf, String), PathBuf>::new();
@@ -157,7 +158,7 @@ fn spec_backend_value(raw: &str) -> Option<String> {
 
 /// Enumerate every production catalog root. Configured roots are resolved as
 /// given (a linked root is still a root); nothing below a root is followed.
-fn activity_catalog_entries(runtime: &OrbitRuntime) -> Vec<CatalogEntry> {
+fn activity_catalog_entries(runtime: &Base) -> Vec<CatalogEntry> {
     let mut entries = BTreeMap::new();
     for root in runtime.v2_activity_catalog_paths() {
         if root.is_dir() {

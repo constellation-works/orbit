@@ -153,14 +153,16 @@ pub(super) fn project_readiness_tasks(
                     object.insert("host_scope".to_string(), json!("local"));
                     object.insert("host_os_wait".to_string(), json!(format!(
                         "On this {} host: {wait}",
-                        crate::runtime::host_os(runtime).map_or("unknown", |os| os.as_str())
+                        crate::runtime::host_os(runtime.base()).map_or("unknown", |os| os.as_str())
                     )));
                     object.insert("executor_evidence".to_string(), json!(follower_evidence.task_follower_evidence(task)));
                     if let Some(fleet) = task::task_host_fleet_note(runtime, task) {
                         object.insert("host_fleet".to_string(), json!(fleet));
                     }
                 }
-                if let Some(wait) = crate::unit::host_label::task_host_labels_wait(runtime, task) {
+                if let Some(wait) =
+                    crate::unit::host_label::task_host_labels_wait(runtime.base(), task)
+                {
                     object.insert("host_labels_wait".to_string(), json!(wait));
                 }
                 return Value::Object(object.clone());
@@ -252,7 +254,7 @@ pub(super) fn project_readiness_tasks(
                         // detail names which.
                         object.insert("reason".to_string(), json!(excluded.reason));
                         object.insert("detail".to_string(), json!(excluded.detail));
-                        let host_os = crate::runtime::host_os(runtime);
+                        let host_os = crate::runtime::host_os(runtime.base());
                         object.insert("host_os".to_string(), json!(host_os));
                         object.insert("host_scope".to_string(), json!("local"));
                         object.insert("host_os_wait".to_string(), json!(format!(
@@ -268,7 +270,11 @@ pub(super) fn project_readiness_tasks(
                             // the snapshot and no follower is declared ready.
                             object.insert("reason".to_string(), json!("follower_admission_pending"));
                             if !snapshot.published_resumes.contains_key(&task.id) {
-                                let conflicts = hosts::follower_footprint_conflicts(runtime, task, holders);
+                                let conflicts = hosts::follower_footprint_conflicts(
+                                    runtime.base(),
+                                    task,
+                                    holders,
+                                );
                                 if !conflicts.is_empty() {
                                     let blocking_ids = conflicts.iter().map(|conflict| conflict.blocking_task_id.as_str()).collect::<BTreeSet<_>>();
                                     let claims = claim_holders.json_for(blocking_ids.iter().copied());

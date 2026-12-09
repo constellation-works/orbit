@@ -549,7 +549,7 @@ pub(super) fn enable_preset_definitions(
     }
     let mut changed = Vec::new();
     for name in &preset.enable_auto_tasks {
-        let before = crate::app::auto_task::auto_task_show(rt, name)?
+        let before = crate::app::auto_task::auto_task_show(rt.base(), name)?
             .is_some_and(|definition| definition.enabled);
         crate::app::auto_task::auto_task_toggle(rt, name, true)?;
         if !before {

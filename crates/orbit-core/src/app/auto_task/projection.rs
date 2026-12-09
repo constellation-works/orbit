@@ -76,7 +76,7 @@ pub fn project_auto_task_listing_row(
             )?;
             value["last_fire"] = last_fire_json(rt, &row.listed.definition, row.cursor.as_ref())?;
             if let Some(stale) =
-                super::setting::stale_auto_task_contract(rt, &row.listed.definition)
+                super::setting::stale_auto_task_contract(rt.base(), &row.listed.definition)
             {
                 value["stale_contract"] = serde_json::to_value(&stale)
                     .map_err(|error| OrbitError::Io(format!("encode stale contract: {error}")))?;

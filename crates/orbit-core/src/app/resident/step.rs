@@ -29,6 +29,7 @@ use crate::OrbitRuntime;
 use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Base;
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
@@ -146,7 +147,7 @@ pub fn begin_resident_cycle(
 }
 
 fn discard_other_cycle_worktree(
-    rt: &OrbitRuntime,
+    rt: &Base,
     dead: &ResidentLiveCycle,
     current_run_id: &str,
 ) -> Option<String> {
@@ -181,7 +182,7 @@ fn skip_inactive_resident_mandate(
     let worktree_removal_error = if let Ok(Some(live)) = live_cycle_from_history(history)
         && super::due::resident_cycle_dead(rt, &live, now)?
     {
-        super::worktree::discard_resident_cycle_worktree(rt, &live.run_id)
+        super::worktree::discard_resident_cycle_worktree(rt.base(), &live.run_id)
     } else {
         None
     };
@@ -205,7 +206,7 @@ fn try_skip_resident_cycle_before_start(
         let mut worktree_removal_error = None;
         if let Some(dead) = &due.dead_cycle {
             super::cycle::clear_resident_live_cycle(rt, task_id, &dead.cycle)?;
-            worktree_removal_error = discard_other_cycle_worktree(rt, dead, run_id);
+            worktree_removal_error = discard_other_cycle_worktree(rt.base(), dead, run_id);
         }
         let mut result = skipped(task_id, "handoff_settled");
         result["handoff"] = json!(handoff);
@@ -222,7 +223,7 @@ fn try_skip_resident_cycle_before_start(
         let worktree_removal_error = due
             .dead_cycle
             .as_ref()
-            .and_then(|dead| discard_other_cycle_worktree(rt, dead, run_id));
+            .and_then(|dead| discard_other_cycle_worktree(rt.base(), dead, run_id));
         return Ok(Some(with_worktree_removal_error(
             skipped(task_id, reason),
             worktree_removal_error,
@@ -303,7 +304,7 @@ fn recover_dead_resident_cycle(
         "unknown: the cycle died before it wrote a checkpoint (process killed or lease expired)",
         None,
     )?;
-    Ok(discard_other_cycle_worktree(rt, dead, run_id))
+    Ok(discard_other_cycle_worktree(rt.base(), dead, run_id))
 }
 
 fn publish_and_grant_resident_cycle(
@@ -441,7 +442,8 @@ fn launch_resident_cycle_brief(
     history: &[TaskHistoryEntry],
     notices: Option<&[Notice]>,
 ) -> Result<Value, OrbitError> {
-    let (worktree, worktree_error) = super::worktree::create_resident_cycle_worktree(rt, run_id);
+    let (worktree, worktree_error) =
+        super::worktree::create_resident_cycle_worktree(rt.base(), run_id);
     let mut brief = resident_brief(rt, task_id, mandate, grant, history, notices, worktree)?;
     if let Some(error) = worktree_error {
         brief["worktree_error"] = json!(error);
@@ -931,7 +933,8 @@ pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, O
     // The cycle is closed. Git's refusal of a registered worktree, or an
     // unregistered directory this run cannot prove it created, keeps the
     // directory and is reported; it does not fail finalization.
-    let worktree_removal_error = super::worktree::discard_resident_cycle_worktree(rt, run_id);
+    let worktree_removal_error =
+        super::worktree::discard_resident_cycle_worktree(rt.base(), run_id);
     let mut finished = json!({
         "task_id": task_id,
         "finalized": true,

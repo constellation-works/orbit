@@ -77,9 +77,13 @@ pub(crate) fn attach_script_files(
     let mut artifacts = Vec::with_capacity(selected.len());
     let mut attached = Vec::with_capacity(selected.len());
     for file in selected {
-        let content =
-            read_verified_script_output(runtime, &set, file, MAX_TASK_ARTIFACT_CONTENT_BYTES)
-                .map_err(|reason| refused(format!("step `{step}` {reason}")))?;
+        let content = read_verified_script_output(
+            runtime.base(),
+            &set,
+            file,
+            MAX_TASK_ARTIFACT_CONTENT_BYTES,
+        )
+        .map_err(|reason| refused(format!("step `{step}` {reason}")))?;
         let mut artifact = TaskArtifact {
             path: format!("{prefix}{}", file.name),
             content,
@@ -132,7 +136,7 @@ fn producer_output_set(
 ) -> Result<ScriptOutputSet, OrbitError> {
     let state = crate::app::run::read_run_state(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no checkpoint")))?;
-    let (job, _) = crate::app::run::read_run_definition_snapshot(runtime, run_id)?
+    let (job, _) = crate::app::run::read_run_definition_snapshot(runtime.base(), run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no job definition snapshot")))?;
     let matches: Vec<_> = job
         .steps

@@ -7,6 +7,7 @@ use super::record::{installed_plugin, set_enabled, verified_install_path};
 use crate::OrbitRuntime;
 use crate::app::plugin::install;
 use crate::app::plugin::skill::unlink_plugin_skills;
+use crate::runtime::Base;
 use crate::runtime::plugin::paths::plugin_namespace_dir;
 
 /// Take the plugin off the surface: its tools stop registering, its seeded
@@ -18,9 +19,9 @@ use crate::runtime::plugin::paths::plugin_namespace_dir;
 /// (§3).
 pub fn disable_plugin(runtime: &OrbitRuntime, name: &str) -> Result<PluginSummary, OrbitError> {
     let _namespace_lock = install::lock_plugin_namespace(&runtime.global_root(), name)?;
-    verified_install_path(runtime, &installed_plugin(runtime, name)?)?;
+    verified_install_path(runtime.base(), &installed_plugin(runtime, name)?)?;
     let summary = set_enabled(runtime, name, false, None, None, None)?;
-    unlink_namespace_skills(runtime, name)?;
+    unlink_namespace_skills(runtime.base(), name)?;
     Ok(summary)
 }
 
@@ -32,10 +33,7 @@ pub fn disable_plugin(runtime: &OrbitRuntime, name: &str) -> Result<PluginSummar
 /// has to clean up after a row whose path it deliberately never reads
 /// [ORB-12800]. The namespace directory also covers links left pointing at a
 /// previously installed version.
-pub(super) fn unlink_namespace_skills(
-    runtime: &OrbitRuntime,
-    name: &str,
-) -> Result<(), OrbitError> {
+pub(super) fn unlink_namespace_skills(runtime: &Base, name: &str) -> Result<(), OrbitError> {
     let global_root = runtime.global_root();
     unlink_plugin_skills(&global_root, &plugin_namespace_dir(&global_root, name))?;
     Ok(())

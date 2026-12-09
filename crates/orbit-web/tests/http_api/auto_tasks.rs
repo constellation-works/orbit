@@ -261,7 +261,7 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
                 assert_eq!(
                     orbit_core::app::auto_task::open_auto_task_instance(
                         &fixture.runtime,
-                        &orbit_core::app::auto_task::auto_task_show(&fixture.runtime, name)
+                        &orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), name)
                             .unwrap()
                             .unwrap()
                     )
@@ -791,7 +791,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 );
                 assert_eq!(denied["operation"], json!("auto_task.delete"), "{denied}");
                 assert!(
-                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "retire-me")
+                    orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "retire-me")
                         .unwrap()
                         .is_some(),
                     "a denied delete must leave the definition"
@@ -830,7 +830,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{refused}"
             );
             assert!(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "held-open")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "held-open")
                     .unwrap()
                     .is_some()
             );
@@ -868,7 +868,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{forced}"
             );
             assert!(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "held-open")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "held-open")
                     .unwrap()
                     .is_none()
             );
@@ -890,7 +890,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{deleted}"
             );
             assert!(
-                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "retire-me")
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "retire-me")
                     .unwrap()
                     .is_none()
             );

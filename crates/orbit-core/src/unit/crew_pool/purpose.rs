@@ -74,7 +74,7 @@ pub(super) fn purpose_pool_candidates_on(
         .into_iter()
         .filter(|candidate| match host {
             PoolHost::Executor(os) => task::crew_runs_on_os(&candidate.crew, &declared, os),
-            _ => task::crew_runs_on_host(rt, &candidate.crew, &declared),
+            _ => task::crew_runs_on_host(rt.base(), &candidate.crew, &declared),
         })
         .collect::<Vec<_>>();
     if candidates.is_empty() {

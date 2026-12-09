@@ -15,6 +15,7 @@ use super::base_revision::{TreeEntryKind, tree_entry_kind_at};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::paths::find_linked_worktree_root;
+use crate::runtime::Base;
 
 pub(crate) use crate::runtime::base::path::declared_context::canonicalize_context_files_for_read;
 
@@ -127,7 +128,7 @@ pub(crate) fn context_creation_state(
 /// only a missing anchor is accepted, and every such selector is returned
 /// as an exact canonical creation grant. Grants are bounded per task.
 pub(crate) fn authorize_missing_context(
-    rt: &OrbitRuntime,
+    rt: &Base,
     selectors: &[String],
 ) -> Result<ContextCreationAuthorization, OrbitError> {
     if selectors.is_empty() {
@@ -181,7 +182,7 @@ pub(crate) fn ensure_context_selectors_exist(
         return Ok(());
     }
 
-    let roots = context_selector_roots(rt)?;
+    let roots = context_selector_roots(rt.base())?;
 
     selectors.iter().try_for_each(|selector| {
         ensure_selector_resolves(selector, &roots).map_err(SelectorRejection::into_error)
@@ -191,7 +192,7 @@ pub(crate) fn ensure_context_selectors_exist(
 /// Authorize missing files with an existing parent while retaining strict
 /// validation for every other selector.
 pub(crate) fn authorize_files_with_existing_parents(
-    rt: &OrbitRuntime,
+    rt: &Base,
     selectors: &[String],
 ) -> Result<ContextCreationAuthorization, OrbitError> {
     let mut authorization = ContextCreationAuthorization::default();
@@ -243,7 +244,7 @@ pub(crate) fn ensure_context_selectors_exist_for_task_write(
         return Ok((Vec::new(), authorization));
     }
 
-    let roots = context_selector_roots(rt)?;
+    let roots = context_selector_roots(rt.base())?;
     let relax_missing = roots.caller_worktree.is_some()
         && match owner_run_id {
             Some(run_id) => run_owns_task(rt, run_id, task_id)?,
@@ -301,7 +302,7 @@ fn run_owns_task(rt: &OrbitRuntime, run_id: &str, task_id: &str) -> Result<bool,
 }
 
 /// Resolve the checkouts this call may validate selectors against.
-fn context_selector_roots(rt: &OrbitRuntime) -> Result<ContextSelectorRoots, OrbitError> {
+fn context_selector_roots(rt: &Base) -> Result<ContextSelectorRoots, OrbitError> {
     let paths = rt.paths();
     if unbound_explicit_data_dir(paths, rt.workspace_runtime_binding().is_some()) {
         return Err(OrbitError::InvalidInput(format!(

@@ -474,10 +474,12 @@ pub(super) fn decision_fields(
                     )));
                 }
             };
-            super::set_decision_rule_auto(runtime, &rule, auto, &operator())?;
+            super::set_decision_rule_auto(runtime.base(), &rule, auto, &operator())?;
             Ok(Outcome::Answer(json!({ "rule": rule, "auto": auto })))
         }
-        DecisionVerb::ChannelList => super::list_decision_channels(runtime).map(Outcome::Channels),
+        DecisionVerb::ChannelList => {
+            super::list_decision_channels(runtime.base()).map(Outcome::Channels)
+        }
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke
         | DecisionVerb::ChannelRotateKey => {
@@ -488,9 +490,11 @@ pub(super) fn decision_fields(
             }
             let channel = required("channel")?;
             match verb {
-                DecisionVerb::ChannelRevoke => super::revoke_decision_channel(runtime, &channel),
+                DecisionVerb::ChannelRevoke => {
+                    super::revoke_decision_channel(runtime.base(), &channel)
+                }
                 DecisionVerb::ChannelRotateKey => {
-                    super::rotate_decision_channel_key(runtime, &channel)
+                    super::rotate_decision_channel_key(runtime.base(), &channel)
                 }
                 _ => {
                     let human = required("human")?;
@@ -510,7 +514,7 @@ pub(super) fn decision_fields(
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
                     super::register_decision_channel_with_dkim_requirement(
-                        runtime,
+                        runtime.base(),
                         &channel,
                         &human,
                         &plugin,

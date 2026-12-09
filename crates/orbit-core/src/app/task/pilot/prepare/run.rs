@@ -107,11 +107,11 @@ impl<'a> Prep<'a> {
             input,
         } = request;
         let fail = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-        let workspace_root = requested_workspace_root(runtime, action, input)?;
+        let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
         let claim = crate::app::port::TaskAutomation(runtime)
             .state_claim(input)
             .map_err(fail)?;
-        let source = resolve_source_snapshot(runtime, action, input, &workspace_root)?;
+        let source = resolve_source_snapshot(runtime.base(), action, input, &workspace_root)?;
         if let Some(claim) = &claim
             && (source.as_ref().map(|s| &s.source_revision) != Some(&claim.member.source.commit)
                 || input.get("task_ids") != Some(&json!(claim.task_ids())))
@@ -312,7 +312,7 @@ impl<'a> Prep<'a> {
             crate::app::task::pilot::source::INSPECTION_PROOF_KEY: true,
             "source": source.map(SourceSnapshot::to_json).unwrap_or_else(|| {
                 json!({
-                    "base_branch": requested_base_branch(self.runtime, self.input),
+                    "base_branch": requested_base_branch(self.runtime.base(), self.input),
                     "source_ref": Value::Null,
                     "source_revision": Value::Null,
                     "fast_forwarded": false,
@@ -335,7 +335,12 @@ impl<'a> Prep<'a> {
             "pr_forge_refusal": excluded
                 .by_reason
                 .contains_key(PR_FORGE_REMOTE_MISSING)
-                .then(|| self.forge.require(self.runtime).err().map(|error| error.to_string()))
+                .then(|| {
+                    self.forge
+                        .require(self.runtime.base())
+                        .err()
+                        .map(|error| error.to_string())
+                })
                 .flatten(),
         })
     }

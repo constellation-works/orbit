@@ -23,6 +23,7 @@ use crate::app::experiment::overlay::instruction_role;
 use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
 };
+use crate::runtime::Base;
 
 /// The label of the per-protocol view.
 const PER_PROTOCOL_LABEL: &str = "per-protocol (delivered runs only)";
@@ -117,7 +118,7 @@ pub fn experiment_readout(
     }
     readout
         .warnings
-        .extend(crew_pool_mismatches(rt, &record, &observed.tasks)?);
+        .extend(crew_pool_mismatches(rt.base(), &record, &observed.tasks)?);
     Ok(readout)
 }
 
@@ -130,7 +131,7 @@ pub fn experiment_readout(
 /// a historical mismatch. When no admission pool was recorded, the
 /// task is reported `crew_mismatch_unavailable` instead.
 fn crew_pool_mismatches(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     record: &ExperimentRecord,
     tasks: &[TaskOutcome],
 ) -> Result<Vec<ReadoutWarning>, OrbitError> {

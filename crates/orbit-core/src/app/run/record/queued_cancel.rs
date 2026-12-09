@@ -130,7 +130,7 @@ fn complete_queued_cancel(
     super::action::mark_cancelled_pipeline_state(rt, &cancelled)?;
     super::action::settle_child_dispatches_on_cancel(rt, &cancelled, request, 0)?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::JobRunCancelled {
             job_id: cancelled.job_id.clone(),
             run_id: run_id.to_string(),

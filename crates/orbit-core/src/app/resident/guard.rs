@@ -38,6 +38,7 @@ use super::due::cycle_grant;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::auto_approval_opted_out;
+use crate::runtime::Base;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 std::thread_local! {
@@ -206,7 +207,7 @@ pub(super) fn resident_cycle_home_target(
 ) -> Option<FederatedWorkspaceTarget> {
     let catalog = rt.workspace_catalog()?;
     let store = rt.sqlite_store().ok()?;
-    let current_ids = canonical_workspace_ids(rt).ok()?;
+    let current_ids = canonical_workspace_ids(rt.base()).ok()?;
     catalog
         .resolve_scope(&WorkspaceScope::AllRegistered)
         .ok()?
@@ -224,7 +225,7 @@ pub(super) fn resident_cycle_home_target(
 /// Canonical workspace IDs for this runtime (its partition ID plus, when
 /// bound to a registered checkout, its logical catalog ID and partition
 /// ID). Never includes checkout basenames or registered names.
-pub(super) fn canonical_workspace_ids(rt: &OrbitRuntime) -> Result<BTreeSet<String>, OrbitError> {
+pub(super) fn canonical_workspace_ids(rt: &Base) -> Result<BTreeSet<String>, OrbitError> {
     let mut ids = BTreeSet::from([rt.workspace_id()?]);
     if let Some(binding) = rt.workspace_runtime_binding() {
         ids.insert(binding.logical_workspace_id.clone());
@@ -235,7 +236,7 @@ pub(super) fn canonical_workspace_ids(rt: &OrbitRuntime) -> Result<BTreeSet<Stri
 
 #[cfg(unix)]
 pub(crate) fn resident_workspace_is_local(rt: &OrbitRuntime, selector: &str) -> bool {
-    canonical_workspace_ids(rt)
+    canonical_workspace_ids(rt.base())
         .is_ok_and(|ids| !ids.is_disjoint(&resident_workspace_ids(rt, selector)))
 }
 
@@ -249,7 +250,7 @@ pub(super) fn resident_workspace_ids(rt: &OrbitRuntime, selector: &str) -> BTree
     if selector.is_empty() {
         return BTreeSet::new();
     }
-    let own_ids = canonical_workspace_ids(rt).unwrap_or_default();
+    let own_ids = canonical_workspace_ids(rt.base()).unwrap_or_default();
     if own_ids.contains(selector) {
         return own_ids;
     }
@@ -287,7 +288,7 @@ pub(super) fn live_cycle_home_grant_local(
         .ok()?
         .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
         .and_then(|live| cycle_grant(&history, &live.cycle))?;
-    Some((canonical_workspace_ids(rt).ok()?, grant))
+    Some((canonical_workspace_ids(rt.base()).ok()?, grant))
 }
 
 pub(crate) fn live_cycle_home_grant(
@@ -348,7 +349,7 @@ pub(crate) fn resident_cycle_drain_status_allowed(
         return Ok(false);
     };
     let covered = covered_workspaces_from_grant(rt, home_ids, &grant);
-    let current_ids = canonical_workspace_ids(rt)?;
+    let current_ids = canonical_workspace_ids(rt.base())?;
     if current_ids.is_disjoint(&covered) {
         return Err(refused(
             "resident_scope_refused",
@@ -539,9 +540,9 @@ fn check_resident_cycle_grant_for(
                 "this run holds no live resident cycle; it may only read",
             )
         })?;
-    let allowed = covered_workspaces_from_grant(rt, canonical_workspace_ids(rt)?, &grant);
+    let allowed = covered_workspaces_from_grant(rt, canonical_workspace_ids(rt.base())?, &grant);
     if cross_workspace {
-        let target_ids = canonical_workspace_ids(target)?;
+        let target_ids = canonical_workspace_ids(target.base())?;
         if target_ids.is_disjoint(&allowed) {
             let target_label = target.workspace_label();
             return Err(refused(
@@ -608,7 +609,7 @@ fn check_resident_cycle_grant_for(
                 crate::app::run::validate_resident_job_call(target, tool, input)?;
             }
             if right == ResidentRight::Config {
-                super::ResidentConfigCalls(target).validate(input)?;
+                super::ResidentConfigCalls(target.base()).validate(input)?;
             }
         }
         ResidentCallClass::PromoteTask => {

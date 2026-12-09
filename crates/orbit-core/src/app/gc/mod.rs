@@ -178,7 +178,7 @@ impl App for GcApp {
             )?),
             Command::Tmp { confirm } => Outcome::Tmp(gc_tmp(runtime, confirm)?),
             Command::Deployments { confirm, keep } => {
-                Outcome::Deployments(gc_deployments(runtime, confirm, keep)?)
+                Outcome::Deployments(gc_deployments(runtime.base(), confirm, keep)?)
             }
             Command::Audit {
                 confirm,

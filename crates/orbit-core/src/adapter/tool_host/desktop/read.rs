@@ -181,7 +181,7 @@ fn task(
     )?;
     let mut value = serde_json::to_value(snapshot)
         .map_err(crate::app::tool_fields::serialize_error("desktop task"))?;
-    if let Some(url) = crate::runtime::task_permalink_url(runtime, &id) {
+    if let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &id) {
         value["url"] = serde_json::Value::String(url);
     }
     for (field, offset) in [

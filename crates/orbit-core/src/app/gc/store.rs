@@ -23,6 +23,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::runtime::Base;
 use crate::runtime::host_resource::accuracy::ACCURACY_FORECASTS_KEPT;
 use crate::runtime::host_resource::profile::RESOURCE_HISTORY_DELIVERIES_PER_KEY;
 use crate::{OrbitError, OrbitRuntime};
@@ -252,7 +253,7 @@ struct RetentionPass {
     legacy_ids: Option<Vec<String>>,
 }
 
-fn retention_days(rt: &OrbitRuntime) -> Result<RetentionDays, OrbitError> {
+fn retention_days(rt: &Base) -> Result<RetentionDays, OrbitError> {
     let config = orbit_config::ResolvedConfig::load(
         &orbit_common::Env::capture(),
         &orbit_config::ConfigRoots::new(rt.global_root(), rt.shared_root()),
@@ -274,7 +275,7 @@ fn retention_pass(
     source: RetentionIdSource,
 ) -> Result<RetentionPass, OrbitError> {
     let workspace_id = rt.workspace_id()?;
-    let Some(registered) = registered_workspace_ids(rt)? else {
+    let Some(registered) = registered_workspace_ids(rt.base())? else {
         return Ok(RetentionPass {
             workspace_id,
             legacy_ids: None,
@@ -306,7 +307,7 @@ pub fn gc_audit(
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<AuditGcReport, OrbitError> {
-    let days = resolve_override(retention_days, self::retention_days(rt)?.audit)?;
+    let days = resolve_override(retention_days, self::retention_days(rt.base())?.audit)?;
     let cutoff = cutoff_for(days)?;
     let store = rt.sqlite_store()?;
     let pass = retention_pass(rt, RetentionIdSource::RunAudit)?;
@@ -347,7 +348,7 @@ pub fn gc_audit(
             rows_removed,
         });
     }
-    let blobs = sweep_audit_blobs(rt, &store, apply, workspace_scope, cutoff)?;
+    let blobs = sweep_audit_blobs(rt.base(), &store, apply, workspace_scope, cutoff)?;
     Ok(AuditGcReport {
         apply,
         retention_days: days,
@@ -380,7 +381,7 @@ pub fn gc_runs(
 ) -> Result<RunGcReport, OrbitError> {
     let days = match retention_days {
         Some(days) => days,
-        None => self::retention_days(rt)?.runs,
+        None => self::retention_days(rt.base())?.runs,
     };
     if days < 30 {
         return Err(OrbitError::InvalidInput(
@@ -531,7 +532,7 @@ pub fn gc_journal(
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<JournalGcReport, OrbitError> {
-    let days = resolve_override(retention_days, self::retention_days(rt)?.journal)?;
+    let days = resolve_override(retention_days, self::retention_days(rt.base())?.journal)?;
     let cutoff = cutoff_for(days)?;
     let store = rt.sqlite_store()?;
     let pass = retention_pass(rt, RetentionIdSource::CommitJournal)?;
@@ -573,7 +574,7 @@ pub fn gc_journal(
 /// Reclaimable audit, run-state and blob bytes under the configured
 /// windows, without scanning blob references.
 pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverview, OrbitError> {
-    let days = retention_days(rt)?;
+    let days = retention_days(rt.base())?;
     let audit_cutoff = cutoff_for(days.audit)?;
     let store = rt.sqlite_store()?;
     let audit_pass = retention_pass(rt, RetentionIdSource::RunAudit)?;
@@ -691,7 +692,7 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
 /// root that no remaining row names. A plan skips the rows the prune
 /// would delete, so both modes count the same blobs.
 fn sweep_audit_blobs(
-    rt: &OrbitRuntime,
+    rt: &Base,
     store: &Store,
     apply: bool,
     scope: RetentionWorkspaceScope<'_>,
@@ -772,7 +773,7 @@ fn sweep_audit_blobs(
 /// Catalog ids, checkout ids, and each readable checkout's partition id.
 /// `Ok(None)` means the set could not be confirmed, so the caller must not
 /// treat any other id as unregistered.
-fn registered_workspace_ids(runtime: &OrbitRuntime) -> Result<Option<HashSet<String>>, OrbitError> {
+fn registered_workspace_ids(runtime: &Base) -> Result<Option<HashSet<String>>, OrbitError> {
     let path = orbit_registry::workspace_registry::registry_path_for(&runtime.global_root());
     if !path.is_file() {
         tracing::warn!(

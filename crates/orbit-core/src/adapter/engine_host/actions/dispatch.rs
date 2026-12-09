@@ -12,6 +12,7 @@ use crate::app::resident;
 use crate::app::run::attach_script_files;
 use crate::app::task;
 use crate::app::task::pilot as task_pilot;
+use crate::runtime::Base;
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
@@ -166,8 +167,10 @@ pub(crate) fn run_deterministic(
             }))
         }
         // Publish only this workspace, with an explicit successful skip when unbound.
-        CoreDeterministicAction::TaskPublication => crate::app::task::run_task_publication(runtime)
-            .map_err(|error| DispatchError::action_failed(action, error.to_string())),
+        CoreDeterministicAction::TaskPublication => {
+            crate::app::task::run_task_publication(runtime.base())
+                .map_err(|error| DispatchError::action_failed(action, error.to_string()))
+        }
         // The opt-in daily retention sweep: audit rows and blobs, then old
         // terminal runs' pipeline state, settled applied journal rows, and
         // stored backlog forecasts under their retention windows.
@@ -238,7 +241,7 @@ pub(crate) fn run_deterministic(
         // ADR-0223: a drain resolves only the active runtime's canonical ship
         // input, never another registered workspace's.
         CoreDeterministicAction::ResolveWorkspaceShipInput => {
-            resolve_workspace_ship_input(runtime, action)
+            resolve_workspace_ship_input(runtime.base(), action)
         }
         // Materialize the workspace backlog for auto-dispatch.
         // Filters by `status: backlog`. In automatic mode, drops any backlog
@@ -525,10 +528,7 @@ fn plugin_tool_call(
     .map_err(|error| DispatchError::action_failed(action, error.to_string()))
 }
 
-fn resolve_workspace_ship_input(
-    runtime: &OrbitRuntime,
-    action: &str,
-) -> Result<Value, DispatchError> {
+fn resolve_workspace_ship_input(runtime: &Base, action: &str) -> Result<Value, DispatchError> {
     let mode = workspace_ship_mode(runtime);
     let mut input = crate::app::run::build_ship_input(
         mode,

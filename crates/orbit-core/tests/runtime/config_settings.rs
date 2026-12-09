@@ -401,7 +401,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
     assert_eq!(minutes["global_only"], json!(false));
     assert_eq!(minutes["read_only_reason"], Value::Null);
 
-    let global_view = config::file_view(&runtime, ConfigScope::Global).expect("global view");
+    let global_view = config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
     assert_eq!(
         row(&global_view, "review.minutes")["reach"],
         json!({"state": "overridden", "workspace_value": 120, "equals_global": false})
@@ -429,7 +429,7 @@ fn settings_rows_report_built_in_fallback_equality_and_global_reach() {
     assert_eq!(global_view["crew_tables"], json!([]));
 
     let workspace_view =
-        config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
     let minutes = row(&workspace_view, "review.minutes");
     assert_eq!(
         minutes["fallback"],
@@ -563,7 +563,7 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
         let effective = config::effective_view(&runtime).expect("effective view");
         let effective_row = row(&effective, key);
         let workspace_view =
-            config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+            config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
         let workspace_row = row(&workspace_view, key);
         assert_eq!(
             effective_row["equals"]["global"],
@@ -585,7 +585,8 @@ fn settings_fallback_and_equality_use_admitted_global_values() {
         );
         assert_eq!(workspace_row["fallback"], effective_row["fallback"]);
         assert_eq!(effective_row["fallback"]["layer"], json!(fallback_layer));
-        let global_view = config::file_view(&runtime, ConfigScope::Global).expect("global view");
+        let global_view =
+            config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
         let reach = &row(&global_view, key)["reach"];
         assert_eq!(reach["state"], json!("overridden"));
         assert_eq!(
@@ -635,7 +636,7 @@ fn settings_global_facts_keep_workspace_admission_context() {
     assert_eq!(review["equals"]["global"], json!(true));
     assert_eq!(review["fallback"]["value"], json!(["terra"]));
     let workspace_view =
-        config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
     assert_eq!(
         row(&workspace_view, "workflow.purpose_crews.review")["equals"]["global"],
         json!(true)
@@ -680,13 +681,13 @@ fn a_plugin_only_workspace_file_leaves_global_security_keys_in_effect() {
     .clone();
     assert_eq!(pass["source"]["layer"], json!("global"));
     assert_eq!(pass["fallback"]["layer"], json!("built-in"));
-    let global_view = config::file_view(&runtime, ConfigScope::Global).expect("global view");
+    let global_view = config::file_view(runtime.base(), ConfigScope::Global).expect("global view");
     assert_eq!(
         row(&global_view, "execution.env.pass")["reach"],
         json!({"state": "in-effect"})
     );
     let workspace_view =
-        config::file_view(&runtime, ConfigScope::Workspace).expect("workspace view");
+        config::file_view(runtime.base(), ConfigScope::Workspace).expect("workspace view");
     assert_eq!(
         workspace_view["layers"]["execution_not_inherited"],
         json!(false),

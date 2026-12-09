@@ -12,6 +12,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::schedule_hold_in;
+use crate::runtime::Base;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
@@ -77,10 +78,7 @@ pub(super) fn host_os_exclusion(
 /// The exclusion for a task whose `requires_labels` this host does not
 /// carry. Shared by automatic selection and the explicit ship override, like
 /// [`host_os_exclusion`].
-pub(super) fn host_labels_exclusion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<BacklogTaskExclusion> {
+pub(super) fn host_labels_exclusion(runtime: &Base, task: &Task) -> Option<BacklogTaskExclusion> {
     let reason = crate::unit::host_label::task_host_labels_wait(runtime, task)?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
@@ -316,7 +314,7 @@ pub(super) fn pilot_hold_exclusion(
                 BacklogTaskExclusionReason::NativeOsRequired,
                 hold.wait_on(
                     task,
-                    crate::runtime::host_os(runtime),
+                    crate::runtime::host_os(runtime.base()),
                     runtime.automation_machine_identity(),
                 )?,
             ),

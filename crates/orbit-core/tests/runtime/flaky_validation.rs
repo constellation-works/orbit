@@ -45,7 +45,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     assert_eq!(runtime.paths().repo_root, repo);
     assert_eq!(runtime.paths().orbit_dir, workspace);
     assert_eq!(runtime.global_root(), global);
-    assert_eq!(orbit_core::runtime::data_root(&runtime), workspace);
+    assert_eq!(orbit_core::runtime::data_root(runtime.base()), workspace);
     assert_eq!(runtime.local_root(), workspace);
     let mut record = FlakyValidation {
         command: "make ci-test-affected".into(),
@@ -95,7 +95,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     let store = FrictionStore::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(&runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed = store.list(&FrictionListFilter::default()).unwrap();

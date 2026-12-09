@@ -256,7 +256,7 @@ fn run_commands(
     commands: &[String],
 ) -> Result<Vec<RequiredValidationRun>, OrbitError> {
     let checkout_id = format!("{run_id}-{side}");
-    let checkout = task::create_recovery_checkout(runtime, &checkout_id, commit)?;
+    let checkout = task::create_recovery_checkout(runtime.base(), &checkout_id, commit)?;
     // The lease records what built the checkout's host validation target, so
     // worktree GC can reclaim it once the checkout is gone, never while held.
     let runs = (!runtime.validation_env_policy().build_output_env.is_empty())
@@ -277,7 +277,7 @@ fn run_commands(
                 .collect::<Result<Vec<_>, _>>()
         });
     // The checkout is this run's own scratch; remove it whatever happened.
-    let cleanup = task::remove_recovery_checkout(runtime, &checkout_id);
+    let cleanup = task::remove_recovery_checkout(runtime.base(), &checkout_id);
     let runs = runs?;
     cleanup?;
     Ok(runs)

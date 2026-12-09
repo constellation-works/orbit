@@ -5,12 +5,13 @@ use orbit_common::storage::timestamp::parse_stored_timestamp;
 
 use super::pull::format_age;
 use crate::app::doctor::*;
+use crate::runtime::Base;
 
 /// Warn when an enabled cron routine's last success is older than three times
 /// its schedule interval. A routine that has never succeeded is judged from
 /// the cursor baseline. Disabled, paused, and non-cron routines are quiet.
 pub(in crate::app::doctor) fn doctor_check_routine_freshness(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     host: &dyn Host,
 ) -> WorkspaceDoctorResult {
     const CHECK: &str = "routine-freshness";

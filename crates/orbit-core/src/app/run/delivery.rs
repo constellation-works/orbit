@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::run::{DEFAULT_JOB_FILES, is_default_job_name, shipped_job_spec};
+use crate::runtime::Base;
 use crate::runtime::stored::locks::parse_task_ids;
 
 const MAX_CACHED_FORGE_REMOTES: usize = 16;
@@ -143,7 +144,7 @@ impl PrForgeCheck {
     /// Refuse with [`OrbitError::PrForgeRemoteMissing`] when no remote of the
     /// checkout names a network host. Remotes that cannot be read are not
     /// evidence of a missing forge: delivery then reports what it finds.
-    pub(crate) fn require(&self, runtime: &OrbitRuntime) -> Result<(), OrbitError> {
+    pub(crate) fn require(&self, runtime: &Base) -> Result<(), OrbitError> {
         match self.0.get_or_init(|| missing_forge_remote(runtime)) {
             Some(remotes) => Err(OrbitError::PrForgeRemoteMissing {
                 remotes: remotes.clone(),
@@ -156,7 +157,7 @@ impl PrForgeCheck {
 /// The refusal PR delivery from this checkout would meet at admission, or
 /// `None` when a remote names a network host (or the remotes cannot be
 /// read). Doctor reports the same verdict admission enforces.
-pub fn pr_forge_refusal(rt: &OrbitRuntime) -> Option<OrbitError> {
+pub fn pr_forge_refusal(rt: &Base) -> Option<OrbitError> {
     PrForgeCheck::default().require(rt).err()
 }
 
@@ -182,7 +183,7 @@ pub(crate) fn resolve_admitted_delivery_route(
         )?;
     }
     if route.opens_pull_request() {
-        forge.require(rt)?;
+        forge.require(rt.base())?;
     }
     Ok(route)
 }
@@ -193,7 +194,7 @@ pub(crate) fn resolve_admitted_delivery_route(
 /// further identified: GitHub Enterprise hosts and SSH host aliases are
 /// known only to `gh` and `ssh`, so any network host is given the benefit
 /// of the doubt and only a remote set that cannot reach a forge is refused.
-fn missing_forge_remote(rt: &OrbitRuntime) -> Option<String> {
+fn missing_forge_remote(rt: &Base) -> Option<String> {
     let repo_root = &rt.paths().repo_root;
     let env = orbit_common::Env::capture();
     let config_stamp = GitRemoteConfigStamp::capture(repo_root, &env);

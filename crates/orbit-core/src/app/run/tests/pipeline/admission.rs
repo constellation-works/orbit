@@ -37,7 +37,7 @@ fn definition_snapshot_refuses_external_internal_and_dangling_symlinks() {
 
     for target in [&outside, &inside, &missing] {
         std::os::unix::fs::symlink(target, &path).unwrap();
-        crate::app::run::read_run_definition_snapshot(&runtime, run_id)
+        crate::app::run::read_run_definition_snapshot(runtime.base(), run_id)
             .expect_err("a snapshot symlink must never supply a definition or catalog fallback");
         assert!(
             std::fs::symlink_metadata(&path)

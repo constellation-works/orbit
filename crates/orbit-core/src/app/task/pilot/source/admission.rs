@@ -3,15 +3,12 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git, run_git_within};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Catch a revision passed as a branch before any crew partition is submitted.
 /// Exact origin refs take precedence over local revision resolution, including
 /// when a hex-named branch points somewhere other than the commit it resembles.
-pub fn validate_task_pilot_base_branch(
-    rt: &OrbitRuntime,
-    base_branch: &str,
-) -> Result<(), OrbitError> {
+pub fn validate_task_pilot_base_branch(rt: &Base, base_branch: &str) -> Result<(), OrbitError> {
     let workspace = &rt.paths().repo_root;
     let branch = base_branch.trim();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch).trim();

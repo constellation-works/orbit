@@ -62,7 +62,8 @@ impl Host<'_> {
 
         let git_hold = is_git_object_link_escape_held(&run);
         if git_hold
-            && (!stopped || crate::runtime::git_protection_unresolved(self.runtime).is_some())
+            && (!stopped
+                || crate::runtime::git_protection_unresolved(self.runtime.base()).is_some())
         {
             // Keep the batch pending until a rescan of the registered
             // checkout succeeds; a scan that fails for another reason proves

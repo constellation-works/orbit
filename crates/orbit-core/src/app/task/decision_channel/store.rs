@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::registration::ChannelRegistration;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::paths::decision_channel_store_dir;
 use crate::runtime::plugin::sandbox_mask::{decision_channel_store_masked, not_visible};
 
@@ -33,7 +33,7 @@ thread_local! {
     static STORE_WRITE_HOOK: StoreWriteHook = const { std::cell::RefCell::new(None) };
 }
 
-pub(super) fn decision_channel_store(rt: &OrbitRuntime) -> Result<ChannelStoreFile, OrbitError> {
+pub(super) fn decision_channel_store(rt: &Base) -> Result<ChannelStoreFile, OrbitError> {
     let Some((path, body)) = read_store_file(&rt.global_root(), STORE_FILE)? else {
         return Ok(empty_store());
     };
@@ -46,7 +46,7 @@ pub(super) fn decision_channel_store(rt: &OrbitRuntime) -> Result<ChannelStoreFi
 }
 
 pub(super) fn lock_decision_channel_store(
-    rt: &OrbitRuntime,
+    rt: &Base,
 ) -> Result<ReportScopedFileLockGuard, OrbitError> {
     lock_store_file(&rt.global_root(), "channels.lock", "decision channels")
 }
@@ -54,7 +54,7 @@ pub(super) fn lock_decision_channel_store(
 /// Callers hold `lock_decision_channel_store` across their whole
 /// read-modify-write; this writer does not take it again.
 pub(super) fn write_decision_channel_store(
-    rt: &OrbitRuntime,
+    rt: &Base,
     store: &ChannelStoreFile,
 ) -> Result<(), OrbitError> {
     let body = serde_json::to_string(store)

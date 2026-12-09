@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Base;
 
 const INITIAL_DELAY: Duration = Duration::minutes(10);
 
@@ -93,7 +94,7 @@ pub(crate) fn pull_auth_incident(
         .unwrap_or_else(Utc::now);
     let account = crew.account().map(ToOwned::to_owned);
     let relogin_hint = match &account {
-        Some(account) => account_relogin_hint(rt, account),
+        Some(account) => account_relogin_hint(rt.base(), account),
         None => probe.as_ref().map_or_else(
             || relogin_hint(&provider),
             |probe| probe.relogin_hint.clone(),
@@ -226,7 +227,7 @@ pub(crate) fn recover_pull_auth_exclusions(
         if !reserved {
             continue;
         }
-        let crew_env = auth_probe_crew_env(rt, account.as_deref());
+        let crew_env = auth_probe_crew_env(rt.base(), account.as_deref());
         let outcome = run_auth_probe(
             &rt.engine_host(),
             &provider,
@@ -286,10 +287,7 @@ pub(crate) fn recover_pull_auth_exclusions(
 /// used, or none for the provider's default login, which runs on the
 /// shared environment. A crew account this host no longer defines probes
 /// with none.
-fn auth_probe_crew_env(
-    rt: &OrbitRuntime,
-    account: Option<&str>,
-) -> Vec<orbit_types::identity::CrewEnvVar> {
+fn auth_probe_crew_env(rt: &Base, account: Option<&str>) -> Vec<orbit_types::identity::CrewEnvVar> {
     account
         .and_then(|account| rt.settings().crews().get(account))
         .map(|crew| crew.env.clone())
@@ -298,7 +296,7 @@ fn auth_probe_crew_env(
 
 /// What renews a crew account's credential: the variables its
 /// `[crews.<name>] env` passes, by name only.
-pub(crate) fn account_relogin_hint(rt: &OrbitRuntime, account: &str) -> String {
+pub(crate) fn account_relogin_hint(rt: &Base, account: &str) -> String {
     let entries = rt
         .settings()
         .crews()

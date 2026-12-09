@@ -131,16 +131,19 @@ pub(crate) fn get_task_decision_requests_for_scan(
                 derive,
             },
             &|receipt| {
-                crate::app::task::pilot::task_pilot_audit_with_reader(rt, id, receipt, &|path| {
-                    match row.artifacts.iter().find(|file| file.path == path) {
+                crate::app::task::pilot::task_pilot_audit_with_reader(
+                    rt.base(),
+                    id,
+                    receipt,
+                    &|path| match row.artifacts.iter().find(|file| file.path == path) {
                         Some(file) => rt
                             .stores()
                             .task_artifacts()
                             .read_manifest_artifact(id, file)
                             .map(Some),
                         None => Ok(None),
-                    }
-                })
+                    },
+                )
             },
         )?;
         Ok((requests, observed_at))

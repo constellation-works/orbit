@@ -20,10 +20,10 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES};
 use crate::app::auto_task::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask};
 use crate::app::routine::{DEFAULT_ROUTINE_FILES, RETIRED_ROUTINE_FILES};
+use crate::runtime::Base;
 
 // `orbit-config` admits policy names against its own lists; these keep them
 // equal to the embedded asset tables, so a default added or retired here
@@ -111,7 +111,7 @@ impl SeedingPolicyExclusions {
 
 /// This workspace's seeding policies, read from the config layers this
 /// runtime resolves (`seeding.routines`, `seeding.auto_tasks`).
-pub fn runtime_seeding_policies(rt: &OrbitRuntime) -> Result<WorkspaceSeedingPolicies, OrbitError> {
+pub fn runtime_seeding_policies(rt: &Base) -> Result<WorkspaceSeedingPolicies, OrbitError> {
     workspace_seeding_policies(&rt.global_root(), &rt.shared_root())
 }
 

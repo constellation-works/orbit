@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use super::path::path_cell;
 use crate::app::task;
+use crate::runtime::Base;
 use crate::runtime::OrbitRuntime;
 
 /// Fields a crew table carries, in the order a crew row renders them.
@@ -639,10 +640,7 @@ fn label_for(section: Option<ConfigSection>, key: &str) -> String {
 /// The registered base branch and ship mode delivery actually reads, plus
 /// whether `workflow.base_branch` agrees with it. Null for an unregistered
 /// checkout, which is what makes the strip absent rather than empty.
-pub(super) fn workspace_binding_json(
-    runtime: &OrbitRuntime,
-    values: &[EffectiveConfigValue],
-) -> JsonValue {
+pub(super) fn workspace_binding_json(runtime: &Base, values: &[EffectiveConfigValue]) -> JsonValue {
     let Some(binding) = runtime.workspace_runtime_binding() else {
         return JsonValue::Null;
     };

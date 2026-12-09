@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
 use crate::runtime::run_input::singular_task_id_from_input;
 
 // Compatibility shim: the commit-pinned readers moved to
@@ -125,7 +126,7 @@ impl<'a> LazyRevision<'a> {
 /// pilot notes are configured, keeping prompts byte-identical and emitting
 /// no audit event. Never fails the pilot.
 pub(crate) fn pilot_notes_for_activity(
-    rt: &OrbitRuntime,
+    rt: &Base,
     activity_name: &str,
     input: &Value,
 ) -> Option<PilotNotesResolution> {
@@ -234,7 +235,7 @@ pub(crate) fn tag_instructions_for_activity(
         None => {
             let mut revision = LazyRevision::new(|| task::run_base_revision(rt, run_id));
             select_tag_instructions_uncapped(&tags, |tag| {
-                resolve_tag_instruction(rt, tag, role, &mut revision)
+                resolve_tag_instruction(rt.base(), tag, role, &mut revision)
             })
         }
     }
@@ -248,7 +249,7 @@ pub(crate) fn tag_instructions_for_activity(
 /// claim's authoritative base: the last-fetched origin ref for PR delivery,
 /// or the local base for local delivery.
 pub(crate) fn captured_tag_instructions(
-    rt: &OrbitRuntime,
+    rt: &Base,
     ship: &AdmissionShipContract,
 ) -> CapturedTagInstructions {
     let mut pairs = DEFAULT_TAG_INSTRUCTIONS
@@ -305,7 +306,7 @@ pub(crate) fn captured_tag_instructions(
 /// mapped workspace file, nothing when the mapping is `false`, or else
 /// Orbit's shipped default.
 fn resolve_tag_instruction(
-    rt: &OrbitRuntime,
+    rt: &Base,
     tag: &str,
     role: TagInstructionRole,
     revision: &mut LazyRevision<'_>,
@@ -382,7 +383,7 @@ pub(crate) fn claimed_tag_instructions(rt: &OrbitRuntime) -> Option<CapturedTagI
 /// admission. An unavailable authoritative ref is a refusal, never another
 /// branch or this checkout's unrelated HEAD.
 pub(crate) fn claim_base_revision(
-    rt: &OrbitRuntime,
+    rt: &Base,
     ship: &AdmissionShipContract,
 ) -> Result<String, String> {
     let base = ship.base_branch.trim();

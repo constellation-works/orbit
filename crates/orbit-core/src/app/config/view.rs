@@ -14,6 +14,7 @@ use super::row::{
     CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, environment_hash,
     file_sections, fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
 };
+use crate::runtime::Base;
 use crate::runtime::OrbitRuntime;
 
 /// Recent `file_view` resolutions. A dashboard alternates between its two
@@ -60,13 +61,13 @@ pub fn parse_config_scope(raw: &str) -> Option<ConfigScope> {
 pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
     let effective = load_effective_config(
         runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
+        &config_roots(runtime.base()),
     )?;
     let values = effective.values();
     let global_file = config_layer_file(&runtime.global_root())?;
     let workspace_file = config_layer_file(&runtime.shared_root())?;
     let workspace_file_exists = workspace_file.exists;
-    let execution_not_inherited = execution_not_inherited(runtime, &workspace_file);
+    let execution_not_inherited = execution_not_inherited(runtime.base(), &workspace_file);
 
     let sections = effective_sections(values);
     Ok(json!({
@@ -81,12 +82,12 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
             "execution_not_inherited": execution_not_inherited,
             "not_inherited_keys": not_inherited_keys(values),
         },
-        "workspace_binding": workspace_binding_json(runtime, values),
+        "workspace_binding": workspace_binding_json(runtime.base(), values),
         "sections": sections,
         "crews": crew_rows(runtime, values),
         "crews_enumerated": true,
         "crew_purposes": super::purpose::crew_purposes_view(values),
-        "paths": path_rows_json(runtime, None),
+        "paths": path_rows_json(runtime.base(), None),
         "crew_fields": CREW_FIELDS,
         "write_scope_default": ConfigScope::Workspace.label(),
         "workspace_file_exists": workspace_file_exists,
@@ -94,7 +95,11 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
         // the review switches resolve from the files this view just read.
         "review": crate::app::review::review_switches_view(
             runtime,
-            &orbit_config::ResolvedConfig::load(runtime.execution_env_policy().process_env(), &config_roots(runtime))?.operation,
+            &orbit_config::ResolvedConfig::load(
+                runtime.execution_env_policy().process_env(),
+                &config_roots(runtime.base()),
+            )?
+            .operation,
             chrono::Utc::now(),
         ),
     }))
@@ -109,7 +114,7 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
 /// value, a global row's reach into the bound workspace. Those facts need
 /// both layers to load; when they do not, they are null and the file itself
 /// still renders, so a broken layer stays repairable from here.
-pub fn file_view(runtime: &OrbitRuntime, scope: ConfigScope) -> Result<JsonValue, OrbitError> {
+pub fn file_view(runtime: &Base, scope: ConfigScope) -> Result<JsonValue, OrbitError> {
     let global_file = config_layer_file(&runtime.global_root())?;
     let workspace_file = config_layer_file(&runtime.shared_root())?;
     let file = match scope {
@@ -256,7 +261,7 @@ pub fn key_catalog() -> &'static JsonValue {
 
 /// The layered value of one key before a write, so the audit record can name
 /// what the edit replaced.
-pub(super) fn effective_value(runtime: &OrbitRuntime, key: &str) -> Result<JsonValue, OrbitError> {
+pub(super) fn effective_value(runtime: &Base, key: &str) -> Result<JsonValue, OrbitError> {
     Ok(load_effective_config(
         runtime.execution_env_policy().process_env(),
         &config_roots(runtime),
@@ -294,7 +299,7 @@ fn store_resolution(key: FileViewResolutionKey, resolution: Arc<FileViewResoluti
 pub(super) fn crew_value(runtime: &OrbitRuntime, name: &str) -> Result<JsonValue, OrbitError> {
     let effective = load_effective_config(
         runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
+        &config_roots(runtime.base()),
     )?;
     Ok(crew_rows(runtime, effective.values())
         .into_iter()

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::model::{DECISION_CHANNEL_KEY_SECRET, DecisionChannelInfo};
 use super::token;
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
 /// One registration as stored. Deliberately not `Debug`: it holds keys.
@@ -57,7 +57,7 @@ impl ChannelRegistration {
 /// reaching here, and no tool maps to this method.
 #[cfg(feature = "test-support")]
 pub fn register_decision_channel(
-    rt: &OrbitRuntime,
+    rt: &Base,
     channel: &str,
     human: &str,
     plugin: &str,
@@ -78,7 +78,7 @@ pub fn register_decision_channel(
 /// submission must carry the raw message and pass core's own DKIM
 /// check, or it is refused and nothing is applied.
 pub fn register_decision_channel_with_dkim_requirement(
-    rt: &OrbitRuntime,
+    rt: &Base,
     channel: &str,
     human: &str,
     plugin: &str,
@@ -131,7 +131,7 @@ pub fn register_decision_channel_with_dkim_requirement(
 }
 
 /// This host's decision channels, by name, without key material.
-pub fn list_decision_channels(rt: &OrbitRuntime) -> Result<Vec<DecisionChannelInfo>, OrbitError> {
+pub fn list_decision_channels(rt: &Base) -> Result<Vec<DecisionChannelInfo>, OrbitError> {
     Ok(super::store::decision_channel_store(rt)?
         .channels
         .values()
@@ -142,7 +142,7 @@ pub fn list_decision_channels(rt: &OrbitRuntime) -> Result<Vec<DecisionChannelIn
 /// Revoke a channel immediately: its outstanding tokens stop
 /// verifying and every submission through it is refused.
 pub fn revoke_decision_channel(
-    rt: &OrbitRuntime,
+    rt: &Base,
     channel: &str,
 ) -> Result<DecisionChannelInfo, OrbitError> {
     let _lock = super::store::lock_decision_channel_store(rt)?;
@@ -166,7 +166,7 @@ pub fn revoke_decision_channel(
 /// (§4); one minted under the previous epoch is refused
 /// `token_consumed` — the previous key is retained only to say so.
 pub fn rotate_decision_channel_key(
-    rt: &OrbitRuntime,
+    rt: &Base,
     channel: &str,
 ) -> Result<DecisionChannelInfo, OrbitError> {
     let _lock = super::store::lock_decision_channel_store(rt)?;
@@ -201,7 +201,7 @@ pub fn rotate_decision_channel_key(
 }
 
 pub(super) fn active_registration(
-    rt: &OrbitRuntime,
+    rt: &Base,
     channel: &str,
 ) -> Result<ChannelRegistration, OrbitError> {
     let store = super::store::decision_channel_store(rt)?;
@@ -222,7 +222,7 @@ pub(super) fn active_registration(
     Ok(registration.clone())
 }
 
-fn mirror_channel_key(rt: &OrbitRuntime, plugin: &str, key_hex: &str) -> Result<(), OrbitError> {
+fn mirror_channel_key(rt: &Base, plugin: &str, key_hex: &str) -> Result<(), OrbitError> {
     let store = PluginSecretStore::new(&rt.global_root());
     store.put(
         plugin,

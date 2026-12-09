@@ -709,7 +709,7 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
 fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
     let fx = fixture();
     task::register_decision_channel(
-        &fx.runtime,
+        fx.runtime.base(),
         CHANNEL,
         HUMAN,
         PLUGIN,
@@ -744,7 +744,7 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
 fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
     let fx = fixture();
     task::register_decision_channel(
-        &fx.runtime,
+        fx.runtime.base(),
         CHANNEL,
         HUMAN,
         PLUGIN,

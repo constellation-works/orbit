@@ -7,12 +7,12 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 use std::path::PathBuf;
 
 use super::{Outcome, Publication, PublicationSource};
-use crate::OrbitRuntime;
 use crate::app::task::{
     PublicationInspectRequest, PublicationRestoreMode, PublicationRestoreRequest,
 };
+use crate::runtime::Base;
 
-pub(super) fn run(runtime: &OrbitRuntime, command: Publication) -> Result<Outcome, OrbitError> {
+pub(super) fn run(runtime: &Base, command: Publication) -> Result<Outcome, OrbitError> {
     match command {
         Publication::Publish { policy } => {
             let workspace_id = selected_workspace_id(runtime)?;
@@ -63,7 +63,7 @@ pub(super) fn run(runtime: &OrbitRuntime, command: Publication) -> Result<Outcom
 
 /// The bound publication's record, and the remote's snapshot once one was
 /// published.
-fn status(runtime: &OrbitRuntime) -> Result<Outcome, OrbitError> {
+fn status(runtime: &Base) -> Result<Outcome, OrbitError> {
     let workspace_id = selected_workspace_id(runtime)?;
     let registry = workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
         &runtime.global_root(),
@@ -96,19 +96,19 @@ fn status(runtime: &OrbitRuntime) -> Result<Outcome, OrbitError> {
     ))))
 }
 
-fn selected_workspace_id(runtime: &OrbitRuntime) -> Result<String, OrbitError> {
+fn selected_workspace_id(runtime: &Base) -> Result<String, OrbitError> {
     runtime
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone())
         .map_or_else(|| runtime.workspace_id(), Ok)
 }
 
-fn publication_cache(runtime: &OrbitRuntime) -> PathBuf {
+fn publication_cache(runtime: &Base) -> PathBuf {
     runtime.global_root().join("state").join("task-publication")
 }
 
 fn inspect_request(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     source: &PublicationSource,
     cache_leaf: &str,
 ) -> PublicationInspectRequest {
@@ -128,7 +128,7 @@ fn inspect_request(
 /// machine is the publication's authority and holds the workspace's owner
 /// checkout.
 fn assert_restore_authority(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     expected: &PublicationSource,
 ) -> Result<(), OrbitError> {
     let selected = selected_workspace_id(runtime)?;
