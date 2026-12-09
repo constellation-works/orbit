@@ -77,10 +77,12 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{},"error":null}'
         .expect("provider stdin blob");
     let effective_tools = events
         .into_iter()
-        .find_map(|event| match event.kind {
-            V2AuditEventKind::ToolAllowlistHarnessDelegated {
-                effective_tools, ..
-            } => Some(effective_tools),
+        .find_map(|event| match &event.kind {
+            V2AuditEventKind::ToolAllowlistHarnessDelegated { tools, .. } => {
+                let payload = serde_json::to_value(&event).expect("delegation payload");
+                assert!(payload.get("effective_tools").is_none());
+                Some(tools.clone())
+            }
             _ => None,
         })
         .expect("effective activity tools");
@@ -280,11 +282,11 @@ printf '%s\n' '{"schemaVersion":1,"status":"success","result":{"policy":"ok"},"e
         .into_iter()
         .find_map(|event| match event.kind {
             V2AuditEventKind::ToolAllowlistHarnessDelegated {
-                effective_tools,
+                tools,
                 tool_policy,
                 tool_disallow_list,
                 ..
-            } => Some((effective_tools, tool_policy, tool_disallow_list)),
+            } => Some((tools, tool_policy, tool_disallow_list)),
             _ => None,
         })
         .expect("tool allowlist audit event");

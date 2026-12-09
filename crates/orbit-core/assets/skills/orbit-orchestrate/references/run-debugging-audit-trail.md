@@ -18,12 +18,13 @@ orbit run events <run_id> --json | rg 'failed|error|recovery|cli.invocation|step
 
 ## Read Logs And Blobs
 
-Prefer `orbit run logs` for captured stdout/stderr. For raw blobs, map blob refs to `.orbit/state/audit/blobs/<first-two-hex>/<full-hash>`:
+Prefer `orbit run logs` for captured stdout/stderr. For other blob references, map the hash to `.orbit/state/audit/blobs/<first-two-hex>/<full-hash>` and read it through `gzip -cdf`, which also passes through legacy plain-text files.
 
 ```bash
 blob=<blob_ref>
-sed -n '1,220p' ".orbit/state/audit/blobs/${blob:0:2}/$blob"
-rg -n 'error|failed|panic|conflict|Validation|Outcome|execution_summary|git push|pr_open|rebase|ModelNotFound' .orbit/state/audit/blobs/<hh>/<blob>
+blob_path=".orbit/state/audit/blobs/${blob:0:2}/$blob"
+gzip -cdf < "$blob_path" | sed -n '1,220p'
+gzip -cdf < "$blob_path" | rg -n 'error|failed|panic|conflict|Validation|Outcome|execution_summary|git push|pr_open|rebase|ModelNotFound'
 ```
 
 Never paste huge transcripts to the human; summarize the decisive lines and name the blob/command source.

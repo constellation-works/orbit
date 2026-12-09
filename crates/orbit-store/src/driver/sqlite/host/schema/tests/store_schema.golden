@@ -648,3 +648,10 @@ v107 consensus_lease_elected_term
 
 v108 compressed_terminal_pipeline
 
+v109 prune_unused_command_audit_indexes
+- ["index","idx_audit_events_actor","audit_events","CREATE INDEX idx_audit_events_actor\n            ON audit_events(actor_kind, actor_id)"]
+- ["index","idx_audit_events_plugin_name","audit_events","CREATE INDEX idx_audit_events_plugin_name\n            ON audit_events(plugin_name)"]
+- ["index","idx_audit_events_self_reported_actor","audit_events","CREATE INDEX idx_audit_events_self_reported_actor\n            ON audit_events(self_reported_actor)"]
+- ["index","idx_audit_events_task_id","audit_events","CREATE INDEX idx_audit_events_task_id\n            ON audit_events(task_id)"]
+- ["index","idx_audit_events_trace_id","audit_events","CREATE INDEX idx_audit_events_trace_id\n            ON audit_events(trace_id)"]
+

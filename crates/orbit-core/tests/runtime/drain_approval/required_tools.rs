@@ -171,13 +171,13 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
             V2AuditEventKind::ToolAllowlistHarnessDelegated {
                 task_ids,
                 requested_tools,
-                effective_tools,
+                tools,
                 omitted_requirement_notes,
                 tool_disallow_list,
                 ..
             } if task_ids == std::slice::from_ref(&task.id) => Some((
                 requested_tools,
-                effective_tools,
+                tools,
                 omitted_requirement_notes,
                 tool_disallow_list,
             )),

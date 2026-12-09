@@ -24,6 +24,7 @@ sqlite = ["dep:rusqlite"]
 orbit-types = { path = "../orbit-types" }
 base64.workspace = true
 chrono.workspace = true
+flate2.workspace = true
 rusqlite = { workspace = true, optional = true }
 fs2.workspace = true
 getrandom.workspace = true

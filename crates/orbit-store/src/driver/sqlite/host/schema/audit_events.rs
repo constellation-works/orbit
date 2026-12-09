@@ -5,6 +5,20 @@ use rusqlite::Connection;
 
 use super::introspect::{add_column_if_missing, table_exists, table_has_column};
 
+/// Drop indexes on projected command-audit fields without lookup predicates.
+pub(super) fn apply_prune_unused_command_audit_indexes(
+    conn: &Connection,
+) -> Result<(), OrbitError> {
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS idx_audit_events_task_id;
+         DROP INDEX IF EXISTS idx_audit_events_trace_id;
+         DROP INDEX IF EXISTS idx_audit_events_actor;
+         DROP INDEX IF EXISTS idx_audit_events_self_reported_actor;
+         DROP INDEX IF EXISTS idx_audit_events_plugin_name;",
+    )
+    .map_err(sqlite_store_error)
+}
+
 /// v7 `trusted_mcp_audit_provenance` migration (ORB-10228): additive trusted
 /// workspace, caller/process, transport, capability-set, session/call, and
 /// lease correlation for command-audit rows. Existing rows remain untouched

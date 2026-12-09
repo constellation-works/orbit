@@ -993,6 +993,13 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Breaking,
         apply: job_run_states::apply_compressed_terminal_pipeline,
     },
+    Migration {
+        version: 109,
+        name: "prune_unused_command_audit_indexes",
+        // Existing queries and uniqueness constraints do not depend on these indexes.
+        compat: MigrationCompatibility::Additive,
+        apply: audit_events::apply_prune_unused_command_audit_indexes,
+    },
 ];
 
 #[cfg(test)]
