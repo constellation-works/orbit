@@ -163,13 +163,19 @@ diagnostic names the interpreter selected from `PATH` and gives the setup steps.
 
 [check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) in `make ci-fast` rejects Rust source
 names matched by `.github/codeql/codeql-config.yml`'s `paths-ignore`, reporting
-the file and pattern. It checks tracked and non-ignored untracked sources,
-excluding `tests/`, `examples/` and `benches/`. Other matches need a direct
-`#[cfg(test)]` or `#[cfg(feature = "test-support")]` on every declaring module;
-the latter is the existing feature for helpers enabled from dev-dependencies.
-This naming guard fails closed for indirect or composite cfg gates and
-unrecognized module layouts: use a filename that CodeQL includes in those
-cases. Its behavioral fixtures run in [test-codeql-production-paths.py](../../scripts/codeql/test-codeql-production-paths.py).
+the file and pattern. It checks tracked and non-ignored untracked sources. A source is
+exempt as a Cargo test target only when it is under `tests/`, `examples/` or
+`benches/` directly beneath a directory containing `Cargo.toml`; a directory with
+one of those names elsewhere, such as `src/tests/`, is not exempt by name alone.
+Other matches need a test-only proof for every declaration that leads to the
+source: a direct `#[cfg(test)]` or `#[cfg(feature = "test-support")]` gate qualifies
+(the latter is the existing feature for helpers enabled from dev-dependencies).
+The checker also recognizes composite `all(...)` gates when at least one condition
+requires tests, and `any(...)` gates only when every alternative requires tests;
+these rules apply recursively to nested gates. Declarations inside a test-only
+module inherit its proof. Unsupported gates and unrecognized module layouts fail
+closed, so use a filename that CodeQL includes in those cases. The behavioral
+fixtures run in [test-codeql-production-paths.py](../../scripts/codeql/test-codeql-production-paths.py).
 
 ### Pilot origin fixtures
 
