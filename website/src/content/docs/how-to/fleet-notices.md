@@ -120,9 +120,24 @@ notices instead: up to 20 notices in the mandate's scope, in every state. Open
 notices come first, then the retained closed and expired ones, and every kind
 is included, status lines too. Each body is cut to 600 characters, and each
 entry shows its `status`. Notices not quoted are counted in `notices_omitted`,
-but the brief gives no ID for any of them. Find one with a targeted list:
-`orbit notice list --status all`, or `--status closed` or `--status expired`,
-because the default `open` leaves out ended notices. Then read its full body
-with `orbit notice show <notice-id>` in the notice's home workspace (the one
-you posted it from). Over MCP, the same steps use `orbit.notice.list` and
+but the brief gives no ID for any of them. A list runs against one workspace
+only — that workspace's notices plus same-owner globals — so a resident based
+in workspace A still misses a workspace-local notice homed in covered
+workspace B. Repeat the targeted list in each covered workspace:
+
+```bash
+orbit --workspace <name|ws_*|checkout-path> notice list --status all   # or closed, expired
+```
+
+Use `--status all`, `--status closed` or `--status expired`, because the
+default `open` leaves out ended notices. The selector is a registered name, a
+`ws_*` ID or a checkout path; running the same list from that workspace's
+checkout works too. Then read its full body with the returned ID in the
+notice's actual home workspace, even when someone else posted it:
+
+```bash
+orbit --workspace <home> notice show <notice-id>
+```
+
+Over MCP, the same steps pass `workspace` to `orbit.notice.list` and
 `orbit.notice.show`.
