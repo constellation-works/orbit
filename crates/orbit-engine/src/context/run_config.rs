@@ -83,6 +83,29 @@ impl RunSettings {
             .copied()
     }
 
+    /// `commands` with `workflow.post_sync_check_commands` ahead of them when
+    /// base synchronization `rewritten` the candidate [ORB-34199]; otherwise
+    /// `commands` unchanged. A check the list also names runs once, at its
+    /// post-sync position. Validation and the completion retry's receipt
+    /// check both derive the executed list here, so they cannot disagree.
+    pub fn validation_commands(&self, rewritten: bool, commands: Vec<String>) -> Vec<String> {
+        if !rewritten {
+            return commands;
+        }
+        let mut checks = Vec::new();
+        for check in &self.post_sync_check_commands {
+            if !checks.contains(check) {
+                checks.push(check.clone());
+            }
+        }
+        let required: Vec<String> = commands
+            .into_iter()
+            .filter(|command| !checks.contains(command))
+            .collect();
+        checks.extend(required);
+        checks
+    }
+
     /// The resolved repository root path, or the standard unavailable error
     /// when this host supplies none.
     pub fn repo_root(&self) -> Result<&str, OrbitError> {

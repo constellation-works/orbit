@@ -6,6 +6,8 @@ pub(super) mod base_wait;
 pub(super) mod mutation;
 #[path = "completion/policy.rs"]
 pub(super) mod policy;
+#[path = "completion/post_sync.rs"]
+pub(super) mod post_sync;
 #[path = "completion/prerequisite.rs"]
 pub(super) mod prerequisite;
 

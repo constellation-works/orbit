@@ -456,21 +456,8 @@ fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
     input: &Value,
     commands: Vec<String>,
 ) -> Vec<String> {
-    if input.get("base_synchronized").and_then(Value::as_bool) != Some(true) {
-        return commands;
-    }
-    let mut checks = Vec::new();
-    for check in &host.run_settings().post_sync_check_commands {
-        if !checks.contains(check) {
-            checks.push(check.clone());
-        }
-    }
-    let required: Vec<String> = commands
-        .into_iter()
-        .filter(|command| !checks.contains(command))
-        .collect();
-    checks.extend(required);
-    checks
+    let rewritten = input.get("base_synchronized").and_then(Value::as_bool) == Some(true);
+    host.run_settings().validation_commands(rewritten, commands)
 }
 
 /// Attribute every path the candidate changed since `ownership_base` to the
