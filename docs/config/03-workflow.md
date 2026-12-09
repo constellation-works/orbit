@@ -406,11 +406,13 @@ Regression-risk prompt marks were removed [ORB-22806]: implement and review prom
 `workflow.explore.enabled`, `workflow.explore.max_calls_per_run`,
 `workflow.explore.max_concurrent_per_run`, `workflow.explore.timeout_seconds`,
 `workflow.explore.max_answer_bytes`, and `workflow.purpose_crews.explorer`
-are deprecated and ignored. Existing files still load with a warning; remove
-these keys with `orbit doctor --fix-retired-config-keys`, which backs up each
-affected file first, or delete the lines by hand from the `config.toml` that
-sets them. Explorer delegation and its MCP tool have been removed. Stored runs
-and experiment readouts remain readable.
+are now unknown settings: their window closed on 2026-12-07, and nothing reads
+their values. Existing files still load with the unknown-key warning, and
+`orbit config get` and `set` report an unknown key. Remove these keys with
+`orbit doctor --fix-retired-config-keys`, which backs up each affected file
+first, or delete the lines by hand from the `config.toml` that sets them.
+Explorer delegation and its MCP tool have been removed. Stored runs and
+experiment readouts remain readable.
 
 ### Deprecated `workflow.agent_corpus`
 

@@ -14,7 +14,7 @@ cover renamed, ignored and fixed-bound keys and what each becomes.
 
 | Removed feature | Leftovers to delete | Replacement | Recognized until |
 |---|---|---|---|
-| Explorer and agent invocation | `[workflow.explore]` table; `workflow.purpose_crews.explorer`; `agent-invoke` in `machine.mcp.toolsets` and any `--toolset`. `orbit run agent` and the `orbit.agent.invoke` tool are gone; stored runs and experiment readouts stay readable. | None in Orbit: use task workflows or a provider CLI. | No date set; warns until a later release makes it an error |
+| Explorer and agent invocation | `[workflow.explore]` table; `workflow.purpose_crews.explorer`; `agent-invoke` in `machine.mcp.toolsets` and any `--toolset`. `orbit run agent` and the `orbit.agent.invoke` tool are gone; stored runs and experiment readouts stay readable. | None in Orbit: use task workflows or a provider CLI. | 2026-12-07 (window closed; now an unknown key) for the config keys; `agent-invoke` has no date set and still warns |
 | Crew ladder | `[workflow.crew_ladder]` table. `orbit agents ladder` is gone. | Route each tier with `workflow.<tier>_complexity_crews`; compare crews with [experiments](configuration-experiments.md#experiments). | 2026-12-07 (window closed; now an unknown key) |
 | Regression-risk prompt marks | `[workflow.regression_risk]` table, including `record_sites` | None. Task riskiness scores use fixed defaults: a 30-day window, at least 5 done tasks. | 2026-12-07 (window closed; now an unknown key) |
 | Pilot explore brief | `[workflow.explore_brief]` table | None. Existing `explore-brief.json` artifacts stay readable. | 2026-12-07 (window closed; now an unknown key) |

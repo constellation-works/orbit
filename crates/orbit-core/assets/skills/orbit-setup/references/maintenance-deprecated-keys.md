@@ -39,7 +39,6 @@ boolean value is rewritten in place and the key kept.
 | `crew_memory.enabled` | Remove the ignored key. | At least 2026-12-22 08:00 UTC |
 | `workflow.system_crew` | Nothing; system work draws from the `workflow.<tier>_complexity_crews` pools. | None stated |
 | `workflow.validation_env.login_shell`, `workflow.validation_env.interactive` | Nothing; required validation always probes the interactive login shell, falling back to a login shell. | 2026-12-08 |
-| `workflow.explore.*`, `workflow.purpose_crews.explorer` | Nothing; see the Explorer row in the removed-features table. | No date set |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
 
 ### Deprecated `workflow.agent_corpus`

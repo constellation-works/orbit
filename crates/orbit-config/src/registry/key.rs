@@ -25,32 +25,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         "ignored: crew memory has been retired. Remove this key",
     ),
     (
-        // compat-until: 2026-12-07 (1bd67f79b9b9)
-        "workflow.explore.enabled",
-        "ignored: explorer delegation was removed; remove this key",
-    ),
-    (
-        "workflow.explore.max_answer_bytes",
-        "ignored: explorer delegation was removed; remove this key",
-    ),
-    (
-        "workflow.explore.max_calls_per_run",
-        "ignored: explorer delegation was removed; remove this key",
-    ),
-    (
-        "workflow.explore.max_concurrent_per_run",
-        "ignored: explorer delegation was removed; remove this key",
-    ),
-    (
-        "workflow.explore.timeout_seconds",
-        "ignored: explorer delegation was removed; remove this key",
-    ),
-    (
-        // compat-until: 2026-12-07 (1bd67f79b9b9)
-        "workflow.purpose_crews.explorer",
-        "ignored: explorer delegation was removed; remove this key",
-    ),
-    (
         // compat-until: 2026-11-03 (499c63001662)
         "operation.review_minutes",
         "translated to review.minutes, now the limit for one candidate's before-PR review; \

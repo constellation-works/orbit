@@ -1707,7 +1707,7 @@ fn retry_handoff_cli_selects_its_explicit_owner_and_refuses_missing_operator() {
 
 /// Retired explorer settings must not invalidate a workspace or restore a pool.
 #[test]
-fn legacy_explorer_configuration_is_ignored_with_a_warning() {
+fn retired_explorer_configuration_loads_as_unknown_keys() {
     let fixture = Fixture::new();
     std::fs::write(
         fixture.work.join(".orbit/config.toml"),
@@ -1723,10 +1723,7 @@ explorer = ["deleted-crew"]
 "#,
     )
     .expect("write legacy configuration");
-    let output = fixture.run_output(
-        &["config", "show", "--all", "--json"],
-        &[("RUST_LOG", "warn")],
-    );
+    let output = fixture.run_output(&["config", "show", "--all", "--json"], &[]);
     assert!(
         output.status.success(),
         "legacy configuration still loads: {output:?}"
@@ -1739,23 +1736,5 @@ explorer = ["deleted-crew"]
             .any(|key| key.starts_with("workflow.explore.")
                 || key == "workflow.purpose_crews.explorer"),
         "retired settings must have no effective values"
-    );
-    let warnings = String::from_utf8_lossy(&output.stderr);
-    for key in [
-        "workflow.explore.enabled",
-        "workflow.explore.max_calls_per_run",
-        "workflow.explore.max_concurrent_per_run",
-        "workflow.explore.timeout_seconds",
-        "workflow.explore.max_answer_bytes",
-        "workflow.purpose_crews.explorer",
-    ] {
-        assert!(
-            warnings.contains(key),
-            "legacy key needs a deprecation warning: {key}: {warnings}"
-        );
-    }
-    assert!(
-        warnings.contains("deprecated") && warnings.contains("ignored"),
-        "{warnings}"
     );
 }
