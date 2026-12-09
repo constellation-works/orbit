@@ -51,9 +51,9 @@ for the operator to accept or ignore; nothing is applied.
 `fixtures/planted.json` is a synthetic export with a planted `ui`
 split (+20 for one crew); the report prints that leaf and emits a
 `ui` type. `fixtures/no-effect.json` has no planted effect and
-yields no suggestion:
+yields no suggestion. Run both from the repository root, like the commands in [Run](#run):
 
 ```sh
-python3 scripts/crew-risk/type-discovery/crew_type_discovery.py fixtures/planted.json
-python3 scripts/crew-risk/type-discovery/crew_type_discovery.py fixtures/no-effect.json
+python3 scripts/crew-risk/type-discovery/crew_type_discovery.py scripts/crew-risk/type-discovery/fixtures/planted.json
+python3 scripts/crew-risk/type-discovery/crew_type_discovery.py scripts/crew-risk/type-discovery/fixtures/no-effect.json
 ```
