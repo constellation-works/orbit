@@ -394,7 +394,8 @@ where
 /// list may not compile, so the checks run first and a failure stops delivery
 /// through the same repair path as any required command. A candidate that
 /// synchronization left untouched, or an unset setting, adds nothing, and a
-/// check the required list already names runs once.
+/// check the required list also names runs once, at its post-sync position
+/// ahead of the required-only commands.
 fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
@@ -405,11 +406,15 @@ fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
     }
     let mut checks = Vec::new();
     for check in &host.run_settings().post_sync_check_commands {
-        if !commands.contains(check) && !checks.contains(check) {
+        if !checks.contains(check) {
             checks.push(check.clone());
         }
     }
-    checks.extend(commands);
+    let required: Vec<String> = commands
+        .into_iter()
+        .filter(|command| !checks.contains(command))
+        .collect();
+    checks.extend(required);
     checks
 }
 

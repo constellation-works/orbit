@@ -23,6 +23,10 @@ struct Candidate {
     checkout: Checkout,
     base_sha: String,
     trace: PathBuf,
+    /// The post-sync check command, for a required list that also names it.
+    check: String,
+    /// A required-only command that always fails, after tracing itself.
+    guard: String,
 }
 
 impl Candidate {
@@ -39,6 +43,7 @@ impl Candidate {
             trace.display()
         );
         let required = format!("printf 'required\\n' >> '{}'", trace.display());
+        let guard = format!("printf 'guard\\n' >> '{}'; exit 1", trace.display());
         host.set_required_commands(&[&required]);
         host.set_post_sync_checks(&[&check]);
         commit_file(&checkout.path, "lib.rs", "fn feature() {}\n");
@@ -48,6 +53,8 @@ impl Candidate {
             checkout,
             base_sha: setup["base_sha"].as_str().unwrap().to_string(),
             trace,
+            check,
+            guard,
         }
     }
 
@@ -132,6 +139,58 @@ fn an_unsynchronized_candidate_runs_no_check() {
     );
 }
 
+/// A check the required list also names runs once, at its post-sync position
+/// ahead of the required-only commands, so a failing required guard listed
+/// first cannot hide the compiler's diagnosis.
+fn an_overlapping_check_runs_first_and_once() {
+    isolated_in(
+        module_path!(),
+        "an_overlapping_check_runs_first_and_once",
+        || {
+            let mut candidate = Candidate::new();
+            let (check, guard) = (candidate.check.clone(), candidate.guard.clone());
+            candidate.host.set_required_commands(&[&guard, &check]);
+            candidate.rebase_onto_new_base("base.rs");
+            let error = candidate
+                .validate(Some(true))
+                .expect_err("the rebased tree does not build");
+            assert!(error.to_string().contains("E0063"), "{error}");
+            assert!(!candidate.take_trace().contains(&"guard".to_string()));
+
+            // Repeated required entries collapse into the one post-sync run.
+            fs::remove_file(candidate.checkout.path.join("lib.rs")).unwrap();
+            git(&candidate.checkout.path, &["commit", "-qam", "drop lib"]);
+            let required = format!("printf 'required\\n' >> '{}'", candidate.trace.display());
+            candidate
+                .host
+                .set_required_commands(&[&check, &required, &check]);
+            candidate.validate(Some(true)).expect("the tree builds");
+            assert_eq!(candidate.take_trace(), ["check", "required"]);
+        },
+    );
+}
+
+/// An unchanged base keeps the required list as written, overlap included.
+fn an_unsynchronized_candidate_keeps_the_required_order() {
+    isolated_in(
+        module_path!(),
+        "an_unsynchronized_candidate_keeps_the_required_order",
+        || {
+            let candidate = Candidate::new();
+            let (check, guard) = (candidate.check.clone(), candidate.guard.clone());
+            candidate.host.set_required_commands(&[&check, &guard]);
+            candidate
+                .validate(Some(false))
+                .expect_err("the guard fails after the check");
+            // A failing command is re-run once to classify it, so only the
+            // order of first runs is the contract.
+            let trace = candidate.take_trace();
+            assert_eq!(trace[..2], ["check", "guard"], "{trace:?}");
+            assert_eq!(trace.iter().filter(|line| *line == "check").count(), 1);
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn post_sync_check_contracts() {
@@ -148,6 +207,14 @@ fn post_sync_check_contracts() {
             (
                 "an_unsynchronized_candidate_runs_no_check",
                 an_unsynchronized_candidate_runs_no_check,
+            ),
+            (
+                "an_overlapping_check_runs_first_and_once",
+                an_overlapping_check_runs_first_and_once,
+            ),
+            (
+                "an_unsynchronized_candidate_keeps_the_required_order",
+                an_unsynchronized_candidate_keeps_the_required_order,
             ),
         ]);
     });
