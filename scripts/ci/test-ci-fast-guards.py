@@ -5849,6 +5849,22 @@ class RustSourceTestItemTests(unittest.TestCase):
                 self.assertNotIn("hook", stripped)
                 self.assertEqual(len(stripped), len(source))
 
+    def test_gated_closure_argument_includes_its_parameter_list(self):
+        cases = {
+            "multi-parameter": "fn g() { call(#[cfg(test)] |x, y| x + y + HIDDEN(), PROD_A()); PROD_B(); }",
+            "move": "fn g() { call(#[cfg(test)] move |x, y| HIDDEN(x, y), PROD_A()); PROD_B(); }",
+            "typed generic": "fn g() { call(#[cfg(test)] |m: Map<K, V>, y| HIDDEN(m, y), PROD_A()); PROD_B(); }",
+            "pattern": "fn g() { call(PROD_A(), #[cfg(test)] |(a, b), [c, d]| HIDDEN(a), last); PROD_B(); }",
+            "empty": "fn g() { call(#[cfg(test)] || HIDDEN(), PROD_A()); PROD_B(); }",
+        }
+        for name, source in cases.items():
+            with self.subTest(name):
+                stripped = self.strip(source)
+                self.assertNotIn("HIDDEN", stripped)
+                self.assertIn("PROD_A()", stripped)
+                self.assertIn("PROD_B()", stripped)
+                self.assertEqual(len(stripped), len(source))
+
     def test_gated_item_runs_to_its_block_or_semicolon(self):
         stripped = self.strip(
             "#[cfg(test)] fn f<A, B>(a: A) where A: X, B: Y { HIDDEN(); }\n"
