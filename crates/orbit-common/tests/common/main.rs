@@ -17,6 +17,7 @@ mod governance;
 mod migration;
 #[path = "mechanisms/observability.rs"]
 mod observability;
+mod pricing;
 #[cfg(unix)]
 #[path = "mechanisms/process.rs"]
 mod process;
@@ -527,13 +528,11 @@ mod durability_syncs {
     }
 }
 
-use chrono::DateTime;
 use chrono::Utc;
 use fs2::FileExt;
 use orbit_common::ClaimRefusalKind;
 use orbit_common::OrbitError;
 use orbit_common::StorageLayer;
-use orbit_common::derive_cost_usd;
 use orbit_common::fs::directory_lock::DirectoryLockOptions;
 use orbit_common::fs::directory_lock::with_directory_lock_options;
 use orbit_common::fs::generation::Access;
@@ -610,7 +609,6 @@ use orbit_types::task::ArtifactManifestV2;
 use orbit_types::task::TaskCommentRowV2;
 use orbit_types::task::TaskEnvelopeV2;
 use orbit_types::task::TaskEventRowV2;
-use orbit_types::telemetry::TokenUsage;
 use serde_json::Value;
 use serde_json::json;
 use std::cell::Cell;
@@ -685,8 +683,6 @@ include!("jsonl_agent_feed.rs");
 include!("lock_wait.rs");
 
 include!("new_private_file.rs");
-
-include!("pricing.rs");
 
 #[cfg(unix)]
 include!("process_group_liveness.rs");

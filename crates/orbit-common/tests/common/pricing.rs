@@ -1,5 +1,10 @@
-//  Embedded model pricing through the public lookup boundary. This separate
-//  area binary exercises the shipped table without process or state fixtures.
+//  Embedded model pricing through the public lookup boundary. This module of the
+//  common area binary exercises the shipped table without process or state fixtures.
+
+use chrono::DateTime;
+use chrono::Utc;
+use orbit_common::derive_cost_usd;
+use orbit_types::telemetry::TokenUsage;
 
 #[test]
 fn sonnet_5_5_prices_exclusive_token_buckets_from_launch_onward() {
@@ -455,12 +460,22 @@ fn gpt_5_6_sol_moves_to_standard_rates_at_the_november_22_cutoff() {
         "a 272,001-token gpt-5.6-sol request before the cutoff prices at the October tier",
     );
     assert_cost(
-        derive_cost_usd("gpt-5.6-sol", cutoff, &long, Some(std::slice::from_ref(&long))),
+        derive_cost_usd(
+            "gpt-5.6-sol",
+            cutoff,
+            &long,
+            Some(std::slice::from_ref(&long)),
+        ),
         2.765_01,
         "a 272,001-token gpt-5.6-sol request at the cutoff prices at the $10/$45 tier",
     );
     assert_cost(
-        derive_cost_usd("gpt-5.6-sol", cutoff, &short, Some(std::slice::from_ref(&short))),
+        derive_cost_usd(
+            "gpt-5.6-sol",
+            cutoff,
+            &short,
+            Some(std::slice::from_ref(&short)),
+        ),
         1.39,
         "a 272,000-token gpt-5.6-sol request at the cutoff stays at standard short-context rates",
     );
