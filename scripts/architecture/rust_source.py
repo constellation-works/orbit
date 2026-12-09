@@ -222,7 +222,9 @@ ITEM_KEYWORD = re.compile(
 FURTHER_ATTRIBUTE = re.compile(r"\s*#\s*\[")
 VISIBILITY = re.compile(r"\s*(?:pub\b\s*(?:\([^()]*\))?\s*)?")
 ELEMENT_DELIMITER = re.compile(r"[;,{(\[)}\]<>]")
-CONTINUES_AFTER_BLOCK = re.compile(r"[,;)}\]?.]|else\b")
+CLOSURE_START = re.compile(r"\s*(?:(?:async|move|static)\b\s*)*\|")
+CLOSURE_PARAM_DELIMITER = re.compile(r"[|(\[{]")
+CONTINUES_AFTER_BLOCK =re.compile(r"[,;)}\]?.]|else\b")
 
 
 def _bracket_parents(masked, positions):
@@ -261,6 +263,27 @@ def _generic_open(text, index):
         and text[index + 1:index + 2] not in ("=", "<")
 
 
+def _closure_params_end(masked, start):
+    """Offset just past the `|...|` parameter list of a closure starting at start, else start.
+
+    Commas inside the list do not separate elements, so an element that is a
+    closure must skip it before looking for its boundary.
+    """
+    match = CLOSURE_START.match(masked, start)
+    if match is None:
+        return start
+    index = match.end()
+    if masked.startswith("||", match.end() - 1):
+        return match.end() + 1
+    while True:
+        found = CLOSURE_PARAM_DELIMITER.search(masked, index)
+        if found is None:
+            return start
+        if found.group() == "|":
+            return found.end()
+        index = closing(masked, found.start()) + 1
+
+
 def _element_end(masked, start, parent):
     """Offset just past the field, parameter, argument, variant or statement at start.
 
@@ -269,7 +292,7 @@ def _element_end(masked, start, parent):
     expression after the block.
     """
     angle = 0
-    index = start
+    index = _closure_params_end(masked, start)
     while True:
         match = ELEMENT_DELIMITER.search(masked, index)
         if match is None:
