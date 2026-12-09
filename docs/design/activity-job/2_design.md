@@ -2373,7 +2373,7 @@ Read-only history does not need the same dependencies as live execution: retired
 - [ORB-22407] — Let claimed clean-base runs satisfy the no-diff check with admitted `already_resolved` selectors; the commit step settles them as `verified_already_resolved` and claim validation replays them.
 - [ORB-22486] — Stop non-auto-fix pr_complete at once on a `BLOCKED` head whose only running check is not policy-required; the rollup-only wait belongs to owner landing, and auto-fix keeps its bounded four-poll wait.
 - [ORB-22808] — Fix the run timeout ceiling at the smaller of time left and 45 minutes.
-- [ORB-22844] — Remove the verify_finding tool alongside the retired routines.
+- [ORB-22844] — Retire the `verify_finding` agent activity and its finding-verification pipeline.
 - [ORB-23301] — Carry fault and fault_evidence on final-recovery decisions.
 - [ORB-24328] — Admit a moved HEAD on a published review settlement for the exact final candidate.
 - [ORB-24639] — Keep older disallow-list response-correction activity copies loading: asset load admits a disallow list that omits a later mutating tool, and dispatch denies every mutating tool the list lacks.
