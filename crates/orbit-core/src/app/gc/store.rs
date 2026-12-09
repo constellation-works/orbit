@@ -164,7 +164,7 @@ pub struct ResourceMinutesRetentionReport {
 /// Stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`]
 /// in one workspace, and how many an apply removed. Each workspace always
 /// keeps its newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and its newest
-/// [`BACKLOG_FORECAST_KEPT_MATURE_PER_VERSION`] mature rows per model version.
+/// 60 mature rows per model version.
 #[derive(Debug, Clone, Serialize)]
 pub struct BacklogForecastRetentionReport {
     pub table: &'static str,
@@ -372,8 +372,7 @@ pub fn gc_audit(
 /// newest deliveries of each profile key and the newest forecasts, as do
 /// stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`],
 /// except each workspace's newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and
-/// its newest [`BACKLOG_FORECAST_KEPT_MATURE_PER_VERSION`] mature rows per
-/// model version.
+/// its newest 60 mature rows per model version.
 pub fn gc_runs(
     rt: &OrbitRuntime,
     apply: bool,
