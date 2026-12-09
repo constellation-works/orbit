@@ -324,6 +324,33 @@ class DashboardLastItemStretchTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.task_detail.write_text(original, encoding="utf-8")
 
+    def test_has_descendant_classes_do_not_hide_end_item_stretch(self):
+        original = self.task_detail.read_text(encoding="utf-8")
+        selectors = (
+            ".task-run-list :last-child:has(.task-run-error)",
+            ".task-run-list *:has(.task-run-error)",
+            ".task-run-list :last-child:has(:not(.task-run-error))",
+            ".row-detail .file-list :last-child:has(.cf-row)",
+            ".comments-panel .comment-thread :last-child:has(.comment-body)",
+        )
+        declarations = (
+            ("flex: 1", "lets a stacked item"),
+            ("height: 8rem", "gives a stacked item a fixed height"),
+        )
+        for selector in selectors:
+            for declaration, expected_error in declarations:
+                with self.subTest(selector=selector, declaration=declaration):
+                    self.task_detail.write_text(
+                        original + f"{selector} {{ {declaration}; }}\n",
+                        encoding="utf-8",
+                    )
+                    try:
+                        result = self.run_guard()
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn(expected_error, result.stderr)
+                    finally:
+                        self.task_detail.write_text(original, encoding="utf-8")
+
     def test_filtered_descendant_end_item_distinguishes_run_items(self):
         original = self.task_detail.read_text(encoding="utf-8")
         cases = (
