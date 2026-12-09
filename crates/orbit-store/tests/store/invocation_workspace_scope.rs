@@ -136,6 +136,9 @@ fn stored_sol_costs_preserve_history_and_reprice_from_the_august_21_cut() {
     };
     let old_cost = (334_291.0 * 5.0 + 13_090_560.0 * 0.5 + 41_263.0 * 30.0) / 1e6;
     let current_cost = (334_291.0 * 4.0 + 13_090_560.0 * 0.4 + 41_263.0 * 20.0) / 1e6;
+    // Reviewer decision 2026-12-08 [ORB-33998]: from the November 22 cutoff the
+    // standard $5 input, $0.50 cached read and $30 output rates apply again.
+    let standard_cost = (334_291.0 * 5.0 + 13_090_560.0 * 0.5 + 41_263.0 * 30.0) / 1e6;
     let mut cases = Vec::new();
     for (at, expected) in [
         ("2026-07-16T23:59:59.999999999Z", None),
@@ -173,10 +176,18 @@ fn stored_sol_costs_preserve_history_and_reprice_from_the_august_21_cut() {
         output: 5_000,
         ..Default::default()
     };
-    let long_premium = (50_000.0 * 4.0 + 350_000.0 * 0.4 + 5_000.0 * 10.0) / 1e6;
+    // The open 4/20 row still prices the instant before the cutoff; the
+    // standard $5/$30 rates and the $10/$1/$45 long-context tier apply from it.
+    let standard_long_premium = (50_000.0 * 5.0 + 350_000.0 * 0.5 + 5_000.0 * 15.0) / 1e6;
+    cases.push((
+        "2026-11-21T23:59:59.999999999Z",
+        observed.clone(),
+        Some(Vec::new()),
+        Some(current_cost),
+    ));
     for (requests, expected) in [
-        (Vec::new(), current_cost),
-        (vec![long_request], current_cost + long_premium),
+        (Vec::new(), standard_cost),
+        (vec![long_request], standard_cost + standard_long_premium),
     ] {
         cases.push((
             "2026-11-22T00:00:00Z",

@@ -194,30 +194,35 @@ For the exact model string `gpt-5.6-sol`, the August 21 changelog cut supersedes
 the earlier observation-only treatment (reviewer decision 2026-11-01, [ORB-20702]).
 The [August 21 changelog](https://developers.openai.com/api/docs/changelog) prices
 Sol at $4 input and $20 output, 20% and 33% lower, from that calendar date. It gives
-no time of day or timezone, so the row starts at `2026-08-21T00:00:00Z`. Three rows
+no time of day or timezone, so the row starts at `2026-08-21T00:00:00Z`. Four rows
 now cover the model. The July 30 row closes at that instant with its rates unchanged.
 The August 21 row runs to `2026-10-23T03:09:14.111507Z` at 4 input, 0.40 cached read,
 5.00 30m write, 5.00 1h fallback and 20 output. Its cache rates apply the caching
 guide's fixed ratios of input (10% and 125%) to the cut rate; no dated source gives a
-separate cache-rate change instant. The open row starts at `2026-10-23T03:09:14.111507Z`,
-the audit's first verified current-price observation. That boundary is an observation,
-not a verified provider change instant. The periods are half-open and do not overlap,
-so no invocation from August 21 onward is unpriced. The former September 22 gap and
-the July row's post-August-21 estimates no longer apply.
+separate cache-rate change instant. The next row starts at `2026-10-23T03:09:14.111507Z`,
+the audit's first verified current-price observation, not a verified provider change
+instant, and runs at the same rates to `2026-11-22T00:00:00Z`. That cutoff is the first
+instant after the changelog's promotion minimum (through November 21), chosen by
+reviewer decision 2026-12-08 [ORB-33998]. The last row is open from the cutoff. The
+periods are half-open and do not overlap, so no invocation from August 21 onward is
+unpriced. The former September 22 gap and the July row's post-August-21 estimates no
+longer apply.
 
 The [Sol model page](https://developers.openai.com/api/docs/models/gpt-5.6-sol)
 and [pricing table](https://developers.openai.com/api/docs/pricing), rechecked
-on October 23, document standard short-context USD/M rates of 4 input,
-0.40 cached input and 20 output. The [caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
+on October 23, showed 4 input, 0.40 cached input and 20 output. A December 7
+recheck of the same pages shows standard short-context rates of 5 input, 0.50
+cached input and 30 output, with no promotion wording. The [caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
 distinguishes 30-minute writes at 1.25 times input (5/M) from 12-hour writes at
-2.5 times input (10/M). The August 21 and open rows use the standard 30-minute
+2.5 times input (10/M). The August 21 and October 23 rows use the standard 30-minute
 write rate; their `cache_create_1h` rate of 5/M retains only the nonzero fallback
-for malformed legacy data. That Anthropic-named bucket does not represent OpenAI's 12-hour
-tier, which this table's token buckets cannot express. Fast, Ultrafast,
-long-context and 12-hour premiums are not approximated into the base row.
-The promotion continues at least through November 21; the row has no invented
-expiry or future reversion. All periods remain half-open, and persisted token
-history and provider-reported costs remain unchanged.
+for malformed legacy data. The standard row uses 6.25/M for writes, with its 1h
+fallback at the same value. That Anthropic-named bucket does not represent OpenAI's
+12-hour tier, which this table's token buckets cannot express. Fast, Ultrafast,
+long-context and 12-hour premiums are not approximated into the base row. The 272K
+long-context tier (10 input, 1.00 cached read, 12.50 30m write, 45 output) starts at
+the same cutoff, when the October 29 tier row closes. All periods remain half-open,
+and persisted token history and provider-reported costs remain unchanged.
 
 After [ORB-10581] / [Attribute managed execution cost to an explicit task orchestrator](../task-artifacts/4_decisions.md#attribute-managed-execution-cost-to-an-explicit-task-orchestrator), `GET /api/metrics/orchestrators?since=&until=` reports managed-execution accounting from one unbounded, half-open invocation-fact read captured at an `as_of` timestamp and scoped to the runtime workspace. Invocations recorded under other workspaces, or legacy rows without a resolved workspace, contribute to neither buckets nor normalized token totals. Each invocation's distinct linked task ids resolve against that workspace's canonical tasks and enter exactly one conservative bucket with precedence `missing task > unattributed task > one named orchestrator > shared named orchestrators`; duplicate links and multiple tasks owned by the same orchestrator do not multiply cost. Buckets retain all five token splits and separate provider, derived, and same-population comparable cost sums, counts, and delta. Missing provider values and unpriced/invalid derived values remain explicit counts, so partial sums are never presented as reconciled totals. Direct Codex/Claude orchestration sessions that do not emit managed invocation rows remain outside this endpoint.
 
