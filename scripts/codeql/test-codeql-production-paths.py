@@ -72,12 +72,40 @@ class ProductionPathsTests(unittest.TestCase):
                         subprocess.run(["git", "add", path], cwd=self.root, check=True, env=clean_env())
                     self.assert_excluded(path, pattern)
 
-    def test_non_excluded_production_and_test_target_directories_pass(self):
+    def test_non_excluded_production_and_cargo_test_targets_pass(self):
+        self.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n")
         for path in ("crates/demo/src/child.rs", "crates/demo/tests/child_test.rs",
-                     "crates/demo/src/tests/test_support.rs", "crates/demo/examples/child_test.rs",
+                     "crates/demo/tests/support/mod.rs", "crates/demo/examples/child_test.rs",
                      "crates/demo/benches/child_test.rs"):
             self.write(path, "fn fixture() {}\n")
         self.assert_passes()
+
+    def test_src_tests_directory_needs_a_test_only_cfg_proof(self):
+        self.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n")
+        path = "crates/demo/src/tests/child.rs"
+        self.write(path, "pub fn child() {}\n")
+        self.write("crates/demo/src/tests/mod.rs", "mod child;\n")
+        # The directory name alone proves nothing: no cfg, no declaration, a
+        # production declaration and a cfg that does not require `test` all fail.
+        for source in ("", "mod tests;\n", '#[cfg(not(test))]\nmod tests;\n',
+                       '#[cfg(any(test, unix))]\nmod tests;\n',
+                       '#[cfg_attr(test, cfg(test))]\nmod tests;\n'):
+            with self.subTest(source=source):
+                self.write("crates/demo/src/lib.rs", source)
+                self.assert_excluded(path, "**/tests/**")
+                self.assert_excluded("crates/demo/src/tests/mod.rs", "**/tests/**")
+        # The same modules pass once a direct or composite gate requires `test`,
+        # and a module declared in a gated module inherits the proof.
+        for gate in ("#[cfg(test)]", '#[cfg(feature = "test-support")]', "#[cfg(all(test, unix))]",
+                     '#[cfg(all(unix, feature = "test-support"))]', "#[cfg(any(test, test))]"):
+            with self.subTest(gate=gate):
+                self.write("crates/demo/src/lib.rs", f"{gate}\nmod tests;\n")
+                self.assert_passes()
+
+    def test_tests_directory_outside_a_cargo_target_is_not_exempt(self):
+        # No Cargo.toml beside the directory, so it is not a Cargo test target.
+        self.write("crates/demo/tests/child_test.rs", "fn fixture() {}\n")
+        self.assert_excluded("crates/demo/tests/child_test.rs", "**/tests/**")
 
     def test_direct_gates_and_owners_pass(self):
         owners = ("crates/demo/src/lib.rs", "crates/demo/src/main.rs",

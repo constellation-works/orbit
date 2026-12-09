@@ -8,8 +8,7 @@ set -euo pipefail
 # the crate's src tree.
 # An explicit path replaces the ordinary destination; only the actual candidate
 # file is registered.
-# Otherwise the file is never compiled, linted, or tested — see
-# docs/design/orbit-cleanup/orbitenginecleanup.md §1/§11.
+# Otherwise the file is never compiled, linted, or tested.
 #
 # Under the sibling-test layout (docs/design-patterns/test_layout.md), every
 # src/**/tests/*.rs file must likewise be declared by a reachable enclosing

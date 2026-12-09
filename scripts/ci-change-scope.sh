@@ -13,11 +13,15 @@
 #             reference page, so those prefixes are not a docs-only run.
 #             scripts/*/test-* self-tests execute or digest RELEASING.md,
 #             docs/runbooks/RB-15-release.md,
-#             npm/README.md and docs/agents/records/qa/path-leases-listener-sudo.md, and
+#             npm/README.md, docs/agents/records/qa/path-leases-listener-sudo.md and
+#             docs/design/task-pilot/specs/instruction-core.md (read by
+#             scripts/pilot-fixtures/test-pilot-fixtures.py), and
 #             ci-guardrails.sh selects its self-tests for docs/standards/*,
 #             AGENTS.md and CLAUDE.md (the vendored-standards guard); none of
 #             these are FILE_READERS entries, so each is not a docs-only run
-#             either. A push also requires a successful
+#             either. Every Markdown self-test input in ci-guardrails.sh's
+#             run_self_tests path list must appear below or in FILE_READERS;
+#             test-pr-state-workflows.py fails when one is missing. A push also requires a successful
 #             completed full check on BEFORE; a previous push may have been
 #             replaced while pending. That check is `Check / Clippy / Test`
 #             unless DOCS_BEFORE_CHECKS lists one GitHub check name per line.
@@ -83,9 +87,13 @@ docs_only() {
       # test-path-leases-listener-sudo.py executes the listener-sudo recipe.
       # ci-guardrails.sh also runs its self-tests for docs/standards/*,
       # AGENTS.md and CLAUDE.md (test_ci_gates_reject_modified_vendored_standards).
+      # scripts/pilot-fixtures/test-pilot-fixtures.py reads the task-pilot
+      # instruction-core spec.
       # These are not FILE_READERS entries.
-      RELEASING.md | docs/runbooks/RB-15-release.md | npm/README.md | \
-        docs/agents/records/qa/path-leases-listener-sudo.md | docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
+      RELEASING.md | docs/runbooks/RB-15-release.md | npm/* | \
+        docs/agents/records/qa/path-leases-listener-sudo.md | \
+        docs/design/task-pilot/specs/instruction-core.md | \
+        docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
       *.md)
         # Exact file or any Markdown under a directory prefix. Derived from
         # FILE_READERS so a declared Cargo-read page is not docs-only.
