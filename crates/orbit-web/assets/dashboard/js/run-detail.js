@@ -740,9 +740,9 @@ function buildPilotWarning(run) {
 
 const FAILED_RUN_STATES = new Set(["failed", "timeout", "interrupted"]);
 const FAILED_STEP_STATES = new Set(["error", "failed", "timeout", "interrupted"]);
-// Task ids are a 2–5 letter prefix plus digits, outside the ADR, L, and F
-// artifact namespaces. Anything else that looks similar has no task to open.
-const NON_TASK_PREFIX = new Set(["ADR", "L", "F"]);
+// Task ids are a 2–5 letter prefix plus digits, outside the ADR artifact
+// namespace. Anything else that looks similar has no task to open.
+const NON_TASK_PREFIX = new Set(["ADR"]);
 const FAILURE_ID = /\bjrun-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\b|\b[A-Z]{2,5}-\d+\b/g;
 
 function navigableTaskId(token) {
@@ -1225,8 +1225,8 @@ export function renderRunGantt() {
       setRunDetailSubtab("steps");
       // Events to Steps is one run's views, as with the Steps button: rewrite
       // the run's entry so Back still returns to the Jobs or task view that
-      // opened the run.
-      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`, { replace: true });
+      // opened the run. renderRunSteps below paints the change, so no refetch.
+      if (activeRunId) setActiveTab(`runs/${encodeURIComponent(activeRunId)}`, { refresh: false, replace: true });
       renderRunSteps();
       const target = document.querySelector(`[data-key="step-${step.step_index}"]`);
       if (target && target.scrollIntoView) {

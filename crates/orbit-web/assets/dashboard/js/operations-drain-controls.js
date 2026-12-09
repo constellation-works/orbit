@@ -712,7 +712,3 @@ function autoDrainStartFoot(payload, form) {
     : null;
   return el("div", { class: "drain-start-foot" }, [held, drainFieldRefusal(autoDrainStartRefusal(payload)), autoDrainStartButton(payload, form)]);
 }
-
-// A panel poll paints the snapshot it already has. Opening the fleet card
-// refetches only once that snapshot is older than the fleet cadence. The
-// indicator timer, not this poll, is what asks the hosts again.

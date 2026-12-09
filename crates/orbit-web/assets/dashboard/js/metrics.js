@@ -130,7 +130,7 @@ async function fetchMetric(path, selectedWindow, notYet) {
     }
     return payload;
   } catch (error) {
-    return { unavailable: error.status === 404 && notYet ? notYet : error.message };
+    return { unavailable: error.routeMissing && notYet ? notYet : error.message };
   }
 }
 

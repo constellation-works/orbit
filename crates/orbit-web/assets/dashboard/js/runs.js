@@ -96,11 +96,11 @@ export function adoptRunFiltersFromAddress() {
   applyRunFilters(runFiltersFromAddress());
 }
 
-// Task ids are PREFIX-digits with a 2-5 letter prefix outside the ADR, L,
-// and F artifact namespaces. Anything else in the search field is a job id.
+// Task ids are PREFIX-digits with a 2-5 letter prefix outside the ADR artifact
+// namespace. Anything else in the search field is a job id.
 function isTaskId(value) {
   const match = /^([A-Z]{2,5})-(\d+)$/.exec(value);
-  return Boolean(match) && !["ADR", "L", "F"].includes(match[1]);
+  return Boolean(match) && match[1] !== "ADR";
 }
 
 /// Show the unfiltered Running filter and write it to the address: the retired

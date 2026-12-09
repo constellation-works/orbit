@@ -341,9 +341,7 @@ function profilesPanel(rows) {
   const shown = rows
     .filter((profile) => view.filter === "all" || (view.filter === "sparse" ? profile.sparse === true : profileKind(profile) === view.filter))
     .sort(compareProfiles);
-  const link = el("a", { text: "Analytics › Resources" });
-  // `el` never assigns `href`; set it explicitly or the anchor is inert.
-  link.href = "#analytics/resources";
+  const link = el("a", { text: "Analytics › Resources", href: "#analytics/resources" });
   return [
     filterControl(rows.length),
     forecastTable("Delivery profiles", [
