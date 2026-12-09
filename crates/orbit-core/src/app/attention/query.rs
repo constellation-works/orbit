@@ -56,22 +56,22 @@ pub struct ResidentDueAttention<'a>(pub &'a OrbitRuntime);
 
 impl ResidentDueAttention<'_> {
     /// Execute a cache-only resident due attention read scoped to
-    /// `covered_workspaces`.
+    /// `covered_workspaces`, returning the full candidate envelope including
+    /// `degraded` and `counts.truncated`.
     pub fn query(
         &self,
         mut input: Value,
         covered_workspaces: &BTreeSet<String>,
-    ) -> Result<Vec<orbit_types::tool::AttentionItem>, OrbitError> {
+    ) -> Result<AttentionEnvelope, OrbitError> {
         if let Some(object) = input.as_object_mut() {
             object.insert("candidate_read".into(), Value::Bool(true));
         }
-        let response = AttentionQueryExec(self.0).envelope(
+        AttentionQueryExec(self.0).envelope(
             input,
             &ToolSessionContext::default(),
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
-        )?;
-        Ok(response.items)
+        )
     }
 }
 

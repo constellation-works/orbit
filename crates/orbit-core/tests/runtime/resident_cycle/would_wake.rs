@@ -51,9 +51,9 @@ impl WorkspaceCatalog for FreshWorkspaces {
     }
 }
 
-struct TwoWorkspaces {
-    targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: Vec<OrbitRuntime>,
+pub(super) struct TwoWorkspaces {
+    pub(super) targets: Vec<FederatedWorkspaceTarget>,
+    pub(super) runtimes: Vec<OrbitRuntime>,
 }
 
 impl WorkspaceCatalog for TwoWorkspaces {
@@ -583,7 +583,8 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
     // Before attention caches anything, due check and cache-only attention make no provider call.
     let uncached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
         .query(json!({"kind": ["ci_red"]}), &covered)
-        .unwrap();
+        .unwrap()
+        .items;
     assert!(uncached.is_empty(), "{uncached:?}");
     evaluate_routine(
         &fx.automation_runtime(),
@@ -623,7 +624,8 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
     std::fs::write(state.join("calls"), "").unwrap();
     let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
         .query(json!({"kind": ["ci_red"]}), &covered)
-        .unwrap();
+        .unwrap()
+        .items;
     assert_eq!(cached.len(), 1, "{cached:?}");
     assert_eq!(cached[0].kind, orbit_types::tool::AttentionKind::CiRed);
     evaluate_routine(
@@ -759,7 +761,8 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
 
     let uncached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
         .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
-        .unwrap();
+        .unwrap()
+        .items;
     assert!(uncached.is_empty(), "{uncached:?}");
     evaluate_routine(
         &fx.automation_runtime(),
@@ -795,7 +798,8 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     std::fs::write(&calls, "").unwrap();
     let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
         .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
-        .unwrap();
+        .unwrap()
+        .items;
     assert_eq!(cached.len(), 1, "{cached:?}");
     assert_eq!(
         cached[0].kind,
@@ -873,7 +877,8 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
             json!({"kind": ["review_delivery_stalled"]}),
             &BTreeSet::from([other_id]),
         )
-        .unwrap();
+        .unwrap()
+        .items;
     assert_eq!(cached_other.len(), 1, "{cached_other:?}");
     assert_eq!(cached_other[0].refs["pr_number"], "43");
     assert!(std::fs::read_to_string(&calls).unwrap().is_empty());
@@ -1010,7 +1015,8 @@ fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
     for runtime in [&fx.runtime, &second] {
         let cached = orbit_core::app::attention::ResidentDueAttention(runtime)
             .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
-            .unwrap();
+            .unwrap()
+            .items;
         assert!(cached.is_empty(), "{cached:?}");
     }
     assert!(
