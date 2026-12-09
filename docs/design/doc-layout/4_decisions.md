@@ -2,12 +2,12 @@
 title: Doc Layout — Decisions
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-12-09
 status: Draft
 feature: doc-layout
 doc_role: decisions
 type: design
-summary: "Decisions: none recorded yet; design choices are in 2_design.md prose"
+summary: "Where Orbit's project docs deviate from STD-09, and the debt each deviation carries."
 tags: [doc-layout, docs, principles, index]
 ---
 
@@ -15,10 +15,113 @@ tags: [doc-layout, docs, principles, index]
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
-No entry qualifies yet. The choices made so far are design prose in [2_design.md](./2_design.md).
+Other layout choices are design prose in [2_design.md](./2_design.md).
+
+## Licence, conduct and changelog files carry no frontmatter (STD-09@6 §R15)
+
+**Recorded:** 2026-12-09 · [ORB-34409]
+**Paths:** `CHANGELOG.md`, `LICENSE.md`, `CODE_OF_CONDUCT.md`
+
+### Context
+
+STD-09 §R15 asks every Markdown file at the repository root to open with frontmatter carrying `type` and `summary`.
+
+### Decision
+
+`LICENSE.md` and `CODE_OF_CONDUCT.md` hold only their text, with no frontmatter. `CHANGELOG.md` carries none either, as in formation's decision *The changelog carries no frontmatter*: it is compiled at release time (§R20). The same applies to any future licence, conduct or changelog file at the root.
+
+### Consequences
+
+- Cost: these three files have no summary row in `docs/INDEX.md`; readers reach them from the README.
+
+## The link check skips historical records (STD-09@6 §R17)
+
+**Recorded:** 2026-12-09 · [ORB-34409]
+**Code anchors:** `scripts/docs/check-doc-links.py::EXCLUSIONS`
+
+### Context
+
+STD-09 §R17 asks CI to resolve every relative link and heading anchor in the documents §R15 covers. Decision logs, design templates, RCAs and the changelog record the tree as it stood when they were written.
+
+### Decision
+
+`check-doc-links.py` skips the paths in `EXCLUSIONS`: `docs/design/*/4_decisions.md`, `docs/design/_templates/*`, `docs/design/CONVENTIONS.md`, `docs/agents/records/rca/*` and `CHANGELOG.md` (85 files when recorded). A history entry is not rewritten when the file it names moves. Any new kind of historical record gets the same treatment, by adding its pattern to `EXCLUSIONS`.
+
+### Consequences
+
+- Cost: links in those files rot unseen. When recorded, checking them reported 143 broken links in 26 files.
+
+## Released changelog headings stay as released (STD-09@6 §R18)
+
+**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34412]
+**Paths:** `CHANGELOG.md`, `RELEASING.md`
+
+### Context
+
+STD-09 §R18 asks for release headings in the form `## <version> - <YYYY-MM-DD>`. Orbit's headings use an em dash, and RELEASING.md's template writes one.
+
+### Decision
+
+Released `## <version> — <date>` headings are frozen history and stay as released. New releases use a plain hyphen once [ORB-34412] changes RELEASING.md's template. The website parser accepts both forms.
+
+### Consequences
+
+- Cost: the changelog mixes two heading separators. A reader or tool that parses it must accept both.
+
+## Breaking changes keep their current shape until the next release (STD-09@6 §R19)
+
+**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34411]
+**Paths:** `RELEASING.md`, `scripts/release/release-breaking-changes.py`, `scripts/release/check-changelog-style.sh`
+
+### Context
+
+STD-09 §R19 asks for a `### Breaking` heading with one line per change, in the form `X -> do Y`. Orbit writes `### Breaking Changes`, and each entry is a theme bullet followed by a migration line using `→`. The release tooling drafts and checks that shape.
+
+### Decision
+
+This is debt, not a waiver. After the next release, [ORB-34411] moves RELEASING.md, the draft script and the style check to the §R19 shape. Released sections keep the shape they shipped with.
+
+### Consequences
+
+- Cost: until [ORB-34411] lands, each release adds a section in the old shape.
+
+## Runbooks open with a sentence before the command (STD-09@6 §R24)
+
+**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34413]
+**Paths:** `docs/runbooks/`
+
+### Context
+
+STD-09 §R24 asks that a runbook lead with the command. When recorded, 23 of Orbit's 24 runbooks opened with a "Use this runbook when…" sentence.
+
+### Decision
+
+This is debt. [ORB-34413] restructures each runbook to lead with its command. New runbooks lead with the command now.
+
+### Consequences
+
+- Cost: until [ORB-34413] lands, a reader scans a paragraph before reaching the command.
+
+## Docs carry no updated_date (STD-09@6 §R29)
+
+**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34414]
+**Paths:** `docs/`
+
+### Context
+
+STD-09 §R29 asks every document with frontmatter to carry `created_date` and an `updated_date` that changes with every content edit. Orbit lands many document changes in parallel, under [optimistic merging](../../principles/03-optimistic-merging.md).
+
+### Decision
+
+A document need not carry `updated_date`. If it did, every concurrent change to that document would conflict on the same line. Git history records each edit, and `last_validated` (§R30) records when the content was last checked. `created_date` is required, and legacy `created`, `updated` and `last_updated` keys are not allowed. When recorded, 166 documents lacked `created_date` and 59 used legacy keys; [ORB-34414] backfills and renames them. A document that already carries `updated_date` may keep it.
+
+### Consequences
+
+- Cost: a reader needs git to learn when a document last changed.
 
 ## Task References
 
-- None yet.
+- [ORB-34409]: adopt STD-09 and record these deviations.
+- [ORB-34411], [ORB-34412], [ORB-34413], [ORB-34414]: the debt these deviations carry.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
