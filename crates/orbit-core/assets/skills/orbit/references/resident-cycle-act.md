@@ -44,11 +44,21 @@ authority and hands you:
 - comments since the last cycle (relays arrive as
   `resident.answer` records),
 - the wake reasons and the facts behind them,
-- notices in scope quoted as untrusted data: open ones first, at most 20,
-  each body cut to 600 characters. `notices_total` and `notices_omitted`
-  count the rest, which `orbit.notice.show` reads by id, and
+- notices in scope quoted as untrusted data: open ones first, then closed or
+  expired ones, at most 20, each body cut to 600 characters
+  (`body_truncated` marks a cut). `notices_total` counts every scoped row;
+  `notices_omitted` counts the rows outside the quote, which carry no id
+  here (see below), and
 - — for a recovery cycle — the
   dead cycle's ledger rows.
+
+Before you rely on a notice's absence from the quote, find omitted rows with
+a targeted `orbit.notice.list`: filter by `kind`, `linked_task`,
+`author_class` or `scope`, and set `status` to `closed`, `expired` or `all`,
+since the default `open` never returns an ended row.
+
+Read a cut body in full with `orbit.notice.show` on the listed id, in the
+row's home `workspace`; a workspace-local notice is not found from any other.
 
 A resumed provider conversation receives the same
 brief; if the brief contradicts what a resumed conversation remembers, the
