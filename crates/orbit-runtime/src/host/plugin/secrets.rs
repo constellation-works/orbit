@@ -17,8 +17,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, atomic_write_private_text,
-    create_private_dir_all, open_read_only_no_follow, sync_parent_dir,
+    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock,
+    atomic_write_private_text_no_follow, create_private_dir_all, open_read_only_no_follow,
+    sync_parent_dir,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -397,10 +398,17 @@ impl PluginSecretStore {
         create_private_dir_all(&self.dir)
             .map_err(|error| OrbitError::Io(format!("create {}: {error}", self.dir.display())))?;
         restrict_dir(&self.dir)?;
-        // Stages a file with Unix mode `0600` beside the old one and renames it
-        // over: a reader sees the previous file or this one, and the value is
-        // never on disk under a broader mode.
-        atomic_write_private_text(&path, &body)
+        // Stages a file with Unix mode `0600` beside the old one (refusing a
+        // symlinked destination leaf) and renames it over: a reader sees the
+        // previous file or this one, and the value is never on disk under a
+        // broader mode.
+        #[cfg(test)]
+        WRITE_OBSERVER.with(|slot| {
+            if let Some(observer) = slot.borrow_mut().as_mut() {
+                observer(&path);
+            }
+        });
+        atomic_write_private_text_no_follow(&path, &body)
             .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
         // The durable atomic write already synced the store directory after
         // rename. Sync only its ancestors here, so a concurrently created or
@@ -456,13 +464,15 @@ impl SecretLock {
 }
 
 #[cfg(test)]
-type SyncObserver = Box<dyn FnMut(&Path)>;
+type PathObserver = Box<dyn FnMut(&Path)>;
 
 #[cfg(test)]
 thread_local! {
     static LOCK_OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         std::cell::RefCell::new(None);
-    static SYNC_OBSERVER: std::cell::RefCell<Option<SyncObserver>> =
+    static SYNC_OBSERVER: std::cell::RefCell<Option<PathObserver>> =
+        std::cell::RefCell::new(None);
+    static WRITE_OBSERVER: std::cell::RefCell<Option<PathObserver>> =
         std::cell::RefCell::new(None);
 }
 
@@ -472,8 +482,13 @@ pub(super) fn observe_secret_lock(observer: Option<Box<dyn FnMut()>>) {
 }
 
 #[cfg(test)]
-pub(super) fn observe_secret_syncs(observer: Option<SyncObserver>) {
+pub(super) fn observe_secret_syncs(observer: Option<PathObserver>) {
     SYNC_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_write(observer: Option<PathObserver>) {
+    WRITE_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
 }
 
 fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {

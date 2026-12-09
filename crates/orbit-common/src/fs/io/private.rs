@@ -175,7 +175,10 @@ pub fn private_file_path_refusal(error: &io::Error) -> Option<PrivateFilePathRef
         .map(|refusal| refusal.refusal)
 }
 
-fn private_file_path_refusal_error(path: &Path, refusal: PrivateFilePathRefusal) -> io::Error {
+pub(super) fn private_file_path_refusal_error(
+    path: &Path,
+    refusal: PrivateFilePathRefusal,
+) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         PrivateFilePathRefusalError {
