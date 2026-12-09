@@ -98,7 +98,7 @@ Opt-in toolsets include:
 | `analytics` | `orbit_agents_*` | Agent scorecards and CI failure breakdowns. |
 | `decision-channel` | `orbit_decision_submit`, `orbit_decision_digest` | Decision channel callbacks (`orbit_decision` list/show/raise use `decisions`). |
 | `notice` | `orbit_notice_*` | Fleet notices; included in `manager`, `resident` and `agent`. |
-| `resident` | `orbit_resident_*` | Resident mandates; included in `manager` and `resident`. Widening resident authority from MCP raises a decision request for the human. |
+| `resident` | `orbit_resident_*` | Resident mandates; included in `manager` and `resident`. The operator profile serves `orbit_resident_control` alone (pause, resume, stop, wake; `reason` required, `by_session` recorded), so an operator-authorized session can retire a mandate without `ORBIT_OPERATOR=1`; its other tools need `--toolset resident`. Widening resident authority from MCP raises a decision request for the human. |
 
 Enable one or more opt-in toolsets per server with `--toolset`, or for the host
 with `machine.mcp.toolsets` (the flag replaces the config for that server):

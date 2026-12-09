@@ -19,6 +19,7 @@ mod desktop;
 mod routine_outputs;
 mod workflow_ship_mode;
 
+mod resident_control;
 mod roles;
 mod root_selection;
 mod transport_operations;

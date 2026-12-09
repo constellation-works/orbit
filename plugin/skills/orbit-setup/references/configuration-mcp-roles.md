@@ -9,7 +9,7 @@ workspace discovery, is always present. Roles are presets:
 
 | Role | Included toolsets |
 |---|---|
-| `operator` | `tasks-read`, `tasks-write`, `task-repair`, `decisions`, `runs`, `dispatch`, `routines`, `search`, `exec`, and `plugins` |
+| `operator` | `tasks-read`, `tasks-write`, `task-repair`, `decisions`, `runs`, `dispatch`, `routines`, `search`, `exec`, and `plugins`, plus the single tool `orbit_resident_control` from `resident` |
 | `manager` | Task and run reads, decisions, notices, resident mandates and search |
 | `resident` | The manager surface plus task writes, dispatch and `pipelines` |
 | `agent` | Task reads and writes, decisions, codebase, search, UI and notices |

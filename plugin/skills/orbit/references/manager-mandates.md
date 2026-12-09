@@ -65,8 +65,10 @@ tool) resolves as `unknown` or `local-cli` holding `[none]` and is refused
 `capability denied`, whatever the mandate's role. The denial names how the
 caller resolved.
 
-- **Route:** a captain stops through its `orbit.resident.control` MCP tool,
-  passing `by_session` (its session id) and `reason`. A declared agent's shell
+- **Route:** a captain stops through its `orbit.resident.control` MCP tool
+  (served by the manager, resident and operator roles; an operator session gets
+  only this tool from the `resident` toolset), passing `by_session` (its session
+  id) and `reason`. A declared agent's shell
   call (an agent name or model in its environment, a managed run, or an agent
   actor kind) is already admitted as `agent`, and the override cannot change
   that: the declaration outranks `ORBIT_OPERATOR`.
