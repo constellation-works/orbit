@@ -1,0 +1,876 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$repo_root"
+
+# Keep workflow source reads comfortably below the engine's 256 KiB bound.
+workflow_source_cap_bytes=$((256 * 1024))
+workflow_source_guard_bytes=$((workflow_source_cap_bytes * 3 / 4))
+shopt -s nullglob
+workflow_files=("$repo_root"/.github/workflows/*.yml "$repo_root"/.github/workflows/*.yaml)
+for workflow in "${workflow_files[@]}"; do
+  size=$(wc -c <"$workflow")
+  size=${size//[[:space:]]/}
+  if ((size > workflow_source_guard_bytes)); then
+    relative_path=${workflow#"$repo_root"/}
+    echo "ci-guardrails: workflow $relative_path is $size bytes; cap is $workflow_source_cap_bytes bytes (75% guard threshold: $workflow_source_guard_bytes bytes)" >&2
+    exit 1
+  fi
+done
+
+# Modes: the default full run (`make ci`); --fast (`make ci-fast`); the offline
+# static checks (`make ci-guards`); and the two
+# parts of the split hosted workflow (.github/workflows/ci.yml). --checks runs
+# formatting, production Clippy, documentation, an Apple-target type-check
+# and the supply-chain gate.
+# --guards runs the repository guards and self-tests (the guard pool and the
+# exclusive lane) in the CI guardrails job, beside the test build; with
+# CI_SELF_TESTS=changed (pull requests) it selects self-tests by their inputs,
+# as --fast does. Hosted CI splits that work with --guards-core (everything
+# except the QA sweep) and --guards-qa (the QA inventory and selected fixture
+# self-test). Both jobs are awaited by Check; local --guards keeps both.
+# --test-archive PATH
+# runs only the workspace test build and archives its test binaries for the
+# parallel nextest shards. --test-partitions PATH proves the shards' count
+# partitions of that archive cover every test.
+fast=false
+static=false
+checks=false
+guards=false
+separate_qa=false
+qa_only=false
+archive=""
+partitions=false
+usage() {
+  echo "usage: ci-guardrails.sh [--fast | --static | --checks | --guards | --guards-core | --guards-qa | --test-archive PATH | --test-partitions PATH]" >&2
+  exit 2
+}
+case "${1:-}" in
+  "") ;;
+  --fast) fast=true ;;
+  --static) fast=true; static=true ;;
+  --checks) checks=true ;;
+  --guards) guards=true ;;
+  --guards-core) guards=true; separate_qa=true ;;
+  --guards-qa) guards=true; qa_only=true ;;
+  --test-archive | --test-partitions)
+    [[ -n "${2:-}" ]] || usage
+    [[ "$1" == --test-partitions ]] && partitions=true
+    archive="$2"
+    shift
+    ;;
+  *) usage ;;
+esac
+[[ $# -le 1 ]] || usage
+
+# Several guardrail scripts shell out to ripgrep; a missing `rg` degrades
+# them silently (empty search results read as "clean" or, worse, as false
+# violations). Fail fast instead. [ORB-10021]
+if [[ -z "$archive" && "$checks" == false && "$qa_only" == false ]] && ! command -v rg >/dev/null 2>&1; then
+  echo "ci-guardrails: ripgrep (rg) is required; install it before running" >&2
+  exit 1
+fi
+
+# The guardrails below import `tomllib` (Python >= 3.11); stop before any gate
+# runs rather than die in a traceback partway through.
+"$repo_root/scripts/ci/require-python.sh"
+
+# Retain a compact phase breakdown at the end of both passing and failing
+# logs. Individual Cargo output can be omitted from bounded delivery excerpts.
+# SECONDS is Bash's portable wall clock (one-second resolution), not a sum of
+# overlapping compilation units or testcases.
+phase_records=()
+failed=0
+guard_pool_pid=""
+guard_phase_started=0
+guard_pool_seconds=0
+exclusive_lane_pid=""
+exclusive_started=0
+guards_joined=0
+check_chain_pid=""
+# Keep all runtime output within the checkout, including on macOS.
+mkdir -p "$repo_root/.orbit/tmp"
+guard_logs="$(mktemp -d "$repo_root/.orbit/tmp/ci-guardrails.XXXXXX")"
+
+# Joins the background guard pool: prints its output in launch order and folds
+# its status into the first failure. The exit trap joins too, so a failing cargo
+# phase cannot leave guard children running after the script exits.
+join_guard_pool() {
+  local status=0
+  if [[ -z "$guard_pool_pid" ]]; then return 0; fi
+  wait "$guard_pool_pid" || status=$?
+  guard_pool_pid=""
+  cat "$guard_logs/pool.out"
+  cat "$guard_logs/pool.err" >&2
+  guard_pool_seconds=$((SECONDS - guard_phase_started))
+  phase_records+=("guard-pool wall_seconds=$guard_pool_seconds exit=$status")
+  if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
+}
+
+# Joins the exclusive self-test lane: prints its output and folds its status
+# into the first failure. It joins after the pool, so a pool failure stays the
+# job's exit status.
+join_exclusive_lane() {
+  local status=0
+  if [[ -z "$exclusive_lane_pid" ]]; then return 0; fi
+  wait "$exclusive_lane_pid" || status=$?
+  exclusive_lane_pid=""
+  cat "$guard_logs/exclusive.out"
+  cat "$guard_logs/exclusive.err" >&2
+  phase_records+=("exclusive-self-tests wall_seconds=$((SECONDS - exclusive_started)) exit=$status")
+  if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
+}
+
+# Joins the background production clippy and documentation chain:
+# prints its output, adopts its phase records and folds its status into the
+# first failure.
+join_check_chain() {
+  local status=0 record
+  if [[ -z "$check_chain_pid" ]]; then return 0; fi
+  wait "$check_chain_pid" || status=$?
+  check_chain_pid=""
+  cat "$guard_logs/checks.out"
+  cat "$guard_logs/checks.err" >&2
+  if [[ -f "$guard_logs/checks.phases" ]]; then
+    while IFS= read -r record; do
+      phase_records+=("$record")
+    done <"$guard_logs/checks.phases"
+  fi
+  if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
+}
+
+report_phases() {
+  local status=$? record
+  join_guard_pool
+  join_exclusive_lane
+  join_check_chain
+  if ((${#phase_records[@]})); then
+    for record in "${phase_records[@]}"; do
+      echo "ci-guardrails-phase: $record" >&2
+    done
+  fi
+  python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$guard_logs"
+  exit "$status"
+}
+trap report_phases EXIT
+
+run_phase() {
+  local name="$1" started=$SECONDS status=0
+  shift
+  "$@" || status=$?
+  phase_records+=("$name wall_seconds=$((SECONDS - started)) exit=$status")
+  return "$status"
+}
+
+export GIT_OPTIONAL_LOCKS=0
+
+# The hosted test-build job: the folded workspace test build, then an archive
+# of its test binaries and the `orbit` binary the CLI fixtures execute. The
+# shard jobs run nextest from that archive, one count partition each, and the
+# Check job (--checks) runs everything else. Archiving runs under the folded
+# build's lint environment, so it does not recompile. Once the job has packed
+# the transfer, --test-partitions runs the partition guard over the archive
+# that transfer encodes, while the job uploads it; the job waits for the guard
+# before the shards start (ci.yml).
+# NEXTEST_PARTITIONS (ci.yml) is the count-partition count: the shard jobs
+# and the additional partition jobs run every partition; the test-build
+# job runs the proof beside the upload.
+# A caller that sets only the older NEXTEST_SHARDS gets that many partitions.
+#
+# CI_TEST_SCOPE is the Change scope job's mode. For `affected:<crate>,...` (a
+# pull request; scripts/ci-change-scope.sh) both builds take only those crates
+# plus the members `ci-test-affected.py --test-build-packages` adds to keep
+# the workspace's dependency features, and record that package list beside
+# the archive (PATH.packages). The partition guard then admits empty shards.
+# A selection the checkout cannot build falls back to the workspace. The
+# shards run only the affected crates' tests (the build set adds feature
+# anchors whose tests the change cannot affect), so the guard lists the same
+# package filter they pass.
+if [[ "$partitions" == true ]]; then
+  allow_empty=()
+  affected_filter=()
+  if [[ -f "$archive.packages" ]]; then
+    allow_empty=(--allow-empty)
+  fi
+  if [[ "${CI_TEST_SCOPE:-}" == affected:* ]]; then
+    allow_empty=(--allow-empty)
+    crates="${CI_TEST_SCOPE#affected:}"
+    affected_filter=(-E "package(${crates//,/) | package(})")
+  fi
+  # Extract the archive once, inside the checkout, and list every selection
+  # from that extraction's metadata, as the shard-1 sandbox gate does. Listing
+  # the archive file itself extracted all of it again for each of the
+  # NEXTEST_PARTITIONS + 1 listings (5.5 s each hosted). The listings still
+  # execute the archive's own test binaries.
+  extracted="$guard_logs/nextest-archive"
+  mkdir "$extracted"
+  run_phase workspace-test-archive-extract cargo nextest list --archive-file "$archive" \
+    --workspace-remap "$repo_root" --extract-to "$extracted" >/dev/null
+  run_phase workspace-test-partitions \
+    "$repo_root/scripts/ci/check-nextest-partitions.py" --shards "${NEXTEST_PARTITIONS:-${NEXTEST_SHARDS:?set NEXTEST_PARTITIONS or NEXTEST_SHARDS}}" \
+    ${allow_empty[@]+"${allow_empty[@]}"} -- cargo nextest list \
+    --binaries-metadata "$extracted/target/nextest/binaries-metadata.json" \
+    --cargo-metadata "$extracted/target/nextest/cargo-metadata.json" \
+    --workspace-remap "$repo_root" --target-dir-remap "$extracted/target" \
+    ${affected_filter[@]+"${affected_filter[@]}"}
+  exit 0
+fi
+if [[ -n "$archive" ]]; then
+  lint="$repo_root/scripts/ci/with-test-build-lint.sh"
+  macos_selection=()
+  # No --lib: it overrides [lib] test=false and builds empty harnesses.
+  # --tests selects library unit tests whose test flag is true.
+  read -r -a targets <<<"--workspace --bins --tests"
+  rm -f "$archive.packages"
+  if [[ "${CI_TEST_SCOPE:-}" == affected:* ]]; then
+    build=$(python3 "$repo_root/scripts/ci/ci-test-affected.py" --test-build-packages "${CI_TEST_SCOPE#affected:}") ||
+      build=""
+    packages="$(sed -n 1p <<<"$build")"
+    if [[ -n "$packages" && "$packages" != workspace ]]; then
+      read -r -a targets <<<"$(sed -n 2p <<<"$build")"
+      macos_selection=(--packages "${packages// /,}")
+      printf '%s\n' "$packages" >"$archive.packages"
+      echo "ci-guardrails: testing affected crates ${CI_TEST_SCOPE#affected:}; building $packages ($(sed -n 3p <<<"$build"))"
+    else
+      echo "ci-guardrails: testing every crate; no buildable selection for ${CI_TEST_SCOPE#affected:} ($(sed -n 3p <<<"$build"))"
+    fi
+  fi
+  run_phase workflow-test-list-build "$repo_root/scripts/ci/check-ci-macos.sh" --workspace-build ${macos_selection[@]+"${macos_selection[@]}"}
+  # The archive reuses the list build's artifacts. Cargo's fingerprint log
+  # prints nothing for a fresh unit and the dirty reason for each rebuilt one,
+  # so a lost reuse names its cause in the step log (ORB-20805).
+  # This file is local to Test build. The transfer step compresses the
+  # same tar stream separately, so favor speed for this intermediate.
+  run_phase workspace-test-archive env CARGO_LOG=cargo::core::compiler::fingerprint=info \
+    "$lint" cargo nextest archive --locked \
+    "${targets[@]}" --zstd-level=-7 --archive-file "$archive"
+  exit 0
+fi
+
+# Static guards may read Cargo metadata but must never fetch registries.
+if [[ "$static" == true ]]; then
+  export CARGO_NET_OFFLINE=true
+fi
+
+run_self_tests=true
+run_dashboard_fixture=false
+if [[ "$static" == true ]]; then
+  run_self_tests=false
+elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == changed) ]]; then
+  # Match ci-test-affected's delivery-base override and merge-base fallback.
+  base=""
+  if [[ -n "${CI_TEST_BASE:-}" ]]; then
+    base="$(git rev-parse --verify "${CI_TEST_BASE}^{commit}" 2>/dev/null || true)"
+  else
+    for branch in refs/remotes/origin/agent-main refs/heads/agent-main; do
+      if git rev-parse --verify --quiet "$branch" >/dev/null; then
+        base="$(git merge-base HEAD "$branch" 2>/dev/null || true)"
+        break
+      fi
+    done
+  fi
+  # Include committed, staged, unstaged, deleted and non-ignored untracked
+  # inputs, including both sides of moves. A failed query runs every test.
+  if [[ -n "$base" ]] &&
+    git diff --name-only --no-renames -z "$base" -- >"$guard_logs/paths" &&
+    git ls-files --others --exclude-standard -z >>"$guard_logs/paths"; then
+    run_self_tests=false
+    # server.json feeds the QA npm fixture, RB-15 feeds the release-promotion
+    # fixture, and the release-readiness manifest feeds the adapter self-test.
+    # A change to any of them runs the corresponding self-test.
+    while IFS= read -r -d '' path; do
+      case "$path" in
+        scripts/docs/removed-dashboard-labels-allowlist.json)
+          # The core guard reads this live; its fixture cases live in this suite.
+          # Keep the QA and unsplit routes conservative.
+          if [[ "$separate_qa" == true ]]; then
+            run_dashboard_fixture=true
+            continue
+          fi
+          run_self_tests=true
+          break
+          ;;
+        scripts/* | .github/* | Makefile | .cargo/* | Cargo.toml | Cargo.lock | \
+          rust-toolchain.toml | rustfmt.toml | desktop/rustfmt.toml | clippy.toml | \
+          .config/nextest.toml | \
+          crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml | \
+          install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
+          docs/agents/records/qa/path-leases-listener-sudo.md | \
+          docs/standards/* | AGENTS.md | CLAUDE.md | \
+          plugin/* | npm/* | .agents/* | .claude-plugin/* | tools/pilot-fixtures/* | \
+          crates/orbit-core/assets/activities/task_pilot.yaml | \
+          docs/design/task-pilot/specs/instruction-core.md | \
+          server.json | docs/development/examples/release-readiness/scripts/release-readiness.yaml)
+          run_self_tests=true
+          break
+          ;;
+      esac
+    done <"$guard_logs/paths"
+  else
+    echo "ci-guardrails: cannot resolve changed inputs; running all self-tests" >&2
+  fi
+fi
+
+# The guard pool always runs the auto-task body-history generator, which imports
+# yaml at load, so every guard mode (fast, static, guards and guards-core) needs
+# PyYAML before Cargo or any repository guard starts, whatever the self-test
+# selection. --guards-qa keeps this gate too, and --checks runs no guard pool.
+# The standalone local workflow linter can still warn and skip without it.
+if [[ "$checks" == false ]]; then
+  "$repo_root/scripts/ci/require-python.sh" --yaml
+fi
+
+# The same input selection governs both hosted jobs. The QA fixture gets its
+# own runner instead of competing with the dependency-direction suite and the
+# repository scans. Inventory validation always runs, including on crate-only
+# PRs; only its existing fixture self-test is conditional.
+if [[ "$qa_only" == true ]]; then
+  qa_arguments=(--check)
+  if [[ "$run_self_tests" == false ]]; then
+    qa_arguments+=(--static)
+    echo "ci-guardrails: QA fixture self-test SKIPPED (self-test inputs unchanged)"
+  else
+    echo "ci-guardrails: running QA inventory and fixture self-test"
+  fi
+  run_phase qa-guards "$repo_root/scripts/qa/test-qa-full-sweep.py" "${qa_arguments[@]}"
+  exit 0
+fi
+
+# --fast runs formatting and script guardrails, never the Rust test suite.
+# `make ci-test-affected` supplies the separate pre-handoff test gate.
+if [[ "$static" == false && "$guards" == false ]]; then
+  run_phase fmt cargo fmt --all -- --check
+fi
+
+# Repository guards and self-tests share one pool. Its width is the build
+# budget's cargo job count, the same number Cargo receives, so guard fan-out
+# stays inside the host-wide budget. A free slot admits the next guard as soon
+# as any running member finishes: a slow early guard must not keep the slots of
+# members that have already exited. The pool runs in a background subshell, so
+# in full mode the workflow test build below overlaps it; nothing in the pool
+# depends on that build, and no pool member takes the Cargo build lock. Each
+# guard writes its own output files. The pool still prints those files in
+# launch order, and the first failure in that order stays the pool's status.
+# bash 3.2 has no `wait -n`, so each member writes its launch index to a fifo
+# the lane holds open, and the parent waits only on that exited pid.
+pool_width="$("$repo_root/scripts/build-budget.py" --cargo-jobs)"
+pids=()
+names=()
+slots=()
+statuses=()
+finished=()
+# The exclusive lane is a second subshell with copies of these counters, so it
+# names its output slots apart from the pool's.
+slot_prefix=""
+launched=0
+collected=0
+printed=0
+next_slot=0
+
+# One completion fifo per lane. Read-write so the open does not block and a
+# writer is not required to be the last closer. macOS bash 3.2 included.
+open_done_fifo() {
+  local fifo="$guard_logs/${slot_prefix}done.fifo"
+  mkfifo "$fifo"
+  exec 3<>"$fifo"
+}
+
+# Waits for one guard, prints its output and folds its status into the first
+# failure. Arguments: pid, output slot, name. Used for the waiting guard,
+# which is not a pool member.
+reap_guard() {
+  local status=0
+  wait "$1" || status=$?
+  cat "$guard_logs/$2.out"
+  if [[ "$status" -ne 0 && -s "$guard_logs/$2.out" ]]; then
+    cat "$guard_logs/$2.out" >&2
+    printf '\n' >&2
+  fi
+  cat "$guard_logs/$2.err" >&2
+  if [[ "$status" -ne 0 ]]; then
+    echo "ci-guardrails: FAILED $3 (exit $status)" >&2
+    # Preserve the first failure's exit status for existing callers.
+    if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
+  fi
+}
+
+# Blocks until one pool member reports that it has finished, then reaps that
+# pid. The signal is the member's launch index, written just before it exits.
+collect_finished_guard() {
+  local index="" status=0
+  if ! IFS= read -r index <&3; then
+    echo "ci-guardrails: guard pool lost a completion signal" >&2
+    exit 1
+  fi
+  if [[ ! "$index" =~ ^[0-9]+$ ]] || ((index >= launched)) || [[ -n "${finished[$index]}" ]]; then
+    echo "ci-guardrails: guard pool completion signal is invalid: $index" >&2
+    exit 1
+  fi
+  wait "${pids[$index]}" || status=$?
+  statuses[$index]=$status
+  finished[$index]=1
+  collected=$((collected + 1))
+}
+
+# Prints finished guards in launch order and records the first failure in
+# that order. Later guards that finished sooner stay buffered.
+flush_finished_prefix() {
+  local status
+  while ((printed < launched)) && [[ -n "${finished[$printed]}" ]]; do
+    status="${statuses[$printed]}"
+    cat "$guard_logs/${slots[$printed]}.out"
+    # Mirror failed stdout before the timing boundary so diagnostics remain
+    # attributable when the caller captures stdout and stderr separately.
+    if [[ "$status" -ne 0 && -s "$guard_logs/${slots[$printed]}.out" ]]; then
+      cat "$guard_logs/${slots[$printed]}.out" >&2
+      printf '\n' >&2
+    fi
+    cat "$guard_logs/${slots[$printed]}.err" >&2
+    if [[ "$status" -ne 0 ]]; then
+      echo "ci-guardrails: FAILED ${names[$printed]} (exit $status)" >&2
+      if [[ "$failed" -eq 0 ]]; then failed="$status"; fi
+    fi
+    printed=$((printed + 1))
+  done
+}
+
+drain_pool() {
+  while ((collected < launched)); do
+    collect_finished_guard
+  done
+  flush_finished_prefix
+}
+
+# Forks one guard into output slot $1 and leaves its pid in started_pid.
+# $2 is the launch index, $3 is "true" when the guard must signal the fifo.
+# bash's time keyword supplies fractional wall time on Linux and bash 3.2.
+start_guard() {
+  local slot="$1" index="$2" notify="$3" name="${4##*/}"
+  shift 3
+  (
+    # bash 3.2 drops TIMEFORMAT when errexit aborts a failing timed command,
+    # so a guard that exits non-zero would publish no duration line. Suspend
+    # errexit only around `time` and return the command status unchanged.
+    # The command does not inherit the completion fifo.
+    set +e
+    (
+      exec 3>&-
+      TIMEFORMAT="ci-guardrails: $name %3R s"
+      if [[ "$slot_prefix" == exclusive- ]]; then
+        time { "$@"; }
+      else
+        time { run_lowered "$@"; }
+      fi
+    )
+    status=$?
+    if [[ "$notify" == true ]]; then
+      printf '%s\n' "$index" >&3
+    fi
+    exit "$status"
+  ) >"$guard_logs/$slot.out" 2>"$guard_logs/$slot.err" &
+  started_pid=$!
+}
+
+# Starts one pool member in the next output slot.
+launch_guard() {
+  local index=$launched
+  local slot="$slot_prefix$next_slot"
+  next_slot=$((next_slot + 1))
+  start_guard "$slot" "$index" true "$@"
+  pids+=("$started_pid")
+  names+=("${1##*/}")
+  slots+=("$slot")
+  statuses+=("")
+  finished+=("")
+  launched=$((launched + 1))
+}
+
+# A self-test that spends nearly all of its wall time in fixed waits starts
+# beside the pool, outside its window, and is reaped after the pool drains.
+# Inside the window it would occupy one of the width slots for that whole wait.
+waiting_pid=""
+waiting_name=""
+start_waiting_guard() {
+  if skipped "$1"; then return 0; fi
+  waiting_name="${1##*/}"
+  # Not a pool member: it does not take a slot or write a completion signal.
+  start_guard waiting 0 false "$@"
+  waiting_pid="$started_pid"
+}
+
+reap_waiting_guard() {
+  if [[ -z "$waiting_pid" ]]; then return 0; fi
+  reap_guard "$waiting_pid" waiting "$waiting_name"
+  waiting_pid=""
+}
+
+# Self-tests run only when their inputs changed. The QA sweep's --check is also
+# a live CLI/MCP/web inventory check; it must still run for crates-only changes,
+# unlike fixture-only self-tests.
+skipped() {
+  local name="${1##*/}"
+  if [[ "$static" == true ]]; then
+    case "$name" in
+      check-workflow-action-pins.sh | check-desktop-ui.sh | smoke-plugin-install.sh)
+        # Network checks, Node behavior tests and scratch installations stay
+        # in --fast/full mode, outside the static lane.
+        return 0
+        ;;
+    esac
+  fi
+  if [[ "$name" == test-ci-fast-guards.py && "$run_dashboard_fixture" == true && "$static" == false ]]; then
+    return 1
+  fi
+  if [[ "$name" == test-* && "$name" != test-qa-full-sweep.py && "$run_self_tests" == false ]]; then
+    if [[ "$static" == false ]]; then
+      echo "ci-guardrails: SKIPPED $name (self-test inputs unchanged)"
+    fi
+    return 0
+  fi
+  return 1
+}
+
+# Pool member: when every slot is busy, waits until any running member finishes.
+run_guard() {
+  if skipped "$1"; then return 0; fi
+  while ((launched - collected >= pool_width)); do
+    collect_finished_guard
+  done
+  launch_guard "$@"
+  flush_finished_prefix
+}
+
+# Exclusive self-test: runs in the exclusive lane at normal priority, and is
+# drained before the next starts. Use it for suites that assert elapsed time or
+# timeouts, measure build-budget admission, or drive a real Cargo target.
+run_exclusive_guard() {
+  if skipped "$1"; then return 0; fi
+  launch_guard "$@"
+  drain_pool
+}
+
+# Production clippy, then documentation. Each takes the Cargo build
+# lock, so they run in sequence; a failure still reports the later phases, and
+# the first failure is the chain's status. The crate-root attributes deny
+# clippy::disallowed_methods in production code, so test-only channels stay
+# exempt on the folded build; it checks lib and bin targets and writes no
+# test binary.
+# Doctests are disabled workspace-wide (`[lib] doctest = false`), so there is
+# no doctest phase here or on the test-build runner: rustdoc has no runnable
+# fence to find (see scripts/docs/check-doctest-fences.sh).
+# --checks then type-checks aarch64-apple-darwin. Host checks never compile
+# cfg(target_os = "macos") tests, so a rename of a shared item stays green
+# on Linux and fails only the informational macOS job. Plain rustc keeps
+# that job's Clippy lints from becoming a required gate. The C compiler is
+# a stub (scripts/ci/ci-apple-target-cc.sh): build scripts run, C is not
+# compiled, and cargo check does not link. One target: hosted macOS is ARM,
+# and no cfg pairs target_os = "macos" with a single target_arch.
+run_check_chain() {
+  local status=0 next=0
+  run_phase clippy-production run_lowered "$lint" --check \
+    cargo check --workspace --lib --bins --message-format=json || status=$?
+  next=0
+  RUSTDOCFLAGS="-D warnings" run_phase documentation run_lowered "$lint" --check \
+    cargo doc --no-deps --workspace --message-format=json || next=$?
+  if [[ "$status" -eq 0 ]]; then status="$next"; fi
+  if [[ "$checks" == true ]]; then
+    next=0
+    CC_aarch64_apple_darwin="$repo_root/scripts/ci/ci-apple-target-cc.sh" \
+      run_phase apple-target-check run_lowered env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS \
+      cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin || next=$?
+    if [[ "$status" -eq 0 ]]; then status="$next"; fi
+  fi
+  return "$status"
+}
+
+# Lower priority at command launch, never by changing a parent process:
+# macOS workers can lower their own priority but cannot renice their parent
+# inside Seatbelt. Probe idle scheduling without executing the real command,
+# so a command failure is never retried under the fallback scheduler. nice -n
+# is an increment on both platforms and preserves an already-niced worker.
+lowered_command=(nice -n 19)
+if chrt --idle 0 true >/dev/null 2>&1; then
+  lowered_command=(chrt --idle 0)
+fi
+
+# Runs an external command and its descendants at lowered priority. Keep nice
+# errors visible if the environment also denies changing one's own priority.
+run_lowered() {
+  "${lowered_command[@]}" "$@"
+}
+
+# Runs the clippy/documentation chain in the background while nextest
+# runs. At idle priority it takes only the CPU nextest leaves unused, so the
+# workspace suites' elapsed-time and timeout assertions keep the host to
+# themselves. None of its commands writes the test binaries nextest executes.
+start_check_chain() {
+  (
+    # The report trap belongs to the parent shell, not to the chain.
+    trap - EXIT
+    phase_records=()
+    status=0
+    run_check_chain || status=$?
+    printf '%s\n' "${phase_records[@]}" >"$guard_logs/checks.phases"
+    exit "$status"
+  ) >"$guard_logs/checks.out" 2>"$guard_logs/checks.err" &
+  check_chain_pid=$!
+}
+
+# Exclusive self-tests run one at a time, at normal priority, in a lane that
+# starts after formatting. Each one asserts elapsed time or timeouts, measures
+# build-budget admission, or drives a real Cargo target; this includes the
+# installer security guard's progressing slow-stream fixture. The rendezvous
+# and deadline checks in ci-fast-guards count too. Everything beside them, the
+# guard pool and in full mode the workflow test build, starts at lowered
+# priority to reduce CPU contention with the suites. The lane joins after the
+# pool and before the workspace tests start. Each suite is mostly one process,
+# so the lane leaves most of the host to that lowered work.
+guard_phase_started=$SECONDS
+if [[ "$static" == false && "$checks" == false ]]; then
+  exclusive_started=$SECONDS
+  (
+    # The report trap belongs to the parent shell, not to the lane.
+    trap - EXIT
+    slot_prefix=exclusive-
+    open_done_fifo
+    run_exclusive_guard "$repo_root/scripts/build/test-build-budget.sh"
+    run_exclusive_guard "$repo_root/scripts/ci/test-ci-await-jobs.py"
+    run_exclusive_guard "$repo_root/scripts/ci/test-ci-fast-guards.py"
+    run_exclusive_guard "$repo_root/scripts/rust-style/test-rust-source-order.py"
+    run_exclusive_guard "$repo_root/scripts/ci/test-ci-workspace-cache.py"
+    run_exclusive_guard "$repo_root/scripts/release/test-installer-security.sh"
+    run_exclusive_guard "$repo_root/scripts/ci/test-ci-test-affected.py"
+    run_exclusive_guard "$repo_root/scripts/ci/test-ci-lint-affected.py"
+    run_exclusive_guard "$repo_root/scripts/codeql/test-codeql-rust-local.py"
+    run_exclusive_guard "$repo_root/scripts/build/test-compiler-cache.sh"
+    run_exclusive_guard "$repo_root/scripts/build/test-compiler-cache-namespaces.sh"
+    exit "$failed"
+  ) >"$guard_logs/exclusive.out" 2>"$guard_logs/exclusive.err" &
+  exclusive_lane_pid=$!
+fi
+
+if [[ "$checks" == false ]]; then
+(
+  # The report trap belongs to the parent shell, not to the pool.
+  trap - EXIT
+  open_done_fifo
+  # Beside the exclusive lane, each pool command starts at lowered priority.
+  # About 6 s of CPU time across about 63 s of wall time, nearly all of it
+  # fixed slow-child and hang delays. The helper's deadlines run on an
+  # injected clock. A fixture step is killed after 120 s without output, with
+  # each output refreshing that inactivity window; an independent 300 s
+  # absolute ceiling also kills a step that keeps writing. Neither deadline
+  # is approached by a correct run, so it runs beside the build instead of
+  # extending the exclusive suites.
+  start_waiting_guard "$repo_root/scripts/ci/test-ci-download-verified.py"
+  # Start the longer repository scans first; the pool keeps pool_width running.
+  # The dependency-direction self-test set the pool wall on hosted runs
+  # (335-505 s, 2026-11-09 cohort) until it ran its cases four at a time; it,
+  # the pr-state workflow self-test and the QA sweep remain the longest
+  # members, so all launch in the first slots: started late, any tail alone
+  # extends the wall past every other awaited job
+  # (longest-processing-time-first makespan scheduling). The pr-state
+  # self-test launched near the end until the 2026-11-14 profile replayed
+  # its start at about 75 s of a 278 s pool wall it alone set.
+  run_guard "$repo_root/scripts/architecture/test-check-dependency-direction.py"
+  run_guard "$repo_root/scripts/ci/test-pr-state-workflows.py"
+  run_guard "$repo_root/scripts/rust-style/check-orphan-modules.sh"
+  run_guard "$repo_root/scripts/ci/check-workflow-action-pins.sh"
+  # Walks every first-parent revision, so it is among the longest members.
+  run_guard "$repo_root/scripts/assets/update-auto-task-body-history.py" --check
+  # Its inventory check always runs; its fixture self-test (the non-static
+  # --check) only when self-test inputs changed.
+  if [[ "$separate_qa" == false ]]; then
+    if [[ "$static" == true || "$run_self_tests" == false ]]; then
+      run_guard "$repo_root/scripts/qa/test-qa-full-sweep.py" --check --static
+    else
+      run_guard "$repo_root/scripts/qa/test-qa-full-sweep.py" --check
+    fi
+  fi
+  run_guard "$repo_root/scripts/architecture/check-error-translation.sh"
+  run_guard "$repo_root/scripts/rust-style/check-parent-module-imports.py"
+  run_guard "$repo_root/scripts/architecture/check-unused-dependencies.py"
+  run_guard "$repo_root/docs/standards/check.sh"
+  run_guard "$repo_root/scripts/docs/check-doc-links.py"
+  run_guard "$repo_root/scripts/test-guards/unit-test-inventory.py" --check "$repo_root/scripts/test-guards/unit-test-baseline.json"
+  run_guard "$repo_root/scripts/docs/check-doctest-fences.sh"
+  run_guard "$repo_root/scripts/docs/generate-doc-indexes.sh" --check
+  run_guard "$repo_root/scripts/docs/test-generate-doc-indexes.py"
+  run_guard "$repo_root/scripts/history/test-agent-corpus.py"
+  run_guard "$repo_root/scripts/release/check-installer-pubkey.sh"
+  run_guard "$repo_root/scripts/architecture/check-dependency-direction.sh"
+  run_guard "$repo_root/scripts/architecture/check-dependency-guard-fixture.py"
+  run_guard "$repo_root/scripts/ci/check-self-test-registration.py"
+  run_guard "$repo_root/scripts/architecture/check-architecture-ratchet.py"
+  run_guard "$repo_root/scripts/rust-style/check-rust-module-order.py"
+  run_guard "$repo_root/scripts/architecture/check-too-many-arguments.py"
+  run_guard "$repo_root/scripts/rust-style/check-rust-source-order.py" --check-baseline
+  run_guard "$repo_root/scripts/rust-style/check-source-style-diff.py"
+  run_guard "$repo_root/scripts/architecture/check-architecture-map.py"
+  run_guard "$repo_root/scripts/ci/check-workflow-yaml.py"
+  run_guard "$repo_root/scripts/test-guards/check-test-shell-waits.py"
+  run_guard "$repo_root/scripts/docs/check-removed-dashboard-labels.py"
+  run_guard "$repo_root/scripts/docs/check-removed-code-identifiers.py"
+  run_guard "$repo_root/scripts/test-guards/check-test-child-runners.py"
+  run_guard "$repo_root/scripts/codeql/check-codeql-production-paths.py"
+  run_guard "$repo_root/scripts/codeql/check-codeql-extension-schema.py"
+  run_guard "$repo_root/scripts/architecture/check-terminal-state-guard.sh"
+  run_guard "$repo_root/scripts/architecture/check-durability-syncs.py"
+  run_guard "$repo_root/scripts/portability/check-windows-portability.py"
+  run_guard "$repo_root/scripts/portability/check-openpty-portability.py"
+  run_guard "$repo_root/scripts/portability/check-linux-gated-test-items.py"
+  run_guard "$repo_root/scripts/history/check-history-note-size.sh"
+  run_guard "$repo_root/scripts/assets/check-instruction-size.py"
+  run_guard "$repo_root/scripts/architecture/check-stability.sh"
+  run_guard "$repo_root/scripts/architecture/check-artifact-redaction-guardrail.sh"
+  run_guard "$repo_root/scripts/architecture/check-web-blocking-handlers.py"
+  run_guard "$repo_root/scripts/ci/check-ci-failure-reporting.sh"
+  run_guard "$repo_root/scripts/rust-style/check-public-artifact-ids.py"
+  run_guard "$repo_root/scripts/release/check-changelog-style.sh"
+  run_guard "$repo_root/scripts/docs/check-crate-agent-guides.sh"
+  run_guard "$repo_root/scripts/assets/check-embedded-asset-portability.py"
+  run_guard "$repo_root/scripts/mcp/check-desktop-ui.sh"
+  run_guard "$repo_root/scripts/dashboard/check-dashboard-free-names.py"
+  run_guard "$repo_root/scripts/dashboard/check-dashboard-vendor.py"
+  run_guard "$repo_root/scripts/dashboard/check-dashboard-css-literals.py"
+  run_guard "$repo_root/scripts/dashboard/check-dashboard-last-item-stretch.py"
+  run_guard "$repo_root/scripts/plugins/sync-plugin-skills.sh" --check
+  run_guard node "$repo_root/plugin/hooks/mod/tests/linkify.mjs"
+  run_guard "$repo_root/scripts/plugins/smoke-plugin-install.sh"
+
+  # Fixture self-tests that assert no elapsed time or timeout and touch no real
+  # Cargo target. Full CI always runs these; fast mode selects them by inputs.
+  # The exclusive suites run in their own lane, above.
+  run_guard "$repo_root/scripts/release/test-mcp-registry-publish-workflow.sh"
+  run_guard "$repo_root/scripts/rust-style/test-check-parent-module-imports.py"
+  run_guard "$repo_root/scripts/architecture/test-check-unused-dependencies.py"
+  run_guard "$repo_root/scripts/release/test-release-workflow.py"
+  run_guard "$repo_root/tools/pilot-fixtures/test-pilot-fixtures.py"
+  run_guard "$repo_root/scripts/release/test-release-promotion.py"
+  run_guard "$repo_root/scripts/release/test-release-readiness-adapter.py"
+  run_guard "$repo_root/scripts/release/test-release-breaking-changes.py"
+  run_guard "$repo_root/scripts/ci/test-website-workflow.py"
+  run_guard "$repo_root/scripts/portability/test-windows-portability.py"
+  run_guard "$repo_root/scripts/portability/test-openpty-portability.py"
+  run_guard "$repo_root/scripts/portability/test-linux-gated-test-items.py"
+  run_guard "$repo_root/scripts/dashboard/test-dashboard-free-names.py"
+  run_guard "$repo_root/scripts/dashboard/test-refresh-dashboard-vendor.py"
+  run_guard "$repo_root/scripts/dashboard/test-check-dashboard-css-literals.py"
+  run_guard "$repo_root/scripts/dashboard/test-check-dashboard-last-item-stretch.py"
+  run_guard "$repo_root/scripts/architecture/test-check-architecture-map.py"
+  run_guard "$repo_root/scripts/test-guards/test-unit-test-inventory.py"
+  run_guard "$repo_root/scripts/architecture/test-check-too-many-arguments.py"
+  run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
+  run_guard "$repo_root/scripts/codeql/test-codeql-extension-schema.py"
+  run_guard "$repo_root/scripts/codeql/test-codeql-production-paths.py"
+  run_guard "$repo_root/scripts/assets/test-auto-task-body-history.py"
+  run_guard "$repo_root/scripts/assets/test-check-instruction-size.py"
+  run_guard "$repo_root/scripts/plugins/test-validate-codex-plugin.sh"
+  run_guard "$repo_root/scripts/plugins/test-validate-agent-plugin.sh"
+  run_guard "$repo_root/scripts/release/test-make-install.py"
+  run_guard "$repo_root/scripts/release/test-check-npm-package.py"
+  run_guard "$repo_root/scripts/dev/test-cross-revision-check.sh"
+  run_guard "$repo_root/scripts/dev/test-cleanup-branches.sh"
+  run_guard "$repo_root/scripts/ci/test-check-nextest-partitions.py"
+  run_guard "$repo_root/scripts/ci/test-ci-p90.py"
+  run_guard "$repo_root/scripts/rust-style/test-audit-panics.py"
+  run_guard "$repo_root/scripts/mcp/test-smoke-claude-mcp.py"
+  run_guard "$repo_root/scripts/qa/test-wsl2-smoke.py"
+  run_guard "$repo_root/scripts/ci/test-ci-repack-nextest.py"
+  run_guard "$repo_root/scripts/build/test-cpu-utilisation.py"
+  run_guard "$repo_root/scripts/qa/test-path-leases-listener-sudo.py"
+  run_guard "$repo_root/scripts/build/test-bench-build-budget.py"
+  run_guard "$repo_root/scripts/dashboard/test-web-memory-soak.py"
+  drain_pool
+  reap_waiting_guard
+  exit "$failed"
+) >"$guard_logs/pool.out" 2>"$guard_logs/pool.err" &
+guard_pool_pid=$!
+fi
+
+# Every Cargo command that compiles workspace members after the folded build
+# runs under its lint environment. Cargo fingerprints it, so without it the
+# nextest pass would recompile the whole workspace.
+lint="$repo_root/scripts/ci/with-test-build-lint.sh"
+
+if [[ "$checks" == true ]]; then
+  # The hosted Check job builds no test binaries: the test-build job does, and
+  # the shard jobs run nextest. The CI guardrails job runs the guard pool and
+  # the exclusive lane on their own runner.
+  start_check_chain
+  join_check_chain
+elif [[ "$guards" == true ]]; then
+  join_guard_pool
+  join_exclusive_lane
+  guards_joined=$SECONDS
+elif [[ "$fast" == false ]]; then
+  # Enumerating workflow tests compiles their targets; keep it out of ci-fast.
+  # --workspace-build lists them from the same `--workspace --bins
+  # --tests` artifacts the nextest pass below runs, instead of a per-crate
+  # `cargo test -p` build that resolves features differently and recompiles
+  # the workspace chain a second time. [DANI-10428]
+  # The list-build lints lib, bins, tests and examples with the former
+  # all-targets flags (see with-test-build-lint.sh). That replaces the separate
+  # clippy-all-targets phase, which re-checked the same crates after this
+  # compile. Production clippy stays its own pass, in the background check
+  # chain (run_check_chain). make ci-lint still runs a separate all-targets
+  # clippy because that gate does not build test binaries.
+  # It runs at lowered priority beside the exclusive lane.
+  run_phase workflow-test-list-build run_lowered "$repo_root/scripts/ci/check-ci-macos.sh" --workspace-build
+  # The pool and the exclusive lane have overlapped the build. Join both
+  # before any test runs: the workspace suites assert elapsed time and
+  # timeouts, so nothing else at normal priority shares the host with them.
+  join_guard_pool
+  join_exclusive_lane
+  guards_joined=$SECONDS
+  if cargo nextest --version >/dev/null 2>&1; then
+    # List the folded build's test binaries (fresh, so nothing compiles), then
+    # run nextest from that listing. The run invokes no Cargo build and holds
+    # no build lock, so the check chain can use Cargo meanwhile.
+    run_phase workspace-test-listing "$lint" cargo nextest list --list-type binaries-only \
+      --message-format json --workspace --bins --tests >"$guard_logs/binaries.json"
+    cargo metadata --format-version 1 --all-features --no-deps >"$guard_logs/cargo-metadata.json"
+    start_check_chain
+    # Profile ci raises test-threads above the 4-vCPU runner default.
+    # The sampler prints one cpu-util line and keeps nextest's exit status.
+    run_phase workspace-tests "$repo_root/scripts/build/cpu-utilisation.sh" --label nextest -- \
+      cargo nextest run --profile ci --no-fail-fast \
+      --success-output immediate \
+      --binaries-metadata "$guard_logs/binaries.json" \
+      --cargo-metadata "$guard_logs/cargo-metadata.json"
+    join_check_chain
+  else
+    echo "cargo-nextest not found; falling back to cargo test" >&2
+    run_phase workspace-tests "$lint" cargo test --no-fail-fast --workspace --bins --tests
+    checks_status=0
+    run_check_chain || checks_status=$?
+    if [[ "$failed" -eq 0 ]]; then failed="$checks_status"; fi
+  fi
+fi
+
+if [[ "$fast" == false && "$guards" == false ]]; then
+  # Supply-chain gate: dependency advisories + license allow-list (deny.toml).
+  # [ORB-00416] [ORB-11983] Soft-presence like nextest above — CI installs a pinned version;
+  # local runs without the tool warn instead of hard-failing. It may fetch the
+  # advisory database, so it runs at normal priority after the tests.
+  if command -v cargo-deny >/dev/null 2>&1; then
+    run_phase supply-chain "$repo_root/scripts/release/cargo-deny.sh" check
+  else
+    echo "cargo-deny not found; skipping supply-chain gate (install: cargo install cargo-deny --locked)" >&2
+  fi
+fi
+
+# Fast mode joins here; the other modes already joined.
+if [[ "$fast" == true ]]; then
+  join_guard_pool
+  join_exclusive_lane
+  guards_joined=$SECONDS
+fi
+
+# From the start of the pool and the exclusive lane to the later of their
+# joins. In full mode that includes the workflow test build they overlap.
+if [[ "$checks" == false ]]; then
+  phase_records+=("repository-guards wall_seconds=$((guards_joined - guard_phase_started)) exit=$failed")
+fi
+exit "$failed"

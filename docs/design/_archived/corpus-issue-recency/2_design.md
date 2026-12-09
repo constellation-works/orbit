@@ -56,7 +56,7 @@ backfill to capture dates already in the corpus.
 
 ## 2. Generated Order and Mixed-Version Dispatch
 
-`scripts/agent-corpus.py::generate_index` currently emits the visible table
+`scripts/history/agent-corpus.py::generate_index` currently emits the visible table
 and machine rows in path order. The proposed generator keeps the table in
 path order for browsing and changes the order of the machine rows. It emits
 decision and guideline rows in their existing relative order, then issue
@@ -110,7 +110,7 @@ can contain every issue.
 
 ## 4. Verification
 
-Extend the generator checks in `scripts/test-agent-corpus.py` to cover JSON
+Extend the generator checks in `scripts/history/test-agent-corpus.py` to cover JSON
 and table dates, backdated replay, fallbacks and tie breaks. Assert that the
 visible table order stays stable and schema-1 row keys are identical. Exercise
 the marked and unmarked index through the proposed reader.

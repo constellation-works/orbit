@@ -99,7 +99,7 @@ npm --prefix "$SANDBOX_ROOT/source/website" ci
 npm --prefix "$SANDBOX_ROOT/source/website" run build
 ```
 
-`scripts/qa-full-sweep.sh --website-build --run-commands` performs this
+`scripts/qa/qa-full-sweep.sh --website-build --run-commands` performs this
 procedure automatically with a clean child environment, a private npm cache
 and a disposable scratch copy. It records the `npm ci` command, duration,
 timeout, `timed_out`, exit code and outcome in the website row's `preparation`,

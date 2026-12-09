@@ -21,7 +21,7 @@ This record explains the compatibility choice for the former dispatch reader, pr
 
 **Recorded:** 2026-11 · [ORB-30470]
 
-**Code anchor:** `scripts/agent-corpus.py::generate_index`
+**Code anchor:** `scripts/history/agent-corpus.py::generate_index`
 
 ### Context
 

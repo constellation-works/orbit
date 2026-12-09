@@ -42,7 +42,7 @@ const RATCHET_DIAGNOSTIC: &str = "orbit_runtime_ref_param_fns 2803 below baselin
 
 #[cfg(unix)]
 const INDEX_DIAGNOSTIC: &str =
-    "error: docs/design/FEATURES.md is stale; run scripts/generate-doc-indexes.sh";
+    "error: docs/design/FEATURES.md is stale; run scripts/docs/generate-doc-indexes.sh";
 
 #[cfg(unix)]
 #[cfg(unix)]
@@ -1117,7 +1117,7 @@ fn lint_base_replays_confirm_only_the_same_warning() {
     }
 }
 
-/// The stderr `scripts/ci-guardrails.sh` prints: per guard its own lines, its
+/// The stderr `scripts/ci/ci-guardrails.sh` prints: per guard its own lines, its
 /// timing line and, when it failed, the FAILED line; then the phase records.
 #[cfg(unix)]
 fn guard_stderr(guards: &[(&str, &str, &str, bool)]) -> String {

@@ -20,7 +20,7 @@ MCP transport over rmcp: stdio + TCP, tool discovery, per-call traces, SSH stdio
 - Depends on (internal, production): `orbit-common`, `orbit-registry`, `orbit-tools`, `orbit-types`.
 - Depended on by: `orbit-cli`, `orbit-cmd`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

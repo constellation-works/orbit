@@ -367,7 +367,7 @@ PGID. An uncatchable kill of the checker needs the enclosing job's descendant
 containment, rather than a stale numeric process reference in a later trap.
 
 ```bash
-bash scripts/wsl2-smoke.sh > wsl2-smoke-result.json
+bash scripts/qa/wsl2-smoke.sh > wsl2-smoke-result.json
 ```
 
 Attach `wsl2-smoke-result.json` to the follow-up task that records the Windows
@@ -385,7 +385,7 @@ no sandbox fallback is enabled. A Windows verification needs all automated
 steps to pass without skips.
 
 Run the regression checks for classification and dashboard ownership with
-`python3 scripts/test-wsl2-smoke.py`. They use disposable command fixtures and
+`python3 scripts/qa/test-wsl2-smoke.py`. They use disposable command fixtures and
 do not install packages or contact a provider. Deterministic lifecycle cases
 cover success, early leader exit, readiness failure and interruption, including
 a surviving descendant through the TERM grace period and a stale PGID file.

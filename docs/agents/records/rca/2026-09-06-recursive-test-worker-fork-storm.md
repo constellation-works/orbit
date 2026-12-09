@@ -196,7 +196,7 @@ the unprotected workflow path enough times for detached waiters to accumulate
 instead of disappearing with one short test process. The three-hour run window
 gave the failure time to compound.
 
-No part of `scripts/compiler-cache.sh` directly created the waiter or the
+No part of `scripts/build/compiler-cache.sh` directly created the waiter or the
 recursive worker. Its companion validation script exercises the compiler-cache
 wrapper and operator surface; the observed command came from the Rust pipeline
 test fixture. The compiler cache may have changed how quickly test binaries

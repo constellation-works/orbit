@@ -83,15 +83,15 @@ cases:
   ORB-20294:
     rule: Include the test identity ratchet when adding a unit test.
     tree:
-      AGENTS.md: "When adding a unit test, regenerate scripts/unit-test-baseline.json."
-      scripts/unit-test-baseline.json: "[]"
+      AGENTS.md: "When adding a unit test, regenerate scripts/test-guards/unit-test-baseline.json."
+      scripts/test-guards/unit-test-baseline.json: "[]"
     task:
       title: Add unit coverage for the displayed label
       description: Add a new unit test in src/lib.rs for label().
       acceptance_criteria: ["The new unit test is present and the repository guards pass."]
     expect:
       holds: false
-      contains: {context_files_after: ["file:scripts/unit-test-baseline.json"]}
+      contains: {context_files_after: ["file:scripts/test-guards/unit-test-baseline.json"]}
 
   ORB-20386:
     rule: An effort escalation pilots the whole task when no validation errors are supplied.

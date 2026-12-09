@@ -68,6 +68,9 @@ build/
 # above would otherwise drop it, and the deleted `plugin/build.rs` with it.
 !crates/orbit-tools/src/plugin/build/
 !crates/orbit-tools/src/plugin/build/**
+# `scripts/build/` holds the build-budget and compiler-cache scripts.
+!scripts/build/
+!scripts/build/**
 !crates/orbit-tools/src/plugin/tests/build/
 !crates/orbit-tools/src/plugin/tests/build/**
 .astro/

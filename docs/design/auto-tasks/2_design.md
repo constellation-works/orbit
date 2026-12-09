@@ -640,7 +640,7 @@ those values as defaults. Body fields newly introduced upstream still arrive
 with the current body, including tags or a previously absent complexity.
 
 After landing changes to bundled defaults, run
-`python3 scripts/update-auto-task-body-history.py` (requires PyYAML) and commit
+`python3 scripts/assets/update-auto-task-body-history.py` (requires PyYAML) and commit
 the resulting history with the next asset change or release preparation.
 The script scans first-parent history, including each parent's first-parent
 history at a merge head, recomputes existing records from their source revisions
@@ -652,7 +652,7 @@ original recorded metadata instead; `substituted.json` identifies those fixtures
 since a literal placeholder can also be part of an intact source. It also
 regenerates the CLI history source fixtures and substitution metadata; commit
 all generated files together. Run
-`python3 scripts/update-auto-task-body-history.py --check` to verify the history
+`python3 scripts/assets/update-auto-task-body-history.py --check` to verify the history
 and fixtures without changing them. Revisions absent from a shallow checkout
 are verified from intact saved source fixtures; available revisions are still
 recomputed from Git history. For substituted fixtures, the original digest cannot
@@ -666,9 +666,9 @@ correctness. If they differ or no snapshot is
 available, the diagnostic names the historical revision to fetch; full history
 is needed to independently verify substituted metadata, including changes already
 committed in the baseline. `make ci-guards` runs this check through
-`scripts/ci-guardrails.sh --static`, so it catches stale history before handoff.
+`scripts/ci/ci-guardrails.sh --static`, so it catches stale history before handoff.
 Hosted CI runs the same check through one of two routes by change scope: the
-`CI guardrails` job runs `scripts/ci-guardrails.sh --guards-core` for code
+`CI guardrails` job runs `scripts/ci/ci-guardrails.sh --guards-core` for code
 changes, and the `Docs guards` job runs `--static` for docs-only changes. Both
 checkouts fetch full history (`fetch-depth: 0`), which lets the check recompute
 all available first-parent revisions. Both routes need PyYAML; the script's

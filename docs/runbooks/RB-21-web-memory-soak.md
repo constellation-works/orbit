@@ -3,7 +3,7 @@ id: RB-21-web-memory-soak
 type: runbook
 summary: Measure orbit web serve resident memory under the dashboard polling mix on a large disposable store (Linux).
 tags: [operations, performance, dashboard]
-paths: ["crates/orbit-web/**", "scripts/web-memory-soak.py", "Makefile"]
+paths: ["crates/orbit-web/**", "scripts/dashboard/web-memory-soak.py", "Makefile"]
 related_features: [orbit-web]
 related_artifacts: [ORB-14723]
 last_validated: 2026-11-14
@@ -48,7 +48,7 @@ make web-memory-soak SOAK_FLAGS="--work-dir <fixture-dir> --report <report.json>
 To compare two binaries, run the script directly against each with the same fixture:
 
 ```sh
-python3 scripts/web-memory-soak.py --bin <orbit-binary> --work-dir <fixture-dir> --report <report.json>
+python3 scripts/dashboard/web-memory-soak.py --bin <orbit-binary> --work-dir <fixture-dir> --report <report.json>
 ```
 
 Other flags: `--rounds` (default 20, at least 3 so drift is measured from round 3

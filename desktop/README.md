@@ -117,7 +117,7 @@ format, watcher regression tests without the webview stack, Clippy and test chec
 Linux, plus a separate Linux advisory check of the committed desktop lockfile. It runs when
 `desktop/`, the workflow, `deny.toml`, the cargo-deny/download wrappers or the advisory regression
 changes. From the repository root, reproduce the advisory check with
-`scripts/cargo-deny.sh --manifest-path desktop/Cargo.toml --locked check advisories`;
+`scripts/release/cargo-deny.sh --manifest-path desktop/Cargo.toml --locked check advisories`;
 `make audit` covers only the root workspace. The shared
 [supply-chain policy](../docs/development/toolchain.md#supply-chain-cargo-deny) records the exact-ID
 desktop maintenance exceptions, upstream constraints and re-review ownership.
@@ -325,7 +325,7 @@ doesn't see your shell environment, so the compiled-in trust set is the only one
 
 Rotating the release key rotates this copy too: it is the fourth trust set in
 [docs/runbooks/RB-15-release.md](../docs/runbooks/RB-15-release.md#release-signing-key-rotation-and-revocation),
-and `scripts/check-installer-pubkey.sh` fails CI when it drifts. An app older than the release that
+and `scripts/release/check-installer-pubkey.sh` fails CI when it drifts. An app older than the release that
 first ships a successor key reports that key's first update as rejected. Update it by hand once.
 
 [`tauri-plugin-updater`](https://v2.tauri.app/plugin/updater/) isn't used. It verifies only

@@ -5,7 +5,7 @@ The full text behind the `## Code` bullets of the root [`AGENTS.md`](../../AGENT
 - Names must be greppable. A `pub`/`pub(crate)` item used outside its module gets a name that says what it does and is near-unique in the repo (`role_styled_text`, not `text`; avoid bare `run`, `handle`, `process`, `new_state`). Never encode the file path in a name (`text_oc`); it lies after a move.
 - Call such functions through their module (`use crate::output::common::color;` then `color::text(…)`), not `use …::{text}`, so `grep 'color::text('` finds every call site. Rename generic names when you touch them, not in bulk.
 - User-facing CLI help and errors, MCP descriptions and UI text must stand alone: no Orbit source-tree paths or repo docs, only verified published docs or installed resources. Contributor docs may cite source paths; user-workspace paths like `.orbit/tmp/` are fine.
-- Skill docs are canonical under `crates/orbit-core/assets/skills/`; after editing, run `scripts/sync-plugin-skills.sh` to regenerate `plugin/skills/`.
+- Skill docs are canonical under `crates/orbit-core/assets/skills/`; after editing, run `scripts/plugins/sync-plugin-skills.sh` to regenerate `plugin/skills/`.
 
 ## Builtin MCP tool companions
 
@@ -98,23 +98,23 @@ document set above. Use `rg -n -F '<name>' docs website/src/content ARCHITECTURE
 crates/orbit-core/assets/skills plugin/skills` and `rg -n -F '<name>'
 crates/*/AGENTS.md crates/*/CLAUDE.md`.
 
-Declare `scripts/removed-code-identifiers-allowlist.json` with `file:` when a
+Declare `scripts/docs/removed-code-identifiers-allowlist.json` with `file:` when a
 mention will stay as a legitimate keep. Also declare it when the plan renames or
 moves a document it keys on. Find such entries with
-`rg -n -F '<doc path>' scripts/removed-code-identifiers-allowlist.json`. Declare
+`rg -n -F '<doc path>' scripts/docs/removed-code-identifiers-allowlist.json`. Declare
 it as well when a diff removes a guarded identifier and removes its last matching
 mention from a document keyed for that identifier, even if the document stays at
 the same path; remove the now-stale allowlist entry. An unrelated existing entry
 may remain and does not need cleanup. Add no companion without one of these
 results.
-`scripts/check-removed-code-identifiers.py` fails an unrecorded stale name and
+`scripts/docs/check-removed-code-identifiers.py` fails an unrecorded stale name and
 accepts only an `(identifier, doc)` entry with a reason.
 
 Declaring the allowlist does not authorize weakening, bypassing or pre-filling
 the guard: add an entry only for a stale name the guard reports in this diff, with
-its reason, and never edit `scripts/check-removed-code-identifiers.py` or its
+its reason, and never edit `scripts/docs/check-removed-code-identifiers.py` or its
 fixtures to get past it. Its fixtures run with
-`python3 scripts/test-ci-fast-guards.py RemovedCodeIdentifierTests`.
+`python3 scripts/ci/test-ci-fast-guards.py RemovedCodeIdentifierTests`.
 
 This rule stays out of the shipped skill reference: its guard and allowlist exist
 only in this checkout, so a consumer workspace has neither file.

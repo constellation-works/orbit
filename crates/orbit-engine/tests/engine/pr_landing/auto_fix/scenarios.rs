@@ -2989,9 +2989,9 @@ fn auto_fix_anchors_emitted_failure_after_printed_commands_and_before_cleanup() 
         "raw raw_timestamp_tabs raw_timestamp_tabbed_error raw_timestamp_tabbed_compiler columns successful_step unclosed orphan truncated incomplete selected wrong_step",
         |case, row| {
             let actual =
-                "step.sh: line 8: scripts/ci-download-verified.sh: No such file or directory";
+                "step.sh: line 8: scripts/ci/ci-download-verified.sh: No such file or directory";
             let signature =
-                "step.sh: line <n>: scripts/ci-download-verified.sh: no such file or directory";
+                "step.sh: line <n>: scripts/ci/ci-download-verified.sh: no such file or directory";
             let display = "##[group]Run preflight\n  emit \"::error title=insufficient runner disk::need more space\"\n  error[E0123]: printed compiler text\n  lost communication with the server\n##[endgroup]\n";
             let (fx, host) = opened_review(row);
             host.script(

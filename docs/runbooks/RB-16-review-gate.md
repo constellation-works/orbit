@@ -517,7 +517,7 @@ The reviewer's no-Git-write rule protects the real candidate: its index, refs,
 branches, remotes and Git metadata. A repository test or guard script that
 initialises and commits in its own throwaway Git repository under the
 reviewer's scratch directory (`.orbit/tmp/`), such as
-`scripts/test-check-source-style-diff.py`, is allowed, and the reviewer runs it
+`scripts/rust-style/test-check-source-style-diff.py`, is allowed, and the reviewer runs it
 rather than refusing it or naming it as `hosted_ci` evidence. A Git command
 aimed at the candidate itself stays refused, and a runner refusal is recorded
 `denied`.
@@ -789,7 +789,7 @@ for the affected and always-run crates, but runs every test for a member
 manifest (`crates/<crate>/Cargo.toml`), a `crates/` path no member owns, or a
 selection covering the whole workspace; any other pull request runs every
 test unless a `FILE_READERS`-declared reader selects affected crates
-(`scripts/ci-change-scope.sh`, via `scripts/ci-test-affected.py
+(`scripts/ci-change-scope.sh`, via `scripts/ci/ci-test-affected.py
 pull_request_scope`). Any other changed path —
 production code, a manifest, a build script, configuration, a script or an
 asset — or a workspace `[[review.host_evidence]]` rule that owes the same

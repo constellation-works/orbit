@@ -255,7 +255,7 @@ fn held_red_run_is_released_once_it_has_waited_past_the_window() {
 /// --log-failed` prints it, failing with `diagnostic` at `location`.
 fn guardrails_log(at: &str, diagnostic: &str, location: &str) -> String {
     [
-        "##[group]Run ./scripts/ci-guardrails.sh",
+        "##[group]Run ./scripts/ci/ci-guardrails.sh",
         "##[endgroup]",
         diagnostic,
         location,

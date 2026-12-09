@@ -1,7 +1,7 @@
 //! Child environment, provenance and per-run advisory database preparation.
 
 use orbit_common::env_vars;
-/// Environment variable `scripts/cargo-deny.sh` reads for a writable
+/// Environment variable `scripts/release/cargo-deny.sh` reads for a writable
 /// advisory database root [ORB-11983].
 use orbit_common::env_vars::CARGO_DENY_DB_PATH as CARGO_DENY_DB_PATH_ENV;
 use orbit_common::process::build_budget::WAIT_DIRECTORY_ENV;

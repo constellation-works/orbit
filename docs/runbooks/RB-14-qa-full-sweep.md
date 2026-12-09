@@ -45,7 +45,7 @@ holds the disabled security and preparation examples, the adapter manifest and
 the `completion` block to add to the native file. There is no duplicate QA
 definition and no change to the harness or inventory.
 
-The adapter treats `scripts/qa-full-sweep-inventory.json` as a read-only coverage
+The adapter treats `scripts/qa/qa-full-sweep-inventory.json` as a read-only coverage
 contract. A step accepts only complete evidence for the job's pinned revision: the
 report's clean candidate and inventory hash, every required scenario with exactly
 its assertions, the four supplemental forecast scenarios, matching macOS and Linux
@@ -105,7 +105,7 @@ and create its parent directory. Use `--output` to override that location; keep
 reports in ignored scratch storage and attach them as task artifacts:
 
 ```bash
-./scripts/qa-full-sweep.sh --build-candidate \
+./scripts/qa/qa-full-sweep.sh --build-candidate \
   --output .orbit/tmp/qa-full-sweep/qa-full-sweep-report.json --run-commands
 orbit tool run orbit.task.artifact --input \
   '{"action":"put","id":"<TASK_ID>","source_path":".orbit/tmp/qa-full-sweep/qa-full-sweep-report.json","path":"qa-full-sweep-report.json","model":"codex"}'
@@ -193,7 +193,7 @@ else
   # path, and --browser-fontconfig-file if a font configuration was prepared.
 fi
 
-./scripts/qa-full-sweep.sh --build-candidate --run-commands --website-build \
+./scripts/qa/qa-full-sweep.sh --build-candidate --run-commands --website-build \
   --output .orbit/tmp/qa-full-sweep/qa-full-sweep-report.json \
   "${browser_args[@]}" --browser-evidence-dir .orbit/tmp/qa-full-sweep/browser
 ```
@@ -204,7 +204,7 @@ to install Playwright/Chromium and unpack missing Linux libraries without root.
 Pass the resulting paths, for example:
 
 ```bash
-./scripts/qa-full-sweep.sh --build-candidate --run-commands \
+./scripts/qa/qa-full-sweep.sh --build-candidate --run-commands \
   --output .orbit/tmp/qa-full-sweep/qa-full-sweep-report.json \
   --playwright-module .orbit/tmp/orbit-browser-check/playwright/node_modules/playwright/index.mjs \
   --playwright-browsers-path .orbit/tmp/orbit-browser-check/playwright/browsers \
@@ -292,15 +292,15 @@ commit's waiting run before it starts, so that commit may have no
 newest landed commit always has one:
 
 ```bash
-./scripts/qa-full-sweep.sh --build-candidate --run-commands \
+./scripts/qa/qa-full-sweep.sh --build-candidate --run-commands \
   --platform-evidence /absolute/path/to/macos-platform-evidence.json \
   --output .orbit/tmp/qa-full-sweep/qa-full-sweep-report.json
 ```
 
 The workflow creates the bounded report with
-`./scripts/check-ci-macos.sh --evidence-output macos-platform-evidence.json`.
+`./scripts/ci/check-ci-macos.sh --evidence-output macos-platform-evidence.json`.
 That emission mode deliberately refuses non-Darwin and non-GitHub-Actions
-environments. The ordinary `./scripts/check-ci-macos.sh` command remains the
+environments. The ordinary `./scripts/ci/check-ci-macos.sh` command remains the
 inventory contract and can be run locally to validate workflow paths and test
 filters. On every OS, including Darwin, this listing remains inventory evidence:
 the row is `NOT_RUN` until actual matching-candidate native execution is imported.
@@ -366,7 +366,7 @@ recovery route is to run the candidate build and sweep through the Orbit `proc.s
 - **Build-budget admission**: The command must remain admitted through the repository build budget.
   Prepend `scripts/build-budget.py --` to the command line:
   ```bash
-  scripts/build-budget.py -- ./scripts/qa-full-sweep.sh --build-candidate \
+  scripts/build-budget.py -- ./scripts/qa/qa-full-sweep.sh --build-candidate \
     --run-commands --website-build \
     --output .orbit/tmp/qa-full-sweep/qa-full-sweep-report.json
   ```
@@ -413,7 +413,7 @@ Two recovery approaches are permitted:
      source "$ORBIT_BROWSER_KIT_ENV"
      python3 .orbit/tmp/qa-full-sweep/run-browser-inventory.py
      ```
-   - The follow-up script imports `scripts/test-qa-full-sweep.py`, inspects browser capability with
+   - The follow-up script imports `scripts/qa/test-qa-full-sweep.py`, inspects browser capability with
      `inspect_browser_capability()`, runs the exact inventory command expanded with `{playwright_module}`
      and `{evidence_dir}`, validates TAP results with `validate_node_test_evidence()`, verifies
      source candidate continuity (`candidate_source()['candidate_id'] == report['candidate']['id']`),
@@ -523,7 +523,7 @@ are preserved. The recorder inserts or uses the libtest `--` separator after
 other existing libtest arguments remain intact. For example:
 
 ```bash
-python3 scripts/test-qa-full-sweep.py \
+python3 scripts/qa/test-qa-full-sweep.py \
   --native-execution-dir .orbit/tmp/qa-native \
   --record-native-command ./scripts/build-budget.py -- \
   cargo test -p orbit-common --test common --locked
@@ -598,7 +598,7 @@ scenario. Each row retains its candidate-bound `harness-result.json`, screenshot
 and producer results there. Earlier runs and scenarios are never overwritten.
 Before the report's final decision, the sweep reopens every retained reference
 and verifies its path and hash; a missing or changed byte fails that row.
-`python3 scripts/test-qa-full-sweep.py --self-test` exercises the public sweep
+`python3 scripts/qa/test-qa-full-sweep.py --self-test` exercises the public sweep
 entrypoint with deterministic producers, including a later producer that
 corrupts or removes an earlier log. These checks use generated command output,
 not source-text matching.
@@ -630,7 +630,7 @@ reclassifies scenario failures by matching permission-error text. Non-macOS
 execution and the inventory's capability keys are unchanged.
 
 The local `npm-package` row runs
-`./scripts/smoke-npm-install.sh --local-package-check` from the candidate root.
+`./scripts/release/smoke-npm-install.sh --local-package-check` from the candidate root.
 It checks the Cargo workspace, npm, server and registry-package versions and
 identities, then runs `npm pack ./npm --ignore-scripts --offline --json
 --pack-destination <candidate>/.orbit/tmp/npm-package-<unique>`.
@@ -646,7 +646,7 @@ file hashes and archive hash/path. The harness rechecks that evidence against
 the candidate before earning either npm assertion; retain and attach the
 tarball named by `results[].retained_evidence` alongside the sweep report.
 Malformed metadata, version drift or missing/excluded runtime files fail the
-row. `python3 scripts/test-qa-full-sweep.py --self-test` exercises these isolated
+row. `python3 scripts/qa/test-qa-full-sweep.py --self-test` exercises these isolated
 controls with real local packs. The older `--dry-run-version-assertion` only
 tests a narrow version predicate and cannot earn candidate packaging assertions.
 The no-argument smoke still exercises the published npm install chain and is
@@ -683,7 +683,7 @@ without compiling. To compile and list each exact selection, retaining its
 selected names without claiming execution, run:
 
 ```bash
-python3 scripts/test-qa-full-sweep.py --check --check-cargo-selections
+python3 scripts/qa/test-qa-full-sweep.py --check --check-cargo-selections
 ```
 
 That listing includes each `retired_cases` command. A zero selection or a
@@ -795,7 +795,7 @@ Removal still ignores ordinary cleanup errors, so a late fixture write during
 removal cannot lose the report. Leftover paths and any detached worker that
 is still alive are recorded on the report's `scratch_cleanup` field
 (`detached_workers`); a survivor is a warning rather than a clean cleanup.
-`python3 scripts/test-qa-full-sweep.py
+`python3 scripts/qa/test-qa-full-sweep.py
 --self-test` exercises those fail-closed rules. Logs and the JSON report are
 task artifacts, not a parallel results store.
 Before task handoff, report `make ci-fast`, `make ci-test-affected`,
@@ -806,7 +806,7 @@ test targets of changed crates and their workspace dependents
 runs on PRs.
 
 For a subcommand grammar audit, run
-`python3 scripts/test-qa-full-sweep.py --orbit-bin target/debug/orbit --list-cli-paths`.
+`python3 scripts/qa/test-qa-full-sweep.py --orbit-bin target/debug/orbit --list-cli-paths`.
 This traverses executable help in a disposable environment and returns command
 paths. Its output explicitly records `behavioral_coverage: false`: reaching help
 does not verify command execution, persistence, errors, or every argument.

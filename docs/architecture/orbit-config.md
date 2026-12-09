@@ -20,7 +20,7 @@ Owner of `config.toml`: key registry, workspace-over-global layering, provenance
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-cli`, `orbit-cmd`, `orbit-core`, `orbit-registry`, `orbit-runtime`, `orbit-web`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 Within the crate, layering depends on resolved-config admission in one direction: `layering` builds `ResolvedConfig` through its admission constructors, and production `resolved` code never names `layering`. The public `ResolvedConfig::load` is defined beside the layered loader in `crates/orbit-config/src/layering/load.rs`.
 

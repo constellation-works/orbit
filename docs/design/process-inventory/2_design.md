@@ -725,7 +725,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   establish a shared namespace was not traced. Native
   Windows is not compiled in CI. Windows is supported through WSL2
   ([toolchain](../../development/toolchain.md#windows)). Its only Windows check is the lexical
-  [`check-windows-portability.py`](../../../scripts/check-windows-portability.py) guard,
+  [`check-windows-portability.py`](../../../scripts/portability/check-windows-portability.py) guard,
   which rejects Unix-only std APIs. A native `cargo check --target x86_64-pc-windows-msvc`
   is a manual step in [RB-05](../../runbooks/RB-05-compiler-cache.md#windows), outside CI.
 - **Runs captured before the mark stay unjoined.** A `job_runs` token written before

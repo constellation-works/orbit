@@ -248,7 +248,7 @@ The hook treats ORBIT_ACTIVE_TASK_ID as the explicit active-task binding, with O
 ## History notes elide only what another record retains in full
 
 **Recorded:** 2026-08-09 06:46:32.133618Z · [ORB-10343]
-**Paths:** `crates/orbit-engine/src/context/outcome.rs`, `docs/design/task-artifacts/specs/task-bundle-v2.md`, `scripts/check-history-note-size.sh`, `scripts/measure-history-signal.py`
+**Paths:** `crates/orbit-engine/src/context/outcome.rs`, `docs/design/task-artifacts/specs/task-bundle-v2.md`, `scripts/history/check-history-note-size.sh`, `scripts/history/measure-history-signal.py`
 
 ### Context
 
@@ -257,7 +257,7 @@ bulk, but "history" was ambiguous across three candidate surfaces — orbit hist
 events, agent run transcripts, and task comments — and a mitigation aimed at the
 wrong one would add a truncation path to maintain while leaving the real bulk in
 place. So the surfaces were measured first, with a committed re-runnable method
-(`scripts/measure-history-signal.py`).
+(`scripts/history/measure-history-signal.py`).
 
 Over 845 task bundles in the orbit workspace on 2026-08-09:
 
@@ -300,7 +300,7 @@ The threshold is `MAX_NOTE_ERROR_BYTES = 1000`, declared exactly once in
 recorded step errors (p50 183 B, p95 676 B, p99 14,720 B, max 80,939 B): the p95
 message stays inline verbatim and only 18 of 497 (3.6%) elide.
 
-Two guards, because the failure mode is silent. `scripts/check-history-note-size.sh`
+Two guards, because the failure mode is silent. `scripts/history/check-history-note-size.sh`
 (wired into `make ci-fast` and `make ci`) fails on a second threshold
 declaration, a second `workflow_run_failed` note producer, or an elision that
 drops its retrieval pointer. `crates/orbit-engine/tests/engine/history_note.rs`
@@ -339,7 +339,7 @@ slicing of arbitrary subprocess bytes.
   than before.
 - Cost: a third guard script in the CI chain, and a threshold whose value is only
   justified against one workspace's distribution. Before changing it, re-run
-  `scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"`,
+  `scripts/history/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"`,
   replacing `ws_example` with the task-store partition ID; it can differ from
   the workspace-registry ID.
 - Not addressed, and deliberately: history's 0.755 boilerplate ratio (776 KB of
@@ -390,7 +390,7 @@ therefore protects this independent no-write invariant; the public symlink
 regression remains responsible for the caller-facing behavior.
 
 This exception admits only that existing fixture, not private tests generally.
-Its identity remains in `scripts/unit-test-baseline.json`; remove the exception
+Its identity remains in `scripts/test-guards/unit-test-baseline.json`; remove the exception
 and inventory entry if an equally sensitive public-boundary regression can
 replace it. The cost is coupling one security regression to an internal
 boundary.

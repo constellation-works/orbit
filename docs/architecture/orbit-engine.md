@@ -20,7 +20,7 @@ Executes activities/jobs: template rendering, retries, subprocess + tool-aware a
 - Depends on (internal, production): `orbit-agent`, `orbit-common`, `orbit-exec`, `orbit-store`, `orbit-tools`, `orbit-types`.
 - Depended on by: `orbit-core`, `orbit-runtime`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

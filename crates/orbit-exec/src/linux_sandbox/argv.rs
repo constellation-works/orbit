@@ -284,7 +284,7 @@ pub(super) fn compile_plan_with_credentials(
     }
     if let Some(cwd) = cwd {
         // Keep the provider agent on the real worktree path. rustc cache-key
-        // cwd normalization belongs in scripts/rustc-compiler-cache.sh, which
+        // cwd normalization belongs in scripts/build/rustc-compiler-cache.sh, which
         // chdirs onto LINUX_STABLE_WORKSPACE_MOUNT only for compiler invocations.
         out.push("--chdir".to_string());
         out.push(cwd.display().to_string());

@@ -3,7 +3,7 @@ id: RB-15-release
 type: runbook
 summary: Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up.
 tags: [operations, release, plugins, npm, signing]
-paths: [".github/workflows/release.yml", "plugin/**", "npm/**", "scripts/release-check.sh"]
+paths: [".github/workflows/release.yml", "plugin/**", "npm/**", "scripts/release/release-check.sh"]
 related_features: [orbit-docs-plugin]
 last_validated: 2026-12-08
 ---
@@ -56,7 +56,7 @@ valid through `2029-12-31` and not revoked: [`install.sh`](../../install.sh),
 [`orbit-common::security::release::TRUSTED_RELEASE_KEYS`](../../crates/orbit-common/src/security/release.rs)
 (used by `orbit update` and bundled Bubblewrap verification), and the desktop
 app's copy in [`desktop/src/update/trust.rs`](../../desktop/src/update/trust.rs).
-[`scripts/check-installer-pubkey.sh`](../../scripts/check-installer-pubkey.sh)
+[`scripts/release/check-installer-pubkey.sh`](../../scripts/release/check-installer-pubkey.sh)
 fails CI when any of them disagree. No successor is pre-staged. Ship successor
 trust in all four surfaces before signing releases with that key.
 
@@ -74,7 +74,7 @@ an empty date remains optional.
 ## Steps to cut a release
 
 Before step 1, decide the version. Run
-`scripts/release-breaking-changes.py --range v<prev>..HEAD` (RELEASING.md
+`scripts/release/release-breaking-changes.py --range v<prev>..HEAD` (RELEASING.md
 [step 1](../../RELEASING.md#1-survey-commits-since-the-last-tag)). It reports
 **minor** when a landed task carries the `breaking-change` tag or the detector
 finds a breaking signal (schema or layout version bump, removed CLI command,
@@ -93,7 +93,7 @@ including when the old schema omitted that keyword. Removing a branch's
 an input match two alternatives, so the schema rejects it. Reopening a root
 object, removing a root type constraint, and inserting a provably disjoint
 `oneOf` alternative remain additive. Offline CLI fixtures in
-`scripts/test-release-breaking-changes.py` check these classifications.
+`scripts/release/test-release-breaking-changes.py` check these classifications.
 
 1. **Bump Cargo, npm, and MCP Registry metadata together.**
 
@@ -123,16 +123,16 @@ object, removing a root type constraint, and inserting a provably disjoint
    [RELEASING.md's CHANGELOG archiving policy](../../RELEASING.md#changelog-archiving).
 
 2. **Sync and verify plugin assets.** `crates/orbit-core/assets/skills/orbit/`
-   is canonical. Run `scripts/sync-plugin-skills.sh` to refresh the committed
+   is canonical. Run `scripts/plugins/sync-plugin-skills.sh` to refresh the committed
    package mirror. CI runs it with `--check` and rejects drift.
 
-3. **Run the install smokes.** `scripts/smoke-plugin-install.sh` installs the
+3. **Run the install smokes.** `scripts/plugins/smoke-plugin-install.sh` installs the
    repository plugin into scratch Claude Code and Codex config roots and checks
    their MCP and skill assets; it also builds an invalid candidate and requires
    both plugin validators to refuse it. Cursor has no supported headless plugin runner,
    so its leg creates the documented local symlink and validates the Agent
    Plugins 1.0 root manifests. npm download/signature coverage stays solely in
-   `scripts/smoke-npm-install.sh`.
+   `scripts/release/smoke-npm-install.sh`.
 
 4. **Run `make release-check`.** Before the new npm package and GitHub Release
    exist, this normally reports only local-to-remote drift against the previous
@@ -141,13 +141,13 @@ object, removing a root type constraint, and inserting a provably disjoint
 
 5. **Keep the npm smoke current.** If this release changes any non-interactive
    command driven by
-   [`scripts/smoke-npm-install.sh`](../../scripts/smoke-npm-install.sh)
+   [`scripts/release/smoke-npm-install.sh`](../../scripts/release/smoke-npm-install.sh)
    (`orbit init`, `workspace init`, or `mcp serve`), land the script
    update on the same commit as the tag.
 
-   Before publishing, run `scripts/smoke-npm-install.sh --local-package-check`
+   Before publishing, run `scripts/release/smoke-npm-install.sh --local-package-check`
    to pack and inspect the local npm payload without lifecycle scripts, then
-   `scripts/smoke-npm-install.sh --local-binary-check target/debug/orbit`
+   `scripts/release/smoke-npm-install.sh --local-binary-check target/debug/orbit`
    against `make build`'s candidate. The functional smoke uses fake source
    credentials and isolated host/workspace roots to check credential rejection,
    explicit `ORBIT_ROOT` MCP discovery and fail-closed agent authority. These
@@ -245,7 +245,7 @@ object, removing a root type constraint, and inserting a provably disjoint
 
    ```bash
    make release-check
-   ./scripts/smoke-npm-install.sh
+   ./scripts/release/smoke-npm-install.sh
    ```
 
    Re-run
@@ -363,7 +363,7 @@ never appears in a child environment or process argument. The exchange returns
 a short-lived Registry token, which the workflow saves in the pinned
 publisher's private token-file format. The publish step runs with no PAT in its
 environment, uses that token, and deletes the file afterwards.
-`scripts/test-mcp-registry-publish-workflow.sh` checks this handoff offline with
+`scripts/release/test-mcp-registry-publish-workflow.sh` checks this handoff offline with
 synthetic credentials; run it after any edit to the workflow.
 
 The preflight calls GitHub's active organization-memberships endpoint and
@@ -407,12 +407,12 @@ covered; the npm proxy publishes only macOS and Linux packages.
 The tag assertion can be tested without network access:
 
 ```bash
-./scripts/smoke-npm-install.sh --dry-run-version-assertion
+./scripts/release/smoke-npm-install.sh --dry-run-version-assertion
 ```
 
 ## Npm-install smoke: two artifacts
 
-The workflow checks out `scripts/smoke-npm-install.sh` and `server.json` from the
+The workflow checks out `scripts/release/smoke-npm-install.sh` and `server.json` from the
 trigger ref, while the script installs the exact package version declared by
 that metadata from npm. The checked-out release contract and published package
 are independently available until npm publication completes.
@@ -484,7 +484,7 @@ same acknowledgement and record format, and does not honor
 
 ## What `make release-check` enforces
 
-[`scripts/release-check.sh`](../../scripts/release-check.sh) compares:
+[`scripts/release/release-check.sh`](../../scripts/release/release-check.sh) compares:
 
 - `[workspace.package].version` in `Cargo.toml`;
 - `[package].version` in `desktop/Cargo.toml`;

@@ -20,7 +20,7 @@ tags: [architecture, orbit-common]
 - Depends on (internal, production): `orbit-types`.
 - Depended on by: all other workspace crates except `orbit-types`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

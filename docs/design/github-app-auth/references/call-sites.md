@@ -229,8 +229,8 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 
 - **Workflows** under `.github/workflows/` use CI's built-in token; `release.yml` and
   `publish-mcp-registry.yml` also use their own repository secrets. Out of scope.
-- **Scripts**: `scripts/check-workflow-action-pins.sh`, `scripts/ci-await-jobs.py`,
-  `scripts/ci-change-scope.sh` and `scripts/release-check.sh` call GitHub with the runner's or
+- **Scripts**: `scripts/ci/check-workflow-action-pins.sh`, `scripts/ci-await-jobs.py`,
+  `scripts/ci-change-scope.sh` and `scripts/release/release-check.sh` call GitHub with the runner's or
   the developer's own token. Out of scope.
 - **npm installer**: `npm/scripts/install-binary.js:139` sends `GITHUB_TOKEN` or `GH_TOKEN` as a
   bearer only on its API fallback. Out of scope.

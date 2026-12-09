@@ -1,0 +1,607 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/docs/generate-doc-indexes.sh [--check] [repo-root]" >&2
+}
+
+check_only=0
+if [[ "${1:-}" == "--check" ]]; then
+  check_only=1
+  shift
+fi
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ "$#" -gt 1 ]]; then
+  usage
+  exit 2
+fi
+
+repo_root="${1:-${ORBIT_REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}}"
+docs_dir="$repo_root/docs"
+runbooks_dir="$docs_dir/runbooks"
+design_dir="$docs_dir/design"
+qa_dir="$docs_dir/agents/records/qa"
+rca_dir="$docs_dir/agents/records/rca"
+archived_dir="$design_dir/_archived"
+
+if [[ ! -d "$runbooks_dir" || ! -d "$design_dir" || ! -d "$rca_dir" ]]; then
+  echo "error: expected docs/runbooks, docs/design, and docs/agents/records/rca under $repo_root" >&2
+  exit 1
+fi
+
+export LC_ALL=C
+
+frontmatter_value() {
+  local file="$1"
+  local key="$2"
+
+  awk -v wanted="$key" '
+    NR == 1 && $0 == "---" { in_frontmatter = 1; next }
+    in_frontmatter && $0 == "---" { exit }
+    in_frontmatter && index($0, wanted ":") == 1 {
+      value = substr($0, length(wanted) + 2)
+      sub(/^[[:space:]]+/, "", value)
+      if (length(value) >= 2) {
+        first = substr(value, 1, 1)
+        last = substr(value, length(value), 1)
+        if ((first == "\"" && last == "\"") || (first == "\047" && last == "\047")) {
+          value = substr(value, 2, length(value) - 2)
+        }
+      }
+      print value
+      exit
+    }
+  ' "$file"
+}
+
+first_h1() {
+  awk '/^# / { sub(/^# /, ""); print; exit }' "$1"
+}
+
+first_body_paragraph() {
+  awk '
+    NR == 1 && $0 == "---" { in_frontmatter = 1; next }
+    in_frontmatter && $0 == "---" { in_frontmatter = 0; next }
+    in_frontmatter { next }
+    /^#/ { if (started) exit; next }
+    /^>/ { if (started) exit; next }
+    /^[[:space:]]*$/ { if (started) exit; next }
+    {
+      if (started) paragraph = paragraph " " $0
+      else paragraph = $0
+      started = 1
+    }
+    END {
+      if (match(paragraph, /[.!?][[:space:]]/)) {
+        paragraph = substr(paragraph, 1, RSTART)
+      }
+      print paragraph
+    }
+  ' "$1"
+}
+
+titleize_slug() {
+  printf '%s\n' "$1" | awk '
+    {
+      gsub(/-/, " ")
+      for (i = 1; i <= NF; i++) {
+        $i = toupper(substr($i, 1, 1)) substr($i, 2)
+        if ($i == "Mcp") $i = "MCP"
+        if ($i == "Cli") $i = "CLI"
+        if ($i == "Adr") $i = "ADR"
+      }
+      print
+    }
+  '
+}
+
+clean_design_title() {
+  local title="$1"
+  title="${title% — Overview}"
+  title="${title% - Overview}"
+  title="${title% — Decisions}"
+  title="${title% - Decisions}"
+  printf '%s\n' "$title"
+}
+
+markdown_escape() {
+  local value="$1"
+  value="$(printf '%s\n' "$value" | sed -E 's/\[([^][]+)\]\([^)]+\)/\1/g')"
+  value="${value//|/\\|}"
+  printf '%s' "$value"
+}
+
+# Escape a Git path so it is one record in the newline-delimited snapshot.
+# Double a backslash first, then encode a real newline as backslash + n, so
+# the two stay distinct and a newline inside a path cannot split the record.
+escape_visible_path() {
+  local value="$1"
+
+  value="${value//\\/\\\\}"
+  value="${value//$'\n'/$'\\n'}"
+  printf '%s' "$value"
+}
+
+# Both helpers test the snapshot read in the main flow below, so no Git call runs inside
+# a conditional where a failed query would look like "not visible". The queried path is
+# escaped the same way as the snapshot, so the match is one whole Git path.
+is_versioned() {
+  local file="$1"
+  local relative="${file#"$repo_root/"}"
+
+  relative="$(escape_visible_path "$relative")"
+  [[ "$git_visible_lines" == *$'\n'"$relative"$'\n'* ]]
+}
+
+# A directory counts as a feature candidate only when Git sees at least one
+# file inside it (tracked, or untracked but not ignored). Local-only
+# directories such as Git-ignored notes never reach the strict entry-doc rule.
+# The prefix is matched at the start of a record, not inside another path.
+dir_is_versioned() {
+  local directory="$1"
+  local relative="${directory#"$repo_root/"}"
+
+  relative="$(escape_visible_path "$relative")"
+  [[ "$git_visible_lines" == *$'\n'"$relative/"* ]]
+}
+
+# An active feature's entry doc is its 1_overview.md (STD-06 §R2); there is no fallback.
+design_entry_doc() {
+  local directory="$1"
+
+  if [[ ! -f "$directory/1_overview.md" ]]; then
+    echo "error: $directory has no 1_overview.md entry document" >&2
+    return 1
+  fi
+  printf '%s\n' "$directory/1_overview.md"
+}
+
+# Archived folders keep whatever entry doc they were archived with, including a 1_scope.md.
+archived_entry_doc() {
+  local directory="$1"
+  local candidate
+
+  for candidate in 1_overview.md 1_scope.md; do
+    if [[ -f "$directory/$candidate" ]]; then
+      printf '%s\n' "$directory/$candidate"
+      return
+    fi
+  done
+
+  candidate="$(find "$directory" -maxdepth 1 -type f -name '*.md' | sort | sed -n '1p')"
+  if [[ -z "$candidate" ]]; then
+    echo "error: no top-level Markdown entry document in $directory" >&2
+    return 1
+  fi
+  printf '%s\n' "$candidate"
+}
+
+render_guide_row() {
+  local file="$1"
+  local title
+  local summary
+  local relative
+
+  if ! is_versioned "$file"; then
+    return
+  fi
+
+  title="$(first_h1 "$file")"
+  title="${title:-$(basename "$file" .md)}"
+  summary="$(frontmatter_value "$file" summary)"
+  if [[ -z "$summary" ]]; then
+    summary="$(first_body_paragraph "$file")"
+  fi
+
+  relative="${file#"$docs_dir/"}"
+  printf '| [%s](./%s) | %s |\n' \
+    "$(markdown_escape "$title")" \
+    "$relative" \
+    "$(markdown_escape "$summary")"
+}
+
+render_guide_rows() {
+  local directory="$1"
+  local excluded="${2:-}"
+  local file
+
+  while IFS= read -r file; do
+    render_guide_row "$file"
+  done < <(find "$directory" -maxdepth 1 -type f -name '*.md' ! -path "$docs_dir/INDEX.md" ! -name "${excluded:-.}" | sort)
+}
+
+# The root of docs/ holds the index and the two maps of old headings; every other page
+# belongs in a folder that answers one question. See docs/design/doc-layout/2_design.md.
+check_docs_root() {
+  local file
+  local name
+  local allowed
+  local ok
+  local failed=0
+
+  while IFS= read -r file; do
+    name="$(basename "$file")"
+    ok=0
+    for allowed in INDEX.md CONFIG.md DEVELOPMENT.md; do
+      if [[ "$name" == "$allowed" ]]; then
+        ok=1
+      fi
+    done
+    if [[ "$ok" -eq 0 ]]; then
+      echo "error: docs/$name sits at the docs root; the root holds only INDEX.md, CONFIG.md and DEVELOPMENT.md, so move it into a folder" >&2
+      failed=1
+    fi
+  done < <(find "$docs_dir" -maxdepth 1 -type f -name '*.md' | sort)
+
+  return "$failed"
+}
+
+# Check every runbook file, including untracked files; templates and metadata are exempt.
+check_runbook_names() {
+  local file name stem id
+  while IFS= read -r -d '' file; do
+    name="${file##*/}"
+    case "$name" in CONVENTIONS.md | *.json | _template*) continue ;; esac
+    if [[ ! "$name" =~ ^RB-[0-9]{2}-[a-z0-9-]+\.md$ ]]; then
+      echo "error: invalid runbook filename: $file" >&2
+      return 1
+    fi
+    stem="${name%.md}"
+    id="$(frontmatter_value "$file" id)"
+    if [[ "$id" != "$stem" ]]; then
+      echo "error: runbook id in $file must equal $stem" >&2
+      return 1
+    fi
+  done < <(find "$runbooks_dir" -maxdepth 1 -type f -print0)
+}
+
+# Audience mapping and the default for new runbooks are documented in
+# docs/runbooks/CONVENTIONS.md; no per-runbook frontmatter field is needed.
+runbook_group() {
+  case "$(basename "$1")" in
+    CONVENTIONS.md | RB-02-build-budget.md | RB-04-codeql-local.md | RB-05-compiler-cache.md | RB-13-perf-timing-protocol.md | RB-14-qa-full-sweep.md | RB-15-release.md | RB-21-web-memory-soak.md | RB-22-website-validation.md)
+      printf '%s\n' 'Develop and release'
+      ;;
+    *)
+      printf '%s\n' 'Operate Orbit'
+      ;;
+  esac
+}
+
+render_runbook_rows() {
+  local group="$1"
+  local file
+  local doc_type
+  local summary
+  local title
+  local relative
+
+  while IFS= read -r file; do
+    if [[ "${file##*/}" == _template* ]] || ! is_versioned "$file"; then
+      continue
+    fi
+
+    if [[ "$(runbook_group "$file")" != "$group" ]]; then
+      continue
+    fi
+
+    doc_type="$(frontmatter_value "$file" type)"
+    summary="$(frontmatter_value "$file" summary)"
+    title="$(first_h1 "$file")"
+
+    if [[ "$doc_type" != "runbook" || -z "$summary" || -z "$title" ]]; then
+      echo "error: $file needs type: runbook, a summary, and an H1" >&2
+      return 1
+    fi
+
+    relative="${file#"$docs_dir/"}"
+    printf '| [%s](./%s) | %s |\n' \
+      "$(markdown_escape "$title")" \
+      "$relative" \
+      "$(markdown_escape "$summary")"
+  done < <(find "$runbooks_dir" -maxdepth 1 -type f -name '*.md' | sort)
+}
+
+render_rca_rows() {
+  local file
+  local doc_type
+  local summary
+  local incident_date
+  local title
+  local relative
+
+  while IFS= read -r file; do
+    if ! is_versioned "$file"; then
+      continue
+    fi
+
+    doc_type="$(frontmatter_value "$file" type)"
+    summary="$(frontmatter_value "$file" summary)"
+    incident_date="$(frontmatter_value "$file" incident_date)"
+    title="$(first_h1 "$file")"
+
+    if [[ "$doc_type" != "context" || -z "$summary" || -z "$incident_date" || -z "$title" ]]; then
+      echo "error: $file needs type: context, a summary, an incident_date, and an H1" >&2
+      return 1
+    fi
+
+    relative="${file#"$docs_dir/"}"
+    printf '| [%s](./%s) | %s | %s |\n' \
+      "$(markdown_escape "$title")" \
+      "$relative" \
+      "$(markdown_escape "$incident_date")" \
+      "$(markdown_escape "$summary")"
+  done < <(find "$rca_dir" -maxdepth 1 -type f -name '*.md' | sort -r)
+}
+
+design_feature_title() {
+  local directory="$1"
+  local entry="$2"
+  local title
+
+  # An archived scope doc's H1 is a sentence ("Scope: …"); the Feature column wants the folder's name.
+  if [[ "$(basename "$entry")" == "1_scope.md" ]]; then
+    title="$(titleize_slug "$(basename "$directory")")"
+  else
+    title="$(frontmatter_value "$entry" title)"
+  fi
+
+  if [[ -z "$title" ]]; then
+    if [[ "$(basename "$entry")" == "1_overview.md" ]]; then
+      title="$(first_h1 "$entry")"
+    else
+      title="$(titleize_slug "$(basename "$directory")")"
+    fi
+  fi
+  clean_design_title "$title"
+}
+
+# Delivery stages, in board order. `stage` says how far the feature is built; `status` only
+# says whether its design doc is approved. Both are documented in docs/design/CONVENTIONS.md.
+feature_stages=(building designing idea shipped parked)
+
+render_feature_board() {
+  local directory
+  local entry
+  local stage
+  local known
+  local wanted
+  local count
+  local rows
+  local next
+  local owner
+  local relative
+  local -a entries=()
+
+  while IFS= read -r directory; do
+    if ! dir_is_versioned "$directory"; then
+      continue
+    fi
+    entry="$(design_entry_doc "$directory")" || return 1
+    if ! is_versioned "$entry"; then
+      continue
+    fi
+    stage="$(frontmatter_value "$entry" stage)"
+    known=0
+    for wanted in "${feature_stages[@]}"; do
+      if [[ "$stage" == "$wanted" ]]; then
+        known=1
+      fi
+    done
+    if [[ "$known" -eq 0 ]]; then
+      echo "error: $entry needs stage: one of ${feature_stages[*]} (got '${stage}')" >&2
+      return 1
+    fi
+    entries+=("$directory")
+  done < <(find "$design_dir" -mindepth 1 -maxdepth 1 -type d ! -name '_templates' ! -name '_archived' | sort)
+
+  for wanted in "${feature_stages[@]}"; do
+    count=0
+    rows=""
+    for directory in "${entries[@]}"; do
+      entry="$(design_entry_doc "$directory")"
+      if [[ "$(frontmatter_value "$entry" stage)" != "$wanted" ]]; then
+        continue
+      fi
+      count=$((count + 1))
+      next="$(frontmatter_value "$entry" next)"
+      owner="$(frontmatter_value "$entry" owner)"
+      relative="${entry#"$design_dir/"}"
+      rows+="$(printf '| [%s](./%s) | %s | %s |' \
+        "$(markdown_escape "$(design_feature_title "$directory" "$entry")")" \
+        "$relative" \
+        "$(markdown_escape "${next:-—}")" \
+        "$(markdown_escape "${owner:-—}")")"$'\n'
+    done
+    if [[ "$count" -eq 0 ]]; then
+      continue
+    fi
+    printf '\n### %s (%d)\n\n' "$(titleize_slug "$wanted")" "$count"
+    printf '| Feature | Next | Lead |\n'
+    printf '| --- | --- | --- |\n'
+    printf '%s' "$rows"
+  done
+}
+
+render_index() {
+  local output="$1"
+  local last_validated
+
+  last_validated="$(frontmatter_value "$docs_dir/INDEX.md" last_validated)"
+
+  {
+    printf '%s\n' '---'
+    printf '%s\n' 'type: context'
+    printf '%s\n' 'summary: Entry point for Orbit guides, reference, design patterns, QA records, runbooks, feature designs, and incident root cause analyses.'
+    if [[ -n "$last_validated" ]]; then
+      printf 'last_validated: %s\n' "$last_validated"
+    fi
+    printf '%s\n' 'tags: [docs, index, design, operations, runbooks, incidents]'
+    printf '%s\n' 'related_features: [activity-job, auditability, routines]'
+    printf '%s\n' 'related_artifacts: [ORB-10014, ORB-11416]'
+    printf '%s\n' '---'
+    printf '\n# Orbit Documentation Index\n\n'
+    printf '%s\n' '<!-- Generated by scripts/docs/generate-doc-indexes.sh; do not edit directly. -->'
+    printf '\nUse this index to find guides and reference, reusable design patterns, QA evidence,\n'
+    printf 'operational and contributor procedures, feature designs, and incident reviews.\n\n'
+    printf '## Guides and reference\n\n'
+    printf '### Guides\n\n'
+    printf '| Guide | Purpose |\n'
+    printf '| --- | --- |\n'
+    render_guide_row "$docs_dir/config/README.md"
+    render_guide_rows "$docs_dir" CONFIG.md
+    printf '\n### Principles\n\n'
+    printf 'Stances Orbit holds across features, with the reason and the cost, one page each under\n'
+    printf '`docs/principles/`. Admission and page shape: [principle conventions](./principles/CONVENTIONS.md).\n\n'
+    printf '| Principle | Summary |\n'
+    printf '| --- | --- |\n'
+    render_guide_rows "$docs_dir/principles" CONVENTIONS.md
+    printf '\n### Lessons\n\n'
+    printf 'Lessons learned while building Orbit, one file each under `docs/design/0-orbit/references/lessons/`,\n'
+    printf 'with the project design. They may not apply to everyone or in every case, but they shaped some of\n'
+    printf 'the decisions we made.\n\n'
+    printf '| Lesson | Summary |\n'
+    printf '| --- | --- |\n'
+    render_guide_rows "$docs_dir/design/0-orbit/references/lessons"
+    printf '\n### Architecture\n\n'
+    printf 'Code map of the current tree: end-to-end data flow, store and federation, surfaces, and one page per crate. Design intent stays in `docs/design/`.\n\n'
+    printf '| Page | Purpose |\n'
+    printf '| --- | --- |\n'
+    render_guide_rows "$docs_dir/architecture"
+    printf '\n### Design patterns\n\n'
+    printf '| Pattern | Purpose |\n'
+    printf '| --- | --- |\n'
+    render_guide_rows "$docs_dir/design-patterns"
+    printf '\n### QA records\n\n'
+    printf 'These records describe evidence at the recorded commit or date; they do not certify the current tree.\n\n'
+    printf '| Record | Purpose |\n'
+    printf '| --- | --- |\n'
+    render_guide_rows "$qa_dir"
+    printf '\n'
+    printf '## Runbooks\n\n'
+    printf 'Each runbook is scoped to one goal or tightly coupled failure mode.\n'
+    printf 'Update the source runbook when\n'
+    printf 'CLI behavior, state layout, or recovery semantics change.\n\n'
+    printf '### Operate Orbit\n\n'
+    printf '| Runbook | Purpose |\n'
+    printf '| --- | --- |\n'
+    render_runbook_rows 'Operate Orbit'
+    printf '\n### Develop and release\n\n'
+    printf '| Runbook | Purpose |\n'
+    printf '| --- | --- |\n'
+    render_runbook_rows 'Develop and release'
+    printf '\nAuthoring rules live in [runbook conventions](./runbooks/CONVENTIONS.md).\n\n'
+    printf 'These docs are host-agnostic. Host inventories, credentials, ports, enabled units,\n'
+    printf 'and machine-specific sync topology belong in the operator\047s private knowledge base.\n\n'
+    printf '## Root Cause Analyses\n\n'
+    printf 'Incident reviews preserve impact, timelines, causal evidence, uncertainty, and follow-up tracking.\n\n'
+    printf '| Incident | Date | Summary |\n'
+    printf '| --- | --- | --- |\n'
+    render_rca_rows
+    printf '\n'
+    printf '## Designs\n\n'
+    printf 'Browse the [feature board](./design/FEATURES.md) and [design conventions](./design/CONVENTIONS.md).\n\n'
+    printf 'Regenerate this file with `scripts/docs/generate-doc-indexes.sh`.\n'
+  } > "$output"
+}
+
+render_features() {
+  local output="$1"
+  local directory entry relative
+
+  {
+    printf '# Feature board\n\n'
+    printf '%s\n' '<!-- Generated by scripts/docs/generate-doc-indexes.sh; do not edit directly. -->'
+    printf '\nWhere each feature in `docs/design/` stands, from the `stage` and `next` fields of its\n'
+    printf 'entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.\n'
+    printf 'Live task progress is in Orbit; this board records what the feature lead last set.\n'
+    render_feature_board
+    if [[ -d "$archived_dir" ]]; then
+      printf '\n### Archived\n\n'
+      printf '| Feature |\n| --- |\n'
+      while IFS= read -r directory; do
+        entry="$(archived_entry_doc "$directory")" || return 1
+        if ! is_versioned "$entry"; then
+          continue
+        fi
+        relative="${entry#"$design_dir/"}"
+        printf '| [%s](./%s) |\n' "$(markdown_escape "$(design_feature_title "$directory" "$entry")")" "$relative"
+      done < <(find "$archived_dir" -mindepth 1 -maxdepth 1 -type d | sort)
+    fi
+  } > "$output"
+}
+
+write_or_check() {
+  local generated="$1"
+  local target="$2"
+  local display="${target#"$repo_root/"}"
+
+  if cmp -s "$generated" "$target"; then
+    if [[ "$check_only" -eq 1 ]]; then
+      echo "verified $display"
+    else
+      echo "unchanged $display"
+    fi
+    return 0
+  fi
+
+  if [[ "$check_only" -eq 1 ]]; then
+    echo "error: $display is stale; run scripts/docs/generate-doc-indexes.sh" >&2
+    return 1
+  fi
+
+  if ! cp "$generated" "$target"; then
+    echo "error: failed to update $display" >&2
+    return 1
+  fi
+  echo "updated $display"
+}
+
+check_docs_root || exit 1
+check_runbook_names || exit 1
+
+# Git's view of docs/: tracked files, plus untracked files Git does not ignore. It is read
+# here, outside any conditional, so a failed query stops the run before anything renders
+# or is written. Inside an `if !` test Bash ignores errexit, so a query there would read
+# as "not visible" and drop rows without a word. Names are NUL-separated so Git does not
+# quote non-ASCII or special characters. A shell variable cannot hold NUL, and a path may
+# itself contain a newline, so each record is escaped onto its own line before the matches
+# above. The listing is a file, not a pipe, so the status here is git's own.
+git_visible_file="$(mktemp "${TMPDIR:-/tmp}/orbit-doc-indexes-visible.XXXXXX")"
+git -C "$repo_root" ls-files -z --cached --others --exclude-standard -- docs >"$git_visible_file" || {
+  rm -f "$git_visible_file"
+  echo "error: git ls-files failed under $repo_root, so the doc indexes cannot tell which files Git sees" >&2
+  exit 1
+}
+git_visible_lines=""
+while IFS= read -r -d '' visible_path || [[ -n "$visible_path" ]]; do
+  if [[ -z "$visible_path" ]]; then
+    continue
+  fi
+  git_visible_lines+="$(escape_visible_path "$visible_path")"$'\n'
+done <"$git_visible_file"
+rm -f "$git_visible_file"
+git_visible_lines=$'\n'"$git_visible_lines"
+
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/orbit-doc-indexes.XXXXXX")"
+trap 'rm -rf "$tmp_dir"' EXIT
+
+render_index "$tmp_dir/INDEX.md"
+render_features "$tmp_dir/FEATURES.md"
+
+result=0
+write_or_check "$tmp_dir/INDEX.md" "$docs_dir/INDEX.md" || result=1
+write_or_check "$tmp_dir/FEATURES.md" "$design_dir/FEATURES.md" || result=1
+corpus_args=()
+if [[ "$check_only" -eq 1 ]]; then
+  corpus_args+=(--check)
+fi
+if [[ -d "$repo_root/docs/agents/corpus" ]]; then
+  python3 "$repo_root/scripts/history/agent-corpus.py" --repo-root "$repo_root" ${corpus_args[@]+"${corpus_args[@]}"} || result=1
+fi
+exit "$result"

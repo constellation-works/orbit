@@ -1,6 +1,6 @@
 ### Hosted CI
 
-Hosted CI runs the work of the full `make ci` on open PRs, split across jobs as described below. Each PR-triggered workflow starts with a checkout-free `Live PR state` job (`pull-requests: read` only); if the live read says the PR merged or closed while queued, the build and analysis jobs are skipped under unchanged check names, which GitHub treats as passing. In `ci.yml`, `desktop.yml` and `website-check.yml`, an API or projection error instead publishes `unknown` with a warning and admits the build jobs. The event payload never supplies fallback state: stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. A PR that closes after the gate read `open` can still finish. Push, scheduled and manual runs skip the gate, so agent-main/main CI and CodeQL still cover merged changes, narrowed in `ci.yml` as described next. `make ci-fast` selects `scripts/test-pr-state-workflows.py` when self-test inputs change; full `make ci` always runs it. The script replays each gate against recorded API responses, rate limits and failures.
+Hosted CI runs the work of the full `make ci` on open PRs, split across jobs as described below. Each PR-triggered workflow starts with a checkout-free `Live PR state` job (`pull-requests: read` only); if the live read says the PR merged or closed while queued, the build and analysis jobs are skipped under unchanged check names, which GitHub treats as passing. In `ci.yml`, `desktop.yml` and `website-check.yml`, an API or projection error instead publishes `unknown` with a warning and admits the build jobs. The event payload never supplies fallback state: stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. A PR that closes after the gate read `open` can still finish. Push, scheduled and manual runs skip the gate, so agent-main/main CI and CodeQL still cover merged changes, narrowed in `ci.yml` as described next. `make ci-fast` selects `scripts/ci/test-pr-state-workflows.py` when self-test inputs change; full `make ci` always runs it. The script replays each gate against recorded API responses, rate limits and failures.
 
 The same live response supplies `changed_files` to `ci.yml`'s change-scope job, avoiding a second PR-object request. An unavailable count runs in full; a numeric count narrows only when the files listing agrees. Orbit's absent-context landing proof accepts the exact fail-soft command, both output bindings and the dependent `open`-or-`unknown` condition. A changed fallback or a condition that excludes `unknown` refuses the proof; the historical strict live-read form remains supported for older workflow revisions.
 
@@ -13,12 +13,12 @@ PR jobs use two revisions: the primary checkout, build and tests use
 `Await the test build and nextest shards` step instead runs
 `scripts/ci-await-jobs.py` as a dependency-producer from a full checkout of the
 base revision under `.orbit/tmp/dependency-producer`. The scope job checks out `github.sha` directly. Keep this rule when adding
-workflow-coupled `scripts/ci-*.py` or `scripts/ci-*.sh` helpers to any workflow:
+workflow-coupled `scripts/ci/ci-*.py` or `scripts/ci/ci-*.sh` helpers to any workflow:
 check them out before their first call and invoke them from that checkout.
 Candidate validation scripts such as `ci-guardrails.sh` stay in the primary
 checkout so they validate the PR's code and tests. Workflow/helper interface
 changes therefore require neither compatibility with older PR-head helpers nor
-rebasing older PRs. `scripts/test-pr-state-workflows.py` guards helper ownership
+rebasing older PRs. `scripts/ci/test-pr-state-workflows.py` guards helper ownership
 and executes an old-head/two-revision checkout fixture. The CI-failure sweep
 reads the workspace-root checkout as the commit under test and ignores a
 checkout whose directory is a strict descendant of another checkout directory
@@ -27,12 +27,12 @@ Two workspace checkouts that name different commits stay ambiguous.
 
 In `ci.yml`, a `Change scope` job ([ci-change-scope.sh](../../scripts/ci-change-scope.sh)) narrows each run before build runners start:
 
-- **`docs`**: every changed path, on a PR or in a push, is Markdown outside `crates/` and `plugin/`. A push additionally requires a successful completed GitHub Actions `Check / Clippy / Test` on its `before` commit. A missing, pending, cancelled, failed or skipped check, or an API error, runs the full gate instead: the previous tip may contain code whose pending run was replaced. Markdown under `crates/` is compiled in as assets and `plugin/` is the generated skill mirror. Every Markdown path declared in `FILE_READERS` in `scripts/ci-test-affected.py` is also outside the docs-only lane; the classifier derives that exclusion from the list, including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`. `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/README.md` and `docs/agents/records/qa/path-leases-listener-sudo.md` are not in `FILE_READERS`; the `scripts/test-*` self-tests execute or digest them (`test-release-promotion.py` executes the RB-15 release fixture), so they leave the docs-only lane. `docs/runbooks/RB-15-release.md` alone selects `full` (no crate changed); alongside an eligible crate change the runbook reads as plain Markdown and the run narrows to `affected:<crate>,...` for those crates (see [PR test selection](#pr-test-selection)). Only `Docs guards` runs (`ci-guardrails.sh --static`: doc links and indexes, the skill mirror and the other file and metadata guards).
+- **`docs`**: every changed path, on a PR or in a push, is Markdown outside `crates/` and `plugin/`. A push additionally requires a successful completed GitHub Actions `Check / Clippy / Test` on its `before` commit. A missing, pending, cancelled, failed or skipped check, or an API error, runs the full gate instead: the previous tip may contain code whose pending run was replaced. Markdown under `crates/` is compiled in as assets and `plugin/` is the generated skill mirror. Every Markdown path declared in `FILE_READERS` in `scripts/ci/ci-test-affected.py` is also outside the docs-only lane; the classifier derives that exclusion from the list, including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`. `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/README.md` and `docs/agents/records/qa/path-leases-listener-sudo.md` are not in `FILE_READERS`; the `scripts/*/test-*` self-tests execute or digest them (`test-release-promotion.py` executes the RB-15 release fixture), so they leave the docs-only lane. `docs/runbooks/RB-15-release.md` alone selects `full` (no crate changed); alongside an eligible crate change the runbook reads as plain Markdown and the run narrows to `affected:<crate>,...` for those crates (see [PR test selection](#pr-test-selection)). Only `Docs guards` runs (`ci-guardrails.sh --static`: doc links and indexes, the skill mirror and the other file and metadata guards).
 - **`affected:<crate>,...`**: a PR whose changed paths all sit inside workspace crates or are declared in `FILE_READERS`, apart from Markdown outside `crates/` and `plugin/` that `FILE_READERS` does not declare. Every job runs, but `Test build` compiles and archives only the build set of the changed crates, their reverse dependents and the always-run crates, and every partition runs only those crates' tests (see [PR test selection](#pr-test-selection)). Pushes are never narrowed this way.
 - **`skip`**: a push whose commit has exactly the tree of the merged PR's head, when that head's latest `Check / Clippy / Test` succeeded in a run that tested every crate. The same bytes already passed the full gate, so nothing reruns. A PR run that tests every crate says so in its `Change scope` job with a `Test selection` notice reading `full`, and the push requires that notice from the same run (check suite) as the passing check. An `affected:` PR run, or a head whose run left no notice, gets a full push run. A merge whose tree differs from what the PR tested also runs in full. With non-strict required checks, most merges differ: the PR was tested against an older base.
 - **`full`**: everything else, including any classification error. The job never fails, and an empty mode admits the full run.
 
-Push runs of `ci.yml` share one group per branch without cancelling the running workflow, as `ci-macos.yml` does: one run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in full unless its entire tree already passed on the PR head, or its changes from a successfully checked `before` commit qualify for docs mode. Replacing a pending code push therefore cannot let a later Markdown-only delta hide its untested code. Skipped jobs keep their check names and report as skipped, which GitHub's required checks treat as passing. Orbit's landing pays an owed check only with an explicit success, so a skipped owed check keeps it waiting; its absent-context repair recognises this exact scope job when it proves that a missing required check will report after a branch update. `ci-macos.yml` and `codeql.yml` run the same classifier before their build and analysis jobs. They set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) so a docs-only push is `docs` only when every named check on `BEFORE` is a successful completed GitHub Actions run, and that result overrides `skip`. Unset, as in `ci.yml` and `ci-cache-seed.yml`, the parent check stays `Check / Clippy / Test` and `skip` still wins. macOS names `macOS Clippy (informational)` and `macOS Sandbox`. CodeQL names `Analyze (actions)`, `Analyze (javascript-typescript)` and `Analyze (rust)`. An empty mode, or a missing, failed, cancelled or unfinished parent check, keeps the heavy jobs. `workflow_dispatch` and the CodeQL `schedule` event run those jobs even when the mode is `docs`. `scripts/test-pr-state-workflows.py` runs the classifier against recorded API answers and checks which jobs each mode admits.
+Push runs of `ci.yml` share one group per branch without cancelling the running workflow, as `ci-macos.yml` does: one run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in full unless its entire tree already passed on the PR head, or its changes from a successfully checked `before` commit qualify for docs mode. Replacing a pending code push therefore cannot let a later Markdown-only delta hide its untested code. Skipped jobs keep their check names and report as skipped, which GitHub's required checks treat as passing. Orbit's landing pays an owed check only with an explicit success, so a skipped owed check keeps it waiting; its absent-context repair recognises this exact scope job when it proves that a missing required check will report after a branch update. `ci-macos.yml` and `codeql.yml` run the same classifier before their build and analysis jobs. They set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) so a docs-only push is `docs` only when every named check on `BEFORE` is a successful completed GitHub Actions run, and that result overrides `skip`. Unset, as in `ci.yml` and `ci-cache-seed.yml`, the parent check stays `Check / Clippy / Test` and `skip` still wins. macOS names `macOS Clippy (informational)` and `macOS Sandbox`. CodeQL names `Analyze (actions)`, `Analyze (javascript-typescript)` and `Analyze (rust)`. An empty mode, or a missing, failed, cancelled or unfinished parent check, keeps the heavy jobs. `workflow_dispatch` and the CodeQL `schedule` event run those jobs even when the mode is `docs`. `scripts/ci/test-pr-state-workflows.py` runs the classifier against recorded API answers and checks which jobs each mode admits.
 
 #### Getting a completed result for a chosen agent-main SHA
 
@@ -111,7 +111,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   prints its output and exits with its status, or fails if it recorded none. The
   proof reads only the original archive:
   it extracts the archive once, and
-  [check-nextest-partitions.py](../../scripts/check-nextest-partitions.py) lists
+  [check-nextest-partitions.py](../../scripts/ci/check-nextest-partitions.py) lists
   that extraction (`--binaries-metadata` and `--cargo-metadata`) once
   unpartitioned and once per `--partition count:k/N`
   (`NEXTEST_PARTITIONS` in `ci.yml`). It fails unless every test the full list
@@ -120,7 +120,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   partition selects a test outside the full list. A failure fails
   `Test build`, and so every test job's first step and the Check job's wait.
   Doctests are disabled workspace-wide (`[lib] doctest = false`), so the
-  build job runs no doctest step; `scripts/check-doctest-fences.sh` (in the
+  build job runs no doctest step; `scripts/docs/check-doctest-fences.sh` (in the
   guard pool) fails a runnable fence instead. Cargo unit timings from the
   folded compile (`--timings`) are uploaded as `test-build-timings`,
   including when a later step fails. This separates compilation critical
@@ -173,7 +173,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   `Test shard 1/3` to `Test shard 3/3`, so changing `NEXTEST_SHARDS` or a shard
   name needs the same ruleset change before merge. Requiring only
   `Check / Clippy / Test`, which awaits every shard, would not depend on the
-  shard count. `scripts/test-pr-state-workflows.py` runs each test job's nextest and
+  shard count. `scripts/ci/test-pr-state-workflows.py` runs each test job's nextest and
   archive-restore steps (every additional partition job's too), the build's pack
   step and the Check job's wait with stub tools, and fails unless
   those jobs together select `count:1/N` through `count:N/N` once each, the
@@ -181,7 +181,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   build job with `Require a successful test build` as its first step and downloads
   every uploaded part with no archive-poll wait, and the Check
   job's wait names the build, every shard, every additional partition job, `CI guardrails` and `CI QA guardrails`. After a change to this layout, re-measure the budget over
-  the latest 20 completed PR runs with `scripts/ci-p90.py` (nearest-rank p90
+  the latest 20 completed PR runs with `scripts/ci/ci-p90.py` (nearest-rank p90
   of the executed Check jobs against 400 s, with skipped and cancelled runs
   reported as gaps).
 - `CI guardrails` runs `ci-guardrails.sh --guards-core` on its own runner, beside
@@ -191,7 +191,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   check and selected fixture self-test. Check awaits both jobs. Local
   `--guards`, `--fast` and `--static` keep the QA check in their guard pool.
   On a pull request (`CI_SELF_TESTS=changed`) each hosted route runs
-  the `scripts/test-*` self-tests only when their inputs changed against the
+  the `scripts/*/test-*` self-tests only when their inputs changed against the
   PR base, by the rule `make ci-fast` uses (`scripts/`, `.github/`, `Makefile`,
   `.cargo/`, the root manifests, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, `.config/nextest.toml`, `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (an input to `test-release-promotion.py`),
   `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/standards/`,
@@ -202,7 +202,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   result and does not send a numeric kill. A push runs every self-test. The core job builds no workspace target, so
   it carries the compiler-cache namespace regression's sccache and Bubblewrap
   setup. Its shared Bubblewrap step calls
-  `scripts/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated
+  `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated
   setup out of expanded workflow source without changing its probes or bounds.
 - `Check / Clippy / Test` runs `ci-guardrails.sh --checks`: formatting,
   production Clippy, documentation, an Apple-target type-check and the
@@ -210,7 +210,7 @@ The test gate in `ci.yml` runs on parallel runners from one build:
   workspace test build, guard or nextest. The type-check is
   `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin`
   on the Linux runner. That job's toolchain step installs the Apple target.
-  Its C compiler, `scripts/ci-apple-target-cc.sh`, is a stub: build scripts
+  Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts
   run, C is not compiled, and nothing is linked. Rust gated on
   `cfg(target_os = "macos")`, including tests, is type-checked. Hosted macOS
   is ARM, and no gate pairs that `cfg` with one `target_arch`, so this single
@@ -300,10 +300,10 @@ The idle class uses only CPU time the tests leave idle; nice scheduling
 lowers competition for CPU without changing a parent process's priority.
 Production Clippy checks lib and bin targets and writes no test binary nextest
 executes. The production check, folded test build and documentation use
-`clippy-driver` through [with-test-build-lint.sh](../../scripts/with-test-build-lint.sh).
+`clippy-driver` through [with-test-build-lint.sh](../../scripts/ci/with-test-build-lint.sh).
 Its checked modes reject compiler warnings outside the source-order baseline,
 including Cargo's replay of diagnostics for fresh units. The repository
-guardrails also run [the Rust module-order check](../../scripts/check-rust-module-order.py)
+guardrails also run [the Rust module-order check](../../scripts/rust-style/check-rust-module-order.py)
 on changed files in both Rust workspaces, including declarations in inactive
 `cfg` branches. See [the source-order decision](../design/architecture-restructure/4_decisions.md#source-order-and-review-coverage)
 for the tests-last rule, macro expectations and literal review checks.
@@ -340,7 +340,7 @@ The Rust dependency caches are the `Swatinem/rust-cache`
 archives, one each for `Test build`, the Check job and CI guardrails in `ci.yml`,
 plus the MSRV entry saved by `msrv.yml` push runs. They hold dependency artifacts
 only. Every one, and each seeder in `ci-cache-seed.yml`, takes its `prefix-key`
-from `scripts/ci-rust-dependency-cache-key.py`, so a dependency added to the
+from `scripts/ci/ci-rust-dependency-cache-key.py`, so a dependency added to the
 root manifest keeps the restore namespace while a profile change starts a
 new one. Each step sets `save-if: ${{ github.event_name == 'push' }}`, so a
 pull request restores the base branch's entries and never writes one: only a
@@ -354,7 +354,7 @@ compiles through `clippy-driver`, and rust-cache already supplies every
 dependency. The
 [compiler-cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci) records
 the measurements, including why sccache cannot cache folded workspace compilations.
-`scripts/test-pr-state-workflows.py` fails if any cache step in `ci.yml` can
+`scripts/ci/test-pr-state-workflows.py` fails if any cache step in `ci.yml` can
 save on a non-push event.
 
 `Test build` separately restores workspace outputs into `target/`. The
@@ -416,7 +416,7 @@ logs and the replay script are retained in the task's `ci-budget/` artifacts.
 
 After merge, the operator should collect the latest 20 completed PR CI
 workflows carrying the change and run
-`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Retain full run,
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Retain full run,
 head and job identities and timestamps; report executed, failed, skipped,
 cancelled and missing measurements, with gaps never counted as zero. Report
 nearest-rank p90, median and maximum; keep Check's pre-start queue wait and
@@ -430,19 +430,19 @@ post-merge hosted p90.
 
 #### PR test selection
 
-On a pull request that is not docs-only, the `Change scope` job runs `scripts/ci-test-affected.py --pull-request-scope`, the same graph walk as `make ci-test-affected`, over the PR's changed paths and the merge ref's Cargo metadata (read with the runner's stable toolchain). It selects the changed crates, their transitive reverse workspace dependents, the crates `FILE_READERS` declares as readers of a changed path, and the `ALWAYS_RUN` crates, and outputs `affected:<crate>,...`.
+On a pull request that is not docs-only, the `Change scope` job runs `scripts/ci/ci-test-affected.py --pull-request-scope`, the same graph walk as `make ci-test-affected`, over the PR's changed paths and the merge ref's Cargo metadata (read with the runner's stable toolchain). It selects the changed crates, their transitive reverse workspace dependents, the crates `FILE_READERS` declares as readers of a changed path, and the `ALWAYS_RUN` crates, and outputs `affected:<crate>,...`.
 
 `ALWAYS_RUN` is the security and recovery set every PR runs whatever it changed: `orbit-exec` (the sandbox and Bubblewrap boundary; its presence also admits shard 1's Linux sandbox gate), `orbit-policy` and `orbit-auth` (authorization), and `orbit-store` (store migrations). The partition guard runs on every test build. Their tests are about 2% of the suite's test time. In the 2026-10-28 to 10-31 CI history, every failing migration test was in `orbit-store`; the other failures were in `orbit-engine`, `orbit-mcp`, `orbit-cli` and `orbit-web`, which the reverse-dependency walk selects for any change they can observe.
 
 It runs every test instead (`full`) when any of these holds:
 
-- a path outside `crates/` that `FILE_READERS` does not declare: the root `Cargo.toml` or `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `.github/`, `scripts/`, `plugin/` or any other repository file, since a test may read it at run time. Markdown outside `crates/` and `plugin/` that `FILE_READERS` does not declare is the exception. A declared path selects its readers, or no crate (`scripts/qa-full-sweep-inventory.json`, read only by the guardrail sweep; `scripts/unit-test-baseline.json`, read only by the always-run `unit-test-inventory.py --check` guard; `plugin/evals/`, the `claude plugin eval` suite no CI job reads; `scripts/ux-rules/ui/`, `scripts/ux-rules/cli/`, `scripts/ux-rules/tests/`, `scripts/ux-rules/README.md`, `scripts/ux-rules/lib/ui-context.mjs`, `scripts/ux-rules/lib/cli-context.mjs` and `scripts/ux-rules/lib/manifest.mjs`, which no Cargo test reads since the ux-rules routine was removed [ORB-22844]), so its PR runs the always-run set alone. `scripts/ux-rules/run.mjs` is not declared, so a change to it runs the full suite.
+- a path outside `crates/` that `FILE_READERS` does not declare: the root `Cargo.toml` or `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `.github/`, `scripts/`, `plugin/` or any other repository file, since a test may read it at run time. Markdown outside `crates/` and `plugin/` that `FILE_READERS` does not declare is the exception. A declared path selects its readers, or no crate (`scripts/qa/qa-full-sweep-inventory.json`, read only by the guardrail sweep; `scripts/test-guards/unit-test-baseline.json`, read only by the always-run `unit-test-inventory.py --check` guard; `plugin/evals/`, the `claude plugin eval` suite no CI job reads; `scripts/ux-rules/ui/`, `scripts/ux-rules/cli/`, `scripts/ux-rules/tests/`, `scripts/ux-rules/README.md`, `scripts/ux-rules/lib/ui-context.mjs`, `scripts/ux-rules/lib/cli-context.mjs` and `scripts/ux-rules/lib/manifest.mjs`, which no Cargo test reads since the ux-rules routine was removed [ORB-22844]), so its PR runs the always-run set alone. `scripts/ux-rules/run.mjs` is not declared, so a change to it runs the full suite.
 - a member's `Cargo.toml`, which can change the features of every crate in the workspace build;
 - a path under `crates/` that no current member owns, such as a removed crate;
 - every workspace crate is selected anyway (for example, a change to `orbit-types` or `orbit-common`);
 - the PR file listing is incomplete, or the selection fails for any reason, including unreadable Cargo metadata.
 
-Cargo metadata cannot see a test reading another crate's files. The ones that matter are those whose reader does not already depend on the owner, and they are declared in `FILE_READERS`. `orbit-engine`'s tests read `orbit-core`'s job and activity assets, and `orbit-mcp` compiles in `orbit-web`'s vendored dashboard scripts. `orbit-types` also reads `crates/orbit-core/assets/skills/` and `plugin/skills/`; those entries declare it as a reader, so skill edits now select the full workspace. Every other cross-crate read found (`orbit-cli` reading `orbit-core` and `orbit-tools` fixtures, `orbit-web` compiling an `orbit-store` fixture, `orbit-core` running an `orbit-engine` fixture) is by a dependent, so the reverse-dependency walk covers it. Reads of repository files outside `crates/` are declared there too (`scripts/build-budget.py`, `server.json`, `plugin/hooks/`, `plugin/skills/`, the skill mirror the sync guard checks against its source and `orbit-core`'s default catalog test reads, `docs/config/01-environment.md`, `website/src/content/docs/reference/config.md`, `website/src/content/docs/reference/resident-mandates.md`, `docs/design/auto-tasks/1_overview.md`, the QA sweep script and its inventory, the guard baselines and allowlists (`scripts/unit-test-baseline.json`, `scripts/too-many-arguments-baseline.json`, `scripts/rust-source-order-baseline.tsv`, `scripts/architecture-ratchet-baseline.json`, `scripts/test-child-runner-allowlist.json`, `scripts/test-shell-waits-allowlist.json`, `scripts/dashboard-css-literals-baseline.json`, `scripts/removed-dashboard-labels-allowlist.json`, `scripts/removed-code-identifiers-allowlist.json`), the plugin evals, and the UX rule files named above); any other such path runs the full suite.
+Cargo metadata cannot see a test reading another crate's files. The ones that matter are those whose reader does not already depend on the owner, and they are declared in `FILE_READERS`. `orbit-engine`'s tests read `orbit-core`'s job and activity assets, and `orbit-mcp` compiles in `orbit-web`'s vendored dashboard scripts. `orbit-types` also reads `crates/orbit-core/assets/skills/` and `plugin/skills/`; those entries declare it as a reader, so skill edits now select the full workspace. Every other cross-crate read found (`orbit-cli` reading `orbit-core` and `orbit-tools` fixtures, `orbit-web` compiling an `orbit-store` fixture, `orbit-core` running an `orbit-engine` fixture) is by a dependent, so the reverse-dependency walk covers it. Reads of repository files outside `crates/` are declared there too (`scripts/build-budget.py`, `server.json`, `plugin/hooks/`, `plugin/skills/`, the skill mirror the sync guard checks against its source and `orbit-core`'s default catalog test reads, `docs/config/01-environment.md`, `website/src/content/docs/reference/config.md`, `website/src/content/docs/reference/resident-mandates.md`, `docs/design/auto-tasks/1_overview.md`, the QA sweep script and its inventory, the guard baselines and allowlists (`scripts/test-guards/unit-test-baseline.json`, `scripts/architecture/too-many-arguments-baseline.json`, `scripts/rust-style/rust-source-order-baseline.tsv`, `scripts/architecture/architecture-ratchet-baseline.json`, `scripts/test-guards/test-child-runner-allowlist.json`, `scripts/test-guards/test-shell-waits-allowlist.json`, `scripts/dashboard/dashboard-css-literals-baseline.json`, `scripts/docs/removed-dashboard-labels-allowlist.json`, `scripts/docs/removed-code-identifiers-allowlist.json`), the plugin evals, and the UX rule files named above); any other such path runs the full suite.
 
 `Test build` passes the mode to `ci-guardrails.sh --test-archive` as `CI_TEST_SCOPE`. For an `affected:` scope, `ci-test-affected.py --test-build-packages` checks the crates against the PR head's metadata and adds the unselected members that keep every dependency's resolved features equal to the workspace build's (`cargo tree`). Resolver 2 unifies features over the selected packages only, so a narrower set would rebuild dependencies the CI caches hold with the workspace's features. `orbit-cli` depends on every other crate, so it is in nearly every selection, and its dev-dependencies name the features only other crates' tests enable (`tokio`'s `test-util`, `rusqlite`'s `hooks`, the `test-support` of `orbit-exec` and `orbit-mcp`), so it normally needs no anchor: an anchor compiles its unit-test harness, which no target flag excludes. A new gap adds an anchor at that compile cost, and the build's reason line names it. Both the folded build (`check-ci-macos.sh --workspace-build --packages`, which lists only the macOS workflow's filters for crates in the build) and `cargo nextest archive` then take `-p` for that set. A crate the head lacks, or a feature gap no member closes, builds the whole workspace. The archive's package list is written to `PATH.packages`, and the partition guard then runs with `--allow-empty`: an archive with few tests can leave a count partition empty, but every test must still be in exactly one shard.
 
@@ -450,7 +450,7 @@ The archive holds the build set's tests, but every partition (the shards and the
 
 A PR run can still miss a failure only the full suite shows, such as a test reading another crate's file through a path neither a dependency edge nor `FILE_READERS` records. An `agent-main` push runs the full suite by default. After a merge, it falls back to full if the PR tested only `affected:` crates, the merged tree differs from the PR head, or CI lacks full-coverage evidence. It uses `skip` only when the pushed tree exactly matches the merged PR head and that head's successful `Check / Clippy / Test` run selected `full`. Separately, a Markdown-only delta from a successfully checked `before` commit can use `docs` and run the docs guards. The change-scope section above describes these modes and their evidence requirements.
 
-`scripts/test-pr-state-workflows.py` replays the selection against a recorded crate graph (`scripts/fixtures/ci-crate-graph.json`): a leaf crate, a mid-graph and a core crate, workspace-level and toolchain files, a member manifest, non-crate paths, cross-crate fixture paths, a removed crate and a selection error. It also checks the push `skip` evidence and the shards' empty-partition and sandbox-gate conditions.
+`scripts/ci/test-pr-state-workflows.py` replays the selection against a recorded crate graph (`scripts/fixtures/ci-crate-graph.json`): a leaf crate, a mid-graph and a core crate, workspace-level and toolchain files, a member manifest, non-crate paths, cross-crate fixture paths, a removed crate and a selection error. It also checks the push `skip` evidence and the shards' empty-partition and sandbox-gate conditions.
 
 ### Hosted CI budget handoff
 
@@ -482,7 +482,7 @@ for entry in json.loads((root / 'list.json').read_text()):
     runs.append(dict(entry, jobs=[job for page in json.loads(data) for job in page['jobs']]))
 (root / 'runs.json').write_text(json.dumps(runs, indent=2) + '\n')
 PYTHON
-python3 scripts/ci-p90.py --from-json .orbit/tmp/ci-budget-after/runs.json \
+python3 scripts/ci/ci-p90.py --from-json .orbit/tmp/ci-budget-after/runs.json \
   --budget-seconds 400 > .orbit/tmp/ci-budget-after/p90.log
 ```
 

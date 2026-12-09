@@ -43,7 +43,7 @@ Daniel approved all eleven as proposed: "let's take it easy and go with your cur
 
 ## 1. Motivation
 
-Orbit's crate graph is sound: twenty crates in declared layers, enforced by `scripts/check-dependency-direction.sh`, with a machine-checked map. The problem is inside and across three of them. All counts below are from `agent-main` at `b81eca83` (2026-11-25), before the work began, outside test files unless noted.
+Orbit's crate graph is sound: twenty crates in declared layers, enforced by `scripts/architecture/check-dependency-direction.sh`, with a machine-checked map. The problem is inside and across three of them. All counts below are from `agent-main` at `b81eca83` (2026-11-25), before the work began, outside test files unless noted.
 
 | What | Measured | What it costs |
 |---|---|---|
@@ -100,7 +100,7 @@ The File column is where each concern lives after the restructure. The Task colu
 | One driver per storage mechanism, and its schema | `crates/orbit-store/src/driver/sqlite/<database>/schema/` | [ORB-28373], [ORB-28381], [ORB-28384] and [ORB-28385] built the schemas, drivers and shared ledger (done) |
 | The read and write facade | crates/orbit-store/src/store.rs | [ORB-28372] added `Store::read` and `Store::write` (done) |
 | Environment declaration and capture | `crates/orbit-common/src/env_vars.rs`, crates/orbit-common/src/env.rs | [ORB-28365] added the capture and [ORB-28371] banned other reads (done) |
-| Ratchet baselines | scripts/architecture-ratchet-baseline.json | [ORB-28362] added the check (done) |
+| Ratchet baselines | scripts/architecture/architecture-ratchet-baseline.json | [ORB-28362] added the check (done) |
 
 ## What does not change
 
