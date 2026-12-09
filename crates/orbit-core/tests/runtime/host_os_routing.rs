@@ -224,9 +224,11 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert!(task::host_os_backlog_warning(&mac_host).is_none());
 }
 
-/// Retagging a backlog task applies at its next admission; retagging a task
-/// already running leaves it, and the run carrying it, where they are.
-fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
+/// Retagging a backlog task applies at its next admission; the retag write on a
+/// task already running leaves its status and the run carrying it where they
+/// are. The backlog listing never reads a running task, so this does not drive
+/// an admission pass over it.
+fn retagging_applies_at_the_next_admission_and_a_retag_leaves_a_running_task_untouched() {
     let (_root, linux) = runtime_on(HostOs::Linux);
     let queued = task(&linux, "queued", &["ci-failure-sweep"], TaskStatus::Backlog);
     let running = task(&linux, "running", &[], TaskStatus::InProgress);
@@ -313,6 +315,6 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
 crate::scenario_table!(
     a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait_scenarios,
     a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait,
-    retagging_applies_at_the_next_admission_and_never_moves_running_work,
+    retagging_applies_at_the_next_admission_and_a_retag_leaves_a_running_task_untouched,
     an_unsupported_os_tag_is_rejected_on_add_and_update
 );

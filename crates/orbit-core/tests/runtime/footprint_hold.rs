@@ -832,6 +832,34 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         "expected original candidate_validate error: {diagnostic:?}"
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
+    let events: Vec<V2AuditEventKind> = orbit_core::runtime::list_v2_audit_events(
+        &fx.runtime,
+        orbit_store::V2AuditEventFilter {
+            workspace_id: fx.runtime.workspace_id().unwrap(),
+            run_id: Some(run.run_id.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .map(|row| {
+        serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+            .unwrap()
+            .kind
+    })
+    .collect();
+    assert!(
+        events.iter().any(|kind| matches!(
+            kind,
+            V2AuditEventKind::StepRecoveryAttempted {
+                recovery_activity,
+                recovery_succeeded: false,
+                failure_phase: Some(phase),
+                ..
+            } if recovery_activity == STEP_FAILURE_RECOVERY_ACTIVITY && phase == "dispatch"
+        )),
+        "expected a step-recovery dispatch attempt that failed at dispatch: {events:?}"
+    );
 
     // 2. A run stopped while step recovery waits for its deferred footprint
     //    returns the permanent run-stopped refusal, so the run keeps the

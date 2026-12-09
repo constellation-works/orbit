@@ -2114,8 +2114,7 @@ fn a_shutdown_inside_the_hold_horizon_holds_local_admission_and_one_beyond_it_ad
         if holding {
             assert_reason(&rd, &queued.id, "host_shutdown_scheduled");
         } else {
-            let entry = assert_reason(&rd, &queued.id, "ready");
-            assert_ne!(entry["reason"], "host_shutdown_scheduled", "{entry}");
+            assert_reason(&rd, &queued.id, "ready");
         }
     }
 }
