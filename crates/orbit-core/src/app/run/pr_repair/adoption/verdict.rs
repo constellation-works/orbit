@@ -4,9 +4,9 @@ use orbit_types::task::{
     NO_AUTO_APPROVE_TAG, TaskHistoryEntry, TaskStatus, names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
-    COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, FailureHandoffDecision, JobRun,
-    JobRunState, PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker,
-    current_completion_hold, pr_auto_fix_pushes,
+    COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, JobRun, JobRunState,
+    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, current_completion_hold,
+    pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -424,7 +424,7 @@ fn observe_pull_request(
                     pipeline_published_sha(&state),
                 ),
                 _ => {
-                    if run_published_failure_handoff_pr(&state, task_id, pr_number) {
+                    if state.failure_handoff_published_pr(task_id, pr_number) {
                         return Err(skip(
                             "failure_handoff",
                             "the run published its pull request through its failure handoff \
@@ -810,43 +810,6 @@ fn resolve_held_published_sha(
         }
     }
     Ok(Some(sha))
-}
-
-/// Whether `state` carries the failure handoff that published `pr_number`
-/// for `task_id` instead of a `pr_open` checkpoint: activity
-/// `pr_failure_handoff` with a blocked-PR decision naming this task and
-/// its recorded pull request. The number may be recorded as a string or
-/// a JSON number, as the handoff receipt accepts both.
-fn run_published_failure_handoff_pr(state: &PipelineState, task_id: &str, pr_number: &str) -> bool {
-    let Some(checkpoint) = state.failure_activity_checkpoint.as_ref() else {
-        return false;
-    };
-    if checkpoint.activity_name != "pr_failure_handoff" {
-        return false;
-    }
-    let output = &checkpoint.output;
-    if !FailureHandoffDecision::from_output(output)
-        .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
-    {
-        return false;
-    }
-    if output.get("task_id").and_then(Value::as_str) != Some(task_id) {
-        return false;
-    }
-    let published = output
-        .get("pr_number")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or_else(|| {
-            output
-                .get("pr_number")
-                .and_then(Value::as_u64)
-                .map(|number| number.to_string())
-        });
-    if published.as_deref() != Some(pr_number) {
-        return false;
-    }
-    true
 }
 
 /// The forge's answer for `number`, or why it was not read. A genuine

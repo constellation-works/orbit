@@ -536,7 +536,8 @@ pub(crate) fn unbound_publication_on_record_with(
         return Ok(true);
     };
     // A retained reference is retired only when a pre-discard run's own
-    // checkpoint identifies that exact PR. Unknown links remain conservative.
+    // `pr_open` or `[BLOCKED]` failure-handoff checkpoint identifies that
+    // exact PR. Unknown links remain conservative.
     let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
         job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
         task_id: Some(task.id.clone()),
@@ -551,8 +552,9 @@ pub(crate) fn unbound_publication_on_record_with(
             state
                 .pipeline
                 .get("pr_open")
-                .and_then(|pr| pr["pr_number"].as_str())
+                .and_then(|opened| opened["pr_number"].as_str())
                 == Some(pr)
+                || state.failure_handoff_published_pr(&task.id, pr)
         }) {
             return Ok(false);
         }
