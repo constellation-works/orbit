@@ -219,17 +219,17 @@ workspace and marks it due when:
 - its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat,
   unless that cycle ended `incomplete` (its planned wake is then ignored, and the heartbeat stands
   in for it); or
-- its **heartbeat** has elapsed since the last cycle started; or
-- its **sweep** has elapsed: `cadence.sweep_minutes` is set and no model cycle has started for that
-  long (from task creation before the first). An unchanged heartbeat check starts no model cycle,
-  so it does not reset this clock; or
+- its **heartbeat** has elapsed since the last published resident cycle; or
+- its **sweep** has elapsed: `cadence.sweep_minutes` is set and that much time has passed since the
+  last recorded model launch (from task creation before the first). An unchanged heartbeat check
+  publishes a cycle without launching a model, so it does not reset the sweep clock; or
 - a control action asks for a cycle (`wake`, `resume`, `release`);
 
-and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
+and in every case only when the **cadence floor** has elapsed since the last published cycle (default:
 the heartbeat; validated minimum 5 min, checked at clock ticks) and no cycle is live. The sweep is an
-independent reason, not a second heartbeat: `sweep_minutes` is at least the floor, and a sweep due with
-no change starts a model cycle unless the heartbeat is due in the same check and its complete
-qualifying attention read permits the unchanged skip (below).
+independent reason, not a second heartbeat: `sweep_minutes` is at least the floor. A sweep due without
+the heartbeat in the same scheduling check starts a model cycle even when nothing changed. When the
+sweep and heartbeat are both due, the unchanged-heartbeat rules below may skip the model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When the heartbeat is the only due reason, or the only other one is a sweep due in the same
@@ -244,16 +244,18 @@ skips only when that digest matches the last complete read (an assignment with n
 compares against an empty one), the watched baseline is unchanged and every guard above passes. A
 failed, degraded, truncated or unresolved-workspace read starts the model cycle even if no visible
 items changed, and leaves the last complete digest untouched until a complete read is available. A
-sweep that finds a changed item (`digest_changed`), new or changed attention, a sweep due alone and
-any other wake reason also run the model cycle. Only a sweep reads attention: the wake digest and the
-due decision of every other wake ignore it. A mandate whose sweep equals its heartbeat therefore
-costs no model cycles while idle when complete attention reads keep matching and no other wake or
-skip guard applies. The configured heartbeat is not a maximum interval between model cycles. With
-`sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle permitting,
-except when the sweep falls due in the same check as the heartbeat, the watch baseline is unchanged,
-the complete attention read matches the previous one and no other skip guard applies; a sweep shorter
-than the heartbeat runs first, so an idle mandate gets model cycles at the sweep interval rather
-than unchanged checks.
+sweep due without the heartbeat, a sweep that finds a changed item (`digest_changed`), new or changed
+attention, or any other wake reason also runs the model cycle. Only a sweep reads attention: the wake
+digest and the due decision of every other wake ignore it.
+
+The heartbeat clock uses the last published resident cycle, while the sweep clock uses the last
+recorded model launch. An unchanged heartbeat check publishes a cycle without launching a model, so
+it advances the heartbeat timestamp but leaves the sweep timestamp unchanged. Equal heartbeat and
+sweep intervals therefore do not guarantee that both reasons become due in the same check: an idle
+heartbeat skip may happen before the sweep is due, leaving a later sweep-only check to start a model
+cycle. Conversely, when both reasons are due together and the unchanged guards pass, the sweep may be
+skipped. The interval values alone do not promise a fixed model count per sweep interval for an idle
+mandate.
 
 The wake digest is a hash over the facts that can change what a cycle should do:
 
@@ -293,12 +295,13 @@ The clock observes the floor at each tick, so the floor takes effect at the firs
 elapses. A busy mandate whose qualifying changes arrive on every tick starts one model cycle per floor
 interval and sees all
 accumulated changes together. With complete unchanged attention and no other wake reason, an idle
-mandate with `sweep_minutes` set starts one model cycle per sweep interval; unchanged heartbeat
-checks fill the time between sweeps only when the sweep is longer than the heartbeat. A sweep due
-with the heartbeat records `unchanged` only when the watch baseline and complete qualifying attention
-read are unchanged and every skip guard passes. An incomplete, degraded or truncated attention read
-starts a model cycle and leaves the last complete digest in place until a complete read can be
-compared with it.
+mandate with `sweep_minutes` set can start a model cycle when the sweep is due without the heartbeat.
+A sweep due with the heartbeat records `unchanged` only when the watch baseline and complete
+qualifying attention read are unchanged and every skip guard passes; the sweep remains due after that
+skip because no model was launched. Since heartbeat checks use the last published cycle and sweeps
+use the last recorded model launch, the configured periods do not determine a fixed idle model count.
+An incomplete, degraded or truncated attention read starts a model cycle and leaves the last complete
+digest in place until a complete read can be compared with it.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
