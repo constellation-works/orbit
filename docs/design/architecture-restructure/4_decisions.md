@@ -2,7 +2,7 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-30
+updated_date: 2026-12-09
 last_validated: 2026-11-27
 status: Accepted
 feature: architecture-restructure
@@ -401,6 +401,7 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 
 **Recorded:** 2026-11-26 · [ORB-28985]
 **Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `rustfmt.toml`
+**Principles:** CP-8, CP-4: a gate fails each new finding, so old debt blocks no change; the debt is a CP-3 gap, which the retirements below close one rule at a time.
 
 ### Context
 
@@ -421,7 +422,7 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
   `a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3` and fails if any
   pinned file changes.
 - `scripts/rust-style/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
-- The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out, and the run takes about two seconds.
+- The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out. The whole-tree rules in `WHOLE_TREE_RULES` read every file, so the full gate took 43 s on this checkout on 2026-12-09 (see [R16 is retired on the whole tree](#r16-is-retired-on-the-whole-tree)).
 - A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
 - The Rust format gate is `cargo fmt --all -- --check` at the root and `cargo fmt --check` in `desktop/`. Both read the same stable profile, `edition = "2024"` and `max_width = 100`, the rustfmt default that STD-12 R11 fixes.
 - `scripts/rust-style/test-check-source-style-diff.py` seeds R1, R12, R22 and R26 violations in scratch repositories and expects the gate to fail, then expects the corrected fixtures to pass. It also covers a change inside recorded debt, a rename, a new file in a recorded directory, `@generated`, a pin mismatch and an unresolved base.
@@ -502,9 +503,19 @@ STD-12@10 (v10) forbids a blank line between consecutive `mod x;` declarations, 
 ## R16 is retired on the whole tree
 
 **Recorded:** 2026-12-09 · [ORB-34247]
-**Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py::WHOLE_TREE_RULES`, `scripts/rust-style/check-source-style-diff.py::whole_tree_findings`, `canon.toml`
+**Principles:** CP-3 over CP-4: a diff gate would miss R16 drift in files no change touches, and the whole-tree read is already paid for R12; CP-8 for the gate itself.
 
 At `fdf610bf1` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R16 only) was 171 findings in 140 files; after the change it is 0. No nightly toolchain was installed, so the fixer was a one-off script (not committed) that parsed each flagged `use` tree and rewrote it as one `use` per module, followed by stable `cargo fmt` and `check-source-style.py --fix crates`, which rewrote no file. Splitting five `use super::super::{…}` groups turned one R26 line into several, so those lines now name `crate::` paths. No file was left out for in-flight work. The wrapper lists R16 in its whole-tree set, and the `STD-12@4 §R16` deviation is removed from `canon.toml`.
+
+### Decision
+
+R16 joins R12 in the whole-tree set (`WHOLE_TREE_RULES`), so a finding in any tracked Rust file fails the gate, not only one in a file the change touches.
+
+### Consequences
+
+- Cost: a finding in any file now fails every change until it is fixed, including one in a file no change touches. The whole-tree pass reads every tracked Rust file on each run (5,301 here); the full gate took 43 s on this checkout on 2026-12-09. R12 already imposes that read, so R16 adds no second pass.
+- Alternative not taken: keep R16 diff-gated, as before. Dropping R16 from `WHOLE_TREE_RULES` would not remove the read, because R12 still needs it; it would only let an R16 finding in an untouched file pass.
 
 ## R27 is retired on the whole tree
 
@@ -602,6 +613,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
 - [ORB-34246] — retired STD-12@10 R12 on the whole tree but for six files in flight; ORB-34452 finishes it.
 - [ORB-34248] — gated STD-12@6 R27 on the whole tree and removed its deviation; the regroup that fixed its last finding was ORB-34246's.
+- [ORB-34247] — retired the STD-12@4 R16 debt and gated R16 on the whole tree, removing its deviation.
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
