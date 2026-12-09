@@ -1591,26 +1591,26 @@ fn an_unreadable_unmet_criteria_report_holds_settlement_fail_closed() {
 }
 
 fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
-    // A bound claim refuses the owner's history writes, so each report is
-    // recorded before the claim binds.
+    // Each row: an earlier delivery's report, recorded before the claim binds
+    // (a bound claim refuses the owner's history writes), and the unmet
+    // criteria the claimed handoff carries. The owner records the handoff's
+    // list on acceptance, so an all-met handoff clears any earlier report,
+    // an unreadable one included.
     let reports = [
+        (None, partial_criterion(), Some("criterion 2 partial")),
+        (Some(partial_criterion_report().to_string()), vec![], None),
+        (Some("not json".to_string()), vec![], None),
         (
-            json!({"run_id": "jrun-held", "criteria": [
-                {"criterion": 2, "status": "partial", "reason": "docs missing"}
-            ]})
-            .to_string(),
-            Some("criterion 2 partial"),
-        ),
-        ("not json".to_string(), Some("unreadable")),
-        (
-            json!({"run_id": "jrun-later", "criteria": []}).to_string(),
+            Some(json!({"run_id": "jrun-later", "criteria": []}).to_string()),
+            vec![],
             None,
         ),
     ];
-    for (index, (report, held)) in reports.into_iter().enumerate() {
+    for (index, (earlier, carried, held)) in reports.into_iter().enumerate() {
         let fx = Fixture::new();
         let number = 4931 + index as u64;
-        *fx.report_before_claim.borrow_mut() = Some(report);
+        *fx.report_before_claim.borrow_mut() = earlier;
+        *fx.handoff_unmet_criteria.borrow_mut() = carried;
         let handoff = fx.handed_off(number, Authority::Revoked);
         let task = handoff.task.as_str();
         fx.merge(number, task, "alice", LANDING);
@@ -1654,12 +1654,7 @@ fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_clai
     {
         let fx = Fixture::new();
         let number = 4961 + index as u64;
-        *fx.report_before_claim.borrow_mut() = Some(
-            json!({"run_id": "jrun-held", "criteria": [
-                {"criterion": 2, "status": "partial", "reason": "docs missing"}
-            ]})
-            .to_string(),
-        );
+        *fx.handoff_unmet_criteria.borrow_mut() = partial_criterion();
         let handoff = fx.handed_off(number, Authority::Revoked);
         let task = handoff.task.as_str();
         fx.merge(number, task, "alice", LANDING);

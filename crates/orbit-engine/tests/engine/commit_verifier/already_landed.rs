@@ -429,6 +429,7 @@ fn no_diff_handoff(
         validation: Vec::new(),
         footprint_widening: Vec::new(),
         owed_criteria: Vec::new(),
+        unmet_criteria: Vec::new(),
         regression_from: Vec::new(),
         visual: None,
     }

@@ -6,9 +6,13 @@ use orbit_common::security::release::sha256_hex;
 use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, ExternalRef,
-    TaskDecision,
+    TaskDecision, TaskHistoryEntry,
 };
-use orbit_types::workflow::{KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, handoff::*};
+use orbit_types::workflow::handoff::*;
+use orbit_types::workflow::{
+    KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, UNMET_CRITERIA_REPORTED_EVENT,
+    UnmetCriteriaReport, UnmetCriterion,
+};
 use std::collections::BTreeSet;
 
 use super::super::lifecycle::{encode, invalid, row};
@@ -22,6 +26,7 @@ impl TaskCoordination {
         auth: &ClaimInvocation,
         state: &ClaimInspection,
         handoff: &TaskHandoff,
+        history: &[TaskHistoryEntry],
         params: &mut TaskCoordinationCommitParams,
         effects: &mut ClaimCommitEffects,
     ) -> Result<Vec<String>, OrbitError> {
@@ -48,6 +53,8 @@ impl TaskCoordination {
         {
             return Err(invalid("invalid typed handoff identity or summary"));
         }
+        UnmetCriterion::check_all(&handoff.unmet_criteria)
+            .map_err(|reason| invalid(&format!("invalid typed handoff: {reason}")))?;
         let candidate = &handoff.candidate;
         if [
             &candidate.repository,
@@ -311,6 +318,23 @@ impl TaskCoordination {
                     orbit_types::workflow::POST_DEPLOY_OWED_EVENT,
                 )
                 .with_note(Some(encode(&owed)?)),
+            );
+        }
+        // A claimed worker cannot write its task's history, so its
+        // implementer's unmet criteria become the task's current report here,
+        // as the implement step records them on an owner run. An all-met
+        // handoff clears only an outstanding report, including an unreadable
+        // one.
+        if !handoff.unmet_criteria.is_empty()
+            || !matches!(UnmetCriteriaReport::current(history), Ok(None))
+        {
+            let report = UnmetCriteriaReport {
+                run_id: handoff.run_id.clone(),
+                criteria: handoff.unmet_criteria.clone(),
+            };
+            params.append_history.push(
+                TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+                    .with_note(Some(encode(&report)?)),
             );
         }
         let accepted = AcceptedHandoff {

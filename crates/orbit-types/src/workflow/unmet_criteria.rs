@@ -140,6 +140,21 @@ impl UnmetCriteriaReport {
         Ok((!report.criteria.is_empty()).then_some(report))
     }
 
+    /// Why a completion-authorized run must keep the task in `review`, or
+    /// `None` when its current report names no criterion. An unreadable
+    /// report holds too.
+    pub fn hold_reason(history: &[TaskHistoryEntry]) -> Option<String> {
+        match Self::current(history) {
+            Ok(None) => None,
+            Ok(Some(report)) => Some(format!(
+                "held for review: the implementer of run {} handed off {}",
+                report.run_id,
+                report.summary()
+            )),
+            Err(reason) => Some(format!("held for review: {reason}")),
+        }
+    }
+
     /// One line naming each criterion and its shortfall, such as
     /// `criterion 1 partial, criterion 4 unmet`.
     pub fn summary(&self) -> String {
@@ -149,4 +164,18 @@ impl UnmetCriteriaReport {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
+/// completion run it held.
+pub fn unmet_criteria_hold_note(reason: &str, run_id: &str) -> String {
+    format!("{reason}; completion run {run_id}")
+}
+
+/// The task comment beside an [`UNMET_CRITERIA_HELD_EVENT`].
+pub fn unmet_criteria_hold_comment(reason: &str, run_id: &str) -> String {
+    format!(
+        "{reason}. Run {run_id} was authorized to complete this task; it stays in review for a \
+         person to accept the shortfall or follow it up."
+    )
 }
