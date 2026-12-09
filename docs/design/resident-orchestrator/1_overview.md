@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Overview
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-27
+updated_date: 2026-12-09
 last_validated: 2026-11-27
 status: Draft
 stage: building
@@ -111,6 +111,7 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 | Checkpoint, request and answer shapes; resume | [specs/checkpoint-contract.md](./specs/checkpoint-contract.md) | [ORB-21243], [ORB-21246] |
 | Fires, the cycle job, authority-scoped tools | [2_design.md §4–§5](./2_design.md#4-lifecycle) | [ORB-21244] |
 | Manager ↔ resident channel, control, `resident` toolset | [specs/manager-channel.md](./specs/manager-channel.md) | [ORB-21245] |
+| Repair of a review delivery whose required checks fail, under `recover` (proposed, not approved, not built) | [specs/check-repair.md](./specs/check-repair.md) | [ORB-34192] |
 | Metrics that gate widening | [2_design.md §9](./2_design.md#9-metrics-that-gate-widening) | [ORB-21247] |
 | Manager digest and probes (cost events, evolution records and the pass removed [ORB-22844], [ORB-33314]) | [2_design.md §11](./2_design.md#11-the-manager-digest-and-probes) | [ORB-21248], [ORB-21249] |
 | Manager and resident skill references | [2_design.md §10](./2_design.md#10-migration-and-pilot) | [ORB-21250] |
@@ -137,5 +138,6 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 - [ORB-21251] — slice 10: the pilot mandate (archived 2026-11-03, not done; re-file once a bounded mandate with an operator authority grant and a manager session is ready)
 - [ORB-22844] — removed the evolution pass routine, job and proposal filing
 - [ORB-33314] — removed the evolution ledger, cost events and the orbit evolution command; the manager digest stays
+- [ORB-34192] — designed check repair: a resident's repair of a review delivery whose required checks fail
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

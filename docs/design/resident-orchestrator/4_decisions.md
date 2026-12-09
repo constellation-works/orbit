@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Decisions
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-29
+updated_date: 2026-12-09
 last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
@@ -608,6 +608,45 @@ the decision whenever the evidence is not conclusive.
   that has been silent that long is almost always dead, and leaving the claim
   costs hours of blocked work.
 
+## Recover also repairs a review delivery whose required checks fail
+
+**Recorded:** 2026-12-09 · [ORB-34192] · proposed with the [check repair spec](./specs/check-repair.md); not approved by the operator and not built
+
+**Code anchors:** `crates/orbit-core/src/app/run/resume/source_repair/resident.rs::require_resident_review_conflict`
+
+**Principles:** CP-3 over CP-4: the costlier leaf keeps one resident repair route and a fresh review of every unattended change. CP-1: a spent budget or an unauthenticated head is refused, never worked around.
+
+### Context
+
+A resident with every right watched a review pull request fail its required checks for seventeen
+hours. The conflict rule above kept every other review-state stop with the operator, the wake
+rule sent failed checks to `refresh` alone, and `refresh` changes no source. That pull request
+had also spent its repair budget, so no in-place repair was open to anyone; the stop reached the
+operator only as a notice.
+
+### Decision
+
+`resume_delivery` under `recover` also admits a task in `review` whose published pull request has
+failed required checks. The failure must have stood thirty minutes on the head Orbit
+authenticates, every required check must have settled, the base must be green and no delivery
+run may be live. The repair spends one slot of the pull request's shared budget of three. A
+resident repairs a pull request's checks once. A repair that fails raises one request through
+final recovery's escalation, and a refusal that waiting cannot clear is raised by the cycle at
+once.
+
+The alternative was to let the resident start automatic repair, which is cheaper per attempt. It
+resumes the leaf with its own completion, so a leaf started with completion would merge on green
+without the `merge` right being consulted.
+
+### Consequences
+
+- A reader of `resident.rs` finds two blockers with different guards: a conflict has no
+  stall and no per-pull-request cap, a failed check has both.
+- Cost: the repair draws the task's own crew and runs validation and review again, a full round
+  for what may be a one-line fix.
+- Cost: a pull request that spent its three repairs stays out of a resident's reach, which was
+  the state of the pull request this came from.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -620,6 +659,7 @@ the decision whenever the evidence is not conclusive.
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
 - [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
+- [ORB-34192] — proposed letting `recover` repair a review delivery whose required checks fail
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
 - [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder
