@@ -350,8 +350,13 @@ partition rule below, and reads in full the **2 modules reviewed least
 recently**. This `code-review` rotation includes source, tests, documentation
 and authored assets, including files at the root; its partition rule is
 separate from the code-only `full-code-review` area rule. A module's ID is its
-selectors; a module that grows past the bound is split, and its children
-inherit its last-reviewed time.
+selectors; a module whose boundaries shift (it grows past the bound and is
+split, or a new file moves a file-set chunk boundary) inherits the
+last-reviewed time of the records covering every one of its files that existed
+at their pinned SHAs. Files added since do not make it never-reviewed; the
+commit count reaches them. A file that existed at the record's pinned SHA but
+was in no recorded module, or a module made only of newer files, stays
+never-reviewed.
 
 The rotation state is durable and artifact-carried. Each completed run
 attaches `reviewed-modules.json` (`schema_version`, the pinned SHA, and per
