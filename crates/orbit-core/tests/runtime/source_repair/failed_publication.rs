@@ -1004,7 +1004,7 @@ pub(super) fn configure_before_pr_review(f: &Fixture, id: &str) {
         required_validation_commands: Some(
             f.runtime.workflow_required_validation_commands().to_vec()
         ),
-        baseline_commands: orbit_core::runtime::review_baseline_commands(&f.runtime).to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(f.runtime.base()).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
         selective_before_landing: None,
         captured_at: Utc::now(),

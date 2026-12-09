@@ -41,6 +41,7 @@ use super::input::{ScriptInputSources, admit_script_inputs};
 use super::output::keep_declared_outputs;
 use crate::OrbitRuntime;
 use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
+use crate::runtime::Base;
 
 /// Why `machine.worker_containment = strict` refuses a script step on macOS.
 const MACOS_STRICT_REFUSAL: &str = "machine.worker_containment is strict, and macOS gives a \
@@ -71,7 +72,7 @@ pub(super) struct Refusal {
 }
 
 /// Probe the script profile the way a step does before spawn.
-pub fn script_sandbox_report(rt: &OrbitRuntime) -> ScriptSandboxReport {
+pub fn script_sandbox_report(rt: &Base) -> ScriptSandboxReport {
     let macos = cfg!(target_os = "macos");
     ScriptSandboxReport {
         profile: orbit_exec::probe_script_sandbox(),
@@ -181,7 +182,7 @@ fn prepare_and_run(
     loaded: &mut Option<ScriptSnapshot>,
 ) -> Result<ScriptStepRan, Refusal> {
     record.platform = Some(std::env::consts::OS.to_string());
-    let (cwd, cwd_writable) = script_cwd(runtime, request.workspace_path.as_deref())?;
+    let (cwd, cwd_writable) = script_cwd(runtime.base(), request.workspace_path.as_deref())?;
     record.cwd = Some(cwd.clone());
     record.cwd_mode = Some(
         if cwd_writable {
@@ -241,7 +242,7 @@ fn prepare_and_run(
     // Declared inputs resolve after the grant checks, so a refusal records
     // the grant, and before the profile probe and anything created or
     // spawned, so the refusal names the input on any host.
-    let masked = script_masked_trees(runtime, &cwd);
+    let masked = script_masked_trees(runtime.base(), &cwd);
     let admitted = admit_script_inputs(
         runtime.env(),
         &asset.spec.files.inputs,
@@ -335,7 +336,7 @@ fn prepare_and_run(
         }
     };
 
-    let scratch = ScriptScratch::create(runtime, request)?;
+    let scratch = ScriptScratch::create(runtime.base(), request)?;
     let mut result = run_in_scratch(RunPlan {
         env,
         request,
@@ -358,7 +359,7 @@ fn prepare_and_run(
     // Keep declared outputs while `out/` still exists.
     if let Ok(ran) = result.as_mut() {
         keep_declared_outputs(
-            runtime,
+            runtime.base(),
             &asset.spec.files.outputs,
             &grant,
             request,
@@ -372,10 +373,7 @@ fn prepare_and_run(
 
 /// The cwd tree and whether it is writable: the run's own worktree, or the
 /// workspace root read-only when the job has none.
-fn script_cwd(
-    runtime: &OrbitRuntime,
-    workspace_path: Option<&str>,
-) -> Result<(PathBuf, bool), Refusal> {
+fn script_cwd(runtime: &Base, workspace_path: Option<&str>) -> Result<(PathBuf, bool), Refusal> {
     let Some(path) = workspace_path else {
         let root = runtime.paths().repo_root.canonicalize().map_err(|error| {
             refuse(
@@ -415,7 +413,7 @@ fn script_cwd(
 
 /// The trees a script must not see: the cwd's `.orbit/`, the global root
 /// and the workspace's own `.orbit/`.
-fn script_masked_trees(runtime: &OrbitRuntime, cwd: &Path) -> Vec<PathBuf> {
+fn script_masked_trees(runtime: &Base, cwd: &Path) -> Vec<PathBuf> {
     let mut masked = vec![cwd.join(".orbit"), runtime.global_root()];
     if let Ok(orbit_dir) = runtime.paths().orbit_dir.canonicalize() {
         masked.push(orbit_dir);

@@ -13,6 +13,7 @@ use std::ffi::OsStr;
 
 use crate::OrbitRuntime;
 use crate::redact_sensitive_env_text;
+use crate::runtime::Base;
 
 /// Audit `command` (and `tool_name`) recorded for federated, tool-session, and
 /// web task mutations on the owning host.
@@ -51,7 +52,7 @@ pub struct TaskMutationAudit<'a> {
 
 /// Resolve the effective actor label recorded on a `task.mutation` row.
 pub fn resolve_task_mutation_audit_role(
-    rt: &OrbitRuntime,
+    rt: &Base,
     agent: Option<&str>,
     model: Option<&str>,
 ) -> String {

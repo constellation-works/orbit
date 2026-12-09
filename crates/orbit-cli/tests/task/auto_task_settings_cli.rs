@@ -1440,7 +1440,7 @@ fn parked_after_worker_exit(
 }
 
 fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> String {
-    match orbit_core::app::run::read_pipeline_worker_log(runtime, run_id) {
+    match orbit_core::app::run::read_pipeline_worker_log(runtime.base(), run_id) {
         Ok(Some(snapshot)) => snapshot
             .content
             .unwrap_or_else(|| "(empty worker log)".to_string()),
@@ -1453,7 +1453,7 @@ fn evaluate_named(
     runtime: &orbit_core::runtime::OrbitRuntime,
     name: &str,
 ) -> orbit_types::workflow::automation::AutomationDiagnostic {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, name)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .expect(name);
     evaluate_auto_task(runtime, &definition, false, Utc::now())

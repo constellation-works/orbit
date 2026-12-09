@@ -95,7 +95,7 @@ fn enable_plugin_checked(
     // Seeding reads definitions and skills out of the recorded tree, so the
     // row buys nothing until the path it names is this host's install.
     let installed = installed_plugin(runtime, name)?;
-    let install_path = verified_install_path(runtime, &installed)?;
+    let install_path = verified_install_path(runtime.base(), &installed)?;
     // `requested` needs the manifest, so it is resolved before the writes
     // below rather than deferred to `set_enabled`; an invalid `--grant` then
     // fails closed with nothing yet touched, as it always has.

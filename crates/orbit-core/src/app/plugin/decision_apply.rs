@@ -15,7 +15,7 @@ pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl TaskPluginApplyPort for TaskPort<'_> {
     fn plugin_enabled_in_workspace(&self, plugin: &str) -> Result<bool, OrbitError> {
-        Ok(super::workspace_plugin_toggles(self.0)?.get(plugin) != Some(&false))
+        Ok(super::workspace_plugin_toggles(self.0.base())?.get(plugin) != Some(&false))
     }
 
     /// The same audited dispatch a deterministic `plugin.tool_call` step

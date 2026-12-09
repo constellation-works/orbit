@@ -19,6 +19,7 @@ use crate::OrbitRuntime;
 use crate::app::port::ResidentRoutineStatus;
 use crate::app::task;
 use crate::app::task::decision_request_json;
+use crate::runtime::Base;
 
 /// Judge mandate bytes the way every mandate read does: the
 /// `resident.mandate/v1` field rules, a configured crew, and for a seated
@@ -74,7 +75,7 @@ pub(crate) fn resident_stall_of(
     }
     let comments = task::get_task_comments(rt, &view.task.id)?;
     Ok(resident_stall_in(
-        rt,
+        rt.base(),
         view,
         &comments,
         now,
@@ -127,7 +128,7 @@ pub(crate) fn resident_view_in(
 }
 
 pub(crate) fn resident_stall_in(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     view: &ResidentView,
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
@@ -209,7 +210,7 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
     let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let stall = resident_stall_in(
-        rt,
+        rt.base(),
         &view,
         &row.comments,
         now,
@@ -300,7 +301,7 @@ pub fn list_resident_mandate_cards(
             continue;
         }
         let stall = resident_stall_in(
-            rt,
+            rt.base(),
             &view,
             &row.comments,
             now,
@@ -466,7 +467,7 @@ pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<
         }
         let (state, reason) = view.state();
         let stall = resident_stall_in(
-            rt,
+            rt.base(),
             &view,
             &row.comments,
             now,

@@ -17,6 +17,7 @@ use super::workspace::{
     write_workspace_toggle,
 };
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::build_witness::verify_build_record;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants::{verify_install_path, verify_recorded_grants};
@@ -105,7 +106,7 @@ pub fn sync_plugins(
     };
     // Pins act on this workspace's toggles; read them once, as they are on
     // disk, rather than from the runtime's build-time snapshot.
-    let toggles = workspace_plugin_toggles(runtime)?;
+    let toggles = workspace_plugin_toggles(runtime.base())?;
     let mut outcomes = Vec::new();
     // Pins whose installed build does not satisfy them; the final projection
     // must keep that visible rather than report the host row as `Active`.
@@ -217,7 +218,7 @@ pub fn sync_plugins(
                     match enable_for_sync(runtime, &pin.name, &grants) {
                         Ok(SyncEnable::Enabled(result)) => {
                             let (status, reopened) = reopen_workspace_toggle(
-                                runtime,
+                                runtime.base(),
                                 &pin.name,
                                 toggle,
                                 result.summary.status,
@@ -264,9 +265,9 @@ pub fn sync_plugins(
                         ),
                     }
                 } else {
-                    match verified_install_path(runtime, &installed).and_then(|install_path| {
-                        apply_enabled_contributions(runtime, &install_path, false)
-                    }) {
+                    match verified_install_path(runtime.base(), &installed).and_then(
+                        |install_path| apply_enabled_contributions(runtime, &install_path, false),
+                    ) {
                         Ok(contributions) => (
                             PluginStatus::Active,
                             describe_seeded(
@@ -359,7 +360,7 @@ pub fn sync_plugins(
                         let (status, message) = match enable_for_sync(runtime, &pin.name, &grants) {
                             Ok(SyncEnable::Enabled(result)) => {
                                 let (status, reopened) = reopen_workspace_toggle(
-                                    runtime,
+                                    runtime.base(),
                                     &pin.name,
                                     toggles.get(&pin.name).copied(),
                                     result.summary.status,
@@ -454,7 +455,7 @@ pub fn sync_plugins(
         else {
             continue;
         };
-        let (mut status, diagnostic) = sync_effective_status(runtime, &installed)?;
+        let (mut status, diagnostic) = sync_effective_status(runtime.base(), &installed)?;
         if unsatisfied.contains(&outcome.name) {
             // Unsatisfied is not active, and an unsatisfied entry the pin
             // wants enabled stays unsatisfied even though its row is disabled.
@@ -479,7 +480,7 @@ pub fn sync_plugins(
 /// verifies an enabled row before applying the workspace toggle, then checks
 /// the loaded manifest against the effective plugin config.
 fn sync_effective_status(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     installed: &InstalledPlugin,
 ) -> Result<(PluginStatus, Option<String>), OrbitError> {
     if !installed.enabled {
@@ -522,7 +523,7 @@ fn sync_effective_status(
 /// a `false` workspace toggle too, so the pin's intent holds here. The status
 /// is provisional until sync projects the final stored state for all pins.
 fn reopen_workspace_toggle(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     name: &str,
     toggle: Option<bool>,
     status: PluginStatus,

@@ -14,11 +14,12 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::auto_task::cursor_state_path;
+use crate::runtime::Base;
 
 /// Rewrite the pre-family tool names in this checkout's auto-task
 /// definitions under the cursor lock, and record each rewrite.
 pub(crate) fn heal_local_auto_task_tool_names(
-    rt: &OrbitRuntime,
+    rt: &Base,
 ) -> Result<Vec<ToolNameRewrite>, OrbitError> {
     let local_dir = rt.paths().local_dir.clone();
     if heal_auto_task_catalog(&local_dir, false)?.is_empty() {
@@ -33,7 +34,7 @@ pub(crate) fn heal_local_auto_task_tool_names(
 /// [`Self::heal_local_auto_task_tool_names`] for a read or mint path:
 /// a failure is logged, never fails the caller, which still reads old
 /// names as family actions.
-pub(crate) fn heal_local_auto_task_tool_names_best_effort(rt: &OrbitRuntime) {
+pub(crate) fn heal_local_auto_task_tool_names_best_effort(rt: &Base) {
     if let Err(error) = heal_local_auto_task_tool_names(rt) {
         tracing::warn!(
             target: "orbit.core.tool_names",
@@ -143,7 +144,7 @@ pub(crate) fn migrate_pre_family_tool_names_on_open(rt: &OrbitRuntime) {
         TOOL_NAME_MIGRATION_MARKER,
         "workspace definitions and tasks",
         || {
-            heal_local_auto_task_tool_names(rt)?;
+            heal_local_auto_task_tool_names(rt.base())?;
             if rt.ensure_coordination_task_write_permitted().is_ok() {
                 migrate_stored_task_tool_names(rt)?;
             }
@@ -155,7 +156,7 @@ pub(crate) fn migrate_pre_family_tool_names_on_open(rt: &OrbitRuntime) {
             &workspace_state,
             AUTO_TASK_TOOL_NAME_MIGRATION_MARKER,
             "auto-task definition provenance",
-            || heal_local_auto_task_tool_names(rt).map(|_| ()),
+            || heal_local_auto_task_tool_names(rt.base()).map(|_| ()),
         );
     }
 }

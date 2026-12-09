@@ -25,6 +25,7 @@ use super::{DoctorProbe, Host, WORKSPACE_PROBES, WorkspaceDoctorResult, Workspac
 use crate::OrbitRuntime;
 use crate::app::port::DoctorWorkspaceConvergence;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// The checks after the workspace ones, in report order.
 const REPORT_PROBES: &[DoctorProbe] = &[
@@ -33,9 +34,12 @@ const REPORT_PROBES: &[DoctorProbe] = &[
         state_directory_permissions_row(probe.runtime)
     })
     .slow(),
-    DoctorProbe::one("git-protection", |probe| git_protection_row(probe.runtime)).slow(),
+    DoctorProbe::one("git-protection", |probe| {
+        git_protection_row(probe.runtime.base())
+    })
+    .slow(),
     DoctorProbe::one("worker-containment", |probe| {
-        worker_containment_row(probe.runtime)
+        worker_containment_row(probe.runtime.base())
     }),
     DoctorProbe::many("script-grants", |probe| script_grant_rows(probe.runtime)),
     DoctorProbe::many("provider", |probe| {
@@ -68,12 +72,12 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     }),
     DoctorProbe::many("browser-kit", browser_kit_rows).slow(),
     DoctorProbe::one("workspace-convergence", |probe| {
-        DoctorWorkspaceConvergence(probe.runtime).host_workspace_convergence_row()
+        DoctorWorkspaceConvergence(probe.runtime.base()).host_workspace_convergence_row()
     }),
-    DoctorProbe::one("host-labels", |probe| host_labels_row(probe.runtime)),
+    DoctorProbe::one("host-labels", |probe| host_labels_row(probe.runtime.base())),
     DoctorProbe::one("standing-drain", |probe| standing_drain_row(probe.runtime)).slow(),
     DoctorProbe::one("plugin-enablement", |probe| {
-        plugin_enablement_row(probe.runtime)
+        plugin_enablement_row(probe.runtime.base())
     }),
 ];
 
@@ -84,7 +88,7 @@ const MAX_PARALLEL_PROBES: usize = 8;
 /// load, so every owner-served call fails until it is removed. Reported
 /// here directly from the file; when the table keeps the runtime from opening
 /// at all, [`misplaced_plugin_enablement_row`] gives the row without one.
-fn plugin_enablement_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+fn plugin_enablement_row(runtime: &Base) -> WorkspaceDoctorResult {
     plugin_enablement_row_for(&runtime.global_root())
 }
 
@@ -138,7 +142,7 @@ pub(super) fn plugin_enablement_row_for(global_root: &std::path::Path) -> Worksp
 
 /// The capability labels this host carries for tasks' `requires_labels`:
 /// its `machine.labels` plus its OS as an implicit label.
-fn host_labels_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+fn host_labels_row(runtime: &Base) -> WorkspaceDoctorResult {
     let labels = runtime.host_labels().into_iter().collect::<Vec<_>>();
     let message = if labels.is_empty() {
         "This host carries no capability labels: `machine.labels` is unset and its OS is \

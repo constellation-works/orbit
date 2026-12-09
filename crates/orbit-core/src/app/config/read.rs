@@ -231,6 +231,6 @@ fn show_roots(core: &Core, config_path: Option<&Path>) -> ConfigShowRoots {
             }
         }),
         persistence: runtime.persistence_config_json(),
-        path_rows: super::path::path_rows(runtime, config_path),
+        path_rows: super::path::path_rows(runtime.base(), config_path),
     }
 }

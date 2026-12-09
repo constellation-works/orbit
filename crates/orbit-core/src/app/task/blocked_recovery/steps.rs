@@ -106,7 +106,7 @@ pub(crate) fn apply(
     let outcome =
         apply_blocked_task_recovery(runtime, &episode, run_id, base_ref, decision.as_ref());
     // The checkout is the run's own scratch; remove it whatever the outcome.
-    let cleanup = remove_recovery_checkout(runtime, run_id);
+    let cleanup = remove_recovery_checkout(runtime.base(), run_id);
     let outcome =
         outcome.map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     cleanup.map_err(|error| DispatchError::action_failed(action, error.to_string()))?;

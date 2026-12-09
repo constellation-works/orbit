@@ -18,7 +18,7 @@ pub(crate) fn apply(
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
-    let workspace_root = requested_workspace_root(runtime, action, input)?;
+    let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
     let mut envelope = ApplyInput::parse(action, input)?.envelope(action, &workspace_root)?;
     let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(&envelope.prepared)

@@ -273,7 +273,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
             attempt.reissue.as_ref().unwrap().from_action_id.as_deref(),
             Some(action_id.as_str())
         );
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
         let evaluated = evaluate_auto_task(&runtime, &definition, false, Utc::now())
@@ -330,7 +330,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
             .assert()
             .success();
         let closed = task::get_task(&runtime, &action_id).unwrap();
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
         let before = evaluate_auto_task(&runtime, &definition, false, Utc::now())
@@ -493,7 +493,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
                 ])
                 .assert()
                 .failure();
-            let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+            let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
                 .unwrap()
                 .unwrap();
             let diagnostic =
@@ -543,7 +543,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
         let preview = fixture.json(&["auto-task", "recover", CONSUMER, "--json"]);
         assert_eq!(preview["refusals"], json!([]));
         assert_eq!(preview["action"]["reissuable"], true);
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
         let resumed =

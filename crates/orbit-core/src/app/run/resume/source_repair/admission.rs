@@ -1072,7 +1072,7 @@ pub(super) fn source_repair_definition(
     rt: &OrbitRuntime,
     source: &JobRun,
 ) -> Result<JobV2, OrbitError> {
-    let mut job = match crate::app::run::read_run_definition_snapshot(rt, &source.run_id)? {
+    let mut job = match crate::app::run::read_run_definition_snapshot(rt.base(), &source.run_id)? {
         Some((job, _)) => job,
         None => crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?.1,
     };

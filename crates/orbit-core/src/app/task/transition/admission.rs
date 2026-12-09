@@ -70,7 +70,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
             {
                 if let Some(wait) = hold.wait_on(
                     &task,
-                    crate::runtime::host_os(rt),
+                    crate::runtime::host_os(rt.base()),
                     rt.automation_machine_identity(),
                 ) {
                     return Err(OrbitError::InvalidInput(wait));

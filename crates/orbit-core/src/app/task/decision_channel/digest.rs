@@ -55,7 +55,7 @@ pub fn decision_digest(
             warnings: Vec::new(),
         });
     }
-    let registration = super::registration::active_registration(rt, channel)?;
+    let registration = super::registration::active_registration(rt.base(), channel)?;
     if let DecisionSubmitCaller::PluginCallback { plugin } = &caller
         && plugin != &registration.plugin
     {

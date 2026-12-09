@@ -10,7 +10,7 @@ use crate::app::resident::ResidentConfigCalls;
 
 /// Set the key in the workspace's own file once the old value still holds.
 pub(super) fn set(core: &Core, input: &Value) -> Result<Value, OrbitError> {
-    let call = ResidentConfigCalls(core.runtime()).validate(input)?;
+    let call = ResidentConfigCalls(core.runtime().base()).validate(input)?;
     #[cfg(feature = "test-support")]
     super::write::write_gate::wait(core.runtime().env(), "resident-after-validation");
     let outcome = set_key_bound_for_caller(

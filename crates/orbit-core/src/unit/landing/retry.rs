@@ -200,7 +200,7 @@ fn attach_retry_job(
     }
     task::mutate_execution_claim(
         rt,
-        Some(&attempt::landing_invocation(rt, &claim)),
+        Some(&attempt::landing_invocation(rt.base(), &claim)),
         &format!("landing-retry-attach:{}:{run_id}", request.request_key),
         &ClaimMutation::AttachLandingRetry {
             handoff_id: request.handoff_id.clone(),

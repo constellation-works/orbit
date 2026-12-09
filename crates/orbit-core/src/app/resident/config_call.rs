@@ -7,7 +7,7 @@ use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_st
 use orbit_config::{ConfigRoots, load_effective_config};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The tool a resident with the `config` right calls.
 pub(crate) const RESIDENT_CONFIG_SET_TOOL: &str = "orbit.config.set";
@@ -32,7 +32,7 @@ impl ResidentConfigCall {
 }
 
 /// The workspace whose configuration a resident's call reads and writes.
-pub(crate) struct ResidentConfigCalls<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ResidentConfigCalls<'a>(pub(crate) &'a Base);
 
 impl ResidentConfigCalls<'_> {
     /// Refuse a call before consensus can hold it or a ledger row records

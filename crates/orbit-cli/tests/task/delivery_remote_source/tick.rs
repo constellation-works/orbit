@@ -25,7 +25,7 @@ fn consumers(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     fixture.json(&["auto-task", "toggle", SECOND, "on", "--json"]);
     evaluate_auto_task(
         &runtime,
-        &orbit_core::app::auto_task::auto_task_show(&runtime, SECOND)
+        &orbit_core::app::auto_task::auto_task_show(runtime.base(), SECOND)
             .unwrap()
             .unwrap(),
         false,

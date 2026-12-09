@@ -517,7 +517,7 @@ pub(super) fn observe_retained_patch(
             "retained edits can be adopted only from a failed kept inline publication with settled final recovery",
         ));
     }
-    let patch = task::retained_patch(rt, source)
+    let patch = task::retained_patch(rt.base(), source)
         .map_err(|error| refuse(format!("retained edits unreadable: {error}")))?
         .ok_or_else(|| refuse("the retained checkout has no uncommitted edits to adopt"))?;
     if patch.head != binding.candidate_head() {

@@ -35,6 +35,7 @@ use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
 use crate::app::task;
 use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
+use crate::runtime::Base;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_holder_index, task_lock_overlaps,
@@ -64,7 +65,7 @@ pub(super) enum BacklogReadMode<'a> {
 /// [`crate::runtime::RuntimeKernel::automatic_delivery_ship_mode`]: the workspace binding's
 /// mode, local when the workspace is unregistered. Readiness and doctor call
 /// the same method.
-pub(crate) fn workspace_ship_mode(runtime: &OrbitRuntime) -> ShipMode {
+pub(crate) fn workspace_ship_mode(runtime: &Base) -> ShipMode {
     runtime.automatic_delivery_ship_mode()
 }
 
@@ -86,7 +87,7 @@ pub(crate) fn backlog_snapshot(
         action,
         allowlist,
         pools,
-        workspace_ship_mode(runtime),
+        workspace_ship_mode(runtime.base()),
         review,
         BacklogReadMode::Admission { prepared_rows },
     )
@@ -115,7 +116,7 @@ pub(crate) fn backlog_snapshot_observed(
         action,
         allowlist,
         pools,
-        workspace_ship_mode(runtime),
+        workspace_ship_mode(runtime.base()),
         review,
         BacklogReadMode::Observation {
             crew_env_unset,
@@ -383,7 +384,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // that carries it. Read every pass, so a relabelled task or host counts
     // at its next admission.
     backlog.retain(|task| {
-        let Some(exclusion) = host_labels_exclusion(runtime, task) else {
+        let Some(exclusion) = host_labels_exclusion(runtime.base(), task) else {
             return true;
         };
         excluded.push(exclusion);

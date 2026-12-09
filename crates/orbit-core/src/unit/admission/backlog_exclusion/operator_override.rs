@@ -102,12 +102,12 @@ pub(in crate::unit::admission) fn lock_conflict_gate(
 /// The tasks an active reservation holds files for, when it can be read and
 /// names any.
 fn reservation_task_ids(runtime: &OrbitRuntime, reservation_id: &str) -> Option<Vec<String>> {
-    let workspace_id = workspace_task_reservation_id(runtime).ok()?;
+    let workspace_id = workspace_task_reservation_id(runtime.base()).ok()?;
     let reservation = runtime
         .stores()
         .task_reservations()
         .inspect_active_task_reservation(
-            &workspace_orbit_dir(runtime),
+            &workspace_orbit_dir(runtime.base()),
             workspace_id.as_deref(),
             reservation_id,
         )

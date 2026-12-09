@@ -35,7 +35,7 @@ pub(super) fn list(
 
 pub(super) fn show(core: &Core) -> Result<Shown, OrbitError> {
     let runtime = core.runtime();
-    let data_root = crate::runtime::data_root(runtime);
+    let data_root = crate::runtime::data_root(runtime.base());
     let global_root = runtime.global_root();
     let registered = match bound_registration(core)? {
         Some((workspace, checkout)) => {
@@ -137,7 +137,7 @@ pub(super) fn rebind_source_remote(
         // even when the source registration itself is already unchanged.
         if !outcome.dry_run {
             crate::app::task::rebind_task_publication_source(
-                runtime,
+                runtime.base(),
                 &task_workspace_id,
                 &outcome.new_remote,
             )
@@ -268,7 +268,7 @@ pub(super) fn bind_publication(
             )?
         };
         crate::app::task::record_task_publication_source(
-            runtime,
+            runtime.base(),
             &task_workspace_id,
             &binding.source_repository_fingerprint,
         )?;

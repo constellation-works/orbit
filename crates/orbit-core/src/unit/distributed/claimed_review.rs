@@ -18,6 +18,7 @@ use orbit_types::workflow::{FinalRecoveryDecision, ReviewLedger};
 use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Reason the generated requeue command records. The regression runs that
 /// command verbatim, so this text is part of the operator contract.
@@ -50,7 +51,7 @@ pub(crate) fn claimed_review_carry(rt: &OrbitRuntime, run_id: &str) -> Option<Cl
     Some(ClaimedReviewCarry {
         executor_machine_id: record.destination.execution_machine_id.clone(),
         executor_data_root: rt.global_root().display().to_string(),
-        executor_workspace_id: command_workspace_selector(rt).unwrap_or_default(),
+        executor_workspace_id: command_workspace_selector(rt.base()).unwrap_or_default(),
         ledgers,
     })
 }
@@ -60,7 +61,7 @@ pub(crate) fn claimed_review_carry(rt: &OrbitRuntime, run_id: &str) -> Option<Cl
 /// The logical catalog id is what the flag resolves. The task-store
 /// partition is the fallback, and `workspace init` writes them as the
 /// same id. Empty when neither can be read.
-fn command_workspace_selector(rt: &OrbitRuntime) -> Option<String> {
+fn command_workspace_selector(rt: &Base) -> Option<String> {
     rt.workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.trim().to_string())
         .filter(|id| !id.is_empty())
@@ -119,7 +120,7 @@ fn owner_review_ledgers_for_claim(
 /// Validate the whole carry before committing either settlement or ledger
 /// writes. A mixed carry must not partially import its matching ledgers.
 pub(super) fn validate_claimed_review_carry(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     claim: &ExecutionClaim,
     carry: Option<&ClaimedReviewCarry>,
 ) -> Result<(), OrbitError> {
@@ -228,7 +229,7 @@ fn claimed_review_requeue_action(
         .is_some_and(|failure| failure.candidate.is_some());
     let owner_machine = super::contract::distributed_owner_machine_id(rt)?;
     let owner_root = rt.global_root();
-    let owner_workspace = command_workspace_selector(rt)?;
+    let owner_workspace = command_workspace_selector(rt.base())?;
     Some(executable_requeue_action(
         &owner_machine,
         &owner_root,

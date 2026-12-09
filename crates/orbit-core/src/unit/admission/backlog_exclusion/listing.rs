@@ -23,6 +23,7 @@ use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Base;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::auto_admission::PERF_LANE_SELECTOR;
@@ -45,7 +46,7 @@ fn live_execution_claims(
 }
 
 fn claim_lock_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     task_id: String,
     footprint: &[String],
     claim: &ExecutionClaim,
@@ -144,7 +145,7 @@ fn list_backlog_tasks_impl(
                     message: error.to_string(),
                 }
             })?,
-            None => workspace_ship_mode(runtime),
+            None => workspace_ship_mode(runtime.base()),
         };
         let review =
             crate::app::review::input_run_review_admission(runtime, input).map_err(|error| {
@@ -320,7 +321,7 @@ fn list_backlog_tasks_impl(
                 excluded.push(exclusion);
                 continue;
             }
-            if let Some(exclusion) = host_labels_exclusion(runtime, &task) {
+            if let Some(exclusion) = host_labels_exclusion(runtime.base(), &task) {
                 excluded.push(exclusion);
                 continue;
             }
@@ -437,7 +438,7 @@ fn list_backlog_tasks_impl(
                 return true;
             };
             excluded.push(claim_lock_exclusion(
-                runtime,
+                runtime.base(),
                 task.id.clone(),
                 &overlapping,
                 claim,
@@ -497,7 +498,7 @@ fn list_backlog_tasks_impl(
             };
             tasks.retain(|task| task.id != admission.task_id);
             excluded.push(claim_lock_exclusion(
-                runtime,
+                runtime.base(),
                 admission.task_id,
                 &candidate.footprint,
                 &claim,

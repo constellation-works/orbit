@@ -102,7 +102,7 @@ pub fn auto_task_toggle_command(
             // compare against the checkout-local catalog the write edits.
             rt.ensure_coordination_task_write_permitted()
                 .map_err(AutoTaskToggleError::Write)?;
-            let Some(current) = super::crud::find_validated_auto_task(rt, name)
+            let Some(current) = super::crud::find_validated_auto_task(rt.base(), name)
                 .map_err(AutoTaskToggleError::Read)?
             else {
                 return Ok(AutoTaskToggleOutcome::NotFound);
@@ -112,7 +112,7 @@ pub fn auto_task_toggle_command(
                     actual_enabled: current.enabled,
                 });
             }
-            if crate::app::automation::auto_task_enabled(rt, &current) == enabled {
+            if crate::app::automation::auto_task_enabled(rt.base(), &current) == enabled {
                 return Ok(AutoTaskToggleOutcome::AlreadySet(current));
             }
             Some(expected_enabled)

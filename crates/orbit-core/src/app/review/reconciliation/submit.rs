@@ -647,7 +647,8 @@ fn run_remediation_command(
         &key[..16],
         std::process::id()
     );
-    let checkout = task::create_recovery_checkout(runtime, &checkout_id, remediation_commit)?;
+    let checkout =
+        task::create_recovery_checkout(runtime.base(), &checkout_id, remediation_commit)?;
     // Leased like every recovery checkout's host validation target.
     let run = (!runtime.validation_env_policy().build_output_env.is_empty())
         .then(|| {
@@ -661,7 +662,7 @@ fn run_remediation_command(
         .and_then(|_lease| {
             review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
         });
-    let cleanup = task::remove_recovery_checkout(runtime, &checkout_id);
+    let cleanup = task::remove_recovery_checkout(runtime.base(), &checkout_id);
     let run: RequiredValidationRun = run?;
     cleanup?;
     let mut value = json!({

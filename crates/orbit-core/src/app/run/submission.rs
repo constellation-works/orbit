@@ -122,7 +122,7 @@ impl<'a> Command<'a, ShipSubmissionReceipt> {
                 } else {
                     ShipModeResolutionProfile::BoundRuntimeOnly
                 };
-                let mode = crate::app::run::resolve_ship_mode(rt, explicit, mode_profile)?;
+                let mode = crate::app::run::resolve_ship_mode(rt.base(), explicit, mode_profile)?;
                 if profile == ShipSubmissionProfile::Cli {
                     crate::find_workflow("ship").ok_or_else(|| {
                         OrbitError::InvalidInput("unknown workflow 'ship'".into())

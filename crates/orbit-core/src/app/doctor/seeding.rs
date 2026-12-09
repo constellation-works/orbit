@@ -4,13 +4,13 @@
 use orbit_config::SeedingPolicy;
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::unit::seeding_policy::SeedingPolicyExclusions;
 
 const CHECK: &str = "seeding-policy";
 
 /// No row under the default policies, which seed what Orbit always has.
-pub(super) fn doctor_check_seeding_policy(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+pub(super) fn doctor_check_seeding_policy(runtime: &Base) -> Vec<WorkspaceDoctorResult> {
     let policies = match crate::unit::seeding_policy::runtime_seeding_policies(runtime) {
         Ok(policies) => policies,
         Err(error) => {

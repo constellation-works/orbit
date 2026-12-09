@@ -152,7 +152,7 @@ pub(crate) fn job_activity_roles(
     } else {
         let (catalog, diagnostics) = super::loading::load_v2_job_catalog_with_diagnostics(
             rt,
-            super::loading::v2_job_asset_dirs(rt),
+            super::loading::v2_job_asset_dirs(rt.base()),
         )?;
         let mut roles = JobActivityRoles::default();
         let mut job_ids = Vec::new();
@@ -193,7 +193,7 @@ fn job_definition_sources(
     reads: &JobDefinitionReads,
 ) -> Option<JobDefinitionSources> {
     let mut paths = Vec::new();
-    for dir in super::loading::v2_job_asset_dirs(rt) {
+    for dir in super::loading::v2_job_asset_dirs(rt.base()) {
         match reads.listing(dir.path()) {
             DirectoryListing::Absent => {}
             DirectoryListing::Files(files) => paths.extend(files.iter().cloned()),

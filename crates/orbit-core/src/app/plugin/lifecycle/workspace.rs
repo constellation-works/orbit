@@ -11,6 +11,7 @@ use super::super::inspect::{PluginSummary, summary_for_installed};
 use super::enable::{PluginEnableResult, apply_enabled_contributions};
 use super::record::{installed_plugin, verified_install_path};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::host::projected_status;
 
 /// Switch a host-enabled plugin back on in this workspace only: seed this
@@ -25,14 +26,14 @@ pub fn enable_plugin_in_workspace(
     name: &str,
     force: bool,
 ) -> Result<PluginEnableResult, OrbitError> {
-    let workspace_config = workspace_config_path(runtime)?;
+    let workspace_config = workspace_config_path(runtime.base())?;
     let installed = installed_plugin(runtime, name)?;
     if !installed.enabled {
         return Err(OrbitError::PluginDisabledOnHost {
             plugin: name.to_string(),
         });
     }
-    let install_path = verified_install_path(runtime, &installed)?;
+    let install_path = verified_install_path(runtime.base(), &installed)?;
     // Load before any write, so a manifest that no longer loads fails closed
     // with the toggle untouched.
     let plugin = load_plugin_dir(&install_path)?;
@@ -70,10 +71,10 @@ pub fn disable_plugin_in_workspace(
     runtime: &OrbitRuntime,
     name: &str,
 ) -> Result<PluginSummary, OrbitError> {
-    let workspace_config = workspace_config_path(runtime)?;
+    let workspace_config = workspace_config_path(runtime.base())?;
     let installed = installed_plugin(runtime, name)?;
     write_workspace_toggle(&workspace_config, &runtime.global_root(), name, false)?;
-    let plugin = verified_install_path(runtime, &installed)
+    let plugin = verified_install_path(runtime.base(), &installed)
         .ok()
         .and_then(|path| load_plugin_dir(&path).ok());
     let mut summary = summary_for_installed(
@@ -97,7 +98,7 @@ pub fn disable_plugin_in_workspace(
 /// The workspace `config.toml` a toggle is written to. A runtime with no
 /// workspace layer (its workspace root is the global root) has no workspace
 /// to scope to.
-fn workspace_config_path(runtime: &OrbitRuntime) -> Result<PathBuf, OrbitError> {
+fn workspace_config_path(runtime: &Base) -> Result<PathBuf, OrbitError> {
     if runtime.shared_root() == runtime.global_root() {
         return Err(OrbitError::InvalidInput(
             "`--scope workspace` needs a workspace: run it inside one, or select one with \
@@ -138,7 +139,7 @@ pub(super) fn write_workspace_toggle(
 /// This workspace's toggles as they are on disk now, for the long-lived
 /// hosts that compare them against a cached runtime's.
 pub(crate) fn workspace_plugin_toggles(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
 ) -> Result<BTreeMap<String, bool>, OrbitError> {
     orbit_config::load_workspace_plugin_enablement(&orbit_config::ConfigRoots::new(
         runtime.global_root(),

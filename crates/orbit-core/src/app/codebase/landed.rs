@@ -10,6 +10,7 @@ use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::pull_request_delivery;
+use crate::runtime::Base;
 
 #[derive(Debug, Clone)]
 pub(super) struct Landed {
@@ -27,6 +28,14 @@ pub(super) struct Scanner {
 }
 
 impl Scanner {
+    pub(super) fn new(runtime: &Base) -> Self {
+        Self {
+            repo: git2::Repository::open(&runtime.paths().repo_root).ok(),
+            paths: BTreeMap::new(),
+            delivery: CodebaseDeliveryScan::default(),
+        }
+    }
+
     /// A notice is about this base only when its local ref actually contains
     /// the landed commit. Missing objects or refs cannot establish that fact.
     pub(super) fn base_contains(&self, base: &str, commit: &str) -> bool {
@@ -43,14 +52,6 @@ impl Scanner {
             return false;
         };
         base.id() == commit || repo.graph_descendant_of(base.id(), commit).unwrap_or(false)
-    }
-
-    pub(super) fn new(runtime: &OrbitRuntime) -> Self {
-        Self {
-            repo: git2::Repository::open(&runtime.paths().repo_root).ok(),
-            paths: BTreeMap::new(),
-            delivery: CodebaseDeliveryScan::default(),
-        }
     }
 
     /// The files `commit` changed, diffed at most once per scan. `None`

@@ -20,7 +20,7 @@ pub fn serve_claim_bind(
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.bind")?;
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    let machine = super::identity::session_caller_machine(rt, session)?;
+    let machine = super::identity::session_caller_machine(rt.base(), session)?;
     let claim = super::identity::current_claim(rt, claim_id)?;
     let run_id = run_id.trim();
     if run_id.is_empty() {

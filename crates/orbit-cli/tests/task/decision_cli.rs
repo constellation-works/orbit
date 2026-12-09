@@ -626,7 +626,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             )
             .expect("record the proposal comment");
         task::register_decision_channel(
-            &runtime,
+            runtime.base(),
             "email",
             "human:operator",
             "decision-mail",
@@ -910,7 +910,7 @@ fn decision_digest_cli_raises_and_refuses_agents() {
         )
         .unwrap();
         task::register_decision_channel(
-            &runtime,
+            runtime.base(),
             "email",
             "human:operator",
             "decision-mail",
@@ -1381,7 +1381,7 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
             ActorIdentity::human("decision-fixture"),
         );
         task::register_decision_channel(
-            &runtime,
+            runtime.base(),
             "email",
             "human:operator",
             "decision-mail",

@@ -9,12 +9,12 @@ use super::loader::{
     AutoTaskCollection, AutoTaskLoadError, AutoTasksDirectoryError, auto_tasks_dir,
     collect_auto_tasks, validated_auto_tasks_dir,
 };
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The catalog and actual discovery path supplying this name. Invalid or
 /// ambiguous local entries refuse lookup rather than exposing a shared body.
 pub(crate) fn auto_task_read_source(
-    rt: &OrbitRuntime,
+    rt: &Base,
     name: &str,
 ) -> Result<Option<(PathBuf, PathBuf)>, OrbitError> {
     for root in auto_task_read_roots(rt) {
@@ -73,7 +73,7 @@ pub(crate) fn auto_task_read_source(
     Ok(None)
 }
 
-fn auto_task_read_roots(rt: &OrbitRuntime) -> Vec<PathBuf> {
+fn auto_task_read_roots(rt: &Base) -> Vec<PathBuf> {
     let local = rt.local_root();
     let shared = rt.shared_root();
     if local == shared {
@@ -83,11 +83,7 @@ fn auto_task_read_roots(rt: &OrbitRuntime) -> Vec<PathBuf> {
     }
 }
 
-pub(crate) fn auto_task_missing(
-    rt: &OrbitRuntime,
-    name: &str,
-    shared_fallback: bool,
-) -> OrbitError {
+pub(crate) fn auto_task_missing(rt: &Base, name: &str, shared_fallback: bool) -> OrbitError {
     let roots = if shared_fallback {
         auto_task_read_roots(rt)
     } else {
@@ -105,7 +101,7 @@ pub(crate) fn auto_task_missing(
 
 /// Union by file identity, including faulty local entries so a broken or
 /// disabled candidate can never reveal an enabled shared counterpart.
-pub(crate) fn collect_readable_auto_tasks(rt: &OrbitRuntime) -> AutoTaskCollection {
+pub(crate) fn collect_readable_auto_tasks(rt: &Base) -> AutoTaskCollection {
     let local = rt.local_root();
     let mut collection = collect_auto_tasks(&local);
     if local == rt.shared_root() {

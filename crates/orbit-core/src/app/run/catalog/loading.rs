@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use super::DEFAULT_JOB_FILES;
 use super::projection::{JobCatalogEntry, JobCatalogFilter};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::unit::managed_asset::{
     ManagedAssetLayout, ManagedAssetReconciliation, reconcile_managed_assets,
 };
@@ -125,7 +126,7 @@ enum HardDirectoryErrorPolicy {
 /// merges job defaults. Both collection and pilot admission then consume
 /// the same durable input, independent of GitHub's release default.
 pub(crate) fn resolve_ci_sweep_input(
-    rt: &OrbitRuntime,
+    rt: &Base,
     spec: &JobV2,
     input: &mut Value,
 ) -> Result<(), OrbitError> {
@@ -145,7 +146,7 @@ pub(crate) fn resolve_ci_sweep_input(
 }
 
 pub(super) fn ci_sweep_integration_branch(
-    rt: &OrbitRuntime,
+    rt: &Base,
     spec: &JobV2,
     input: &Value,
 ) -> Result<String, OrbitError> {
@@ -266,7 +267,7 @@ pub fn show_job_catalog_entry(
     rt: &OrbitRuntime,
     job_id: &str,
 ) -> Result<JobCatalogEntry, OrbitError> {
-    let dirs = v2_job_asset_dirs(rt);
+    let dirs = v2_job_asset_dirs(rt.base());
     let (mut v2_jobs, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
     let selected_path = v2_jobs.get(job_id).map(|(path, _)| path.to_path_buf());
     if let Some(diagnostic) = diagnostics
@@ -286,7 +287,7 @@ pub fn show_job_catalog_entry(
 }
 
 pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, OrbitError> {
-    load_v2_job_catalog(rt, v2_job_asset_dirs(rt))
+    load_v2_job_catalog(rt, v2_job_asset_dirs(rt.base()))
 }
 
 /// Job names [`load_v2_job_asset_by_name`] would resolve, parsed once
@@ -313,7 +314,7 @@ pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, Orbi
 pub(crate) fn load_v2_job_execution_membership(rt: &OrbitRuntime) -> V2JobExecutionMembership {
     let (catalog, diagnostics, _) = load_v2_job_catalog_layers(
         rt,
-        v2_job_membership_dirs(rt),
+        v2_job_membership_dirs(rt.base()),
         HardDirectoryErrorPolicy::Continue,
     );
     let errors = diagnostics.into_iter().map(|d| d.error).collect();
@@ -458,7 +459,7 @@ pub(super) fn load_plugin_job_files(
     }
 }
 
-pub(super) fn v2_job_asset_dirs(rt: &OrbitRuntime) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
+pub(super) fn v2_job_asset_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     v2_job_asset_dirs_with_env(
         rt,
         v2_job_env_dirs(rt.execution_env_policy().process_env()).as_deref(),
@@ -466,7 +467,7 @@ pub(super) fn v2_job_asset_dirs(rt: &OrbitRuntime) -> Vec<CatalogDirectory<V2Job
 }
 
 pub(super) fn v2_job_asset_dirs_with_env(
-    rt: &OrbitRuntime,
+    rt: &Base,
     env_dirs: Option<&str>,
 ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     let mut dirs = CatalogDirectoryList::default();
@@ -480,9 +481,7 @@ pub(super) fn v2_job_asset_dirs_with_env(
     dirs.into_vec()
 }
 
-pub(super) fn v2_job_membership_dirs(
-    rt: &OrbitRuntime,
-) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
+pub(super) fn v2_job_membership_dirs(rt: &Base) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     let mut dirs = CatalogDirectoryList::default();
     // Same layering as named execution, with the workspace dir always
     // present so one parse covers both default and custom job names.
@@ -502,7 +501,7 @@ pub(crate) fn load_v2_job_asset_by_name(
     rt: &OrbitRuntime,
     job_id: &str,
 ) -> Result<(PathBuf, JobV2), OrbitError> {
-    let dirs = v2_job_asset_dirs_for_execution(rt, job_id);
+    let dirs = v2_job_asset_dirs_for_execution(rt.base(), job_id);
     let (mut catalog, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
     let selected_path = catalog.get(job_id).map(|(path, _)| path.to_path_buf());
     if let Some(diagnostic) = diagnostics
@@ -530,7 +529,7 @@ pub(crate) fn v2_job_by_name_cached(
         return resolved.clone();
     }
     let loaded = cache.catalog.get_or_init(|| {
-        let dirs = v2_job_membership_dirs(rt);
+        let dirs = v2_job_membership_dirs(rt.base());
         let (catalog, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone()).ok()?;
         let workspace_index = dirs
             .iter()
@@ -559,7 +558,7 @@ pub(crate) fn v2_job_by_name_cached(
 }
 
 pub(super) fn v2_job_asset_dirs_for_execution(
-    rt: &OrbitRuntime,
+    rt: &Base,
     job_id: &str,
 ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
     v2_job_asset_dirs_for_execution_with_env(
@@ -570,7 +569,7 @@ pub(super) fn v2_job_asset_dirs_for_execution(
 }
 
 pub(super) fn v2_job_asset_dirs_for_execution_with_env(
-    rt: &OrbitRuntime,
+    rt: &Base,
     job_id: &str,
     env_dirs: Option<&str>,
 ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {

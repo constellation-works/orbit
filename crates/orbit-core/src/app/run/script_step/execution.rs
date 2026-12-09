@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::step::{Refusal, refuse};
-use crate::OrbitRuntime;
 use crate::app::run::USER_BUS_LOCATOR_ENV_VARS;
+use crate::runtime::Base;
 
 /// The timeout a step gets when neither the step nor the manifest sets one.
 const DEFAULT_SCRIPT_TIMEOUT_SECONDS: u64 = 600;
@@ -40,10 +40,7 @@ pub(super) struct ScriptScratch {
 }
 
 impl ScriptScratch {
-    pub(super) fn create(
-        runtime: &OrbitRuntime,
-        request: &ScriptStepRequest,
-    ) -> Result<Self, Refusal> {
+    pub(super) fn create(runtime: &Base, request: &ScriptStepRequest) -> Result<Self, Refusal> {
         let nonce = getrandom::u32().unwrap_or_else(|_| std::process::id());
         let path = runtime
             .paths()

@@ -222,7 +222,7 @@ pub fn auto_task_delete_command(
     // so no pass observes a definition that is half removed.
     let locked = super::state::cursor_store(&cursor_state_path(&rt.paths().state_dir)).write(|tx| {
         let mut session = tx.auto_task()?;
-        let Some(definition) = super::crud::find_validated_auto_task(rt, name)? else {
+        let Some(definition) = super::crud::find_validated_auto_task(rt.base(), name)? else {
             return Ok(LockedDelete::Refused(AutoTaskDeleteRefusal::NotFound {
                 name: name.to_string(),
             }));
@@ -275,7 +275,7 @@ pub fn auto_task_delete_command(
         // The definition is gone; a leftover settings entry would only
         // resurface on a later restore or same-named add, which both
         // drop it again.
-        if let Err(error) = super::setting::drop_auto_task_settings(rt, name) {
+        if let Err(error) = super::setting::drop_auto_task_settings(rt.base(), name) {
             tracing::warn!(
                 target: "orbit.core.auto_tasks",
                 auto_task = name,
@@ -344,7 +344,7 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
             )));
         }
         let path = definition_path(&rt.paths().local_dir, name);
-        let collection = super::crud::validated_auto_tasks(rt, name)?;
+        let collection = super::crud::validated_auto_tasks(rt.base(), name)?;
         if path.exists()
             || collection
                 .definitions
@@ -360,7 +360,7 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
         let definition = parse_auto_task_yaml(&rendered)?;
         let actor = rt.actor().resolve_write_label(None, None)?;
         // Restore means the shipped definition, without earlier settings.
-        super::setting::drop_auto_task_settings(rt, name)?;
+        super::setting::drop_auto_task_settings(rt.base(), name)?;
         restore_managed_asset(
             &auto_tasks_dir(&rt.paths().local_dir),
             ASSET_KIND,

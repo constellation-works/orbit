@@ -61,6 +61,7 @@ use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
 use crate::app::review::fulfilment_artifact_paths;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// Words that mark a changed test source, or its path, as touching the
 /// sandbox: a sandbox test, its fixture or its support code.
@@ -643,7 +644,7 @@ impl Judgement {
 /// run's task tags on this host. Only a claimed leaf owes evidence: a local
 /// run's host is the owner.
 pub(super) fn owed_evidence<'a>(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     context: &GateContext,
     commits: impl IntoIterator<Item = &'a CommitIdentity>,
 ) -> Result<Vec<ReviewEvidenceRequirement>, OrbitError> {
@@ -677,7 +678,7 @@ pub(super) fn owed_evidence<'a>(
 /// Whether this review's host leaves Linux CodeQL to the owner and the pull
 /// request's hosted CI: a claimed before-landing review on a host of a
 /// known OS other than Linux.
-pub(super) fn defers_linux_codeql(runtime: &OrbitRuntime, context: &GateContext) -> bool {
+pub(super) fn defers_linux_codeql(runtime: &Base, context: &GateContext) -> bool {
     context.claimed
         && context
             .admission

@@ -172,7 +172,7 @@ impl ReviewedHandoff {
         )
         .expect("consumer");
         orbit_core::app::auto_task::auto_task_toggle(&owner, CONSUMER, true).unwrap();
-        let definition = orbit_core::app::auto_task::auto_task_show(&owner, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(owner.base(), CONSUMER)
             .unwrap()
             .unwrap();
         publish_origin(&repo);

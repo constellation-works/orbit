@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use super::summary::{PluginSummary, list_plugins_with_pins, pinned_names};
 use crate::OrbitRuntime;
 use crate::app::plugin::lifecycle::build_pin_drift;
+use crate::runtime::Base;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::build_witness::verify_build_record;
 use crate::runtime::plugin::paths::{plugin_install_root, plugin_namespace_dir, read_pin_file};
@@ -50,7 +51,7 @@ pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, 
         ),
     };
     let summaries = list_plugins_with_pins(runtime, pins)?;
-    let stale_seeded = stale_seeded_definition_rows(runtime, &summaries)?;
+    let stale_seeded = stale_seeded_definition_rows(runtime.base(), &summaries)?;
     let archive_drift = archive_digest_drift_rows(runtime, &summaries)?;
     let builds = build_rows(runtime, &summaries)?;
     let scoped_out = scoped_out_fs_root_rows(runtime)?;
@@ -556,7 +557,7 @@ fn leftover_build_dir_rows(global_root: &Path) -> Vec<PluginDoctorResult> {
 /// A customised file is deliberately preserved by sync, so doctor names both
 /// the ordinary refresh and the reviewed `--force` recovery.
 fn stale_seeded_definition_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     let installed = summaries

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::preparation::{FootprintPilots, PreparationRoutine};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Why no task pilot prepares tasks on this machine.
 enum PilotGap {
@@ -70,7 +71,7 @@ fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> Str
             format!(
                 "Set `enabled: true` in `{}`, or turn `{name}` on under Operations › \
                  Routines.",
-                workspace_relative(rt, &path).display()
+                workspace_relative(rt.base(), &path).display()
             ),
         ),
         PilotGap::Paused(name) => (
@@ -85,7 +86,7 @@ fn describe_pilot_gap(rt: &OrbitRuntime, machine_id: &str, gap: PilotGap) -> Str
     )
 }
 
-fn workspace_relative<'a>(rt: &OrbitRuntime, path: &'a Path) -> &'a Path {
+fn workspace_relative<'a>(rt: &Base, path: &'a Path) -> &'a Path {
     path.strip_prefix(&rt.paths().repo_root).unwrap_or(path)
 }
 

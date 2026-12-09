@@ -1,9 +1,10 @@
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::{OrbitError, OrbitRuntime};
+use crate::OrbitError;
+use crate::runtime::Base;
 
 /// Run the scan a sandboxed leaf meets at launch on the registered checkout,
 /// so an operator sees a refusal before a drain admits work.
-pub(super) fn git_protection_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn git_protection_row(runtime: &Base) -> WorkspaceDoctorResult {
     let (status, message, remediation) = match crate::runtime::check_git_protection(runtime) {
         Ok(()) => (
             WorkspaceDoctorStatus::Ok,

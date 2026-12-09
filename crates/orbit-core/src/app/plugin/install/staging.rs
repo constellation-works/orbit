@@ -10,7 +10,7 @@ use orbit_tools::plugin::{
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::grants::plugin_grant_witness_path;
 use crate::runtime::plugin::paths::plugin_namespace_dir;
 
@@ -178,7 +178,7 @@ impl Drop for StagedInstall {
 /// Global install only (§3): a plugin tree inside the repository would be
 /// vendored state the workspace must not carry.
 pub(super) fn refuse_in_repository_source(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     source_root: &Path,
 ) -> Result<(), OrbitError> {
     let repo_root = runtime.paths().repo_root.clone();

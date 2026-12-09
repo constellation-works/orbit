@@ -20,6 +20,7 @@ use super::preparation::active_task_pilot_preparations;
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::task::PilotTaskReservation;
+use crate::runtime::Base;
 
 const RESERVATIONS_FILE: &str = "task-pilot-reservations.json";
 
@@ -39,7 +40,7 @@ pub(super) fn live_reservations(
     runtime: &OrbitRuntime,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut by_task = BTreeMap::<String, BTreeSet<String>>::new();
-    for (run_id, task_ids) in read(runtime)?.runs {
+    for (run_id, task_ids) in read(runtime.base())?.runs {
         if !run_is_live(runtime, &run_id)? {
             continue;
         }
@@ -83,7 +84,7 @@ pub(crate) fn reserve(
                 schema_version: SCHEMA_VERSION,
                 runs: BTreeMap::new(),
             };
-            for (holder, tasks) in read(runtime)?.runs {
+            for (holder, tasks) in read(runtime.base())?.runs {
                 if holder != run_id && run_is_live(runtime, &holder)? {
                     reservations.runs.insert(holder, tasks);
                 }
@@ -96,7 +97,7 @@ pub(crate) fn reserve(
             if !reserved.is_empty() {
                 reservations.runs.insert(run_id.to_string(), reserved);
             }
-            write(runtime, &reservations)?;
+            write(runtime.base(), &reservations)?;
             Ok(held)
         });
     match result {
@@ -121,11 +122,11 @@ fn run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError>
     }
 }
 
-fn path(runtime: &OrbitRuntime) -> PathBuf {
+fn path(runtime: &Base) -> PathBuf {
     runtime.paths().state_dir.join(RESERVATIONS_FILE)
 }
 
-fn read(runtime: &OrbitRuntime) -> Result<Reservations, OrbitError> {
+fn read(runtime: &Base) -> Result<Reservations, OrbitError> {
     let path = path(runtime);
     let mut text = String::new();
     match open_read_only_no_follow(&path).and_then(|mut file| file.read_to_string(&mut text)) {
@@ -148,7 +149,7 @@ fn read(runtime: &OrbitRuntime) -> Result<Reservations, OrbitError> {
     }))
 }
 
-fn write(runtime: &OrbitRuntime, reservations: &Reservations) -> Result<(), OrbitError> {
+fn write(runtime: &Base, reservations: &Reservations) -> Result<(), OrbitError> {
     let path = path(runtime);
     let text = serde_json::to_string_pretty(reservations).map_err(|error| {
         OrbitError::Store(format!("serialize task-pilot reservations: {error}"))

@@ -21,6 +21,7 @@ use std::time::Duration as StdDuration;
 
 use super::TaskRunReadPort;
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Changed paths of a retained candidate listed in the agent input and in an
 /// escalation; the rest are counted.
@@ -293,10 +294,7 @@ pub(crate) fn retained_candidate(
 /// adoption. `Ok(None)` is a clean checkout. Refuses (`Err`) a missing
 /// checkout, untracked or unmerged paths, an incomplete listing and a
 /// patch beyond the adoption limit: none of those is an exact patch.
-pub(crate) fn retained_patch(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<Option<RetainedPatch>, String> {
+pub(crate) fn retained_patch(rt: &Base, run: &JobRun) -> Result<Option<RetainedPatch>, String> {
     let paths = run_worktree_paths(rt.env(), &rt.paths().repo_root, run)
         .map_err(|error| format!("run {} names no worktree: {error}", run.run_id))?;
     let Some(worktree) = paths.into_iter().find(|path| path.is_dir()) else {

@@ -25,6 +25,7 @@ use crate::app::auto_task::{
 };
 use crate::app::routine::RETIRED_ROUTINE_FILES;
 use crate::app::routine::{ShippedShape, shipped_shape_of};
+use crate::runtime::Base;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetOutcome, ManagedAssetReconcileMode,
     load_managed_asset_manifest, reconcile_managed_assets_in_mode, resolve_confined_asset_path,
@@ -51,7 +52,7 @@ impl From<ActivityCatalogFault> for LoadFault {
 /// Inspect stale, retired, and preserved legacy workspace copies without
 /// changing them or adopting user files. Startup uses the same refresh mode.
 pub(super) fn diagnose_workspace_catalog_copies(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     kind: ArtifactKind,
 ) -> Vec<ArtifactFinding> {
     let (dir, files) = match kind {
@@ -389,7 +390,7 @@ pub(super) fn diagnose_catalog(runtime: &OrbitRuntime, catalog: &ManagedCatalog)
             Default::default()
         };
         let auto_task_base_branch =
-            (kind == ArtifactKind::AutoTask).then(|| catalog_auto_task_base_branch(runtime));
+            (kind == ArtifactKind::AutoTask).then(|| catalog_auto_task_base_branch(runtime.base()));
         for (name, rendered) in embedded {
             if opted_out.contains(name) {
                 continue;

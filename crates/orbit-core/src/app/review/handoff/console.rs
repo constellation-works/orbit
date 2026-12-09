@@ -19,6 +19,7 @@ use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::operator_input;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
+use crate::runtime::Base;
 
 // ---------------------------------------------------------------------------
 // Owner operator console [ORB-12516]
@@ -134,10 +135,7 @@ impl HandoffConsoleRefusal {
 /// its text: a capability refusal here is the replica-checkout refusal
 /// exactly when this runtime is a replica, and an owner claim refusal maps
 /// by its kind.
-pub fn handoff_console_refusal(
-    rt: &OrbitRuntime,
-    error: &OrbitError,
-) -> Option<HandoffConsoleRefusal> {
+pub fn handoff_console_refusal(rt: &Base, error: &OrbitError) -> Option<HandoffConsoleRefusal> {
     if matches!(error, OrbitError::CapabilityRefused(_)) && rt.replica_owner_machine().is_some() {
         return Some(HandoffConsoleRefusal::ReplicaCheckout);
     }

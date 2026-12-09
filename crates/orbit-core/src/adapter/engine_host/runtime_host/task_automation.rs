@@ -109,7 +109,7 @@ fn apply_task_automation_update_under_lock(
         update.agent.as_deref(),
         update.model.as_deref(),
     );
-    let runtime_model_identity = super::host::actor_model_identity(runtime);
+    let runtime_model_identity = super::host::actor_model_identity(runtime.base());
     let attribution = assemble_task_attribution(
         &existing_task,
         TaskAttributionInput {

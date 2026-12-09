@@ -86,7 +86,7 @@ pub fn submit_decision_via_channel_with_resolver(
                 ),
             ));
         }
-        let preliminary = super::registration::active_registration(rt, &params.channel)?;
+        let preliminary = super::registration::active_registration(rt.base(), &params.channel)?;
         check_transport_evidence(&params, &preliminary)?;
         let sender_domain = params
             .sender
@@ -116,8 +116,8 @@ pub fn submit_decision_via_channel_with_resolver(
     }
     // Keep registration and token checks serialized through the durable
     // answer. Release before post-commit effects can call a slow plugin.
-    let submission = super::store::lock_decision_channel_store(rt)?;
-    let registration = super::registration::active_registration(rt, &params.channel)?;
+    let submission = super::store::lock_decision_channel_store(rt.base())?;
+    let registration = super::registration::active_registration(rt.base(), &params.channel)?;
     check_transport_evidence(&params, &registration)?;
     if registration.require_dkim_verification
         && params

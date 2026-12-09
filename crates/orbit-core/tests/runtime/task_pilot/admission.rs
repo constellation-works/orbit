@@ -419,7 +419,7 @@ fn last_comment_record(workspace: &Workspace, task: &Task) -> serde_json::Value 
 
 fn channel_token(workspace: &Workspace, request_id: &str) -> String {
     task::register_decision_channel(
-        &workspace.runtime,
+        workspace.runtime.base(),
         "email",
         "human:fixture",
         "decision-mail",

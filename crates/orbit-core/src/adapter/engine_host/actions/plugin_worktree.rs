@@ -27,6 +27,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// Maximum retry-parent hops followed when a resumed delivery run reuses an
 /// earlier run's `worktree_setup` checkpoint.
@@ -211,7 +212,7 @@ pub(super) fn resolve_plugin_delivery_worktree(
     }
 
     let worktree_root = authenticate_worktree_path(
-        runtime,
+        runtime.base(),
         action,
         &owner_run,
         &job_spec,
@@ -635,7 +636,7 @@ fn authenticate_checkpoint_owner(
 }
 
 fn authenticate_worktree_path(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     action: &str,
     owner_run: &JobRun,
     job_spec: &JobV2,

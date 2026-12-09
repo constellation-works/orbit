@@ -189,7 +189,7 @@ fn drain_start_options(
             .zip(workspace_id.as_deref())
             .map(|(machine, workspace)| format!("{machine}/{workspace}")),
         "local_refusal": local_refusal,
-        "pull_refusal": crate::unit::distributed::pull_drain_checkout_refusal(runtime)
+        "pull_refusal": crate::unit::distributed::pull_drain_checkout_refusal(runtime.base())
             .map(|error| error.to_string()),
         "crews": crews,
         "complexity_pools": complexity_pools,

@@ -275,7 +275,7 @@ pub(super) fn run_definition(
     job_id: &str,
     definitions: &DeliveryDefinitions,
 ) -> Result<Option<JobV2>, OrbitError> {
-    match crate::app::run::read_run_definition_snapshot(rt, run_id)? {
+    match crate::app::run::read_run_definition_snapshot(rt.base(), run_id)? {
         Some((job, _)) => Ok(Some(job)),
         None => Ok(crate::app::run::v2_job_by_name_cached(
             rt,

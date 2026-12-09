@@ -197,7 +197,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         outputs: ScriptStepOutputs::None,
     };
     crate::app::run::script_step::keep_declared_outputs(
-        &runtime,
+        runtime.base(),
         &ScriptFileOutputs {
             max_files: Some(8),
             max_file_bytes: Some(1024),
@@ -214,7 +214,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: attach_job\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    \
                 - id: render\n      target: script:render\n    - id: attach\n      \
                 target: activity:attach_script_files\n";
-    crate::app::run::write_run_definition_snapshot(&runtime, &run_id, yaml).unwrap();
+    crate::app::run::write_run_definition_snapshot(runtime.base(), &run_id, yaml).unwrap();
     let mut state = PipelineState::new(run_id.clone(), "attach_job".to_string(), json!({}));
     state.record_step(0, JobRunState::Success, Some(json!({})), None);
     state.next_step_index = 1;

@@ -18,6 +18,7 @@ use crate::app::automation::SourceCache;
 use crate::app::plugin::InactivePlugin;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskListFilter};
+use crate::runtime::Base;
 
 pub use orbit_automation::auto_tasks::scheduler::{
     AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions,
@@ -96,8 +97,10 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
 
     fn skip_reason(&self, definition: &AutoTaskDefinition) -> Option<InactivePluginSkip> {
         auto_task_inactive_plugin(self.runtime, definition).map(|inactive| {
-            let reason =
-                inactive.reason(&auto_task_definition_path(self.runtime, definition), None);
+            let reason = inactive.reason(
+                &auto_task_definition_path(self.runtime.base(), definition),
+                None,
+            );
             InactivePluginSkip {
                 plugin: inactive.namespace,
                 version: inactive.version,
@@ -155,7 +158,7 @@ pub struct ListedAutoTask {
 /// that merely finished never appears here, including a successful probe
 /// whose evidence the contract does not accept. No accepted result and an
 /// unreadable history are different answers.
-pub fn auto_task_accepted_history(rt: &OrbitRuntime, name: &str) -> AutoTaskAcceptedHistory {
+pub fn auto_task_accepted_history(rt: &Base, name: &str) -> AutoTaskAcceptedHistory {
     super::completion::accepted_history(rt, name)
 }
 
@@ -173,8 +176,8 @@ pub fn auto_task_inactive_plugin(
     definition: &AutoTaskDefinition,
 ) -> Option<InactivePlugin> {
     crate::app::plugin::inactive_plugin(
-        &auto_task_inspection_dir(rt, definition),
-        &auto_task_definition_path(rt, definition),
+        &auto_task_inspection_dir(rt.base(), definition),
+        &auto_task_definition_path(rt.base(), definition),
         rt.plugin_load(),
     )
 }
@@ -188,7 +191,7 @@ pub fn auto_task_listing(
     rt: &OrbitRuntime,
     include_inactive_plugins: bool,
 ) -> Result<Vec<ListedAutoTask>, OrbitError> {
-    Ok(super::crud::auto_task_list(rt)?
+    Ok(super::crud::auto_task_list(rt.base())?
         .into_iter()
         .map(|definition| listed_auto_task(rt, definition))
         .filter(|listed| {
@@ -205,7 +208,7 @@ pub fn listed_auto_task(rt: &OrbitRuntime, definition: AutoTaskDefinition) -> Li
     let inactive_plugin = auto_task_inactive_plugin(rt, &definition);
     let skipped_reason = inactive_plugin
         .as_ref()
-        .map(|inactive| inactive.reason(&auto_task_definition_path(rt, &definition), None));
+        .map(|inactive| inactive.reason(&auto_task_definition_path(rt.base(), &definition), None));
     ListedAutoTask {
         definition,
         inactive_plugin,
@@ -213,7 +216,7 @@ pub fn listed_auto_task(rt: &OrbitRuntime, definition: AutoTaskDefinition) -> Li
     }
 }
 
-fn auto_task_definition_path(rt: &OrbitRuntime, definition: &AutoTaskDefinition) -> PathBuf {
+fn auto_task_definition_path(rt: &Base, definition: &AutoTaskDefinition) -> PathBuf {
     super::read::auto_task_read_source(rt, &definition.name)
         .ok()
         .flatten()
@@ -221,7 +224,7 @@ fn auto_task_definition_path(rt: &OrbitRuntime, definition: &AutoTaskDefinition)
         .unwrap_or_else(|| super::loader::definition_path(&rt.local_root(), &definition.name))
 }
 
-fn auto_task_inspection_dir(rt: &OrbitRuntime, definition: &AutoTaskDefinition) -> PathBuf {
+fn auto_task_inspection_dir(rt: &Base, definition: &AutoTaskDefinition) -> PathBuf {
     auto_task_definition_path(rt, definition)
         .parent()
         .map(PathBuf::from)
@@ -314,7 +317,7 @@ pub(crate) fn run_auto_task_scheduler_with_cache(
     // Definitions that still name pre-family tools are rewritten before the
     // pass loads them [ORB-23552].
     if !options.dry_run {
-        crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort(runtime);
+        crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort(runtime.base());
     }
     orbit_automation::auto_tasks::scheduler::run_auto_task_scheduler_at(
         &CachedDispatch { runtime, cache },
@@ -379,7 +382,7 @@ pub(crate) fn template_params(
     runtime: &OrbitRuntime,
     definition: &AutoTaskDefinition,
 ) -> Result<TaskAddParams, OrbitError> {
-    super::setting::refuse_stale_auto_task_contract(runtime, definition)?;
+    super::setting::refuse_stale_auto_task_contract(runtime.base(), definition)?;
     let template = &definition.template;
     let mut tags = orbit_types::task::normalize_task_tags(template.tags.clone());
     tags.push(auto_task_tag(&definition.name));
@@ -404,7 +407,7 @@ pub(crate) fn template_params(
         // The definition's operator grant; task creation records it in the
         // minted task's history.
         granted_tools: definition.granted_tools.clone(),
-        context_files: minted_template_selectors(runtime, &template.context_files),
+        context_files: minted_template_selectors(runtime.base(), &template.context_files),
         priority: template.priority,
         // Legacy/custom definitions may omit an assessment. Preserve their
         // historical automated-creation behavior while allowing assessed
@@ -438,7 +441,7 @@ pub(crate) fn template_params(
 /// unresolvable checkout root, an unparseable selector, an anchor-less kind,
 /// or an anchor that escapes the checkout stays for downstream validation to
 /// judge, preserving today's behavior there.
-fn minted_template_selectors(runtime: &OrbitRuntime, selectors: &[String]) -> Vec<String> {
+fn minted_template_selectors(runtime: &Base, selectors: &[String]) -> Vec<String> {
     let workspace = runtime.paths().repo_root.clone();
     if workspace.canonicalize().is_err() {
         return selectors.to_vec();

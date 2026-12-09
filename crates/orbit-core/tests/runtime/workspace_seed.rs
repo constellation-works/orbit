@@ -317,7 +317,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
     .expect("forced workspace initialization");
     assert_lifecycle_manifest(&catalog, name, restoring, &shipped);
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, name)
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
             .expect("definition lookup")
             .is_some(),
         restoring
@@ -730,19 +730,19 @@ fn settings_only_migration_waits_for_crud_and_preserves_concurrent_settings() {
     assert_eq!(settings[edited_name], edited_settings);
     assert_eq!(std::fs::read_to_string(&body_path).unwrap(), bundled_body);
     assert!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, migrated_name)
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), migrated_name)
             .unwrap()
             .unwrap()
             .enabled
     );
     assert!(
-        !orbit_core::app::auto_task::auto_task_show(&runtime, edited_name)
+        !orbit_core::app::auto_task::auto_task_show(runtime.base(), edited_name)
             .unwrap()
             .unwrap()
             .enabled
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, migrated_name)
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), migrated_name)
             .unwrap()
             .body,
         AutoTaskBody::Managed
@@ -1051,7 +1051,7 @@ fn reinit_workspace(global: &Path, workspace: &Path) {
 }
 
 fn listed_enabled(runtime: &OrbitRuntime, name: &str) -> bool {
-    orbit_core::app::auto_task::auto_task_list(runtime)
+    orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .find(|definition| definition.name == name)
@@ -1066,7 +1066,7 @@ fn fresh_workspace_seeds_no_default_enabled() {
     let (global, workspace) = seeded_host(dir.path());
     let runtime =
         orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
-    let listed: BTreeMap<String, _> = orbit_core::app::auto_task::auto_task_list(&runtime)
+    let listed: BTreeMap<String, _> = orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .map(|definition| (definition.name.clone(), definition))
@@ -1159,7 +1159,7 @@ fn sync_moves_unconfigured_host_health_to_weekly_and_keeps_operator_schedule() {
         .expect("full sync");
     let runtime =
         orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
-    let definition = orbit_core::app::auto_task::auto_task_list(&runtime)
+    let definition = orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .find(|definition| definition.name == "host-health")
@@ -1181,7 +1181,7 @@ fn sync_moves_unconfigured_host_health_to_weekly_and_keeps_operator_schedule() {
     let runtime =
         orbit_core::composition::from_roots(&global, &workspace).expect("workspace runtime");
     assert!(!listed_enabled(&runtime, "host-health"));
-    let definition = orbit_core::app::auto_task::auto_task_list(&runtime)
+    let definition = orbit_core::app::auto_task::auto_task_list(runtime.base())
         .expect("list auto-tasks")
         .into_iter()
         .find(|definition| definition.name == "host-health")

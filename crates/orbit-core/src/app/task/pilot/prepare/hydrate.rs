@@ -156,7 +156,7 @@ impl Prep<'_> {
             snapshot,
             crew: (
                 crate::runtime::engine::crew::normalized_task_crew(task.crew.as_deref()),
-                crate::app::task::pilot::pilot_effort_key(runtime, task.complexity),
+                crate::app::task::pilot::pilot_effort_key(runtime.base(), task.complexity),
                 task.complexity,
             ),
         }))

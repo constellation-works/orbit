@@ -244,7 +244,7 @@ fn submit_owner_repair_pull(
         "for_seconds": 0,
         "destination": serde_json::to_value(&destination)
             .map_err(|error| OrbitError::Store(error.to_string()))?,
-        "owner_validation_gates": super::contract::owner_validation_gates(rt),
+        "owner_validation_gates": super::contract::owner_validation_gates(rt.base()),
         // Pull allocation compares against all workspace occupancy. The
         // pass reserves repair slots from its backlog wave separately.
         "max_active_leaf_runs": drain.max_active_leaf_runs,

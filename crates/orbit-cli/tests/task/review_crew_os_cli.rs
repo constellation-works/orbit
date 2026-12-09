@@ -118,7 +118,7 @@ pub(super) fn minted_crew(
     fixture: &Fixture,
     runtime: &orbit_core::runtime::OrbitRuntime,
 ) -> String {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let diagnostic = evaluate_auto_task(runtime, &definition, false, Utc::now())
@@ -139,7 +139,7 @@ pub(super) fn escalated_hold_body(
     fixture: &Fixture,
     runtime: &orbit_core::runtime::OrbitRuntime,
 ) -> String {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let later = Utc::now() + Duration::minutes(61);
@@ -266,7 +266,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         None,
         "no review task is minted with a crew no host can run"
     );
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     for _ in 0..2 {
@@ -375,7 +375,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
     );
     let runtime = open_runtime(&fixture);
     reclaim(&runtime, "automation:fixture-held:1");
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
@@ -448,7 +448,7 @@ fn parked_compatible_crews_hold_the_batch_until_a_positive_member_is_added() {
     ] {
         set_policy(&fixture, POOL_KEY, pool);
         let runtime = open_runtime(&fixture);
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
         let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())

@@ -206,7 +206,8 @@ fn shared_reads_scope_before_paging_and_counting() {
                 )
                 .unwrap();
             }
-            let taxonomy_dir = orbit_core::runtime::data_root(&fixture.runtime).join("frictions");
+            let taxonomy_dir =
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("frictions");
             std::fs::create_dir_all(&taxonomy_dir).unwrap();
             std::fs::write(taxonomy_dir.join("tags.yaml"), "tags: [checkout-flake]\n").unwrap();
             let payload = json!({
@@ -397,12 +398,12 @@ fn first_shared_reads_import_each_admitted_legacy_partition() {
                 let other = add_workspace(&fixture, "ws_legacy_peer", "legacy-peer");
                 seed_legacy_report(
                     &fixture.global,
-                    &orbit_core::runtime::data_root(&fixture.runtime),
+                    &orbit_core::runtime::data_root(fixture.runtime.base()),
                     "Local legacy",
                 );
                 seed_legacy_report(
                     &fixture.global,
-                    &orbit_core::runtime::data_root(&other),
+                    &orbit_core::runtime::data_root(other.base()),
                     "Peer legacy",
                 );
                 drop(other);
@@ -470,7 +471,7 @@ fn shared_reads_over_an_unimported_partition_report_incomplete_coverage() {
             let fixture = Fixture::new();
             seed_legacy_report(
                 &fixture.global,
-                &orbit_core::runtime::data_root(&fixture.runtime),
+                &orbit_core::runtime::data_root(fixture.runtime.base()),
                 "Local legacy",
             );
             let db = fixture.global.join("orbit.db");

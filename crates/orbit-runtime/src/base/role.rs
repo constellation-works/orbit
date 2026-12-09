@@ -1,4 +1,4 @@
-//! The process's role, resolved once when [`Base`](super::Base) is built.
+//! The process's role, resolved once when [`Base`] is built.
 
 use orbit_common::OrbitError;
 use orbit_types::tool::WorkerInvocation;
@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use super::binding::WorkspaceRuntimeBinding;
 use crate::RuntimeKernel;
+use crate::base::Base;
 
-/// What kind of process this runtime serves, resolved once when [`Base`](super::Base)
+/// What kind of process this runtime serves, resolved once when [`Base`]
 /// is built from the workspace binding and the worker invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Role {
@@ -176,15 +177,21 @@ impl<W> CoordinationAccess<W> {
     }
 }
 
+impl Base {
+    /// The owner machine id when this runtime is a replica checkout, so a
+    /// surface can tell that owner-only drain controls are not offered here.
+    pub fn replica_owner_machine(&self) -> Option<&str> {
+        self.role().replica_owner()
+    }
+}
+
 impl RuntimeKernel {
     /// The process's resolved role.
     pub fn role(&self) -> &Role {
         self.base().role()
     }
 
-    /// The owner machine id when this runtime is a replica checkout, so a
-    /// surface can tell that owner-only drain controls are not offered here.
     pub fn replica_owner_machine(&self) -> Option<&str> {
-        self.base().role().replica_owner()
+        self.base().replica_owner_machine()
     }
 }

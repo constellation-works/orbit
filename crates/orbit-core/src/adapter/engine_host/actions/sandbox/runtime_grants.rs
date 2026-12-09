@@ -9,10 +9,10 @@ use super::runtime_paths::{
     open_or_create_runtime_directory, open_runtime_file, validated_linux_runtime_descendant,
     validated_linux_runtime_path, validated_linux_runtime_root,
 };
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 pub(super) fn append_linux_runtime_write_roots(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     _subprocess_cwd: Option<&Path>,
     grants_workspace_modify: bool,
     resolved: &mut ResolvedFsProfile,
@@ -60,7 +60,7 @@ pub(super) fn append_linux_runtime_write_roots(
 /// Grant Codex's `--add-dir` side roots as validated runtime store
 /// directories, never as bare whole-tree binds of a runtime root. [ORB-14538]
 pub(super) fn append_linux_codex_side_write_roots(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     provider: &str,
     resolved: &mut ResolvedFsProfile,
     authority: &mut Vec<LinuxRuntimeWriteAuthority>,

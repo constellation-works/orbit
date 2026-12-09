@@ -248,7 +248,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                     // runs: the store and its staged write land on the host.
                     registrations += 1;
                     task::register_decision_channel(
-                        &runtime,
+                        runtime.base(),
                         &format!("mask-{registrations}"),
                         "human:operator",
                         "decision-mail",

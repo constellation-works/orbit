@@ -233,7 +233,7 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
             .is_none()
     );
     assert!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, &definition.name)
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), &definition.name)
             .unwrap()
             .is_none()
     );

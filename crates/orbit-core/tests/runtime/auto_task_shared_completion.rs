@@ -45,7 +45,7 @@ impl ContractFixture {
         let revision = commit(&runtime, "Fixture revision");
 
         super::add_auto_task(&runtime, TARGET);
-        let mut definition = orbit_core::app::auto_task::auto_task_show(&runtime, TARGET)
+        let mut definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), TARGET)
             .unwrap()
             .unwrap();
         definition.completion = Some(AutoTaskCompletionContract {

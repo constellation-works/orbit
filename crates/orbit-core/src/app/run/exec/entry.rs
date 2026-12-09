@@ -264,7 +264,7 @@ fn run_job_v2_from_yaml_with_retry_source(
         let bundle = crate::app::port::JobAutomation(rt).run_bundle_crews(&run, &input);
         crew_pool::record_run_crew_for_job(rt, &run.run_id, &input, yaml_path, bundle)?;
         crate::runtime::record_event(
-            rt,
+            rt.base(),
             OrbitEvent::JobRunStarted {
                 job_id: run.job_id.clone(),
                 run_id: run.run_id.clone(),
@@ -355,7 +355,7 @@ fn run_job_v2_from_yaml_with_run_context(
 
     // Preserve the exact executing definition for consumers of checkpointed
     // script evidence, including foreground runs without submission snapshots.
-    crate::app::run::write_run_definition_snapshot(rt, &run_id, &yaml)?;
+    crate::app::run::write_run_definition_snapshot(rt.base(), &run_id, &yaml)?;
 
     let audit_root = rt.paths().audit_dir.clone();
     let workspace_path = rt.paths().repo_root.clone();
@@ -369,7 +369,7 @@ fn run_job_v2_from_yaml_with_run_context(
     )
     .map_err(|err| OrbitError::Execution(format!("audit sinks: {err}")))?;
     crate::runtime::record_event(
-        rt,
+        rt.base(),
         OrbitEvent::ActivityRunStarted {
             id: asset.name.clone(),
         },
@@ -420,7 +420,7 @@ fn run_job_v2_from_yaml_with_run_context(
             error_diagnostic,
         });
         crate::runtime::record_event(
-            rt,
+            rt.base(),
             OrbitEvent::ActivityRunCompleted {
                 id: asset.name.clone(),
                 state: outcome_str.to_string(),

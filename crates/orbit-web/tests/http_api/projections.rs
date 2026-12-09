@@ -610,7 +610,7 @@ projections_test!(
         // The dashboard API's per-message cap for list projections.
         const CAP: usize = 2048;
         let blobs = BlobStore::new(
-            orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
         );
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
         let cases = [
@@ -665,7 +665,7 @@ projections_test!(
     Fixture::new(),
     {
         let blobs = BlobStore::new(
-            orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
         );
         let blob_ref = blobs.write(b"cached stderr").unwrap();
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
@@ -1355,7 +1355,7 @@ projections_test!(
         // The friction feed starts with one row, so a poll that bypassed its
         // memo after the second row lands would return a different payload.
         let blobs = BlobStore::new(
-            orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
         );
         let blob_ref = blobs.write(b"memoized stderr").unwrap();
         let ts = "2026-04-10T12:00:00Z".parse::<DateTime<Utc>>().unwrap();

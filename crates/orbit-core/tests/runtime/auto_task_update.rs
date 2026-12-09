@@ -107,7 +107,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     expected.priority = TaskPriority::High;
     assert_eq!(edited.template, expected);
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, "concurrent-template")
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "concurrent-template")
             .unwrap()
             .unwrap()
             .template,
@@ -158,7 +158,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
         expected_schedule: Box::new(expected_schedule.clone()),
     };
     let stamp = |runtime: &OrbitRuntime| {
-        orbit_core::app::auto_task::auto_task_show(runtime, "scheduled")
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "scheduled")
             .unwrap()
             .unwrap()
             .updated_at

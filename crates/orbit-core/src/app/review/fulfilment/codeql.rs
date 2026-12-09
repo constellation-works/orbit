@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 
 use super::{EvidenceRun, FulfilmentRefusal};
-use crate::OrbitRuntime;
 use crate::app::task::recovery_checkout_path;
+use crate::runtime::Base;
 
 /// The only `codeql` command a fulfilment runs, relative to the held checkout.
 const CODEQL_SCRIPT: &str = "scripts/codeql-rust-local.sh";
@@ -178,7 +178,7 @@ struct SarifJudgement {
 /// or writes, the owner's repository, which the sandbox does not show
 /// when it sits under the `/tmp` the sandbox replaces.
 pub(super) fn create_evidence_checkout(
-    rt: &OrbitRuntime,
+    rt: &Base,
     checkout_id: &str,
     commit: &str,
 ) -> Result<PathBuf, OrbitError> {
@@ -243,7 +243,7 @@ pub(super) fn create_evidence_checkout(
 
 /// Run one admitted CodeQL command in `checkout` and judge its result.
 pub(super) fn run_codeql(
-    rt: &OrbitRuntime,
+    rt: &Base,
     checkout: &Path,
     requirement: &ReviewEvidenceRequirement,
     args: Vec<String>,

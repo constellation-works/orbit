@@ -2,6 +2,7 @@ use super::AutoDrainRequest;
 use crate::app::run::pipeline::*;
 use crate::app::run::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task;
+use crate::runtime::Base;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 
@@ -91,7 +92,7 @@ impl Default for ShipRunRequest<'_> {
 /// `profile`: see [`ShipModeResolutionProfile`] for the two legacy
 /// policies this preserves.
 pub fn resolve_ship_mode(
-    rt: &OrbitRuntime,
+    rt: &Base,
     explicit: Option<crate::app::run::ShipMode>,
     profile: ShipModeResolutionProfile,
 ) -> Result<crate::app::run::ShipMode, OrbitError> {
@@ -211,7 +212,7 @@ pub fn submit_ship_run(
     } = request;
     // The override names its own work; a discovery ship is drain policy.
     let operator_override = operator_override && !task_ids.is_empty();
-    validate_strict_worker_containment(rt, strict_containment)?;
+    validate_strict_worker_containment(rt.base(), strict_containment)?;
     rt.require_workspace_claim("orbit.workflow.ship", claim_token)?;
     // [ORB-25745] A duplicate of a task a live run already carries is refused
     // as that run, before the claim ledger's entry refusal below can name the
@@ -285,12 +286,12 @@ pub fn submit_ship_run(
                 "explicit ship task '{task_id}' {wait}, and this host runs {}; ship it on \
                  a host of that OS (a pull-drain follower on one claims it from the \
                  backlog) or change its `os:` tags",
-                crate::runtime::host_os(rt)
+                crate::runtime::host_os(rt.base())
                     .map_or(std::env::consts::OS, orbit_types::task::HostOs::as_str)
             )));
         }
         // Nor a task requiring a capability label this host lacks.
-        if let Some(wait) = crate::unit::host_label::task_host_labels_wait(rt, &task) {
+        if let Some(wait) = crate::unit::host_label::task_host_labels_wait(rt.base(), &task) {
             return Err(OrbitError::PolicyDenied(format!(
                 "explicit ship task '{task_id}' {wait}; ship it on a host whose \
                  `machine.labels` carry them (a pull-drain follower that does claims it \
@@ -411,7 +412,7 @@ pub fn submit_workspace_auto_run(
     request: AutoDrainRequest<'_>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
     crate::app::run::validate_drain_window(request.for_seconds)?;
-    validate_strict_worker_containment(rt, request.strict_containment)?;
+    validate_strict_worker_containment(rt.base(), request.strict_containment)?;
     rt.require_workspace_claim("orbit.workflow.auto", request.claim_token)?;
     // [ORB-12500] An explicit owner drain is owner coordination work; a
     // replica executes through pull instead of running one locally.
@@ -450,7 +451,7 @@ pub fn submit_workspace_auto_run(
     Ok(submitted)
 }
 
-fn validate_strict_worker_containment(rt: &OrbitRuntime, strict: bool) -> Result<(), OrbitError> {
+fn validate_strict_worker_containment(rt: &Base, strict: bool) -> Result<(), OrbitError> {
     if strict && !rt.settings().worker_containment().is_enabled() {
         return Err(OrbitError::InvalidInput(
             "--strict-worker-containment requires machine.worker_containment to be warn or strict, not off"

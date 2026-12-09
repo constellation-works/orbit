@@ -14,6 +14,7 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// One listing's linked-task resolutions, by task id: each distinct id is
 /// read through its registered owner at most once, however many notices
@@ -34,7 +35,7 @@ impl LinkedTaskCache {
 
 /// The registered name of this workspace, or its checkout label when the
 /// registry cannot be read.
-pub(super) fn notice_workspace_name(rt: &OrbitRuntime, workspace_id: &str) -> String {
+pub(super) fn notice_workspace_name(rt: &Base, workspace_id: &str) -> String {
     let path = orbit_registry::workspace_registry::registry_path_for(&rt.global_root());
     orbit_registry::workspace_registry::load_registry_from_read_only(&path)
         .ok()

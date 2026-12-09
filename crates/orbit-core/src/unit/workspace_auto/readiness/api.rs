@@ -160,7 +160,7 @@ pub(crate) fn executor_readiness_change_keys(rt: &OrbitRuntime) -> Result<Vec<St
 
 fn attach_readiness_runtime_fields(runtime: &OrbitRuntime, payload: &mut Value) {
     payload["replica"] = json!(runtime.replica_owner_machine().is_some());
-    let acknowledged = hosts::acknowledged_hosts(runtime);
+    let acknowledged = hosts::acknowledged_hosts(runtime.base());
     if !acknowledged.is_empty() {
         payload["acknowledged"] = json!(acknowledged);
     }

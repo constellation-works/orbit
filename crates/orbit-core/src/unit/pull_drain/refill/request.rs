@@ -220,7 +220,7 @@ impl Pass<'_, '_> {
             },
             ship: ship.clone(),
             crews: Some(capability),
-            os: crate::runtime::host_os(self.runtime),
+            os: crate::runtime::host_os(self.runtime.base()),
             // Read for each request, so a kit verified
             // mid-window is declared from the next pull.
             browser_kit: self.runtime.browser_kit_verified(),

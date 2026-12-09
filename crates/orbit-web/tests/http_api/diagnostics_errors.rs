@@ -52,7 +52,8 @@ fn stderr_audit_budget_discloses_truncation_and_distinguishes_exact_exhaustion()
                 let boundary = since + Duration::days(2);
                 let invoked_at = since + Duration::days(7);
                 let blobs = BlobStore::new(
-                    orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+                    orbit_core::runtime::data_root(fixture.runtime.base())
+                        .join("state/audit/blobs"),
                 );
                 let old_blob = blobs
                     .write(b"ERROR fixture: older excluded error\n")
@@ -513,7 +514,7 @@ fn historical_month_errors_share_inclusive_endpoints_across_sources() {
             ];
             write_process_rows(&fixture, &instants.map(|(id, ts)| process(None, id, ts)));
             let blobs = BlobStore::new(
-                orbit_core::runtime::data_root(&fixture.runtime).join("state/audit/blobs"),
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("state/audit/blobs"),
             );
             // One invocation at the endpoint also carries lines outside the
             // month, exercising line filtering as well as invocation filtering.

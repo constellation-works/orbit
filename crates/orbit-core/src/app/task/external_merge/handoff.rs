@@ -45,7 +45,7 @@ pub(super) fn external_handoff_settlement_context(
         candidate: candidate.clone(),
         footprint_widening: accepted.handoff.footprint_widening,
         required_commands: accepted.required_commands,
-        owner_completion_authority: crate::app::port::TaskDistributed(rt)
+        owner_completion_authority: crate::app::port::TaskDistributed(rt.base())
             .external_merge_completion_authority(),
         review: None,
         known_red: Vec::new(),

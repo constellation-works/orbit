@@ -35,7 +35,7 @@ pub(super) fn authority<'a>(
         && selection.tasks.is_empty()
     {
         let task_id = filing.required_task_id(action)?;
-        crate::app::port::TaskSweepFiling(runtime).ci_sweep_piloted_elsewhere(
+        crate::app::port::TaskSweepFiling(runtime.base()).ci_sweep_piloted_elsewhere(
             action,
             task_id,
             selection.prepared,

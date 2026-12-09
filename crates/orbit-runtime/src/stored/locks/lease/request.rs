@@ -58,7 +58,7 @@ pub fn prepare_request<'a>(
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
     runtime.lease_policy().ensure_enabled()?;
     let principal = required_non_empty(&input, "principal")?;
-    let actor = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     request_as(
         runtime,
         input,
@@ -198,7 +198,7 @@ fn request_as<'a>(
             ));
         }
     };
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let tags = optional_string_list_alias(&input, &["tags"])?.unwrap_or_default();
     let machine_id = optional_string_alias(&input, &["machine_id", "remote_caller_machine_id"])?;
     let base_branch = Some(
@@ -273,7 +273,7 @@ fn request_as<'a>(
             .stores()
             .task_reservations()
             .insert_lease(LeaseInsertParams {
-                workspace_orbit_dir: workspace_orbit_dir(runtime),
+                workspace_orbit_dir: workspace_orbit_dir(runtime.base()),
                 workspace_id,
                 selectors: stored_selectors.clone(),
                 mode,

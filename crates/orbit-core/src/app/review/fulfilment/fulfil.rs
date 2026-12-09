@@ -28,6 +28,7 @@ use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::recovery_checkout_path;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
+use crate::runtime::Base;
 
 /// Bytes of the findings summary a task comment carries; the artifact has
 /// every summarized result.
@@ -143,7 +144,7 @@ fn fulfil_hold(
             "external evidence result and log paths must be distinct and valid".to_string(),
         )
     })?;
-    if let Some((refusal, reason)) = super::tick::fulfilment_owner_refusal(rt) {
+    if let Some((refusal, reason)) = super::tick::fulfilment_owner_refusal(rt.base()) {
         return Err((refusal, reason));
     }
     let owner_required = rt.workflow_required_validation_commands();
@@ -167,7 +168,7 @@ fn fulfil_hold(
     if let Some(runs) = super::test_support::completed_findings(hold) {
         return Ok(runs);
     }
-    if let Some((refusal, reason)) = super::tick::fulfilment_host_refusal(rt) {
+    if let Some((refusal, reason)) = super::tick::fulfilment_host_refusal(rt.base()) {
         return Err((refusal, reason));
     }
     let free = free_mib(&rt.paths().state_dir)
@@ -202,7 +203,7 @@ fn fulfil_hold(
         .any(|admitted| matches!(admitted, AdmittedCommand::Codeql(_)))
     {
         Some(
-            super::codeql::create_evidence_checkout(rt, &checkout_id, commit)
+            super::codeql::create_evidence_checkout(rt.base(), &checkout_id, commit)
                 .map_err(|error| (FulfilmentRefusal::CandidateUnreachable, error.to_string()))?,
         )
     } else {
@@ -214,7 +215,7 @@ fn fulfil_hold(
         .zip(admitted)
         .map(|(requirement, admitted)| match (admitted, &checkout) {
             (AdmittedCommand::Codeql(args), Some(checkout)) => {
-                super::codeql::run_codeql(rt, checkout, requirement, args)
+                super::codeql::run_codeql(rt.base(), checkout, requirement, args)
             }
             (AdmittedCommand::Codeql(_), None) => EvidenceRun::refused(
                 requirement,
@@ -228,7 +229,7 @@ fn fulfil_hold(
         .collect::<Vec<_>>();
     // CodeQL's checkout is this run's own scratch. Host test output is
     // retained under the shared source/lease contract for managed GC.
-    if let Err(error) = remove_evidence_checkout(rt, &checkout_id) {
+    if let Err(error) = remove_evidence_checkout(rt.base(), &checkout_id) {
         tracing::warn!(
             target: "orbit.core.review",
             task_id = %task.id,
@@ -240,10 +241,7 @@ fn fulfil_hold(
 
 /// Remove a fulfilment run's checkout or test target, if it exists. It is
 /// the run's own directory, registered nowhere else.
-pub(super) fn remove_evidence_checkout(
-    rt: &OrbitRuntime,
-    checkout_id: &str,
-) -> Result<(), OrbitError> {
+pub(super) fn remove_evidence_checkout(rt: &Base, checkout_id: &str) -> Result<(), OrbitError> {
     let path = recovery_checkout_path(&rt.paths().state_dir, checkout_id)?;
     match std::fs::remove_dir_all(&path) {
         Ok(()) => Ok(()),

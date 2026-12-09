@@ -11,6 +11,7 @@
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::scripts::ScriptGrantState;
 
 pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
@@ -89,7 +90,7 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
             duration_ms: 0,
         });
     }
-    rows.push(script_sandbox_row(runtime));
+    rows.push(script_sandbox_row(runtime.base()));
     if rows.len() == 1 {
         rows.push(WorkspaceDoctorResult {
             check_name: "script-grants".into(),
@@ -105,7 +106,7 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
     rows
 }
 
-fn script_sandbox_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+fn script_sandbox_row(runtime: &Base) -> WorkspaceDoctorResult {
     let report = crate::app::run::script_sandbox_report(runtime);
     let (status, message, remediation) = match report.profile {
         Err(reason) => (

@@ -47,6 +47,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::app::task::CrewPoolDraw;
+use crate::runtime::Base;
 use crate::unit::crew_pool::{self, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
 
 /// How each review picks from a pool, as `orbit config show` and `orbit
@@ -60,7 +61,7 @@ pub(crate) const REVIEW_CREW_SELECTION_RULE: &str = "each review draws one crew 
 /// `workflow.purpose_crews.pre_landing_review`, else
 /// `workflow.purpose_crews.review`; empty when neither is set.
 pub(crate) fn pre_landing_review_crew_pool_members(
-    rt: &OrbitRuntime,
+    rt: &Base,
 ) -> Result<Vec<ReviewCrewPoolMember>, OrbitError> {
     let pool = rt.operation_policy().pre_landing_review_pool();
     configured_pool_members(rt, pool.entries, pool.key)
@@ -249,7 +250,7 @@ pub(crate) fn pool_source(layer: &str) -> String {
 /// The entries of review pool `key` as canonical, weighed members. The value
 /// was admitted at load, so this re-reads a pool, never a new grammar.
 pub(crate) fn configured_pool_members(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     entries: &[String],
     key: &str,
 ) -> Result<Vec<ReviewCrewPoolMember>, OrbitError> {

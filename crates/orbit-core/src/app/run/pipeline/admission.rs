@@ -5,6 +5,7 @@ use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
 use crate::app::task;
+use crate::runtime::Base;
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -225,7 +226,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if job_name == "ci_failure_sweep_pipeline"
             && matches!(definition, SubmittedDefinition::Catalog)
         {
-            crate::app::run::resolve_ci_sweep_input(rt, &spec, &mut input)?;
+            crate::app::run::resolve_ci_sweep_input(rt.base(), &spec, &mut input)?;
         }
 
         // Selection, durable insertion and crew write-back share the same
@@ -427,7 +428,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             // submission must not depend on the source file surviving
             // unchanged until the detached worker gets around to reading it.
             if let SubmittedDefinition::Snapshot { yaml, .. } = &definition {
-                write_run_definition_snapshot(rt, &run.run_id, yaml)?;
+                write_run_definition_snapshot(rt.base(), &run.run_id, yaml)?;
             }
             if !existing_automation_run && !spec.auto_task_steps().is_empty() {
                 freeze_auto_task_submission(
@@ -564,7 +565,7 @@ fn freeze_auto_task_submission(
     if let Some(checkpoint) =
         crate::app::run::read_run_state(rt, run_id)?.and_then(|state| state.auto_task)
     {
-        return write_run_definition_snapshot(rt, run_id, &checkpoint.frozen_job);
+        return write_run_definition_snapshot(rt.base(), run_id, &checkpoint.frozen_job);
     }
     let yaml = match (definition, catalog_path) {
         (SubmittedDefinition::Snapshot { yaml, .. }, _) => (*yaml).to_string(),
@@ -579,7 +580,7 @@ fn freeze_auto_task_submission(
                     path.display()
                 )));
             }
-            write_run_definition_snapshot(rt, run_id, &yaml)?;
+            write_run_definition_snapshot(rt.base(), run_id, &yaml)?;
             yaml
         }
         (SubmittedDefinition::Catalog, None) => {
@@ -609,7 +610,7 @@ fn refuse_step_bound_start(rt: &OrbitRuntime, task_id: &str) -> Result<(), Orbit
 }
 
 pub(crate) fn write_run_definition_snapshot(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run_id: &str,
     yaml: &str,
 ) -> Result<(), OrbitError> {
@@ -631,7 +632,7 @@ pub(crate) fn write_run_definition_snapshot(
 /// worker returns successfully, leaving the run's real state to the worker
 /// that does own it.
 pub(super) fn record_deduplicated_start(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run: &JobRun,
     reason: &str,
 ) -> Result<(), OrbitError> {

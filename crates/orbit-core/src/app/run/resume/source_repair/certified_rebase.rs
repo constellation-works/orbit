@@ -10,6 +10,7 @@
 //! step publishes T under a lease on P.
 
 use super::*;
+use crate::runtime::Base;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 /// The unpublished tip the source run's certified chases carried the
@@ -35,7 +36,7 @@ struct ChaseLink {
 /// as current, another run's checkpoint, and an ambiguous fork end the
 /// chain. `None` when no certified chase moved the head.
 pub(super) fn certified_rebase_tip(
-    rt: &OrbitRuntime,
+    rt: &Base,
     source_id: &str,
     state: &PipelineState,
     published: &str,

@@ -174,7 +174,7 @@ fn post_notice_as(
     }
     let workspace_id = rt.workspace_id()?;
     let workspace = NoticeWorkspace {
-        name: read::notice_workspace_name(rt, &workspace_id),
+        name: read::notice_workspace_name(rt.base(), &workspace_id),
         id: workspace_id,
     };
     let store = rt.sqlite_store()?;

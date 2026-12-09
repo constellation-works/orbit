@@ -57,8 +57,10 @@ pub(crate) fn handoff_landing_context(
         owed_hosted_checks,
         // [ORB-15956] A repair claim has spent the one automatic repair.
         automatic_repair_spent: claim.claim.repair.is_some() || requeued,
-        owner_distributed_completion_done: crate::unit::distributed::owner_completion_authority(rt)
-            .is_some(),
+        owner_distributed_completion_done: crate::unit::distributed::owner_completion_authority(
+            rt.base(),
+        )
+        .is_some(),
     })
 }
 
@@ -74,7 +76,7 @@ pub(crate) fn record_handoff_landing(
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let (claim, accepted) = task::landing_claim(rt, &update.handoff_id)?;
-    let mut context = attempt::landing_invocation(rt, &claim);
+    let mut context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt, &update.handoff_id)?
         .ok_or_else(|| missing_attempt(&update.handoff_id))?
         .attempt;
@@ -189,7 +191,7 @@ pub(crate) fn record_handoff_landing_wait(
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let (claim, _) = task::landing_claim(rt, handoff_id)?;
-    let context = attempt::landing_invocation(rt, &claim);
+    let context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt, handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
@@ -216,7 +218,7 @@ pub(crate) fn record_handoff_landing_history(
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let (claim, _) = task::landing_claim(rt, handoff_id)?;
-    let context = attempt::landing_invocation(rt, &claim);
+    let context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt, handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
@@ -247,7 +249,7 @@ pub(crate) fn record_handoff_landing_completion_hold(
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let (claim, _) = task::landing_claim(rt, handoff_id)?;
-    let context = attempt::landing_invocation(rt, &claim);
+    let context = attempt::landing_invocation(rt.base(), &claim);
     let attempt = attempt::landing_attempt(rt, handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
@@ -294,7 +296,7 @@ fn landing_observation(
         footprint_widening: accepted.handoff.footprint_widening.clone(),
         candidate: accepted.handoff.candidate.clone(),
         required_commands: accepted.required_commands.clone(),
-        owner_completion_authority: crate::unit::distributed::owner_completion_authority(rt),
+        owner_completion_authority: crate::unit::distributed::owner_completion_authority(rt.base()),
         // Acceptance observed the review's base and repository; the store
         // rechecks the review evidence the handoff pinned without them.
         review: None,

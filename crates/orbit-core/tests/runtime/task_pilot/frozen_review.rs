@@ -36,7 +36,7 @@ fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinitio
     )
     .unwrap();
     orbit_core::app::auto_task::auto_task_toggle(&workspace.runtime, NAME, true).unwrap();
-    orbit_core::app::auto_task::auto_task_show(&workspace.runtime, NAME)
+    orbit_core::app::auto_task::auto_task_show(workspace.runtime.base(), NAME)
         .unwrap()
         .unwrap()
 }

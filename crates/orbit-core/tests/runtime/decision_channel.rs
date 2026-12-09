@@ -334,13 +334,19 @@ impl Fixture {
     }
 
     fn register_with_senders(&self, allowed_senders: Vec<String>) {
-        task::register_decision_channel(&self.runtime, CHANNEL, HUMAN, PLUGIN, allowed_senders)
-            .unwrap();
+        task::register_decision_channel(
+            self.runtime.base(),
+            CHANNEL,
+            HUMAN,
+            PLUGIN,
+            allowed_senders,
+        )
+        .unwrap();
     }
 
     fn register_dkim(&self, required: bool) {
         task::register_decision_channel_with_dkim_requirement(
-            &self.runtime,
+            self.runtime.base(),
             CHANNEL,
             HUMAN,
             PLUGIN,
@@ -637,7 +643,7 @@ fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
 
 fn a_registered_channel_applies_an_answer_as_the_human_with_provenance() {
     let fx = registered_fixture();
-    let channels = task::list_decision_channels(&fx.runtime).unwrap();
+    let channels = task::list_decision_channels(fx.runtime.base()).unwrap();
     assert_eq!(channels.len(), 1);
     assert_eq!(channels[0].epoch, 1);
     assert!(!channels[0].revoked);
@@ -780,7 +786,7 @@ fn every_refusal_applies_nothing() {
     // under the previous epoch is refused even though unexpired, and a
     // fresh token under the new epoch applies.
     let rotated = fx.blocked();
-    let info = task::rotate_decision_channel_key(&fx.runtime, CHANNEL).unwrap();
+    let info = task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL).unwrap();
     assert_eq!(info.epoch, 2);
     refusal(fx.submit_blocked(&rotated, "1"), "token_consumed");
     assert_eq!(fx.status(&rotated.task), TaskStatus::Blocked);
@@ -791,7 +797,7 @@ fn every_refusal_applies_nothing() {
 
     // Revocation is immediate.
     let revoked = fx.blocked();
-    task::revoke_decision_channel(&fx.runtime, CHANNEL).unwrap();
+    task::revoke_decision_channel(fx.runtime.base(), CHANNEL).unwrap();
     fx.assert_refused_untouched(&revoked, "channel_revoked", || {
         fx.submit_blocked(&revoked, "1")
     });
@@ -915,25 +921,25 @@ fn registration_refuses_an_automation_human_and_a_duplicate() {
 
     let fx = fixture();
     refusal(
-        task::register_decision_channel(&fx.runtime, "robot", "task-pilot", PLUGIN, vec![]),
+        task::register_decision_channel(fx.runtime.base(), "robot", "task-pilot", PLUGIN, vec![]),
         "automation actor",
     );
     fx.register();
     refusal(
-        task::register_decision_channel(&fx.runtime, CHANNEL, HUMAN, PLUGIN, vec![]),
+        task::register_decision_channel(fx.runtime.base(), CHANNEL, HUMAN, PLUGIN, vec![]),
         "already registered",
     );
     // The refused duplicate generated no new key: the original channel
     // still verifies at epoch 1.
     assert_eq!(
-        task::list_decision_channels(&fx.runtime).unwrap()[0].epoch,
+        task::list_decision_channels(fx.runtime.base()).unwrap()[0].epoch,
         1
     );
 
-    let revoked = task::revoke_decision_channel(&fx.runtime, CHANNEL).unwrap();
+    let revoked = task::revoke_decision_channel(fx.runtime.base(), CHANNEL).unwrap();
     assert_eq!(revoked.epoch, 1);
     let reregistered =
-        task::register_decision_channel(&fx.runtime, CHANNEL, HUMAN, PLUGIN, vec![]).unwrap();
+        task::register_decision_channel(fx.runtime.base(), CHANNEL, HUMAN, PLUGIN, vec![]).unwrap();
     assert_eq!(reregistered.epoch, revoked.epoch + 1);
 }
 
@@ -1833,7 +1839,7 @@ fn core_dkim_refuses_non_wsp_bytes_added_to_a_signed_header() {
 fn a_channel_requiring_dkim_refuses_a_submission_without_a_raw_message() {
     let fx = fixture();
     let info = task::register_decision_channel_with_dkim_requirement(
-        &fx.runtime,
+        fx.runtime.base(),
         CHANNEL,
         HUMAN,
         PLUGIN,
@@ -1868,10 +1874,10 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
     std::fs::write(&sentinel, b"masked").unwrap();
     let before = std::fs::read(store.join("channels.json")).unwrap();
 
-    refusal(task::list_decision_channels(&fx.runtime), MASKED);
+    refusal(task::list_decision_channels(fx.runtime.base()), MASKED);
     refusal(
         task::register_decision_channel(
-            &fx.runtime,
+            fx.runtime.base(),
             "sms",
             HUMAN,
             PLUGIN,
@@ -1880,7 +1886,7 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
         MASKED,
     );
     refusal(
-        task::rotate_decision_channel_key(&fx.runtime, CHANNEL),
+        task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL),
         MASKED,
     );
     refusal(
@@ -1898,7 +1904,12 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
     );
 
     std::fs::remove_file(&sentinel).unwrap();
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 /// The store holds every channel's current and previous key, so an existing
@@ -1924,7 +1935,7 @@ fn unsafe_store_refusals() {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
     };
     let assert_refused = |fx: &Fixture, why: &str| {
-        let error = refusal(task::list_decision_channels(&fx.runtime), REFUSED);
+        let error = refusal(task::list_decision_channels(fx.runtime.base()), REFUSED);
         assert!(error.contains(why), "want {why}: {error}");
         assert!(
             !error.contains(CANARY),
@@ -1932,7 +1943,7 @@ fn unsafe_store_refusals() {
         );
         refusal(
             task::register_decision_channel(
-                &fx.runtime,
+                fx.runtime.base(),
                 "sms",
                 HUMAN,
                 PLUGIN,
@@ -1946,7 +1957,12 @@ fn unsafe_store_refusals() {
     mode(&file, 0o640);
     assert_refused(&fx, "mode 640");
     mode(&file, 0o600);
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A symlinked state file, even to a private file with the canary inside.
     let target = fx.global.join("elsewhere.json");
@@ -1963,13 +1979,23 @@ fn unsafe_store_refusals() {
     std::fs::remove_dir(&file).unwrap();
     std::fs::write(&file, &original).unwrap();
     mode(&file, 0o600);
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A store directory open to group or world.
     mode(&store, 0o750);
     assert_refused(&fx, "mode 750");
     mode(&store, 0o700);
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A symlinked store directory.
     let moved = fx.global.join("moved-channels");
@@ -1984,12 +2010,17 @@ fn unsafe_store_refusals() {
         original,
         "nothing was written"
     );
-    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+    assert_eq!(
+        task::list_decision_channels(fx.runtime.base())
+            .unwrap()
+            .len(),
+        1
+    );
 
     // An absent store still reads as empty.
     std::fs::remove_dir_all(&store).unwrap();
     assert!(
-        task::list_decision_channels(&fx.runtime)
+        task::list_decision_channels(fx.runtime.base())
             .unwrap()
             .is_empty()
     );
@@ -2037,7 +2068,7 @@ fn staging_symlink_refusal() {
         || {
             refusal(
                 task::register_decision_channel(
-                    &fx.runtime,
+                    fx.runtime.base(),
                     CHANNEL,
                     HUMAN,
                     PLUGIN,
@@ -2064,7 +2095,7 @@ fn staging_symlink_refusal() {
     //    the symlink.
     std::fs::remove_file(&file).unwrap();
     let registered = task::register_decision_channel(
-        &fx.runtime,
+        fx.runtime.base(),
         CHANNEL,
         HUMAN,
         PLUGIN,
@@ -2090,7 +2121,7 @@ fn staging_symlink_refusal() {
         },
         || {
             refusal(
-                task::rotate_decision_channel_key(&fx.runtime, CHANNEL),
+                task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL),
                 REFUSED,
             )
         },
@@ -2111,7 +2142,7 @@ fn staging_symlink_refusal() {
     std::fs::remove_file(&file).unwrap();
     std::fs::write(&file, &saved_channels).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let rotated = task::rotate_decision_channel_key(&fx.runtime, CHANNEL).unwrap();
+    let rotated = task::rotate_decision_channel_key(fx.runtime.base(), CHANNEL).unwrap();
     assert_eq!(rotated.epoch, 2);
     assert_eq!(
         std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,

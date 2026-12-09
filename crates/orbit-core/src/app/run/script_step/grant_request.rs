@@ -34,6 +34,7 @@ use orbit_types::workflow::activity_job::{
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Base;
 use crate::runtime::scripts::ScriptGrantOptions;
 
 /// The `raised_by` mechanism of a script grant request.
@@ -439,7 +440,7 @@ pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOvervie
                 &text(&entry),
             );
             if status.state == ScriptGrantState::Stale {
-                stale_commit = script_change_commit(rt, asset);
+                stale_commit = script_change_commit(rt.base(), asset);
             }
         }
         let current_digest = status.asset.as_ref().map(|asset| asset.digest.clone());
@@ -481,7 +482,7 @@ pub fn script_grant_overview(rt: &OrbitRuntime) -> Result<Vec<ScriptGrantOvervie
 /// The latest commit that touched a script's manifest or entry, when
 /// the workspace is a Git checkout.
 fn script_change_commit(
-    rt: &OrbitRuntime,
+    rt: &Base,
     asset: &orbit_engine::activity_job::ScriptAsset,
 ) -> Option<String> {
     // Most commits walked back from HEAD; an older change is not named.

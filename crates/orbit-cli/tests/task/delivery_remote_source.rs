@@ -203,7 +203,7 @@ fn baseline_named_consumer(
     }
     fixture.json(&["auto-task", "toggle", name, "on", "--json"]);
     let runtime = open_runtime(fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, name)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).expect("baseline");
@@ -313,7 +313,7 @@ fn remote_only_landing_mints_a_batch_without_moving_the_checkout() {
     let path = gh_path(&fixture);
     let _gh = orbit_common::test_env::scoped([("PATH", Some(path.as_str()))]);
 
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let diagnostic =
@@ -373,7 +373,7 @@ fn fetch_failure_defers_without_falling_back_to_the_local_branch() {
     let local = local_branch(&fixture);
     assert_ne!(local, observed);
 
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let error = evaluate_auto_task(&runtime, &definition, false, Utc::now())
@@ -415,7 +415,7 @@ fn force_pushed_remote_history_defers_as_history_diverged() {
         ],
     );
 
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     match evaluate_auto_task(&runtime, &definition, false, Utc::now()) {
@@ -456,7 +456,7 @@ fn named_consumer_state(
 fn evaluate_consumer(
     runtime: &orbit_core::runtime::OrbitRuntime,
 ) -> Result<orbit_types::workflow::automation::AutomationDiagnostic, orbit_common::OrbitError> {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(runtime, &definition, false, Utc::now())
@@ -644,9 +644,10 @@ fn stamp_coverage_is_refused_and_per_delivery_evidence_settles() {
     ] {
         put_coverage(&fixture, &runtime, &action_id, &run_id, &evidence);
         let diagnostic = with_pull_lookup(&fixture, || {
-            let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
-                .unwrap()
-                .unwrap();
+            let definition =
+                orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
+                    .unwrap()
+                    .unwrap();
             evaluate_auto_task(&runtime, &definition, false, Utc::now())
         })
         .expect("evaluate the refused evidence");
@@ -666,9 +667,10 @@ fn stamp_coverage_is_refused_and_per_delivery_evidence_settles() {
 
     put_coverage(&fixture, &runtime, &action_id, &run_id, &complete);
     with_pull_lookup(&fixture, || {
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
-            .unwrap()
-            .unwrap();
+        let definition =
+            orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
+                .unwrap()
+                .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate complete evidence");
@@ -708,7 +710,7 @@ fn admitted_action(
     );
     install_pull(fixture, &remote_sha, 42);
     with_pull_lookup(fixture, || {
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, name)
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
             .unwrap()
             .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
@@ -954,7 +956,7 @@ fn baseline_review_consumer(fixture: &Fixture, max_wait_minutes: u32) -> String 
         .assert()
         .success();
     let runtime = open_runtime(fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), REVIEW_CONSUMER)
         .unwrap()
         .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).expect("baseline");

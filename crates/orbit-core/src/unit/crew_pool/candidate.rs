@@ -901,9 +901,11 @@ pub(super) fn pool_member_candidates(
             PoolHost::Executing | PoolHost::Executor(_) => true,
         })
         .filter(|candidate| match (&serving, host) {
-            (Some(oses), _) => task::crew_runs_on_hosts(rt, &candidate.crew, &declared, oses),
+            (Some(oses), _) => {
+                task::crew_runs_on_hosts(rt.base(), &candidate.crew, &declared, oses)
+            }
             (None, PoolHost::Executor(os)) => task::crew_runs_on_os(&candidate.crew, &declared, os),
-            (None, _) => task::crew_runs_on_host(rt, &candidate.crew, &declared),
+            (None, _) => task::crew_runs_on_host(rt.base(), &candidate.crew, &declared),
         })
         .collect::<Vec<_>>();
     if crews.is_empty() {

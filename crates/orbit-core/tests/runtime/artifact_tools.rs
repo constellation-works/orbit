@@ -889,8 +889,8 @@ fn refuse_bulk_artifact_symlink() {
             .expect("artifacts dir"),
     )
     .expect("canonicalize artifact root");
-    let outside =
-        orbit_core::runtime::data_root(runtime).join(format!("outside-twin-{}.bin", task.id));
+    let outside = orbit_core::runtime::data_root(runtime.base())
+        .join(format!("outside-twin-{}.bin", task.id));
     std::fs::write(&outside, &binary).expect("write outside twin");
     let outside = std::fs::canonicalize(&outside).expect("canonicalize outside twin");
     assert!(

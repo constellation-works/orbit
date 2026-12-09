@@ -49,8 +49,8 @@ impl<'a> PathHolders<'a> {
         index: &'a TaskLockIndex,
         exclude_lease: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        let orbit_dir = workspace_orbit_dir(runtime);
-        let workspace_id = workspace_task_reservation_id(runtime)?;
+        let orbit_dir = workspace_orbit_dir(runtime.base());
+        let workspace_id = workspace_task_reservation_id(runtime.base())?;
         let store = runtime.stores().task_reservations();
         let reservations = store
             .inspect_active_task_reservations(&orbit_dir, workspace_id.as_deref())?

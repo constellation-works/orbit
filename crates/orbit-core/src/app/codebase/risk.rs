@@ -510,7 +510,8 @@ fn add_review_candidate_lines(
             .get_or_insert_with(|| git2::Repository::open(&rt.paths().repo_root).ok())
             .as_ref();
         // A missing commit is not remembered: a later fetch can supply it.
-        let Some(lines) = repo.and_then(|repo| candidate_diff_lines(rt, repo, &key.0, &key.1))
+        let Some(lines) =
+            repo.and_then(|repo| candidate_diff_lines(rt.base(), repo, &key.0, &key.1))
         else {
             continue;
         };

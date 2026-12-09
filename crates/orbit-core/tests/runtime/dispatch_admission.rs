@@ -1353,7 +1353,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             crew_source: policy.review_crew.source.label().into(),
             budget: policy.review_budget(),
             required_validation_commands: Some(rt.workflow_required_validation_commands().to_vec()),
-            baseline_commands: orbit_core::runtime::review_baseline_commands(&rt).to_vec(),
+            baseline_commands: orbit_core::runtime::review_baseline_commands(rt.base()).to_vec(),
             selective_before_landing: None,
             captured_at: Utc::now(),
             host_evidence: Vec::new(),

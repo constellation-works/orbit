@@ -51,7 +51,7 @@ fn add_auto_task(runtime: &OrbitRuntime, name: &str, contract: bool) {
     if !contract {
         return;
     }
-    let mut definition = orbit_core::app::auto_task::auto_task_show(runtime, name)
+    let mut definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
         .unwrap();
     definition.completion = Some(AutoTaskCompletionContract {

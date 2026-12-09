@@ -161,7 +161,7 @@ fn install_plugin_inner(
         },
     )?;
     let source_root = resolved.root.clone();
-    refuse_in_repository_source(runtime, &source_root)?;
+    refuse_in_repository_source(runtime.base(), &source_root)?;
 
     let plugin = load_plugin_dir(&source_root)?;
     let first_party = plugin.manifest.claims_first_party_namespace() && first_party_source(source);
@@ -213,7 +213,7 @@ fn install_plugin_inner(
     // A build runs before the namespace lock, as source resolution does, so
     // a long build never blocks another lifecycle operation on the namespace.
     let prepared_build = super::super::build::prepare_build(
-        runtime,
+        runtime.base(),
         &plugin,
         &resolved,
         source,
@@ -261,7 +261,12 @@ fn install_plugin_inner(
             if fs_request_references_config(&previous.manifest)
                 || fs_request_references_config(&plugin.manifest) =>
         {
-            Some(fs_compare_layout(runtime, &global_root, &name, &version)?)
+            Some(fs_compare_layout(
+                runtime.base(),
+                &global_root,
+                &name,
+                &version,
+            )?)
         }
         _ => None,
     };
@@ -291,7 +296,12 @@ fn install_plugin_inner(
     copy_tree(&source_root, staged.staging())?;
     let build = prepared_build
         .map(|prepared| {
-            super::super::build::finish_build(runtime, &name, prepared, staged.staging())
+            crate::app::plugin::build::finish_build(
+                runtime.base(),
+                &name,
+                prepared,
+                staged.staging(),
+            )
         })
         .transpose()?;
     staged.publish()?;

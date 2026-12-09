@@ -71,7 +71,7 @@ pub fn serve_claim_effort_with_crew(
 ) -> Result<LateEffortReportResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.effort")?;
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    let machine = super::identity::session_caller_machine(rt, session)?;
+    let machine = super::identity::session_caller_machine(rt.base(), session)?;
     if let Some(name) = effort.as_deref()
         && name
             .parse::<orbit_types::identity::ReasoningEffort>()

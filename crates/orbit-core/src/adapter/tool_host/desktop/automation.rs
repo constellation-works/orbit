@@ -255,7 +255,7 @@ pub(in crate::adapter::tool_host) fn control(
             )?
             .into_definition(&name)?;
             json!({"enabled":d.enabled,
-                "effective_enabled":crate::app::automation::auto_task_enabled(runtime, &d)})
+                "effective_enabled":crate::app::automation::auto_task_enabled(runtime.base(), &d)})
         }
         ("job", "run") => {
             let r = crate::app::run::submit_no_input_catalog_job_run(

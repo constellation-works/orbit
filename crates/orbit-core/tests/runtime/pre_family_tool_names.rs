@@ -264,7 +264,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
     std::fs::write(&managed, pre_family(&shipped)).unwrap();
     track_as_managed(&fixture.workspace, "code-review");
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed
@@ -277,7 +277,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
     )
     .unwrap();
     let forked_fields_before =
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep")
             .unwrap()
             .forked_fields;
     std::fs::write(fixture.auto_task("perf-review"), LOCAL_DEFINITION).unwrap();
@@ -330,7 +330,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
         "the managed body holds family actions"
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed,
@@ -339,7 +339,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
     let fork_after = std::fs::read_to_string(&forked).unwrap();
     assert_eq!(fork_after, format!("# operator note\n{shipped_fork}"));
     let fork_layering =
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep").unwrap();
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep").unwrap();
     assert_eq!(fork_layering.body, AutoTaskBody::Forked);
     assert!(
         fork_layering
@@ -357,7 +357,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
         "a workspace-local definition is rewritten in place, comments kept"
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_show(&runtime, "perf-review")
+        orbit_core::app::auto_task::auto_task_show(runtime.base(), "perf-review")
             .unwrap()
             .unwrap()
             .template
@@ -1288,13 +1288,13 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
         sha256(shipped.as_bytes())
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep")
             .unwrap()
             .body,
         AutoTaskBody::Forked
@@ -1349,13 +1349,13 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
         sha256(shipped.as_bytes())
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep")
             .unwrap()
             .body,
         AutoTaskBody::Forked
@@ -1374,13 +1374,13 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
         sha256(shipped.as_bytes())
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep")
             .unwrap()
             .body,
         AutoTaskBody::Forked
@@ -1395,13 +1395,13 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
         sha256(shipped.as_bytes())
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep")
             .unwrap()
             .body,
         AutoTaskBody::Forked
@@ -1422,13 +1422,13 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
         sha256(shipped.as_bytes())
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "code-review")
             .unwrap()
             .body,
         AutoTaskBody::Managed
     );
     assert_eq!(
-        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+        orbit_core::app::auto_task::auto_task_layering(runtime.base(), "qa-full-sweep")
             .unwrap()
             .body,
         AutoTaskBody::Forked

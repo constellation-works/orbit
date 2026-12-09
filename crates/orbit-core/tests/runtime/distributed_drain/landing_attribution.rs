@@ -21,7 +21,7 @@ fn frictions(owner: &OrbitRuntime) -> FrictionStore {
     FrictionStore::open(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(owner).join("frictions"),
+        orbit_core::runtime::data_root(owner.base()).join("frictions"),
     )
     .unwrap()
 }
@@ -358,7 +358,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     )
     .expect("consumer");
     orbit_core::app::auto_task::auto_task_toggle(owner, CONSUMER, true).unwrap();
-    let definition = orbit_core::app::auto_task::auto_task_show(owner, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(owner.base(), CONSUMER)
         .unwrap()
         .unwrap();
     publish_origin(repo);

@@ -32,7 +32,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     let frictions = FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        crate::runtime::data_root(&runtime).join("frictions"),
+        crate::runtime::data_root(runtime.base()).join("frictions"),
     )
     .expect("friction store");
     let add = |status| {

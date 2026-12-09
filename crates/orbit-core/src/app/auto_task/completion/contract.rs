@@ -13,6 +13,7 @@ use super::{binding, trust};
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Base;
 use crate::runtime::scripts::ScriptGrantState;
 
 /// How far a recorded proof is rechecked. Reading records is cheap enough for
@@ -60,7 +61,7 @@ pub(in crate::app::auto_task) fn contract_admission_hold(
     now: DateTime<Utc>,
 ) -> Option<String> {
     let name = &step.checked.auto_task;
-    let definition = match step.minting_definition(runtime, now) {
+    let definition = match step.minting_definition(runtime.base(), now) {
         Ok(Some(definition)) => definition,
         Ok(None) => return Some(format!("auto-task `{name}` did not resolve")),
         Err(error) => return Some(format!("auto-task `{name}`: {error}")),
@@ -72,7 +73,7 @@ pub(in crate::app::auto_task) fn contract_admission_hold(
             Err(hold) => return Some(hold),
         };
     adapter_grant_hold(runtime, &contract)
-        .or_else(|| source_freshness_hold(runtime, step))
+        .or_else(|| source_freshness_hold(runtime.base(), step))
         .or_else(|| prior_proof_hold(runtime, step, now, ProofDepth::Records))
 }
 
@@ -102,7 +103,7 @@ fn adapter_grant_hold(
 
 /// Whether the integration branch still sits at the revision this execution
 /// pinned. A branch advance means evidence for the pin no longer describes it.
-fn source_freshness_hold(runtime: &OrbitRuntime, step: &StepContext) -> Option<String> {
+fn source_freshness_hold(runtime: &Base, step: &StepContext) -> Option<String> {
     let Some(pinned) = step.checkpoint.source_revision.as_deref() else {
         return Some("the execution pinned no source revision".to_string());
     };
@@ -267,7 +268,7 @@ pub(in crate::app::auto_task) fn reused_result(
 ) -> Result<AutoTaskCompletionReceipt, String> {
     let name = &step.checked.auto_task;
     let definition = step
-        .minting_definition(runtime, now)
+        .minting_definition(runtime.base(), now)
         .map_err(|error| format!("auto-task `{name}`: {error}"))?
         .ok_or_else(|| format!("auto-task `{name}` did not resolve"))?;
     let contract = declared_contract(name, step.checked.require_result.as_deref(), &definition)?

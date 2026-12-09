@@ -23,6 +23,7 @@ use crate::app::task;
 use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
+use crate::runtime::Base;
 
 /// What one fulfilment tick did.
 #[derive(Debug, Default)]
@@ -35,16 +36,16 @@ pub struct EvidenceFulfilmentTick {
 
 /// Why this runtime fulfils no evidence hold, if it does not: a claimed
 /// worker, a replica checkout, or a host other than Linux.
-pub(crate) fn review_evidence_fulfilment_disabled_reason(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn review_evidence_fulfilment_disabled_reason(rt: &Base) -> Option<String> {
     fulfilment_disabled_refusal(rt).map(|(_, reason)| reason)
 }
 
-fn fulfilment_disabled_refusal(rt: &OrbitRuntime) -> Option<(FulfilmentRefusal, String)> {
+fn fulfilment_disabled_refusal(rt: &Base) -> Option<(FulfilmentRefusal, String)> {
     fulfilment_owner_refusal(rt).or_else(|| fulfilment_host_refusal(rt))
 }
 
 /// Why this process is not the owner that fulfils its tasks' evidence.
-pub(super) fn fulfilment_owner_refusal(rt: &OrbitRuntime) -> Option<(FulfilmentRefusal, String)> {
+pub(super) fn fulfilment_owner_refusal(rt: &Base) -> Option<(FulfilmentRefusal, String)> {
     if rt.role().is_worker() {
         return Some((
             FulfilmentRefusal::NotOwner,
@@ -66,7 +67,7 @@ pub(super) fn fulfilment_owner_refusal(rt: &OrbitRuntime) -> Option<(FulfilmentR
 /// Why this host cannot produce Linux evidence: another platform, or no
 /// Bubblewrap namespaces, which both CodeQL's confinement and every
 /// sandbox-gated test need.
-pub(super) fn fulfilment_host_refusal(_rt: &OrbitRuntime) -> Option<(FulfilmentRefusal, String)> {
+pub(super) fn fulfilment_host_refusal(_rt: &Base) -> Option<(FulfilmentRefusal, String)> {
     if std::env::consts::OS != "linux" {
         return Some((
             FulfilmentRefusal::HostNotLinux,
@@ -95,7 +96,7 @@ pub fn run_review_evidence_fulfilment_tick(
 ) -> Result<EvidenceFulfilmentTick, OrbitError> {
     let orbit_dir = rt.shared_root();
     let mut tick = EvidenceFulfilmentTick::default();
-    if let Some(reason) = review_evidence_fulfilment_disabled_reason(rt) {
+    if let Some(reason) = review_evidence_fulfilment_disabled_reason(rt.base()) {
         tick.skipped = Some(reason);
         return Ok(tick);
     }

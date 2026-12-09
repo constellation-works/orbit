@@ -48,7 +48,7 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
     let store = FrictionStore::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let ids = tags

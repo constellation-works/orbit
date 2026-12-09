@@ -165,15 +165,20 @@ pub fn drain_probe(
     }
     let ship = super::contract::owner_ship_contract_for(rt, session_machine_id(session).as_deref());
     let mut diagnostics = Vec::new();
-    let refusal =
-        super::contract::declared_contract_refusal(rt, session, declared, &ship, &mut diagnostics)?;
+    let refusal = super::contract::declared_contract_refusal(
+        rt.base(),
+        session,
+        declared,
+        &ship,
+        &mut diagnostics,
+    )?;
     let protocol_fingerprint = fingerprint.to_string();
     let binary_version = owner_binary_version().to_string();
     let workspace_id = rt.workspace_id()?;
     let owner_machine_id = super::contract::distributed_owner_machine_id(rt);
     let session = probe_session(rt.env(), session);
     let review = review_switches(rt, Utc::now())?;
-    let validation_gates = super::contract::owner_validation_gates(rt);
+    let validation_gates = super::contract::owner_validation_gates(rt.base());
 
     Ok(DrainProbeReport {
         schema_version: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,

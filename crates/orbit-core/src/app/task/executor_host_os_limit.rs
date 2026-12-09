@@ -12,6 +12,7 @@ use orbit_types::task::{HostOs, Task, TaskOsRequirement};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Whether `crew`'s executor can run on a host whose OS is `os`.
 ///
@@ -34,7 +35,7 @@ pub(crate) fn crew_runs_on_os(
 /// unknown or outside the set. `declared` is the map from the kernel's
 /// `declared_executor_host_os`.
 pub(crate) fn crew_runs_on_host(
-    rt: &OrbitRuntime,
+    rt: &Base,
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
 ) -> bool {
@@ -56,13 +57,13 @@ pub(crate) fn crew_runs_on_serving_host(
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
 ) -> bool {
-    crew_runs_on_hosts(rt, crew, declared, &rt.serving_host_oses())
+    crew_runs_on_hosts(rt.base(), crew, declared, &rt.serving_host_oses())
 }
 
 /// Whether `crew`'s executor can run on any OS in `hosts`, for a caller
 /// that resolved the serving set once for several candidates.
 pub(crate) fn crew_runs_on_hosts(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     crew: &Crew,
     declared: &BTreeMap<String, BTreeSet<HostOs>>,
     hosts: &BTreeSet<HostOs>,

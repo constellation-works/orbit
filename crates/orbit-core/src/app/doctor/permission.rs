@@ -1,5 +1,6 @@
 use super::scan_worker::{forced_pool_size, spawn_scan_worker};
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::runtime::Base;
 use crate::{OrbitError, OrbitRuntime};
 
 /// A directory with at least this many child directories has its subtrees
@@ -29,7 +30,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
     #[cfg(unix)]
     {
         let scan =
-            match inspect_state_directories(runtime) {
+            match inspect_state_directories(runtime.base()) {
                 Ok(scan) => scan,
                 Err(error) => return WorkspaceDoctorResult {
                     check_name: "state-directory-permissions".to_string(),
@@ -87,7 +88,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
 pub fn repair_state_directory_permissions(runtime: &OrbitRuntime) -> Result<usize, OrbitError> {
     #[cfg(unix)]
     {
-        let scan = inspect_state_directories(runtime)?;
+        let scan = inspect_state_directories(runtime.base())?;
         let mut repaired = 0;
         for (path, _) in scan.writable {
             repaired += usize::from(tighten_directory(&path).map_err(|error| {
@@ -109,7 +110,7 @@ pub fn repair_state_directory_permissions(runtime: &OrbitRuntime) -> Result<usiz
 }
 
 #[cfg(unix)]
-fn inspect_state_directories(runtime: &OrbitRuntime) -> Result<PermissionScan, OrbitError> {
+fn inspect_state_directories(runtime: &Base) -> Result<PermissionScan, OrbitError> {
     let mut seen = std::collections::BTreeSet::new();
     // One worker budget per scan, read on the first wide directory it meets.
     let thread_budget = std::cell::OnceCell::new();

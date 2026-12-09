@@ -57,7 +57,7 @@ pub fn prepare_expand<'a>(
     model: Option<String>,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
     runtime.lease_policy().ensure_enabled()?;
-    let actor = reservation_actor_label(runtime, agent.as_deref(), model.as_deref())?;
+    let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     expand_as(runtime, input, actor, None)
 }
 
@@ -84,8 +84,8 @@ fn expand_as<'a>(
     let lease_id = required_lease_id(&input)?;
     let repo_root = runtime.paths().repo_root.as_path();
     let selectors = parse_selectors(&input, &["selectors", "files"], "selectors", repo_root)?;
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let store = runtime.stores().task_reservations();
     let not_active = || lease_not_active(&lease_id);
     let current = store
@@ -271,8 +271,8 @@ pub(super) fn grant_queued(
     runtime: &RuntimeKernel,
     tool: &str,
 ) -> Result<Vec<LeaseQueueGrant>, OrbitError> {
-    let orbit_dir = workspace_orbit_dir(runtime);
-    let workspace_id = workspace_task_reservation_id(runtime)?;
+    let orbit_dir = workspace_orbit_dir(runtime.base());
+    let workspace_id = workspace_task_reservation_id(runtime.base())?;
     let store = runtime.stores().task_reservations();
     let waiting = store
         .inspect_active_leases(&orbit_dir, workspace_id.as_deref())?

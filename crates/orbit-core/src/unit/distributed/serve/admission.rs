@@ -17,6 +17,7 @@ use crate::app::run::PublishedResume;
 use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::standing_baseline_hold_from_history;
+use crate::runtime::Base;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 use crate::unit::distributed::{
@@ -182,7 +183,7 @@ pub(crate) fn admit_pull_request(
         // the transaction checks newly added tasks again below.
         // Owner-local activity admission keeps its existing authority.
         if identity.is_remote()
-            && let Some(why) = claimed_tool_hold(rt, task)
+            && let Some(why) = claimed_tool_hold(rt.base(), task)
         {
             admission_holds.entry(task.id.clone()).or_insert(why);
         }
@@ -192,7 +193,9 @@ pub(crate) fn admit_pull_request(
         // this owner's own draw, takes it on a crew the hold leaves.
         match load_history() {
             Ok(history) => {
-                if let Some(why) = pull_provider_hold(rt, task, request, machine_id, &history) {
+                if let Some(why) =
+                    pull_provider_hold(rt.base(), task, request, machine_id, &history)
+                {
                     admission_holds.entry(task.id.clone()).or_insert(why);
                 }
             }
@@ -243,10 +246,10 @@ pub(crate) fn admit_pull_request(
             census,
             expiring_tasks,
             gates: Some(crate::unit::distributed::contract::owner_validation_gates(
-                rt,
+                rt.base(),
             )),
             tag_instructions: Some(crate::unit::tag_instruction::captured_tag_instructions(
-                rt,
+                rt.base(),
                 &request.ship,
             )),
             executor_host_os: rt.executor_host_os_limits()?,
@@ -258,7 +261,7 @@ pub(crate) fn admit_pull_request(
         },
         owner_version: owner_binary_version(),
         repo_root: &rt.paths().repo_root,
-        orbit_dir: &crate::runtime::data_root(rt),
+        orbit_dir: &crate::runtime::data_root(rt.base()),
         admission_holds: &admission_holds,
         held: &baseline_held_tasks(rt, &backlog, &history_by_task),
         validation_hold: &|task, comments, history| {
@@ -297,7 +300,7 @@ pub(crate) fn admit_pull_request(
                 return Ok(Some(hold));
             }
             if identity.is_remote()
-                && let Some(why) = claimed_tool_hold(rt, task)
+                && let Some(why) = claimed_tool_hold(rt.base(), task)
             {
                 return Ok(Some(why));
             }
@@ -362,7 +365,7 @@ fn requester_honors_owner_local_perf_lane(rt: &OrbitRuntime, identity: &Admissio
 /// From history the caller already read, so the pre-pass does not
 /// read the task's bundle again for this hold.
 fn pull_provider_hold(
-    rt: &OrbitRuntime,
+    rt: &Base,
     task: &Task,
     request: &AdmissionRequest,
     machine: Option<&str>,
@@ -516,7 +519,7 @@ fn human_crew_pull_hold(runtime: &crate::OrbitRuntime, task: &Task) -> Option<St
 
 /// A grant pins execution to the owner, intersected with its required labels.
 /// Ungranted tasks keep the claimed implementer's existing restrictions.
-fn claimed_tool_hold(runtime: &crate::OrbitRuntime, task: &Task) -> Option<String> {
+fn claimed_tool_hold(runtime: &crate::runtime::Base, task: &Task) -> Option<String> {
     if let Some(grant) = host_label::granted_tools_owner_hold(task) {
         return Some(
             crate::unit::host_label::task_host_labels_wait(runtime, task).unwrap_or(grant),

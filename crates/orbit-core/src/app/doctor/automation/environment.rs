@@ -7,6 +7,7 @@ use orbit_common::security::operator_env::clock_env_file_names;
 use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
+use crate::runtime::Base;
 
 /// `execution.env.pass` variables runs do not receive [ORB-14777, ORB-25291].
 ///
@@ -29,7 +30,7 @@ pub(in crate::app::doctor) fn doctor_check_env_pass(
     let unset = runtime.unset_env_pass_names();
     // Judge the environment runs actually receive: names `clock.env` supplies
     // count as held. Names only; values never leave the file.
-    let clock_held = clock_held_pass_names(runtime, &unset);
+    let clock_held = clock_held_pass_names(runtime.base(), &unset);
     let effective_unset: Vec<String> = unset
         .into_iter()
         .filter(|name| !clock_held.contains(name))
@@ -43,7 +44,7 @@ pub(in crate::app::doctor) fn doctor_check_env_pass(
             (!unset.env.is_empty()).then_some(unset)
         })
         .collect();
-    let crews = crate::app::run::configured_crew_env_sources(runtime);
+    let crews = crate::app::run::configured_crew_env_sources(runtime.base());
     let service_warnings =
         host.crew_source_environment_warnings(&runtime.global_root(), &crews, env);
     if effective_unset.is_empty() && crew_unset.is_empty() && service_warnings.is_empty() {
@@ -105,7 +106,7 @@ pub(in crate::app::doctor) fn doctor_check_env_pass(
 /// Names in `names` that `~/.orbit/clock.env` supplies a non-empty value for.
 /// Names only, never values; a missing, empty or refused file counts as holding
 /// nothing here (refusals surface through the clock rows).
-fn clock_held_pass_names(runtime: &OrbitRuntime, names: &[String]) -> BTreeSet<String> {
+fn clock_held_pass_names(runtime: &Base, names: &[String]) -> BTreeSet<String> {
     if names.is_empty() {
         return BTreeSet::new();
     }
@@ -129,9 +130,7 @@ fn clock_held_pass_names(runtime: &OrbitRuntime, names: &[String]) -> BTreeSet<S
 /// later PATH entry contains a different executable shadowed by an earlier one,
 /// or when an agent session would resolve `python3`, `git`, `make` or `cargo`
 /// to a different executable than required validation.
-pub(in crate::app::doctor) fn doctor_check_validation_env(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_validation_env(runtime: &Base) -> WorkspaceDoctorResult {
     if runtime.workflow_required_validation_commands().is_empty() {
         return check(
             "validation-env",

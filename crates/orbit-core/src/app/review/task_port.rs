@@ -230,7 +230,7 @@ impl TaskReviewPort for TaskPort<'_> {
     }
 
     fn forecast_review_admission(&self) -> Result<ReviewAdmission, OrbitError> {
-        super::admission::snapshot(self.0)
+        super::admission::snapshot(self.0.base())
     }
 
     fn handoff_landing_review_ready(

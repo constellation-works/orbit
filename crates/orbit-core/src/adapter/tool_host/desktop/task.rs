@@ -29,7 +29,7 @@ pub(in crate::adapter::tool_host) fn snapshot(
         runtime, &id, session,
     )?)
     .map_err(|error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
-    if let Some(url) = crate::runtime::task_permalink_url(runtime, &id) {
+    if let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &id) {
         value["url"] = serde_json::Value::String(url);
     }
     value["workspace"] = input["workspace"].clone();
@@ -119,7 +119,7 @@ pub(in crate::adapter::tool_host) fn write(
         Err(error) => return Err(error),
     }.map_err(|error: serde_json::Error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
     if let Some(task_id) = written_task_id
-        && let Some(url) = crate::runtime::task_permalink_url(runtime, &task_id)
+        && let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &task_id)
     {
         value["url"] = serde_json::Value::String(url);
     }

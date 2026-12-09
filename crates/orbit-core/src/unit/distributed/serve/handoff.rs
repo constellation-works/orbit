@@ -9,6 +9,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Base;
 
 /// The owner's own reading of the candidate a claim is settling.
 ///
@@ -140,7 +141,7 @@ fn observe_handoff_candidate(
             )));
         }
     }
-    let review = observe_handoff_review(rt, handoff, &candidate)?;
+    let review = observe_handoff_review(rt.base(), handoff, &candidate)?;
     let light_delivery = task::owner_light_delivery(rt, &handoff.task_id, &candidate)?;
     // An empty list is no required check: the handoff is accepted with no
     // validation logs, the way the owner's own delivery runs none.
@@ -149,7 +150,7 @@ fn observe_handoff_candidate(
         candidate,
         required_commands: rt.workflow_required_validation_commands().to_vec(),
         owner_completion_authority: crate::unit::distributed::contract::owner_completion_authority(
-            rt,
+            rt.base(),
         ),
         review,
         known_red: Vec::new(),
@@ -163,7 +164,7 @@ fn observe_handoff_candidate(
 /// coverage matches certificates against. `None` for a handoff carrying
 /// no before-PR evidence; the claim journal judges the rest.
 fn observe_handoff_review(
-    rt: &OrbitRuntime,
+    rt: &Base,
     handoff: &TaskHandoff,
     candidate: &HandoffCandidate,
 ) -> Result<Option<HandoffReviewObservation>, OrbitError> {

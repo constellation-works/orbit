@@ -65,6 +65,7 @@ use std::path::Path;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::helpers::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Base;
 use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 use crate::runtime::task_pr_forge::TaskPrForge;
 
@@ -306,7 +307,7 @@ fn close_open_task_prs(
     let open = match forge.open_pull_requests(&repo_root) {
         Ok(open) => open,
         Err(error) => {
-            warn_pr_closure(rt, &task.id, None, &error, warning_message);
+            warn_pr_closure(rt.base(), &task.id, None, &error, warning_message);
             return false;
         }
     };
@@ -320,7 +321,7 @@ fn close_open_task_prs(
                 if current.status == task.status && current.updated_at == task.updated_at => {}
             Ok(_) => return true,
             Err(error) => {
-                warn_pr_closure(rt, &task.id, None, &error, warning_message);
+                warn_pr_closure(rt.base(), &task.id, None, &error, warning_message);
                 return false;
             }
         }
@@ -341,12 +342,12 @@ fn close_open_task_prs(
     }
 
     let mut settled = true;
-    let authors = match delivery_authors(rt, forge, &repo_root) {
+    let authors = match delivery_authors(rt.base(), forge, &repo_root) {
         Ok(authors) => authors,
         // Without a delivery identity only accepted follower PRs can be
         // proven Orbit's; the rest stay open.
         Err(error) => {
-            warn_pr_closure(rt, &task.id, None, &error, warning_message);
+            warn_pr_closure(rt.base(), &task.id, None, &error, warning_message);
             settled = false;
             Vec::new()
         }
@@ -383,7 +384,7 @@ fn close_open_task_prs(
                     ],
                 ) {
                     warn_pr_closure(
-                        rt,
+                        rt.base(),
                         &task.id,
                         Some(pr.number),
                         &OrbitError::Execution(format!(
@@ -395,7 +396,13 @@ fn close_open_task_prs(
                 }
             }
             Err(error) => {
-                warn_pr_closure(rt, &task.id, Some(pr.number), &error, warning_message);
+                warn_pr_closure(
+                    rt.base(),
+                    &task.id,
+                    Some(pr.number),
+                    &error,
+                    warning_message,
+                );
                 settled = false;
             }
         }
@@ -407,7 +414,7 @@ fn close_open_task_prs(
 /// `pr.delivery_authors`, else the login this machine's forge credentials
 /// act as.
 pub(crate) fn delivery_authors(
-    rt: &OrbitRuntime,
+    rt: &Base,
     forge: &dyn TaskPrForge,
     repo_root: &Path,
 ) -> Result<Vec<String>, OrbitError> {
@@ -504,7 +511,7 @@ pub(super) fn accepted_handoff_pull_requests(
 }
 
 fn warn_pr_closure(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     task_id: &str,
     pr_number: Option<u64>,
     error: &OrbitError,

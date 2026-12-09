@@ -244,7 +244,7 @@ pub(crate) fn evaluate_auto_task_with_cache(
             consumer: &consumer_key(runtime, "auto-task", &definition.name)?,
             epoch: &epoch,
             trigger: &trigger,
-            enabled: super::auto_task_enabled(runtime, definition),
+            enabled: super::auto_task_enabled(runtime.base(), definition),
             dry_run,
             now,
         },

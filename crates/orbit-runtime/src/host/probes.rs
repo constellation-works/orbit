@@ -27,11 +27,34 @@ use super::resource::{HostResourceMonitor, HostResourceStatus, ResourceAdmission
 use super::signal::HostSignalProbe;
 use super::signal::ScheduledShutdown;
 use crate::RuntimeKernel;
+use crate::base::Base;
 
 /// Days an execution claim in this workspace counts as evidence that the
 /// claiming host serves it for creation-time crew draws. Fixed, not a
 /// config key: a follower that stops pulling ages out after the window.
 const SERVING_CLAIM_EVIDENCE_DAYS: i64 = 7;
+
+impl Base {
+    /// The operating system this runtime admits tasks for: what local
+    /// admission checks a task's `os:` tags against, and what a pull drain
+    /// declares to its owner.
+    pub fn host_os(&self) -> Option<orbit_types::task::HostOs> {
+        self.host_os
+    }
+
+    /// This host's admitted `machine.labels`, without the implicit OS label.
+    pub fn machine_labels(&self) -> &[String] {
+        self.settings().machine_labels()
+    }
+
+    /// The capability labels this host carries for a task's
+    /// `requires_labels`: its `machine.labels` plus its OS as an implicit
+    /// label. Local admission checks a task against this set, and a pull
+    /// drain declares the configured part to its owner beside its OS.
+    pub fn host_labels(&self) -> std::collections::BTreeSet<String> {
+        orbit_types::task::effective_host_labels(self.machine_labels(), self.host_os)
+    }
+}
 
 impl RuntimeKernel {
     /// Admit tasks as a host running `os` would (`None`: an OS outside the
@@ -43,11 +66,8 @@ impl RuntimeKernel {
         self
     }
 
-    /// The operating system this runtime admits tasks for: what local
-    /// admission checks a task's `os:` tags against, and what a pull drain
-    /// declares to its owner.
     pub fn host_os(&self) -> Option<orbit_types::task::HostOs> {
-        self.base().host_os
+        self.base().host_os()
     }
 
     /// Carry `labels` as this host's `machine.labels`, already normalized. A
@@ -59,17 +79,12 @@ impl RuntimeKernel {
         self
     }
 
-    /// This host's admitted `machine.labels`, without the implicit OS label.
     pub fn machine_labels(&self) -> &[String] {
-        self.base().settings().machine_labels()
+        self.base().machine_labels()
     }
 
-    /// The capability labels this host carries for a task's
-    /// `requires_labels`: its `machine.labels` plus its OS as an implicit
-    /// label. Local admission checks a task against this set, and a pull
-    /// drain declares the configured part to its owner beside its OS.
     pub fn host_labels(&self) -> std::collections::BTreeSet<String> {
-        orbit_types::task::effective_host_labels(self.machine_labels(), self.base().host_os)
+        self.base().host_labels()
     }
 
     /// Declare the registered remote hosts, by machine id, with the

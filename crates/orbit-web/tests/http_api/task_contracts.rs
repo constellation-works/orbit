@@ -440,7 +440,7 @@ fn get_task_artifact_rejects_adversarial_paths() {
         // A concrete escape target outside the artifact root, whose bytes
         // must never appear in a response.
         std::fs::write(
-            orbit_core::runtime::data_root(&fixture.runtime).join("secret-fixture.txt"),
+            orbit_core::runtime::data_root(fixture.runtime.base()).join("secret-fixture.txt"),
             SECRET_CONTENT,
         )
         .expect("write secret fixture");
@@ -507,7 +507,7 @@ fn get_task_artifact_refuses_symlink_escaping_artifact_root() {
             // Byte-identical to the seeded artifact, so size and digest would pass
             // and only the containment check can refuse the link.
             let outside_twin =
-                orbit_core::runtime::data_root(&fixture.runtime).join("outside-twin.json");
+                orbit_core::runtime::data_root(fixture.runtime.base()).join("outside-twin.json");
             std::fs::write(&outside_twin, br#"{"ok":true}"#).expect("write outside twin");
             let blob_path =
                 find_artifact_blob(&fixture.runtime.global_root(), &task.id, "subdir/file.json")

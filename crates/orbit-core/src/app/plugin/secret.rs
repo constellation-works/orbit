@@ -15,6 +15,7 @@ use std::path::Path;
 use super::inspect::{PluginDoctorResult, PluginSummary};
 use super::lifecycle::{installed_plugin, verified_install_path};
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 use crate::runtime::plugin::grants::verify_install_path;
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
@@ -34,7 +35,7 @@ pub struct PluginSecretStatus {
 
 /// The installed plugin whose `spec.secrets` decide what may be set.
 fn installed_manifest(runtime: &OrbitRuntime, name: &str) -> Result<LoadedPlugin, OrbitError> {
-    let install_path = verified_install_path(runtime, &installed_plugin(runtime, name)?)?;
+    let install_path = verified_install_path(runtime.base(), &installed_plugin(runtime, name)?)?;
     Ok(load_plugin_dir(&install_path)?)
 }
 
@@ -145,11 +146,7 @@ pub fn list_plugin_secrets(
 /// Needs no installed manifest: clearing a secret the manifest stopped
 /// declaring, or one left by a `--record-only` removal, is exactly when an
 /// operator reaches for this.
-pub fn remove_plugin_secret(
-    runtime: &OrbitRuntime,
-    plugin: &str,
-    name: &str,
-) -> Result<bool, OrbitError> {
+pub fn remove_plugin_secret(runtime: &Base, plugin: &str, name: &str) -> Result<bool, OrbitError> {
     if !is_valid_namespace(plugin) {
         return Err(OrbitError::InvalidInput(format!(
             "'{plugin}' is not a valid plugin namespace"

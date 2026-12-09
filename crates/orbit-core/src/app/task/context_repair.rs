@@ -20,6 +20,7 @@ use super::paths::{context_files_restored_history_entry, context_workspace_root}
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Base;
 use crate::runtime::base::path::declared_context::{DeclaredContextFiles, declared_context_files};
 
 /// Statuses the context repair sweep reads when the caller names none.
@@ -104,7 +105,7 @@ pub fn sweep_context_repairs(
             let restoration = plan_context_file_restore(rt, &task.id)?;
             (task, restoration)
         };
-        let declared = declared_context_surface(rt, &task);
+        let declared = declared_context_surface(rt.base(), &task);
         let empty_surface = declared.retained.is_empty();
         if restoration.is_empty() && declared.invalid.is_empty() && !empty_surface {
             continue;
@@ -127,7 +128,7 @@ pub fn plan_context_file_restore(
 ) -> Result<ContextFileRestoration, OrbitError> {
     let task = task::get_task(rt, id)?;
     let history = task::get_task_history(rt, id)?;
-    Ok(compute_context_file_restore(rt, &task, &history))
+    Ok(compute_context_file_restore(rt.base(), &task, &history))
 }
 
 /// Re-declare the selectors this task's pruning history recorded as
@@ -145,7 +146,7 @@ pub fn restore_pruned_context_files(
     task::with_task_write_locked(rt, id, || {
         let task = task::get_task(rt, id)?;
         let history = task::get_task_history(rt, id)?;
-        let restoration = compute_context_file_restore(rt, &task, &history);
+        let restoration = compute_context_file_restore(rt.base(), &task, &history);
         if restoration.restored.is_empty() {
             return Ok((task, restoration));
         }
@@ -179,13 +180,13 @@ pub fn restore_pruned_context_files(
 ///
 /// Operator surfaces use it to separate "declares nothing" from "declares
 /// something unusable": the two need different repairs before admission.
-pub fn declared_context_surface(rt: &OrbitRuntime, task: &Task) -> DeclaredContextFiles {
+pub fn declared_context_surface(rt: &Base, task: &Task) -> DeclaredContextFiles {
     let workspace_root = context_workspace_root(&rt.paths().repo_root, None);
     declared_context_files(&task.context_files, &workspace_root)
 }
 
 fn compute_context_file_restore(
-    rt: &OrbitRuntime,
+    rt: &Base,
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> ContextFileRestoration {

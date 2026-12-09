@@ -17,23 +17,25 @@ pub(super) const DISK_FAIL_PCT: f64 = 1.0;
 /// diagnosis: probe failures surface as `Warning`/`Error` rows and absent
 /// subsystems as `Skipped`.
 pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
-    DoctorProbe::many("config", |probe| doctor_check_config(probe.runtime)),
+    DoctorProbe::many("config", |probe| doctor_check_config(probe.runtime.base())),
     DoctorProbe::many("retired-config-keys", |probe| {
-        super::retired_config::doctor_check_retired_config_keys(probe.runtime)
+        super::retired_config::doctor_check_retired_config_keys(probe.runtime.base())
     }),
     DoctorProbe::many("retired-scripts", |probe| {
-        super::retired_config::doctor_check_retired_scripts(probe.runtime)
+        super::retired_config::doctor_check_retired_scripts(probe.runtime.base())
     }),
     DoctorProbe::one("database", |probe| {
-        doctor_check_database(probe.runtime, probe.deep)
+        doctor_check_database(probe.runtime.base(), probe.deep)
     }),
-    DoctorProbe::one("disk-space", |probe| doctor_check_disk_space(probe.runtime)),
+    DoctorProbe::one("disk-space", |probe| {
+        doctor_check_disk_space(probe.runtime.base())
+    }),
     DoctorProbe::one("search-index", |probe| {
         doctor_check_search_index(probe.runtime)
     })
     .slow(),
     DoctorProbe::one("stale-locks", |probe| {
-        doctor_check_stale_locks(probe.runtime)
+        doctor_check_stale_locks(probe.runtime.base())
     }),
     DoctorProbe::one("job-runs", |probe| doctor_check_job_runs(probe.runtime)),
     DoctorProbe::one("pull-settlements", |probe| {
@@ -47,7 +49,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_task_reservations(probe.runtime)
     }),
     DoctorProbe::one("task-relations", |probe| {
-        doctor_check_task_relations(probe.runtime)
+        doctor_check_task_relations(probe.runtime.base())
     })
     .slow(),
     DoctorProbe::one("infra-blocked-tasks", |probe| {
@@ -60,12 +62,12 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_stalled_automation(probe.runtime)
     }),
     DoctorProbe::one("routine-freshness", |probe| {
-        doctor_check_routine_freshness(probe.runtime, probe.host)
+        doctor_check_routine_freshness(probe.runtime.base(), probe.host)
     })
     .slow(),
     DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)),
     DoctorProbe::one("forge-remote", |probe| {
-        doctor_check_forge_remote(probe.runtime)
+        doctor_check_forge_remote(probe.runtime.base())
     }),
     DoctorProbe::one("host-shutdown", |probe| {
         doctor_check_host_shutdown(probe.runtime)
@@ -74,10 +76,10 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_env_pass(probe.runtime, probe.env, probe.host)
     }),
     DoctorProbe::one("claude-worker-token", |probe| {
-        super::worker_token::doctor_check_claude_worker_token(probe.runtime)
+        super::worker_token::doctor_check_claude_worker_token(probe.runtime.base())
     }),
     DoctorProbe::one("validation-env", |probe| {
-        doctor_check_validation_env(probe.runtime)
+        doctor_check_validation_env(probe.runtime.base())
     }),
     DoctorProbe::one("mid-run-steering", |probe| {
         doctor_check_mid_run_steering(probe.runtime)
@@ -94,7 +96,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
             );
         }
         let branch = runtime.workspace_base_branch();
-        let revision = match task::workspace_base_revision(runtime) {
+        let revision = match task::workspace_base_revision(runtime.base()) {
             Ok(revision) => revision,
             Err(reason) => {
                 let details = settings
@@ -151,10 +153,10 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         }
     }),
     DoctorProbe::one("orphan-task-stores", |probe| {
-        doctor_check_orphan_task_stores(probe.runtime, probe.host)
+        doctor_check_orphan_task_stores(probe.runtime.base(), probe.host)
     }),
     DoctorProbe::one("tracked-orbit-files", |probe| {
-        doctor_check_tracked_orbit_files(probe.runtime)
+        doctor_check_tracked_orbit_files(probe.runtime.base())
     }),
     DoctorProbe::one("plugin-builds", |probe| {
         doctor_check_plugin_builds(probe.runtime)
@@ -168,14 +170,14 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     })
     .slow(),
     DoctorProbe::many("task-bundles", |probe| {
-        doctor_check_unpublished_bundle_dirs(probe.runtime).into()
+        doctor_check_unpublished_bundle_dirs(probe.runtime.base()).into()
     })
     .slow(),
     DoctorProbe::many("artifacts", |probe| {
         doctor_check_definition_artifacts(probe.runtime)
     }),
     DoctorProbe::many("seeding-policy", |probe| {
-        super::seeding::doctor_check_seeding_policy(probe.runtime)
+        super::seeding::doctor_check_seeding_policy(probe.runtime.base())
     }),
 ];
 

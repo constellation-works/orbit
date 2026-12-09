@@ -131,7 +131,7 @@ fn run_audited_task_mutation<T>(
                 audit.requested_target,
             ),
         };
-        let role = task::resolve_task_mutation_audit_role(runtime, agent, model);
+        let role = task::resolve_task_mutation_audit_role(runtime.base(), agent, model);
         task::record_task_mutation_audit(
             runtime,
             TaskMutationAudit {

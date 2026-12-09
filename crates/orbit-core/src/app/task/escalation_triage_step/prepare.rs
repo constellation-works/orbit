@@ -102,7 +102,7 @@ pub(crate) fn prepare(
 ) -> Result<Value, DispatchError> {
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
     let subject = Subject::parse(action, input)?;
-    let workspace_root = requested_workspace_root(runtime, action, input)?;
+    let workspace_root = requested_workspace_root(runtime.base(), action, input)?;
     let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(input)
         .map_err(failed)?;
@@ -120,7 +120,7 @@ pub(crate) fn prepare(
     // Triagers cite the source to dispute a finding, so a Git run pins one
     // revision as finding verification does. A non-Git workspace pins none,
     // as a task pilot does, and its triagers report no observed revision.
-    let source = resolve_source_snapshot(runtime, action, input, &workspace_root)?;
+    let source = resolve_source_snapshot(runtime.base(), action, input, &workspace_root)?;
     prepare_batch(
         runtime,
         action,
@@ -134,7 +134,7 @@ pub(crate) fn prepare(
                 .map(SourceSnapshot::to_json)
                 .unwrap_or_else(|| {
                     json!({
-                        "base_branch": requested_base_branch(runtime, input),
+                        "base_branch": requested_base_branch(runtime.base(), input),
                         "source_ref": Value::Null,
                         "source_revision": Value::Null,
                         "fast_forwarded": false,
@@ -234,7 +234,9 @@ fn assessment_author(
     Ok(crate::app::port::TaskJob(runtime)
         .stored_run_state(run_id)?
         .as_ref()
-        .and_then(|state| crate::app::port::TaskDistributed(runtime).pilot_assessment_crew(state)))
+        .and_then(|state| {
+            crate::app::port::TaskDistributed(runtime.base()).pilot_assessment_crew(state)
+        }))
 }
 
 /// `task`'s triager: a draw from the subject's `workflow.purpose_crews` pool,

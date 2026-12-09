@@ -34,6 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::auth_failures::{SCAN_LIMIT, clearing_at, host_of};
 use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
+use crate::runtime::Base;
 use crate::runtime::run::task_coupling::provider_hold::base_backoff;
 use crate::unit::crew_pool::{HostProviderHold, canonical_provider};
 
@@ -150,10 +151,11 @@ fn project_host_provider_holds(
     }
     for run in &successes {
         for crew_name in crews.crews(run, None) {
-            let Some(provider) = super::auth_failures::provider_of_crew(rt, &crew_name) else {
+            let Some(provider) = super::auth_failures::provider_of_crew(rt.base(), &crew_name)
+            else {
                 continue;
             };
-            let account = super::auth_failures::account_of_crew(rt, &crew_name);
+            let account = super::auth_failures::account_of_crew(rt.base(), &crew_name);
             let at = clearing_at(run);
             note_later(&mut provider_success, (provider.clone(), account), at);
             note_later(&mut crew_success, (provider, crew_name), at);
@@ -186,7 +188,8 @@ fn project_host_provider_holds(
             assignments.into_iter().map(Some).collect()
         };
         for crew in assignments {
-            let Some(failure) = open_failure(rt, run, *class, message.as_deref(), *at, crew) else {
+            let Some(failure) = open_failure(rt.base(), run, *class, message.as_deref(), *at, crew)
+            else {
                 continue;
             };
             if observations.iter().any(|item| {
@@ -291,7 +294,7 @@ fn project_host_provider_holds(
 /// the one the step's text names, else that crew's; the account is the
 /// one the text names, else the default login.
 fn open_failure(
-    rt: &OrbitRuntime,
+    rt: &Base,
     run: &JobRun,
     class: ProviderFailureClass,
     message: Option<&str>,

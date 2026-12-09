@@ -64,7 +64,7 @@ fn admit(
                     ));
                 }
             }
-            crate::app::port::TaskSweepFiling(context.runtime)
+            crate::app::port::TaskSweepFiling(context.runtime.base())
                 .ci_sweep_admission(CiSweepAdmissionRequest {
                     action: context.action,
                     task_id,

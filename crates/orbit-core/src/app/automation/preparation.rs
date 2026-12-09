@@ -24,6 +24,7 @@ use crate::app::automation::source::{
 };
 use crate::app::task;
 use crate::app::task::PilotFingerprints;
+use crate::runtime::Base;
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -167,10 +168,7 @@ fn selector_store(revision: &str, path: &str, object: Option<String>) {
 /// eligibility, and its freshness resolved routine > `config.toml` > built-in
 /// default per key [ORB-12745, ORB-13638]. A run with no trigger evaluates
 /// the default eligibility under the configured freshness.
-pub(crate) fn resolve_policy(
-    runtime: &OrbitRuntime,
-    trigger: Option<&StateTrigger>,
-) -> PreparationPolicy {
+pub(crate) fn resolve_policy(runtime: &Base, trigger: Option<&StateTrigger>) -> PreparationPolicy {
     let configured = runtime.task_pilot_freshness();
     match trigger {
         Some(trigger) => PreparationPolicy {
@@ -195,7 +193,7 @@ pub(crate) fn resolve_policy(
 /// fingerprint computed under the wrong policy never matches an accepted
 /// assessment, so stale evidence is withheld rather than trusted.
 pub(crate) fn consumer_policy(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     consumer: &str,
 ) -> Result<PreparationPolicy, OrbitError> {
     let Some((_, name)) = consumer.rsplit_once("/routine/") else {
@@ -213,7 +211,7 @@ pub(crate) fn consumer_policy(
 /// The policy a task-pilot run evaluates: its state claim's consumer policy,
 /// or the unrouted one for an explicit or manual run that carries no claim.
 pub(crate) fn claim_policy(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     claim: Option<&MemberAttempt>,
 ) -> Result<PreparationPolicy, OrbitError> {
     claim
@@ -231,7 +229,7 @@ pub(crate) fn fingerprint(
         runtime,
         task,
         revision,
-        &|revision| instructions(runtime, revision),
+        &|revision| instructions(runtime.base(), revision),
         policy,
     )
 }
@@ -259,7 +257,7 @@ pub(crate) fn pilot_fingerprint(
 }
 
 pub(crate) fn instructions(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     revision: &str,
 ) -> Result<InstructionSnapshot, AutomationError> {
     if let Ok(cached) = instructions_cache().lock()
@@ -447,7 +445,7 @@ fn read_evidence(
         runtime,
         task,
         Some(revision),
-        &|revision| instructions(runtime, revision),
+        &|revision| instructions(runtime.base(), revision),
         policy,
     )
 }
@@ -481,7 +479,7 @@ fn evidence(
         (_, None) => json!("no_git_source"),
         (SourceSensitivity::Any, Some(revision)) => json!(revision),
         (SourceSensitivity::ContextFiles, Some(revision)) => {
-            selector_objects(runtime, revision, &task.context_files)?
+            selector_objects(runtime.base(), revision, &task.context_files)?
         }
     };
     Ok(evidence)
@@ -493,7 +491,7 @@ fn evidence(
 /// commit touching a path under it (`file:`/`dir:` by prefix, `symbol:`
 /// through its file). Module and command selectors name no repository path.
 fn selector_objects(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     revision: &str,
     selectors: &[String],
 ) -> Result<Value, AutomationError> {

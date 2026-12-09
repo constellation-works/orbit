@@ -1,16 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The active job-run worktree containing `subprocess_cwd`: the direct child
 /// of `<workspace>/.orbit/state/worktrees/` it canonicalizes beneath, or
 /// `None` for any cwd outside that prefix. macOS anchors a writer profile
 /// from that cwd at this root, so the policy's own grants and denies apply
 /// inside the worktree as authored; Linux marks the run as a managed worktree.
-pub(super) fn active_worktree_root(
-    runtime: &OrbitRuntime,
-    subprocess_cwd: &Path,
-) -> Option<PathBuf> {
+pub(super) fn active_worktree_root(runtime: &Base, subprocess_cwd: &Path) -> Option<PathBuf> {
     let cwd = subprocess_cwd
         .canonicalize()
         .unwrap_or_else(|_| subprocess_cwd.to_path_buf());
@@ -32,10 +29,7 @@ pub(super) fn active_worktree_root(
 /// Recovery owns a detached checkout directly beneath its host-owned state
 /// directory. Recognize only that exact checkout, never the pool or an alias
 /// outside it, so sandbox preparation and post-run checks stay run-scoped.
-pub(super) fn recovery_checkout_root(
-    runtime: &OrbitRuntime,
-    subprocess_cwd: &Path,
-) -> Option<PathBuf> {
+pub(super) fn recovery_checkout_root(runtime: &Base, subprocess_cwd: &Path) -> Option<PathBuf> {
     let cwd = subprocess_cwd.canonicalize().ok()?;
     let checkouts = runtime
         .paths()

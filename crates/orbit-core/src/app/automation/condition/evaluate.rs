@@ -13,6 +13,7 @@ use super::facts;
 use super::host::{self, Target};
 use crate::OrbitRuntime;
 use crate::app::automation::consumer_key;
+use crate::runtime::Base;
 
 /// A definition carrying a condition, with what it fires.
 pub(crate) struct ConditionDefinition<'a> {
@@ -73,7 +74,7 @@ impl<'a> ConditionDefinition<'a> {
 }
 
 /// The clock cadence a hold's continuity limit is measured against.
-fn cadence_seconds(runtime: &OrbitRuntime) -> u64 {
+fn cadence_seconds(runtime: &Base) -> u64 {
     orbit_clock::load_clock_settings(&runtime.global_root())
         .map(|settings| settings.cadence_seconds)
         .unwrap_or(60)
@@ -125,7 +126,7 @@ pub(crate) fn evaluate_condition_definition(
             refusal: condition_refusal(runtime),
             dry_run,
             now,
-            cadence_seconds: cadence_seconds(runtime),
+            cadence_seconds: cadence_seconds(runtime.base()),
         },
     )
     .map_err(automation_error_to_orbit)

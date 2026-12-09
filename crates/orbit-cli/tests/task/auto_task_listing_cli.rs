@@ -219,7 +219,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
 
     let older_id = land_and_evaluate(&fixture, &runtime, "older delivery\n")
         .expect("the first delivery mints a review task");
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
     let key = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();

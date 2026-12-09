@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task::TaskCrewPoolPort;
+use crate::runtime::Base;
 
 /// A partition's representative signal: the filed complexity every task in
 /// it resolves alike from.
@@ -48,10 +49,7 @@ pub(crate) const REPAIR_ROUND: &str = "repair_pilots";
 /// reference its bands choose for that tier. Tasks with equal keys share
 /// an effort whichever crew the run draws. `None` when the pool has no
 /// `@auto` member, which keeps the historical partitioning.
-pub(crate) fn pilot_effort_key(
-    rt: &OrbitRuntime,
-    complexity: Option<TaskComplexity>,
-) -> Option<String> {
+pub(crate) fn pilot_effort_key(rt: &Base, complexity: Option<TaskComplexity>) -> Option<String> {
     let settings = rt.settings();
     let policy = settings.auto_effort();
     let signal = pilot_signal(complexity);

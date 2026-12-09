@@ -266,7 +266,7 @@ pub(crate) fn task_write_response_from_row(
         }
     };
     if !matches!(policy, TaskWriteResponsePolicy::Projected(_))
-        && let Some(url) = crate::runtime::task_permalink_url(runtime, &task.id)
+        && let Some(url) = crate::runtime::task_permalink_url(runtime.base(), &task.id)
         && let Some(object) = response.as_object_mut()
     {
         object.insert("url".to_string(), Value::String(url));
@@ -400,7 +400,7 @@ fn with_dashboard_extras_from(
 ) -> Result<Value, OrbitError> {
     match page.pull_request_links {
         Some(links) => link_pull_requests(&mut object, task, links),
-        None => link_pull_requests(&mut object, task, &PullRequestLinks::new(runtime)),
+        None => link_pull_requests(&mut object, task, &PullRequestLinks::new(runtime.base())),
     }
     object.insert(
         "status_transitions".to_string(),

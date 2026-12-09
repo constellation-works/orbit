@@ -524,7 +524,7 @@ fn released_claim_pull_requests_with_claims(
 /// recorded claim and accepted handoff pull requests then prove
 /// themselves Orbit's.
 pub(super) fn settlement_authors(rt: &OrbitRuntime, repo_root: &std::path::Path) -> Vec<String> {
-    task::delivery_authors(rt, rt.task_pr_forge(), repo_root).unwrap_or_else(|error| {
+    task::delivery_authors(rt.base(), rt.task_pr_forge(), repo_root).unwrap_or_else(|error| {
         tracing::warn!(
             target: "orbit.core.external_merge",
             error = %error,

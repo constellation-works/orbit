@@ -522,7 +522,7 @@ pub(super) fn authenticate_publication_chain_with(
     // The source's own certified base chases may have carried the retained
     // branch past `head` without publishing it. Binding still checks the
     // remote and the pull request against `head` exactly.
-    let certified_tip = certified_rebase_tip(rt, source_id, state, head)?;
+    let certified_tip = certified_rebase_tip(rt.base(), source_id, state, head)?;
     let completion_repair_tip = publication::unpublished_completion_repair_tip(
         job,
         state,

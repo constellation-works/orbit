@@ -73,7 +73,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         &self,
         claim: Option<&MemberAttempt>,
     ) -> Result<PreparationPolicy, OrbitError> {
-        preparation::claim_policy(self.0, claim)
+        preparation::claim_policy(self.0.base(), claim)
     }
 
     fn task_material_fingerprint(

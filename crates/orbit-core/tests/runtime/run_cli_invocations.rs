@@ -37,7 +37,8 @@ fn insert(runtime: &OrbitRuntime, event_id: &str, body: Value) {
 }
 
 fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) {
-    let blobs = BlobStore::new(orbit_core::runtime::data_root(runtime).join("state/audit/blobs"));
+    let blobs =
+        BlobStore::new(orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs"));
     let blob = blobs.write(stdout.as_bytes()).unwrap();
     insert(
         runtime,

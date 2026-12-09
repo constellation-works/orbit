@@ -476,7 +476,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 ..Default::default()
             };
             if proc_spawn_activity_scoped {
-                populate_filesystem_policy_context(rt, &mut tool_context)?;
+                populate_filesystem_policy_context(rt.base(), &mut tool_context)?;
             }
             let capability_enforcement = match entry_point {
                 ToolEntryPoint::Cli => CapabilityEnforcement::Enforce,

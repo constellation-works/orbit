@@ -329,7 +329,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
             assert_eq!(count_target("orbit.store.friction_taxonomy_load"), 1);
 
             // Editing tags.yaml on disk must invalidate the stamped taxonomy cache immediately.
-            let tags_path = orbit_core::runtime::data_root(&fixture.runtime)
+            let tags_path = orbit_core::runtime::data_root(fixture.runtime.base())
                 .join("frictions")
                 .join("tags.yaml");
             let mut raw_tags = std::fs::read_to_string(&tags_path).unwrap();

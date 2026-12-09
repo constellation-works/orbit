@@ -57,6 +57,7 @@ use super::{ensure_distributed_mutation_available, probe_pull_contract};
 use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
+use crate::runtime::Base;
 
 /// The drain run-input key holding the owner's validation gates as its probe
 /// reported them at submission, or `null` when an older owner reported none.
@@ -409,7 +410,7 @@ pub fn submit_workspace_pull_run(
     if !allowed_crews.is_empty() {
         input[crate::runtime::engine::crew::ALLOWED_CREWS_INPUT_KEY] = json!(allowed_crews);
     }
-    let drift = gate_drift(rt, input.get(OWNER_GATES_INPUT_KEY));
+    let drift = gate_drift(rt.base(), input.get(OWNER_GATES_INPUT_KEY));
     let start_trigger = trigger.kind;
     let submitted = crate::app::run::submit_pipeline_run_with_trigger(
         rt,
@@ -430,7 +431,7 @@ pub fn submit_workspace_pull_run(
 /// Why this checkout cannot start a pull drain at all, before any owner is
 /// contacted: an owner checkout drains with plain `orbit run auto`. `None`
 /// on a replica. Surfaces that offer `--pull` show it before submission.
-pub fn pull_drain_checkout_refusal(rt: &OrbitRuntime) -> Option<OrbitError> {
+pub fn pull_drain_checkout_refusal(rt: &Base) -> Option<OrbitError> {
     (!rt.role().is_replica()).then(pull_on_owner_refusal)
 }
 
@@ -444,10 +445,10 @@ pub fn pull_gate_drift(rt: &OrbitRuntime, run_id: &str) -> Result<Option<String>
         .stores()
         .jobs()
         .get_job_run(run_id)?
-        .and_then(|run| gate_drift(rt, run.input.as_ref()?.get(OWNER_GATES_INPUT_KEY))))
+        .and_then(|run| gate_drift(rt.base(), run.input.as_ref()?.get(OWNER_GATES_INPUT_KEY))))
 }
 
-fn gate_drift(rt: &OrbitRuntime, recorded: Option<&Value>) -> Option<String> {
+fn gate_drift(rt: &Base, recorded: Option<&Value>) -> Option<String> {
     const REMEDY: &str = "copy the owner's values into this replica's `.orbit/config.toml`";
     let owner = match recorded? {
         Value::Null => {
@@ -527,7 +528,7 @@ pub(crate) fn resolve_pull_destination(
     let report = probe_pull_contract(
         transport.as_ref(),
         selector,
-        super::contract::local_review_before_pr(rt),
+        super::contract::local_review_before_pr(rt.base()),
         deadline,
     )
     .map_err(|error| match error {

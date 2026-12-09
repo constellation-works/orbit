@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
+use crate::runtime::Base;
 
 /// Task relation/dependency targets that no longer resolve to a registered
 /// task bundle — the "grandfathered" relations that make a generated task
@@ -11,9 +12,7 @@ use crate::app::doctor::*;
 /// from a bundle scan (ORB-10305). Audited from the canonical bundles and
 /// scoped to the current workspace: an edge the generated index lost is the
 /// one blocking its repair, so it is reported (and marked) rather than hidden.
-pub(in crate::app::doctor) fn doctor_check_task_relations(
-    runtime: &OrbitRuntime,
-) -> WorkspaceDoctorResult {
+pub(in crate::app::doctor) fn doctor_check_task_relations(runtime: &Base) -> WorkspaceDoctorResult {
     let workspace_id = match runtime.workspace_id() {
         Ok(id) => id,
         Err(error) => {

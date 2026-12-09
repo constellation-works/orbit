@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
 
 /// Resolve an audit sealed by a pilot comment. Older receipts contain the
 /// audit itself; new ones bind an artifact's exact bytes, so replacing an
@@ -20,7 +21,7 @@ pub(crate) fn task_pilot_audit(
     task_id: &str,
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
-    task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
+    task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         task::get_task_artifact(rt, task_id, path)
     })
 }
@@ -32,7 +33,7 @@ pub(crate) fn observe_task_pilot_audit(
     task_id: &str,
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
-    task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
+    task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         rt.stores()
             .task_artifacts()
             .observe_task_artifact(task_id, path)
@@ -41,7 +42,7 @@ pub(crate) fn observe_task_pilot_audit(
 
 /// Resolve a receipt using an aggregate's already loaded manifest.
 pub(crate) fn task_pilot_audit_with_reader(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     task_id: &str,
     receipt: CommentReceipt<'_>,
     artifact: &dyn Fn(&str) -> Result<Option<TaskArtifact>, OrbitError>,
@@ -84,7 +85,7 @@ pub(crate) fn task_pilot_audit_with(
     receipt: CommentReceipt<'_>,
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Value, OrbitError> {
-    task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
+    task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         Ok(Some(receipt_artifact(rt, task_id, path, manifest)?))
     })
 }

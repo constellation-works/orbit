@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use super::checkpoints::StepCheckpoint;
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 pub(super) fn source_repair_admission(
     runtime: &OrbitRuntime,
@@ -20,7 +21,7 @@ pub(super) fn source_repair_admission(
 }
 
 pub(super) fn final_recovery_log_tail(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
     Ok(crate::app::run::read_pipeline_worker_log(runtime, run_id)?
@@ -162,14 +163,14 @@ pub(super) fn apply_final_recovery(
 }
 
 pub(super) fn allocate_step_recovery_decision(
-    _runtime: &OrbitRuntime,
+    _runtime: &Base,
     request: &orbit_engine::StepRecoveryDecisionRequest,
 ) -> Result<Option<orbit_engine::StepRecoveryDecisionSlot>, OrbitError> {
     crate::runtime::recovery_decision::allocate(request).map(Some)
 }
 
 pub(super) fn read_step_recovery_decision(
-    _runtime: &OrbitRuntime,
+    _runtime: &Base,
     slot: &orbit_engine::StepRecoveryDecisionSlot,
 ) -> Result<orbit_engine::StepRecoveryDecisionRead, OrbitError> {
     crate::runtime::recovery_decision::read(slot)

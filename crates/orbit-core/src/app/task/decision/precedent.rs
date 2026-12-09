@@ -27,6 +27,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::base_revision::{list_blob_paths_at, read_blob_at};
+use crate::runtime::Base;
 
 const CORPUS_REL: &str = "docs/agents/corpus";
 
@@ -55,11 +56,11 @@ pub(crate) fn auto_answer_from_precedent(
     {
         return Ok(request.clone());
     }
-    let Ok(revision) = task::workspace_base_revision(rt) else {
+    let Ok(revision) = task::workspace_base_revision(rt.base()) else {
         return Ok(request.clone());
     };
-    let documents = read_corpus_decision_documents_at(rt, &revision);
-    let digests = corpus_digests_at_revision(rt, &documents, &revision);
+    let documents = read_corpus_decision_documents_at(rt.base(), &revision);
+    let digests = corpus_digests_at_revision(rt.base(), &documents, &revision);
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let option_ids = request
         .answers
@@ -160,7 +161,7 @@ pub fn reverse_decision_answer(
     request_id: &str,
     actor_label: &str,
 ) -> Result<DecisionRequest, OrbitError> {
-    ensure_operator_precedent_actor(rt, actor_label, "reverse an automation answer")?;
+    ensure_operator_precedent_actor(rt.base(), actor_label, "reverse an automation answer")?;
     let not_found = || {
         OrbitError::decision_refused(
             DecisionRefusalCode::RequestNotFound,
@@ -294,7 +295,7 @@ pub(super) fn reopen_automation_answer(
 /// when auto is turned off. The edited file is the one-line curation edit
 /// the operator commits.
 pub fn set_decision_rule_auto(
-    rt: &OrbitRuntime,
+    rt: &Base,
     rule_ref: &str,
     auto: bool,
     actor_label: &str,
@@ -319,7 +320,7 @@ pub fn set_decision_rule_auto(
 }
 
 fn ensure_operator_precedent_actor(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     actor_label: &str,
     action: &str,
 ) -> Result<(), OrbitError> {
@@ -336,11 +337,11 @@ fn ensure_operator_precedent_actor(
     Ok(())
 }
 
-fn corpus_root(rt: &OrbitRuntime) -> PathBuf {
+fn corpus_root(rt: &Base) -> PathBuf {
     rt.paths().repo_root.join(CORPUS_REL)
 }
 
-fn read_corpus_decision_documents(rt: &OrbitRuntime) -> Vec<CorpusDecisionDocument> {
+fn read_corpus_decision_documents(rt: &Base) -> Vec<CorpusDecisionDocument> {
     let dir = corpus_root(rt).join("decisions");
     let Ok(entries) = fs::read_dir(&dir) else {
         return Vec::new();
@@ -368,10 +369,7 @@ fn read_corpus_decision_documents(rt: &OrbitRuntime) -> Vec<CorpusDecisionDocume
 
 /// Decision documents at `revision`, in the same shape the working-tree
 /// read returns. A corpus absent at that revision reads as empty.
-fn read_corpus_decision_documents_at(
-    rt: &OrbitRuntime,
-    revision: &str,
-) -> Vec<CorpusDecisionDocument> {
+fn read_corpus_decision_documents_at(rt: &Base, revision: &str) -> Vec<CorpusDecisionDocument> {
     let dir = format!("{CORPUS_REL}/decisions");
     let Ok(paths) = list_blob_paths_at(&rt.paths().repo_root, revision, &dir) else {
         return Vec::new();
@@ -400,7 +398,7 @@ fn read_corpus_decision_documents_at(
 }
 
 fn corpus_digests_at_revision(
-    rt: &OrbitRuntime,
+    rt: &Base,
     documents: &[CorpusDecisionDocument],
     revision: &str,
 ) -> Vec<CorpusDigest> {
@@ -420,7 +418,7 @@ fn corpus_digests_at_revision(
     digests
 }
 
-fn locate_rule_file(rt: &OrbitRuntime, rule_ref: &str) -> Result<PathBuf, OrbitError> {
+fn locate_rule_file(rt: &Base, rule_ref: &str) -> Result<PathBuf, OrbitError> {
     let documents = read_corpus_decision_documents(rt);
     let (topic, rule_id) = rule_ref
         .split_once('/')
@@ -452,7 +450,7 @@ fn locate_rule_file(rt: &OrbitRuntime, rule_ref: &str) -> Result<PathBuf, OrbitE
 }
 
 fn corpus_digest_at_revision(
-    rt: &OrbitRuntime,
+    rt: &Base,
     revision: &str,
     dependency: &CorpusRuleDependency,
 ) -> CorpusDigest {

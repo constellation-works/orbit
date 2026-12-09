@@ -62,6 +62,7 @@ use crate::app::resident::{
     plan_default_rights_change, raise_default_rights_grant_request, save_default_rights_record,
     sync_default_rights_holder_after_commit,
 };
+use crate::runtime::Base;
 use crate::runtime::OrbitRuntime;
 use crate::{ActorIdentity, Core};
 
@@ -345,9 +346,9 @@ fn write_scalar_key_for_caller(
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     admit_config_key(key)?;
     let runtime = core.runtime();
-    let roots = config_roots(runtime);
+    let roots = config_roots(runtime.base());
     let result = write_store_conditional(
-        runtime,
+        runtime.base(),
         scope,
         init,
         if expected.is_some() {
@@ -356,7 +357,7 @@ fn write_scalar_key_for_caller(
             default_rights_fallback_lock(key)
         },
         |store| {
-            let old_value = effective_value(runtime, key)?;
+            let old_value = effective_value(runtime.base(), key)?;
             if expected.is_some_and(|expected| expected != &old_value) {
                 return Err(OrbitError::PolicyDenied(format!(
                     "consensus_lapsed: `{key}` changed since the request named its old value"
@@ -435,7 +436,7 @@ pub fn unset_key_preserving_effective(
         _ => ConfigValueSourceKind::Global,
     };
     let result = write_store_conditional(
-        runtime,
+        runtime.base(),
         scope,
         ConfigWriteInit::RequireExisting,
         FallbackLock::Hold,
@@ -448,7 +449,7 @@ pub fn unset_key_preserving_effective(
             }
             let effective = load_effective_config(
                 runtime.execution_env_policy().process_env(),
-                &config_roots(runtime),
+                &config_roots(runtime.base()),
             )?;
             let Some(entry) = effective.values().iter().find(|entry| entry.key == key) else {
                 return Ok(ConditionalEdit::Abort(ConfigUnsetRefusal {
@@ -515,7 +516,7 @@ pub fn unset_key_preserving_effective(
             if scope == ConfigScope::Workspace && !store.staged_workspace_sets_policy() {
                 return Ok(ConditionalEdit::Abort(effective_change_refusal()));
             }
-            let roots = config_roots(runtime);
+            let roots = config_roots(runtime.base());
             validate_store(&roots, scope, store)?;
             if scope == ConfigScope::Workspace {
                 let staged_value =
@@ -592,7 +593,7 @@ pub fn set_crew(
     for key in &keys {
         admit_config_key(key)?;
     }
-    let (store, old_value) = write_store(runtime, scope, init, |store| {
+    let (store, old_value) = write_store(runtime.base(), scope, init, |store| {
         let old_value = crew_value(runtime, name)?;
         for (field, value) in fields {
             let key = format!("crews.{name}.{field}");
@@ -602,7 +603,7 @@ pub fn set_crew(
                 store.set_value(&key, &toml_literal(value)?)?;
             }
         }
-        validate_store(&config_roots(runtime), scope, store)?;
+        validate_store(&config_roots(runtime.base()), scope, store)?;
         for key in &keys {
             match scope {
                 ConfigScope::Global => {
@@ -633,11 +634,14 @@ pub fn delete_crew(
     name: &str,
     scope: ConfigScope,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let (store, old_value) =
-        write_store(runtime, scope, ConfigWriteInit::RequireExisting, |store| {
+    let (store, old_value) = write_store(
+        runtime.base(),
+        scope,
+        ConfigWriteInit::RequireExisting,
+        |store| {
             let effective = load_effective_config(
                 runtime.execution_env_policy().process_env(),
-                &config_roots(runtime),
+                &config_roots(runtime.base()),
             )?;
             let referenced_by = CREW_REFERENCE_KEYS
                 .iter()
@@ -668,9 +672,10 @@ pub fn delete_crew(
                     scope.label()
                 )));
             }
-            validate_store(&config_roots(runtime), scope, store)?;
+            validate_store(&config_roots(runtime.base()), scope, store)?;
             Ok(old_value)
-        })?;
+        },
+    )?;
     write_outcome(
         runtime,
         scope,
@@ -701,7 +706,7 @@ fn validate_store(
 /// exactly what was validated. A concurrent writer of the same file waits for
 /// the lock, so neither edit erases the other.
 fn write_store<T>(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     scope: ConfigScope,
     init: ConfigWriteInit,
     edit: impl FnOnce(&mut ConfigStore) -> Result<T, OrbitError>,
@@ -722,7 +727,7 @@ fn write_store<T>(
 /// Locked config transaction whose `edit` may refuse before saving, leaving
 /// the underlying file untouched.
 fn write_store_conditional<T, R>(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
     scope: ConfigScope,
     init: ConfigWriteInit,
     fallback_lock: FallbackLock,
@@ -813,7 +818,7 @@ fn write_outcome(
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     let effective = load_effective_config(
         runtime.execution_env_policy().process_env(),
-        &config_roots(runtime),
+        &config_roots(runtime.base()),
     )?;
     let values = effective.values();
     let rows = keys

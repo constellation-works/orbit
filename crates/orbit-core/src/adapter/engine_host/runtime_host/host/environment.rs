@@ -71,7 +71,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn agent_provider_config(&self) -> std::collections::HashMap<String, String> {
-        agent::agent_provider_config(self.runtime)
+        agent::agent_provider_config(self.runtime.base())
     }
 
     fn agent_subprocess_environment(&self, required_env_vars: &[&str]) -> Vec<(String, String)> {

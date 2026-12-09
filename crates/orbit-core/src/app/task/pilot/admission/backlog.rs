@@ -28,6 +28,7 @@ use crate::app::task::TaskRecords;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
+use crate::runtime::Base;
 
 /// The trusted history events an operator decision on a hold records.
 const OPERATOR_VALIDATION_RESOLVED: &str = "operator_validation_resolved";
@@ -285,7 +286,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
 /// judges them. Ordinary admission keeps its documented `no-pilot`
 /// bypass; only the resident held-approval path calls this.
 pub(crate) fn pilot_native_hold_ignoring_pilot_skip(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     task: &Task,
     audit: &Value,
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,

@@ -45,8 +45,14 @@ struct Fixture {
 
 impl Fixture {
     fn register_channel(&self) {
-        task::register_decision_channel(&self.runtime, "email", "human:operator", "mail", vec![])
-            .unwrap();
+        task::register_decision_channel(
+            self.runtime.base(),
+            "email",
+            "human:operator",
+            "mail",
+            vec![],
+        )
+        .unwrap();
     }
 
     fn digest(&self, runtime: &OrbitRuntime) -> serde_json::Value {

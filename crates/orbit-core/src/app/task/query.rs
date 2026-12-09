@@ -291,7 +291,7 @@ pub fn host_os_backlog_warning(rt: &OrbitRuntime) -> Option<String> {
             "{} backlog task(s) need a host of another OS and will not start on this {} \
              host: {}",
             waits.len(),
-            crate::runtime::host_os(rt)
+            crate::runtime::host_os(rt.base())
                 .map_or(std::env::consts::OS, orbit_types::task::HostOs::as_str),
             waits.join("; ")
         )

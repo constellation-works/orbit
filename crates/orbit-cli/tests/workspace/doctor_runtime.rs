@@ -56,7 +56,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -
 }
 
 fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, String, bool)> {
-    orbit_core::migrate::task_bundle::audit_dangling_relations(runtime, Some(workspace_id))
+    orbit_core::migrate::task_bundle::audit_dangling_relations(runtime.base(), Some(workspace_id))
         .expect("audit relations")
         .dangling
         .into_iter()

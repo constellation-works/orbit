@@ -22,7 +22,7 @@ pub fn mint_decision_token(
     channel: &str,
     request_id: &str,
 ) -> Result<String, OrbitError> {
-    let registration = super::registration::active_registration(rt, channel)?;
+    let registration = super::registration::active_registration(rt.base(), channel)?;
     let request = crate::app::task::get_decision_request(rt, request_id)?.ok_or_else(|| {
         OrbitError::decision_refused(
             DecisionRefusalCode::RequestNotFound,

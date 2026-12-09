@@ -90,8 +90,8 @@ impl RuntimeKernel {
                 .stores()
                 .task_reservations()
                 .inspect_active_task_reservation(
-                    &workspace_orbit_dir(self),
-                    workspace_task_reservation_id(self)?.as_deref(),
+                    &workspace_orbit_dir(self.base()),
+                    workspace_task_reservation_id(self.base())?.as_deref(),
                     &reservation_id,
                 )?;
             let Some(current) = current else {
@@ -103,8 +103,8 @@ impl RuntimeKernel {
             };
             let result = self.stores().task_reservations().release_task_reservation(
                 TaskReservationReleaseParams {
-                    workspace_orbit_dir: workspace_orbit_dir(self),
-                    workspace_id: workspace_task_reservation_id(self)?,
+                    workspace_orbit_dir: workspace_orbit_dir(self.base()),
+                    workspace_id: workspace_task_reservation_id(self.base())?,
                     reservation_id: current.reservation_id.clone(),
                     release_reason: TaskReservationReleaseReason::DoctorStaleTaskLock,
                     release_metadata_json: Some(
@@ -136,8 +136,8 @@ impl RuntimeKernel {
         self.stores()
             .task_reservations()
             .inspect_active_task_reservations(
-                &workspace_orbit_dir(self),
-                workspace_task_reservation_id(self)?.as_deref(),
+                &workspace_orbit_dir(self.base()),
+                workspace_task_reservation_id(self.base())?.as_deref(),
             )
     }
 
@@ -222,8 +222,8 @@ impl RuntimeKernel {
             .stores()
             .task_reservations()
             .release_task_reservations_by_owner_run_id(TaskReservationReleaseByOwnerParams {
-                workspace_orbit_dir: workspace_orbit_dir(self),
-                workspace_id: workspace_task_reservation_id(self)?,
+                workspace_orbit_dir: workspace_orbit_dir(self.base()),
+                workspace_id: workspace_task_reservation_id(self.base())?,
                 owner_run_id: owner_run_id.to_string(),
                 release_reason,
                 release_metadata_json: Some(

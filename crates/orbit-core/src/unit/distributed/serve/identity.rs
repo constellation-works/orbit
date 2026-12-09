@@ -7,6 +7,7 @@ use orbit_types::tool::ToolSessionContext;
 use super::refusal;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Base;
 use crate::unit::distributed::contract::{session_machine_id, trusted_identity};
 
 /// The receipt this owner recorded when it admitted `claim_id`'s claim.
@@ -47,7 +48,7 @@ pub(crate) fn admission_claims(rt: &OrbitRuntime) -> Result<TaskCoordination, Or
 /// The machine this session speaks for. Required: a claim is fenced on it,
 /// so a session the transport could not attribute gets no admission.
 pub(super) fn session_caller_machine(
-    _rt: &OrbitRuntime,
+    _rt: &Base,
     session: &ToolSessionContext,
 ) -> Result<String, OrbitError> {
     session_machine_id(session).ok_or_else(|| {
@@ -60,7 +61,7 @@ pub(super) fn session_caller_machine(
 }
 
 pub(super) fn session_admission_identity(
-    rt: &OrbitRuntime,
+    rt: &Base,
     session: &ToolSessionContext,
     display_name: Option<&str>,
 ) -> Result<AdmissionIdentity, OrbitError> {

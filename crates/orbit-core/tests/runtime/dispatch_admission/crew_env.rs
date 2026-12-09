@@ -115,7 +115,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(&runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed = frictions
@@ -702,7 +702,7 @@ model = "fixture-beta"
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(&runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -804,7 +804,7 @@ model = "fixture-beta"
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(&runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
@@ -892,7 +892,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(&runtime).join("frictions"),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions

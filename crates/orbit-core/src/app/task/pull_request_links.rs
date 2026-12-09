@@ -10,7 +10,7 @@ use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM};
 use std::cell::OnceCell;
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// Fills missing `github-pr` links for one read. The remote is read at most
 /// once, and only when a ref actually lacks a link.
@@ -20,7 +20,7 @@ pub struct PullRequestLinks {
 }
 
 impl PullRequestLinks {
-    pub fn new(runtime: &OrbitRuntime) -> Self {
+    pub fn new(runtime: &Base) -> Self {
         Self {
             repo_root: runtime.paths().repo_root.clone(),
             repository: OnceCell::new(),

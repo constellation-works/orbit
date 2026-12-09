@@ -80,8 +80,8 @@ pub(super) fn admit(
     // owner and that check, not held by this before-landing
     // review; the host's own runs of the owner's gates decide those checks.
     let (owed_external_evidence, owner_owed_evidence) = split_owner_owed(
-        owed_evidence(runtime, context, &candidate.commits)?,
-        defers_linux_codeql(runtime, context),
+        owed_evidence(runtime.base(), context, &candidate.commits)?,
+        defers_linux_codeql(runtime.base(), context),
     );
     let host_validation = match (host_step, rebase) {
         (Some(step), None) => {

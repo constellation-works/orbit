@@ -87,7 +87,7 @@ impl LogFollower {
     }
 
     pub fn worker_log(&self) -> Result<Option<PipelineWorkerLogSnapshot>, OrbitError> {
-        crate::app::run::read_pipeline_worker_log(&self.runtime, &self.run_id)
+        crate::app::run::read_pipeline_worker_log(self.runtime.base(), &self.run_id)
     }
 }
 
@@ -107,7 +107,7 @@ impl<'a> Command<'a, LogSnapshot> {
                     &HashSet::new(),
                 )?;
                 let worker = if records.is_empty() {
-                    crate::app::run::read_pipeline_worker_log(rt, &run.run_id)?
+                    crate::app::run::read_pipeline_worker_log(rt.base(), &run.run_id)?
                 } else {
                     None
                 };

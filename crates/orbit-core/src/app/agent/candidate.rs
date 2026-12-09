@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 /// The shortest commit name a settlement may abbreviate to.
 const MIN_COMMIT_CHARS: usize = 7;
@@ -17,7 +17,7 @@ pub(super) struct Candidates {
 }
 
 impl Candidates {
-    pub(super) fn open(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn open(runtime: &Base) -> Self {
         Self {
             repo: git2::Repository::open(&runtime.paths().repo_root).ok(),
         }

@@ -17,6 +17,6 @@ impl TaskAgentPort for TaskPort<'_> {
     }
 
     fn task_recorded_crews(&self, task: &Task) -> Map<String, Value> {
-        task_recorded_crews(self.0, task)
+        task_recorded_crews(self.0.base(), task)
     }
 }

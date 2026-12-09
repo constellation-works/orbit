@@ -23,6 +23,7 @@ use super::experiment_horizon_at;
 use super::record::{delete_experiment as delete_experiment_record, write_experiment};
 use super::view::ExperimentView;
 use crate::OrbitRuntime;
+use crate::runtime::Base;
 
 const DRAFT: &str = "draft";
 
@@ -234,7 +235,7 @@ pub fn change_experiment(
             experiment.status = RUNNING.into();
             experiment.segment = 1;
             let mut detail = json!({ "segment": 1, "weights": weights(&record.arms) });
-            if let Some(warning) = review_derived_start_warning(rt, current) {
+            if let Some(warning) = review_derived_start_warning(rt.base(), current) {
                 detail["warnings"] = json!([warning]);
             }
             ("started", detail)
@@ -414,7 +415,7 @@ pub(crate) fn experiment_views(
 /// whose effective review policy runs no review gate. A warning only: a
 /// drain can add a review layer for its window (`run auto --review`), so
 /// the policy at start does not settle whether tasks get settlements.
-fn review_derived_start_warning(rt: &OrbitRuntime, experiment: &ExperimentRow) -> Option<String> {
+fn review_derived_start_warning(rt: &Base, experiment: &ExperimentRow) -> Option<String> {
     let metric = experiment
         .primary_metric
         .as_deref()

@@ -111,7 +111,7 @@ impl App for AttentionApp {
                     query::attention_query(runtime, input, &caller.session, resident_scope.as_ref())
                         .and_then(|response| {
                             if mint {
-                                wait_grant::with_wait_grant(runtime, response)
+                                wait_grant::with_wait_grant(runtime.base(), response)
                             } else {
                                 Ok(response)
                             }

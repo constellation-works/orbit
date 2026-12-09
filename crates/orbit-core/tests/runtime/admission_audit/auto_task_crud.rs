@@ -33,7 +33,7 @@ template:
 }
 
 fn assert_lookup_refused(runtime: &OrbitRuntime, name: &str) {
-    let shown = orbit_core::app::auto_task::auto_task_show(runtime, name);
+    let shown = orbit_core::app::auto_task::auto_task_show(runtime.base(), name);
     assert!(
         matches!(shown, Err(OrbitError::InvalidInput(_))),
         "show {name:?} must refuse the lookup before accepting it, got {shown:?}"
@@ -162,7 +162,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
         )
         .expect("fork with legacy backlog status");
         assert_eq!(
-            orbit_core::app::auto_task::auto_task_show(&runtime, &definition.name)
+            orbit_core::app::auto_task::auto_task_show(runtime.base(), &definition.name)
                 .expect("show fork")
                 .expect("fork exists")
                 .template
@@ -256,7 +256,7 @@ fn show_and_mint_reject_absolute_and_traversal_lookups() {
     orbit_core::app::auto_task::auto_task_add(&runtime, params).expect("add in-scope definition");
     orbit_core::app::auto_task::auto_task_toggle(&runtime, "chore", false)
         .expect("disable definition");
-    let shown = orbit_core::app::auto_task::auto_task_show(&runtime, "chore")
+    let shown = orbit_core::app::auto_task::auto_task_show(runtime.base(), "chore")
         .expect("show regular definition")
         .expect("regular definition is present");
     assert_eq!(shown.name, "chore");
@@ -291,7 +291,7 @@ fn show_and_mint_refuse_symlinked_definition_file() {
     )
     .expect("definition symlink");
 
-    let shown = orbit_core::app::auto_task::auto_task_show(&runtime, "local")
+    let shown = orbit_core::app::auto_task::auto_task_show(runtime.base(), "local")
         .expect("show regular sibling")
         .expect("regular sibling is present");
     assert_eq!(shown.name, "local");
@@ -323,7 +323,7 @@ fn show_and_mint_refuse_symlinked_auto_tasks_directory() {
     symlink(&outside_definitions, &definitions).expect("directory symlink");
 
     assert_lookup_refused(&runtime, "escaped");
-    let missing = orbit_core::app::auto_task::auto_task_show(&runtime, "missing");
+    let missing = orbit_core::app::auto_task::auto_task_show(runtime.base(), "missing");
     assert!(
         matches!(missing, Err(OrbitError::InvalidInput(_))),
         "a symlinked auto_tasks directory is refused before the lookup reads it, got {missing:?}"

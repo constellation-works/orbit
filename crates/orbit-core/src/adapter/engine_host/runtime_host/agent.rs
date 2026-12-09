@@ -6,11 +6,12 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::experiment;
+use crate::runtime::Base;
 use crate::runtime::engine::paths::codex_workspace_write_writable_dirs;
 use crate::unit::tag_instruction::TagInstructionFailure;
 
 pub(in crate::adapter::engine_host) fn agent_provider_config(
-    runtime: &OrbitRuntime,
+    runtime: &Base,
 ) -> std::collections::HashMap<String, String> {
     let mut config = std::collections::HashMap::new();
     let policy = runtime.codex_execution_policy();

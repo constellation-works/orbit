@@ -399,7 +399,8 @@ mod filesystem {
 use serde::Serialize;
 use std::path::PathBuf;
 
-use crate::{OrbitError, OrbitRuntime};
+use crate::OrbitError;
+use crate::runtime::Base;
 
 /// The retention applied when the caller does not choose one.
 pub const DEFAULT_DEPLOYMENT_KEEP: usize = 2;
@@ -486,7 +487,7 @@ pub struct DeploymentGcResult {
 /// executable and the deployments that built the installed or rollback
 /// bytes are always kept and never count toward `keep`.
 pub fn gc_deployments(
-    rt: &OrbitRuntime,
+    rt: &Base,
     delete: bool,
     keep: usize,
 ) -> Result<DeploymentGcResult, OrbitError> {

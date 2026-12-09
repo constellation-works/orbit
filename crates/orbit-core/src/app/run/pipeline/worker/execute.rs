@@ -18,7 +18,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     // A detached worker can outlive its submitting fixture or removed
     // checkout even while blocked inside a step, not only while polling.
     let _cwd_guard = super::cwd::WorkerCwdGuard::start(run_id)?;
-    super::start::preflight_pipeline_worker_store(rt)?;
+    super::start::preflight_pipeline_worker_store(rt.base())?;
     upgrade_handover::bind_worker_run(run_id);
     if upgrade_handover::adopts_run(rt.env(), run_id) {
         return super::start::adopt_pipeline_run(rt, run_id);
@@ -100,7 +100,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
             )));
         }
 
-        if let Err(error) = super::start::verify_routine_dispatch_workspace(rt, &run) {
+        if let Err(error) = super::start::verify_routine_dispatch_workspace(rt.base(), &run) {
             super::start::record_routine_dispatch_workspace_mismatch(rt, &run, &error);
             log_best_effort(
                 "cancel run after workspace mismatch",
@@ -144,7 +144,7 @@ fn execute_pipeline_run_now(
             Ok(outcome) => outcome,
             Err(OrbitError::JobRunStartConflict(diagnostic)) => {
                 return crate::app::run::pipeline::admission::record_deduplicated_start(
-                    rt,
+                    rt.base(),
                     run,
                     &diagnostic,
                 );
@@ -155,7 +155,7 @@ fn execute_pipeline_run_now(
         JobRunStartOutcome::Started => {}
         JobRunStartOutcome::AlreadyStarted => {
             return crate::app::run::pipeline::admission::record_deduplicated_start(
-                rt,
+                rt.base(),
                 run,
                 "this worker process had already started the run",
             );
@@ -217,7 +217,7 @@ pub(super) fn execute_started_pipeline_run(
 
         if announce_start {
             crate::runtime::record_event(
-                rt,
+                rt.base(),
                 OrbitEvent::JobRunStarted {
                     job_id: run.job_id.clone(),
                     run_id: run.run_id.clone(),

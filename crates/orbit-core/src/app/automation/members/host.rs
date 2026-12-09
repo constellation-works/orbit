@@ -29,7 +29,7 @@ impl<'a> Host<'a> {
             routine,
             trigger,
             dry_run,
-            policy: preparation::resolve_policy(runtime, Some(trigger)),
+            policy: preparation::resolve_policy(runtime.base(), Some(trigger)),
             incidents: RefCell::new(crate::app::automation::incidents::IncidentSession::new()),
             instructions: RefCell::new(BTreeMap::new()),
             owner: RefCell::new(None),
@@ -78,7 +78,7 @@ impl<'a> Host<'a> {
         if let Some(snapshot) = self.instructions.borrow().get(revision) {
             return Ok(snapshot.clone());
         }
-        let snapshot = preparation::instructions(self.runtime, revision)?;
+        let snapshot = preparation::instructions(self.runtime.base(), revision)?;
         self.instructions
             .borrow_mut()
             .insert(revision.to_string(), snapshot.clone());

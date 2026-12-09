@@ -137,13 +137,13 @@ fn the_shipped_cycle_policy_carries_the_auto_task_right_to_one_approved_edit() {
         let held = fx.agent_call(ADD, add_input.clone()).unwrap_err();
         assert!(held.contains("consensus_held"), "{held}");
         assert!(
-            auto_task_show(&fx.runtime, "resident-example")
+            auto_task_show(fx.runtime.base(), "resident-example")
                 .unwrap()
                 .is_none()
         );
         approve_named(&fx, &held);
         fx.agent_call(ADD, add_input.clone()).unwrap();
-        let added = auto_task_show(&fx.runtime, "resident-example")
+        let added = auto_task_show(fx.runtime.base(), "resident-example")
             .unwrap()
             .expect("the approved add applied");
         assert_eq!(added.description, "Added by the resident");
@@ -155,7 +155,7 @@ fn the_shipped_cycle_policy_carries_the_auto_task_right_to_one_approved_edit() {
         assert!(held.contains("consensus_held"), "{held}");
         approve_named(&fx, &held);
         fx.agent_call(UPDATE, update_input.clone()).unwrap();
-        let updated = auto_task_show(&fx.runtime, "resident-example")
+        let updated = auto_task_show(fx.runtime.base(), "resident-example")
             .unwrap()
             .unwrap();
         assert_eq!(updated.description, "Updated by the resident");
@@ -184,7 +184,7 @@ fn the_shipped_cycle_policy_carries_the_auto_task_right_to_one_approved_edit() {
         );
     });
     assert!(
-        auto_task_show(&fx.runtime, "resident-example")
+        auto_task_show(fx.runtime.base(), "resident-example")
             .unwrap()
             .is_some_and(|definition| definition.enabled)
     );

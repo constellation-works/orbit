@@ -417,7 +417,7 @@ pub(crate) fn admit_ci_rerun(
                 &auth,
                 handoff_id,
                 plan,
-                crate::runtime::pr_config(rt).ci_infrastructure_retry,
+                crate::runtime::pr_config(rt.base()).ci_infrastructure_retry,
                 now_ms,
             );
     }
@@ -436,7 +436,7 @@ pub(crate) fn admit_ci_rerun(
         let admitted = decide_ci_rerun_with_policy(
             &task::get_task_history(rt, primary)?,
             plan,
-            crate::runtime::pr_config(rt).ci_infrastructure_retry,
+            crate::runtime::pr_config(rt.base()).ci_infrastructure_retry,
             now_ms,
         );
         if matches!(admitted, CiRerunAdmission::Reserved) {

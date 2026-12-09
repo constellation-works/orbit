@@ -1,4 +1,4 @@
-//! Base-layer accessors on [`RuntimeKernel`].
+//! Base-layer accessors: [`Base`] methods and the [`RuntimeKernel`] forwarders to them.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -13,6 +13,7 @@ use super::actor::ActorIdentity;
 use super::config::OrbitRuntimeSettings;
 use super::event::EventLog;
 use crate::RuntimeKernel;
+use crate::base::Base;
 use crate::base::binding::WorkspaceRuntimeBinding;
 use crate::base::config::validated_runtime_config_path;
 
@@ -47,22 +48,42 @@ impl RuntimeKernel {
     }
 }
 
+impl Base {
+    pub fn actor_label(&self) -> &str {
+        self.actor().label.as_str()
+    }
+
+    pub fn policy_engine(&self) -> &orbit_policy::PolicyEngine {
+        self.policy()
+    }
+
+    /// The immutable environment supplied by composition.
+    pub fn env(&self) -> &orbit_common::Env {
+        self.execution_env_policy().process_env()
+    }
+
+    /// Whether the composition layer opened this runtime for a workspace the
+    /// caller named explicitly, rather than one discovered from the cwd.
+    pub fn workspace_explicitly_selected(&self) -> bool {
+        self.workspace_explicitly_selected
+    }
+}
+
 impl RuntimeKernel {
     pub fn actor(&self) -> &ActorIdentity {
         self.base().actor()
     }
 
     pub fn actor_label(&self) -> &str {
-        self.base().actor().label.as_str()
+        self.base().actor_label()
     }
 
     pub fn policy_engine(&self) -> &orbit_policy::PolicyEngine {
-        self.base().policy()
+        self.base().policy_engine()
     }
 
-    /// The immutable environment supplied by composition.
     pub fn env(&self) -> &orbit_common::Env {
-        self.base().execution_env_policy().process_env()
+        self.base().env()
     }
 
     /// Resolved workspace paths. `pub` for the command surfaces extracted to
@@ -75,10 +96,8 @@ impl RuntimeKernel {
         self.shared_root_path()
     }
 
-    /// Whether the composition layer opened this runtime for a workspace the
-    /// caller named explicitly, rather than one discovered from the cwd.
     pub fn workspace_explicitly_selected(&self) -> bool {
-        self.base().workspace_explicitly_selected
+        self.base().workspace_explicitly_selected()
     }
 
     /// Record that this runtime's workspace was explicitly selected. Only
@@ -89,7 +108,7 @@ impl RuntimeKernel {
     }
 
     pub(crate) fn shared_root_path(&self) -> &Path {
-        self.base().shared_root()
+        self.base().shared_root_path()
     }
 
     pub fn execution_env_policy(&self) -> &orbit_config::ExecutionEnvPolicy {
@@ -101,44 +120,15 @@ impl RuntimeKernel {
     }
 }
 
-impl RuntimeKernel {
-    /// Returns at most `limit` recent in-process session events, newest first.
-    /// The log retains only the newest
-    /// [`event::SESSION_EVENT_CAPACITY`](crate::base::event::SESSION_EVENT_CAPACITY) events;
-    /// session IDs remain stable when older events are discarded. Only returned events are cloned.
-    /// The log is empty at startup and discarded on exit. For the persistent CLI audit log,
-    /// see `OrbitRuntime::list_audit_events`.
-    pub fn list_session_events(&self, limit: usize) -> Result<Vec<Audit>, OrbitError> {
-        let audits = self
-            .base()
-            .event_log
-            .recent(limit)
-            .into_iter()
-            .map(|(id, event)| orbit_event_to_audit(id, event))
-            .collect();
-        Ok(audits)
-    }
-
-    pub fn shared_root(&self) -> PathBuf {
-        self.base().shared_root().to_path_buf()
-    }
-
-    pub fn local_root(&self) -> PathBuf {
-        self.base().local_root().to_path_buf()
-    }
-
+impl Base {
     pub fn data_root(&self) -> PathBuf {
         self.shared_root()
-    }
-
-    pub fn global_root(&self) -> PathBuf {
-        self.base().global_root().to_path_buf()
     }
 
     /// Higher-level workspace metadata used to construct this runtime, when
     /// the caller supplied an authoritative binding.
     pub fn workspace_runtime_binding(&self) -> Option<&WorkspaceRuntimeBinding> {
-        self.base().workspace_binding.as_deref()
+        self.workspace_binding.as_deref()
     }
 
     /// Ship mode an unattended drain delivers in.
@@ -156,7 +146,6 @@ impl RuntimeKernel {
     /// checkout directory's name, never an internal id.
     pub fn workspace_label(&self) -> String {
         let repo_root = self
-            .base()
             .workspace_binding
             .as_deref()
             .map_or(self.paths().repo_root.as_path(), |binding| {
@@ -180,7 +169,62 @@ impl RuntimeKernel {
     }
 
     pub fn persistence_config_json(&self) -> Value {
-        self.base().persistence().as_json_value()
+        self.persistence().as_json_value()
+    }
+}
+
+impl RuntimeKernel {
+    /// Returns at most `limit` recent in-process session events, newest first.
+    /// The log retains only the newest
+    /// [`event::SESSION_EVENT_CAPACITY`](crate::base::event::SESSION_EVENT_CAPACITY) events;
+    /// session IDs remain stable when older events are discarded. Only returned events are cloned.
+    /// The log is empty at startup and discarded on exit. For the persistent CLI audit log,
+    /// see `OrbitRuntime::list_audit_events`.
+    pub fn list_session_events(&self, limit: usize) -> Result<Vec<Audit>, OrbitError> {
+        let audits = self
+            .base()
+            .event_log
+            .recent(limit)
+            .into_iter()
+            .map(|(id, event)| orbit_event_to_audit(id, event))
+            .collect();
+        Ok(audits)
+    }
+
+    pub fn shared_root(&self) -> PathBuf {
+        self.base().shared_root()
+    }
+
+    pub fn local_root(&self) -> PathBuf {
+        self.base().local_root()
+    }
+
+    pub fn data_root(&self) -> PathBuf {
+        self.base().data_root()
+    }
+
+    pub fn global_root(&self) -> PathBuf {
+        self.base().global_root()
+    }
+
+    pub fn workspace_runtime_binding(&self) -> Option<&WorkspaceRuntimeBinding> {
+        self.base().workspace_runtime_binding()
+    }
+
+    pub fn automatic_delivery_ship_mode(&self) -> ShipMode {
+        self.base().automatic_delivery_ship_mode()
+    }
+
+    pub fn workspace_label(&self) -> String {
+        self.base().workspace_label()
+    }
+
+    pub fn config_path(&self) -> Result<PathBuf, OrbitError> {
+        self.base().config_path()
+    }
+
+    pub fn persistence_config_json(&self) -> Value {
+        self.base().persistence_config_json()
     }
 
     /// Whether an entry exists at the configured lexical search index path.
