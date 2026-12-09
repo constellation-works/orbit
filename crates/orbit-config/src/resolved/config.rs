@@ -377,6 +377,9 @@ impl ResolvedConfig {
             deprecated_keys: deprecated_keys_present(&document),
         };
         if options.emit_compatibility_warnings {
+            // A standalone document has no layered loader to report its
+            // unknown keys, so the retired ones surface here (once per file).
+            crate::unknown::warn_unknown_keys(&document, config_path);
             compatibility_keys.warn(config_path);
         }
 
