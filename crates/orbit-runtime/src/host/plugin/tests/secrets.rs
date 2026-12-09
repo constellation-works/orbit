@@ -398,3 +398,158 @@ fn concurrent_first_writers_publish_ancestor_chain() {
         "second writer syncs every ancestor through the global root"
     );
 }
+
+/// ORB-34138: a destination leaf swapped to a symlink after the initial read
+/// is refused before staging, leaving the link, its referent, and the store
+/// directory intact without a timing race.
+#[cfg(unix)]
+#[test]
+fn staging_refuses_destination_leaf_symlink_leaving_link_and_referent_intact() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    struct ClearWriteObserver;
+    impl Drop for ClearWriteObserver {
+        fn drop(&mut self) {
+            crate::host::plugin::secrets::observe_secret_write(None);
+        }
+    }
+
+    let _clear = ClearWriteObserver;
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = PluginSecretStore::new(root.path());
+    let dir = plugin_secret_store_dir(root.path());
+    let file = dir.join("demo.json");
+
+    let assert_no_staging_leftovers = || {
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read secret dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert!(
+            entries.iter().all(|name| !name.ends_with(".tmp")),
+            "staging left temp files behind: {entries:?}"
+        );
+    };
+
+    // 1. First write: destination absent at read, swapped to a symlink to an
+    //    existing referent immediately before staging.
+    let outside_first = root.path().join("outside-first.txt");
+    std::fs::write(&outside_first, "referent-first").expect("write first referent");
+    let planted_first = outside_first.clone();
+    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+        symlink(&planted_first, target).expect("plant first-write symlink");
+    })));
+    let err = store
+        .put("demo", "token", &value("s3cret-first"))
+        .expect_err("first write to symlinked leaf must be refused")
+        .to_string();
+    crate::host::plugin::secrets::observe_secret_write(None);
+    assert!(err.contains("symlink"), "expected symlink refusal: {err}");
+    assert!(
+        !err.contains("s3cret-first"),
+        "refusal must not echo secret value: {err}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .expect("symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "destination symlink must remain intact"
+    );
+    assert_eq!(
+        std::fs::read_link(&file).expect("read symlink"),
+        outside_first
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside_first).expect("read referent"),
+        "referent-first"
+    );
+    assert_no_staging_leftovers();
+
+    // 2. Dangling symlink at staging time is also refused and stays dangling.
+    std::fs::remove_file(&file).expect("remove first symlink");
+    let dangling_target = root.path().join("does-not-exist");
+    let planted_dangling = dangling_target.clone();
+    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+        symlink(&planted_dangling, target).expect("plant dangling symlink");
+    })));
+    let err = store
+        .put("demo", "token", &value("s3cret-dangling"))
+        .expect_err("dangling symlink leaf must be refused")
+        .to_string();
+    crate::host::plugin::secrets::observe_secret_write(None);
+    assert!(err.contains("symlink"), "expected symlink refusal: {err}");
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .expect("dangling symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "dangling symlink must remain intact"
+    );
+    assert!(
+        std::fs::symlink_metadata(&dangling_target).is_err(),
+        "dangling referent must not be created"
+    );
+    assert_no_staging_leftovers();
+
+    // 3. Normal first write succeeds atomically at 0o600 after removing the link.
+    std::fs::remove_file(&file).expect("remove dangling symlink");
+    let v1 = store
+        .put("demo", "token", &value("v1"))
+        .expect("normal first write succeeds");
+    assert_eq!(
+        std::fs::metadata(&file)
+            .expect("file metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        store
+            .get("demo", "token")
+            .expect("get v1")
+            .expect("stored v1")
+            .value
+            .expose(),
+        "v1"
+    );
+
+    // 4. Compare-and-swap replacement: regular file read at v1, swapped to a
+    //    symlink before staging.
+    let outside_swap = root.path().join("outside-swap.txt");
+    std::fs::write(&outside_swap, "referent-swap").expect("write swap referent");
+    let planted_swap = outside_swap.clone();
+    crate::host::plugin::secrets::observe_secret_write(Some(Box::new(move |target| {
+        std::fs::remove_file(target).expect("remove regular target before symlink");
+        symlink(&planted_swap, target).expect("plant swap symlink");
+    })));
+    let err = store
+        .compare_and_swap("demo", "token", &value("v2-secret"), Some(&v1))
+        .expect_err("swap to symlinked leaf must be refused")
+        .to_string();
+    crate::host::plugin::secrets::observe_secret_write(None);
+    assert!(err.contains("symlink"), "expected symlink refusal: {err}");
+    assert!(
+        !err.contains("v2-secret"),
+        "refusal must not echo secret value: {err}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .expect("swap symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "swap symlink must remain intact"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside_swap).expect("read swap referent"),
+        "referent-swap"
+    );
+    assert_no_staging_leftovers();
+}

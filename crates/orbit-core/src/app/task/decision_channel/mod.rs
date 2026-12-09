@@ -61,6 +61,8 @@ pub use model::DecisionDigest;
 #[cfg(feature = "test-support")]
 pub use registration::register_decision_channel;
 #[cfg(feature = "test-support")]
+pub use store::with_decision_channel_store_write_hook;
+#[cfg(feature = "test-support")]
 pub use submission::submit_decision_via_channel_with_resolver;
 #[cfg(feature = "test-support")]
 pub use token::mint_decision_token;

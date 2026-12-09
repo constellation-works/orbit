@@ -1992,6 +1992,130 @@ fn unsafe_store_refusals() {
     );
 }
 
+/// ORB-34138: a decision-channel store leaf swapped to a symlink after the
+/// initial read is refused at staging time, leaving the link, its referent,
+/// and the store directory intact without a timing race.
+fn a_symlinked_decision_channel_store_leaf_at_staging_is_refused() {
+    #[cfg(unix)]
+    staging_symlink_refusal();
+}
+
+#[cfg(unix)]
+fn staging_symlink_refusal() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    const REFUSED: &str = "refusing the decision channel store";
+    const CANARY: &str = "canary-decision-channel-referent";
+
+    let fx = fixture();
+    let store = fx.global.join("state/decision-channels");
+    let file = store.join("channels.json");
+
+    let assert_no_staging_leftovers = || {
+        let entries: Vec<String> = std::fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.iter().all(|name| !name.ends_with(".tmp")),
+            "staging left temp files behind: {entries:?}"
+        );
+    };
+
+    // 1. First write (`register_decision_channel`): `channels.json` is absent
+    //    at read, then swapped to a symlink immediately before staging.
+    let outside_first = fx.global.join("outside-first-channels.json");
+    std::fs::write(&outside_first, CANARY).unwrap();
+    let planted_first = outside_first.clone();
+    let error = orbit_core::test_support::with_decision_channel_store_write_hook(
+        move |target| {
+            symlink(&planted_first, target).unwrap();
+        },
+        || {
+            refusal(
+                task::register_decision_channel(
+                    &fx.runtime,
+                    CHANNEL,
+                    HUMAN,
+                    PLUGIN,
+                    vec![SENDER.to_string()],
+                ),
+                REFUSED,
+            )
+        },
+    );
+    assert!(error.contains("is a symlink"), "{error}");
+    assert!(!error.contains(CANARY), "refusal leaked contents: {error}");
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "destination symlink must remain intact"
+    );
+    assert_eq!(std::fs::read_link(&file).unwrap(), outside_first);
+    assert_eq!(std::fs::read_to_string(&outside_first).unwrap(), CANARY);
+    assert_no_staging_leftovers();
+
+    // 2. Normal first registration succeeds atomically at 0o600 after removing
+    //    the symlink.
+    std::fs::remove_file(&file).unwrap();
+    let registered = task::register_decision_channel(
+        &fx.runtime,
+        CHANNEL,
+        HUMAN,
+        PLUGIN,
+        vec![SENDER.to_string()],
+    )
+    .unwrap();
+    assert_eq!(registered.epoch, 1);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let saved_channels = std::fs::read(&file).unwrap();
+
+    // 3. Replacement write (`rotate_decision_channel_key`): regular file read,
+    //    then swapped to a symlink immediately before staging.
+    let outside_rotate = fx.global.join("outside-rotate-channels.json");
+    std::fs::write(&outside_rotate, CANARY).unwrap();
+    let planted_rotate = outside_rotate.clone();
+    let error = orbit_core::test_support::with_decision_channel_store_write_hook(
+        move |target| {
+            std::fs::remove_file(target).unwrap();
+            symlink(&planted_rotate, target).unwrap();
+        },
+        || {
+            refusal(
+                task::rotate_decision_channel_key(&fx.runtime, CHANNEL),
+                REFUSED,
+            )
+        },
+    );
+    assert!(error.contains("is a symlink"), "{error}");
+    assert!(!error.contains(CANARY), "refusal leaked contents: {error}");
+    assert!(
+        std::fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "rotation symlink must remain intact"
+    );
+    assert_eq!(std::fs::read_to_string(&outside_rotate).unwrap(), CANARY);
+    assert_no_staging_leftovers();
+
+    // 4. Restoring the regular file allows normal atomic replacement rotation.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, &saved_channels).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let rotated = task::rotate_decision_channel_key(&fx.runtime, CHANNEL).unwrap();
+    assert_eq!(rotated.epoch, 2);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     a_slow_decision_task_report_does_not_hold_the_channel_store_lock,
@@ -2020,4 +2144,5 @@ crate::scenario_table!(
     a_channel_requiring_dkim_refuses_a_submission_without_a_raw_message,
     a_masked_decision_channel_store_refuses_instead_of_reading_as_empty,
     an_unsafe_decision_channel_store_refuses_before_parsing_keys,
+    a_symlinked_decision_channel_store_leaf_at_staging_is_refused,
 );

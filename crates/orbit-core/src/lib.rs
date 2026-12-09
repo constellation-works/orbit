@@ -146,9 +146,9 @@ pub mod test_support {
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     pub use crate::app::task::install_candidate_selection_checkpoint;
     pub use crate::app::task::{
-        with_decision_answer_checkpoint, with_decision_dkim_resolver,
-        with_decision_raise_checkpoint, with_handoff_landing_lock_probe,
-        with_handoff_landing_merge_checkpoint,
+        with_decision_answer_checkpoint, with_decision_channel_store_write_hook,
+        with_decision_dkim_resolver, with_decision_raise_checkpoint,
+        with_handoff_landing_lock_probe, with_handoff_landing_merge_checkpoint,
     };
     /// Fail this thread's next managed auto-task manifest digest write.
     use crate::migrate::tool_name::plugin_manifest_publish_hook as publish_hook;

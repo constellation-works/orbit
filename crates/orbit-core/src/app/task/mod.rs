@@ -594,7 +594,7 @@ pub use decision_channel::{
     list_decision_channels, mint_decision_token, register_decision_channel,
     register_decision_channel_with_dkim_requirement, revoke_decision_channel,
     rotate_decision_channel_key, submit_decision_via_channel,
-    submit_decision_via_channel_with_resolver,
+    submit_decision_via_channel_with_resolver, with_decision_channel_store_write_hook,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

@@ -6,7 +6,7 @@ The production Clippy pass in `make ci-lint` disallows `std::fs::create_dir_all`
 |---|---|
 | Orbit-owned directory | `create_private_dir_all`, or `create_private_dir` for exclusive creation. Owner-only on Unix regardless of umask; existing modes are left alone. If the owner-only mode cannot be set and mkdir did not already produce it, `create_private_dir` removes the directory it created and returns the error. |
 | Replace a durable file | `atomic_write_text` / `atomic_write_bytes`: stage a sibling, sync, rename, sync the parent. Permissions are preserved. |
-| Replace a durable secret-bearing file | `atomic_write_private_text` / `atomic_write_private_bytes`: as above, but on Unix the file is `0600` even when it replaces a broader-mode file. Other platforms apply no private mode. Secret stores use these; do not hand-roll the stage and rename. |
+| Replace a durable secret-bearing file | `atomic_write_private_text` / `atomic_write_private_bytes` (or `*_no_follow` when refusing a symlinked destination leaf at staging time): as above, but on Unix the file is `0600` even when it replaces a broader-mode file. Other platforms apply no private mode. Secret stores use `*_no_follow`; do not hand-roll the stage and rename. |
 | Validate between staging and commit | `StagedTextFile`; dropping an uncommitted stage removes it. |
 | New private file, exclusively | `write_new_private_text`: stage and sync a sibling, then hard-link it into place, failing if the path exists. The path never holds partial content. On Unix the file is `0600`; other platforms apply no private mode. |
 | Deliberate new-file or disposable write (not atomic) | `write_text_with_parent` |
