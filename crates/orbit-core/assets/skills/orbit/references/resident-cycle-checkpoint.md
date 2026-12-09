@@ -55,12 +55,15 @@ for an act that needs a right this cycle lacks:
   choice alone.
 - A warn lasts 72 hours from its last post. Re-post one that still stands when
   its ask changes and at least once a day; one you stop re-posting lapses.
-- Record each warn you post or re-post as an `actions[]` entry of kind `warn`
-  (`subject` its dedupe key, `ref` its title) and each blocked reason you carry
-  as kind `blocked` (`subject` the task id, `ref` the reason). Core counts the
-  checkpoints in a row that repeat an entry and lists it in `standing_warns`;
-  three with no change escalate it once, per [A warn that keeps
-  standing](resident-cycle-escalate.md#a-warn-that-keeps-standing).
+- Record each warn that still stands in every checkpoint, re-posted this cycle
+  or not, as an `actions[]` entry of kind `warn` (`subject` its dedupe key,
+  `ref` its title), and each blocked reason you carry as kind `blocked`
+  (`subject` the task id, `ref` the reason). A checkpoint without the entry is
+  a gap that restarts the count, so skipping it between daily re-posts hides
+  the repeat.
+- Core counts the checkpoints in a row that repeat an entry and lists it in
+  `standing_warns`; three with no change escalate it once, per [A warn that
+  keeps standing](resident-cycle-escalate.md#a-warn-that-keeps-standing).
 - Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches

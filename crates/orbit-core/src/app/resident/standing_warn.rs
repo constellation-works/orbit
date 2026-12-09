@@ -7,10 +7,12 @@
 //! checkpoints is one restatement per cycle. Once [`RESTATED_BEFORE_ESCALATION`]
 //! checkpoints in a row carry it, the brief tells the next cycle to escalate
 //! it once. The cycle records that as a [`ESCALATION_KIND`] action on the same
-//! subject, which ends the duty while the wording stands; a changed wording
-//! is a new ask and starts again. A warn about a pull request that already has
-//! an open landing-stop request is [`State::Covered`]: the cycle cites that
-//! request in a `warn-covered` action instead of raising a second one.
+//! subject, with or without repeating the warn, which ends the duty while the
+//! wording stands; a changed wording is a new ask and starts again. A crashed
+//! cycle's `incomplete` checkpoint is skipped, not a gap. A warn about a pull
+//! request that already has an open landing-stop request is
+//! [`State::Covered`]: the cycle cites that request in a `warn-covered`
+//! action instead of raising a second one.
 
 use orbit_common::OrbitError;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeEvidence, NoticeKind};
@@ -132,8 +134,20 @@ impl StandingWarns<'_> {
 
 /// The asks the newest checkpoint restates and how many checkpoints in a row
 /// have carried each with the same wording. `checkpoints` is oldest first.
+///
+/// A synthesized `incomplete` checkpoint (a crashed or timed-out cycle) says
+/// nothing about any ask, so it neither counts nor ends a streak. A checkpoint
+/// that records [`ESCALATION_KIND`] for a subject without repeating the
+/// `warn`/`blocked` entry is the escalation cycle: it neither counts nor ends
+/// the streak either, and it marks the ask escalated when the checkpoints
+/// before it carry the same wording.
 fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
-    let Some((newest, earlier)) = checkpoints.split_last() else {
+    let observed: Vec<&ResidentCheckpoint> = checkpoints
+        .iter()
+        .copied()
+        .filter(|checkpoint| checkpoint.outcome != "incomplete")
+        .collect();
+    let Some((newest, earlier)) = observed.split_last() else {
         return Vec::new();
     };
     let mut found: Vec<Standing> = Vec::new();
@@ -155,24 +169,42 @@ fn standing(checkpoints: &[&ResidentCheckpoint]) -> Vec<Standing> {
                     && other.reference.clone().unwrap_or_default() == reason
             })
         };
-        let streak: Vec<&&ResidentCheckpoint> = std::iter::once(newest)
-            .chain(earlier.iter().rev())
-            .take_while(|checkpoint| carries(checkpoint))
-            .collect();
-        let escalated_in = streak
-            .iter()
-            .find(|checkpoint| {
-                checkpoint
-                    .actions
-                    .iter()
-                    .any(|other| other.kind == ESCALATION_KIND && other.subject == action.subject)
-            })
-            .map(|checkpoint| checkpoint.cycle.clone());
+        let states_ask = |checkpoint: &ResidentCheckpoint| {
+            checkpoint
+                .actions
+                .iter()
+                .any(|other| other.kind == action.kind && other.subject == action.subject)
+        };
+        let escalates = |checkpoint: &ResidentCheckpoint| {
+            checkpoint
+                .actions
+                .iter()
+                .any(|other| other.kind == ESCALATION_KIND && other.subject == action.subject)
+        };
+        let mut cycles = 0;
+        let mut escalated_in: Option<String> = None;
+        // An escalation-only checkpoint counts once a carrying one stands
+        // before it: the ask it escalated is then the one still restated.
+        let mut pending: Option<String> = None;
+        for checkpoint in std::iter::once(newest).chain(earlier.iter().rev()) {
+            if carries(checkpoint) {
+                cycles += 1;
+                if escalated_in.is_none() {
+                    escalated_in = pending
+                        .take()
+                        .or_else(|| escalates(checkpoint).then(|| checkpoint.cycle.clone()));
+                }
+            } else if !states_ask(checkpoint) && escalates(checkpoint) {
+                pending.get_or_insert_with(|| checkpoint.cycle.clone());
+            } else {
+                break;
+            }
+        }
         found.push(Standing {
             kind: action.kind.clone(),
             subject: action.subject.clone(),
             reason,
-            cycles: streak.len(),
+            cycles,
             pull_request: None,
             escalated_in,
         });

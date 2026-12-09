@@ -140,6 +140,134 @@ fn a_warn_restated_for_three_checkpoints_escalates_once() {
     assert_eq!(only(&after)["restated_checkpoints"], 1);
 }
 
+/// A cycle that begins and dies before it writes a checkpoint; the next
+/// cycle's begin synthesizes its `incomplete` checkpoint.
+fn crashed_cycle(fx: &Fixture, mandate: &str, index: i64) {
+    fx.update_task(
+        mandate,
+        TaskUpdateParams {
+            comment: Some(format!("Operator note {index}.")),
+            ..Default::default()
+        },
+    );
+    let run = fx.cycle_run(mandate, &format!("standing-warn-{index}"));
+    fx.begin_cycle(&run, Utc::now() + Duration::hours(3 * index));
+    fx.stop_run(&run, JobRunState::Failed);
+}
+
+#[test]
+fn an_escalation_recorded_without_the_warn_is_still_escalated_later() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_escalation_recorded_without_the_warn_is_still_escalated_later",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    // The escalation cycle records only `warn-escalation` (the incident
+    // fallback re-posts under another key instead of repeating the warn).
+    let fourth = cycle(
+        &fx,
+        &mandate,
+        4,
+        &[(
+            "warn-escalation",
+            key.as_str(),
+            "resident:escalated:pr-13627",
+        )],
+    );
+    assert_eq!(only(&fourth)["state"], "escalate", "{fourth}");
+
+    // Three more checkpoints restate the unchanged ask: still escalated.
+    assert_eq!(cycle(&fx, &mandate, 5, &[warn]), json!([]));
+    for index in 6..=8 {
+        let later = cycle(&fx, &mandate, index, &[warn]);
+        assert_eq!(only(&later)["state"], "escalated", "{later}");
+    }
+
+    // A reworded ask is a new ask and counts from one again.
+    let reworded = ("warn", key.as_str(), "Merge #13627 after the rerun");
+    cycle(&fx, &mandate, 9, &[reworded]);
+    let after = cycle(&fx, &mandate, 10, &[reworded]);
+    assert_eq!(only(&after)["state"], "restated", "{after}");
+    assert_eq!(only(&after)["restated_checkpoints"], 1);
+}
+
+#[test]
+fn an_escalation_only_checkpoint_does_not_escalate_a_reworded_ask() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_escalation_only_checkpoint_does_not_escalate_a_reworded_ask",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+    let reworded = ("warn", key.as_str(), "Merge #13627 after the rerun");
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    cycle(
+        &fx,
+        &mandate,
+        4,
+        &[("warn-escalation", key.as_str(), "DR-example")],
+    );
+    cycle(&fx, &mandate, 5, &[reworded]);
+    let sixth = cycle(&fx, &mandate, 6, &[reworded]);
+    assert_eq!(only(&sixth)["state"], "restated", "{sixth}");
+    assert_eq!(only(&sixth)["restated_checkpoints"], 1);
+    cycle(&fx, &mandate, 7, &[reworded]);
+    let eighth = cycle(&fx, &mandate, 8, &[reworded]);
+    assert_eq!(only(&eighth)["state"], "escalate", "{eighth}");
+}
+
+#[test]
+fn an_incomplete_checkpoint_after_escalation_keeps_the_ask_escalated() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::standing_warn::an_incomplete_checkpoint_after_escalation_keeps_the_ask_escalated",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let mandate = mandate(&fx);
+    let key = warn_key(&mandate);
+    let warn = ("warn", key.as_str(), ASK);
+
+    for index in 1..=3 {
+        cycle(&fx, &mandate, index, &[warn]);
+    }
+    cycle(
+        &fx,
+        &mandate,
+        4,
+        &[warn, ("warn-escalation", key.as_str(), "DR-example")],
+    );
+    crashed_cycle(&fx, &mandate, 5);
+
+    // The recovery cycle sees the synthesized `incomplete` checkpoint, and
+    // it neither drops the escalation nor ends the streak.
+    for index in 6..=9 {
+        let later = cycle(&fx, &mandate, index, &[warn]);
+        assert_eq!(only(&later)["state"], "escalated", "{later}");
+    }
+
+    // A reworded ask is a new ask and counts from one again.
+    let reworded = ("warn", key.as_str(), "Merge #13627 after the rerun");
+    cycle(&fx, &mandate, 10, &[reworded]);
+    let after = cycle(&fx, &mandate, 11, &[reworded]);
+    assert_eq!(only(&after)["state"], "restated", "{after}");
+    assert_eq!(only(&after)["restated_checkpoints"], 1);
+}
+
 #[test]
 fn a_blocked_reason_counts_and_a_gap_resets_the_count() {
     if !crate::dispatch_admission::isolated(
