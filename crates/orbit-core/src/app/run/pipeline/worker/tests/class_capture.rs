@@ -71,7 +71,7 @@ fn persisted_run(runtime: &OrbitRuntime, job: &str, input: Value) -> JobRun {
         .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
         .expect("insert run");
     crate::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
     )
@@ -88,7 +88,11 @@ fn admitted(
 ) -> Value {
     let mut input = json!({ "task_ids": [task_id] });
     crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
-        runtime, job, &mut input, parent, retried,
+        runtime.stored(),
+        job,
+        &mut input,
+        parent,
+        retried,
     );
     input
 }
@@ -147,7 +151,9 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     );
     let child = persisted_run(&runtime, "task_pr_pipeline", child_input);
     let class = crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-        &runtime, &child, false,
+        runtime.stored(),
+        &child,
+        false,
     )
     .expect("a delivery run has a class");
     assert_eq!(class.work_class, "auto-task:docs-audit");
@@ -170,7 +176,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
         "task_id": task.id, "work_class": "no-diff", "admitted_at": Utc::now(), "resumed": false,
     });
     crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
-        &runtime,
+        runtime.stored(),
         "task_auto_pipeline",
         &mut forged,
         None,
@@ -181,7 +187,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     // A resume keeps the class it carries and is marked for exclusion.
     let mut resumed = parent_input.clone();
     crate::app::run::pipeline::worker::class_capture::install_resource_class_admission(
-        &runtime,
+        runtime.stored(),
         "task_auto_pipeline",
         &mut resumed,
         None,
@@ -207,14 +213,18 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
         .expect("insert retry");
     assert!(
         crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-            &runtime, &retried, false
+            runtime.stored(),
+            &retried,
+            false
         )
         .unwrap()
         .resumed
     );
     assert!(
         crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-            &runtime, &parent, true
+            runtime.stored(),
+            &parent,
+            true
         )
         .unwrap()
         .resumed,
@@ -229,7 +239,9 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     );
     assert!(
         crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
-            &runtime, &pilot, false
+            runtime.stored(),
+            &pilot,
+            false
         )
         .is_none()
     );
@@ -272,7 +284,10 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
         .finish();
     let sampler = tracing::subscriber::with_default(subscriber, || {
         crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in(
-            &runtime, None, &run, false,
+            runtime.stored(),
+            None,
+            &run,
+            false,
         )
     });
     assert!(sampler.is_none());
@@ -306,7 +321,10 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
         WorkerScopeCgroup::from_proc_cgroup(&format!("0::/{path}\n"), &root.path().join("cgroup"));
     drop(
         crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in(
-            &runtime, scope, &run, false,
+            runtime.stored(),
+            scope,
+            &run,
+            false,
         )
         .expect("a scoped delivery samples"),
     );

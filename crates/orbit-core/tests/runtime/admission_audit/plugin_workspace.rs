@@ -36,7 +36,7 @@ fn failed_workspace_enable_keeps_the_previous_disabled_toggle() {
     .expect("install plugin");
     enable_plugin(&fixture.runtime, "graph", &PluginEnableOptions::default())
         .expect("enable plugin on host");
-    disable_plugin_in_workspace(&fixture.runtime, "graph").expect("disable in workspace");
+    disable_plugin_in_workspace(fixture.runtime.stored(), "graph").expect("disable in workspace");
 
     let routines = fixture.workspace_root.join("routines");
     std::fs::remove_dir_all(&routines).expect("remove seeded routines directory");

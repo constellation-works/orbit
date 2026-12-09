@@ -16,6 +16,7 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::task::TaskNoticePort;
+use crate::runtime::Stored;
 
 /// The longest close reason.
 const MAX_CLOSE_REASON_CHARS: usize = 240;
@@ -43,7 +44,7 @@ impl SystemNoticeCloseCause {
 }
 
 /// Adapter binding [`TaskNoticePort`] to the notice app's closure materializer.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Stored);
 
 impl TaskPort<'_> {
     /// Persist a system-authored closure, its event and success audit through
@@ -98,11 +99,11 @@ impl TaskPort<'_> {
 
     fn materialize_resident_status_line_closure(&self, task_id: &str) -> Result<(), OrbitError> {
         let rt = self.0;
-        if rt.role().is_replica() {
+        if rt.base().role().is_replica() {
             return Ok(());
         }
         rt.ensure_coordination_task_write_permitted()?;
-        let workspace_id = rt.workspace_id()?;
+        let workspace_id = rt.base().workspace_id()?;
         let key = orbit_types::record::resident_status_notice_key(task_id);
         let store = rt.sqlite_store()?;
         let now = Utc::now();
@@ -166,7 +167,10 @@ pub fn close_notice(
         // Nothing was written, so there is no write to audit.
         return result;
     }
-    audit.record(rt, &result.as_ref().map(|closed| closed.notice.id.clone()));
+    audit.record(
+        rt.stored(),
+        &result.as_ref().map(|closed| closed.notice.id.clone()),
+    );
     result
 }
 
@@ -200,7 +204,7 @@ fn close_notice_unaudited(
                 .read()?
                 .notice()
                 .list(NoticeScopeFilter::Workspace(&workspace_id))?;
-            let done = super::read::linked_done_tasks(rt, &rows);
+            let done = super::read::linked_done_tasks(rt.stored(), &rows);
             rows.into_iter()
                 .filter(|row| row.dedupe_key == *key)
                 .find(|row| {
@@ -220,7 +224,7 @@ fn close_notice_unaudited(
     })?;
     audit.target = Some(row.id.clone());
     let mut notice = parse_notice_row(&row)?;
-    let done = super::read::linked_done_tasks(rt, std::slice::from_ref(&row));
+    let done = super::read::linked_done_tasks(rt.stored(), std::slice::from_ref(&row));
     notice.resolve_effective_status(now, linked_done_at(&row, &done));
     if notice.status != EffectiveStatus::Open {
         return Ok(NoticeCloseResult {
@@ -278,7 +282,7 @@ fn close_notice_unaudited(
 /// the task is done. Reads already report these notices closed; this
 /// makes the closure durable and frees their dedupe keys. Best effort: a
 /// failure is logged, never raised into the task update.
-pub(crate) fn materialize_notice_closures_for_done_task(rt: &OrbitRuntime, task_id: &str) {
+pub(crate) fn materialize_notice_closures_for_done_task(rt: &Stored, task_id: &str) {
     if let Err(error) = materialize_notice_closures(rt, task_id) {
         tracing::warn!(task = task_id, %error, "failed to close notices linked to a done task");
     }
@@ -292,11 +296,11 @@ pub(crate) fn materialize_notice_closures_for_done_task(rt: &OrbitRuntime, task_
 /// workspace's runtime made). Reads already report these notices
 /// closed either way. Returns how many linked tasks it closed
 /// notices for.
-pub fn run_notice_closure_tick(rt: &OrbitRuntime) -> Result<usize, OrbitError> {
-    if rt.role().is_replica() {
+pub fn run_notice_closure_tick(rt: &Stored) -> Result<usize, OrbitError> {
+    if rt.base().role().is_replica() {
         return Ok(0);
     }
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
     let rows = store
         .read()?
@@ -309,8 +313,8 @@ pub fn run_notice_closure_tick(rt: &OrbitRuntime) -> Result<usize, OrbitError> {
     Ok(done.len())
 }
 
-fn materialize_notice_closures(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
-    if rt.role().is_replica() {
+fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitError> {
+    if rt.base().role().is_replica() {
         return Ok(());
     }
     let store = rt.sqlite_store()?;

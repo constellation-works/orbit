@@ -210,7 +210,7 @@ fn resize(
     let reason = optional_string(input, "reason")?;
     let run_id = match optional_string(input, "id")? {
         Some(id) => id,
-        None => crate::app::run::active_drain_run_id(runtime)?,
+        None => crate::app::run::active_drain_run_id(runtime.stored())?,
     };
     let change = crate::app::run::set_drain_worker_limit(
         runtime,

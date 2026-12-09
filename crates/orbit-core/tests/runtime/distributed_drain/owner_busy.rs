@@ -55,7 +55,7 @@ fn locked_owner_failure(pair: &Pair, leaf: &str) -> String {
     .unwrap();
     let error = orbit_core::test_support::with_owner_read_retry_wait(
         |_| {},
-        || task::get_task(&bound, &claim.task_id),
+        || task::get_task(bound.stored(), &claim.task_id),
     )
     .expect_err("the owner's store stays locked");
     assert!(error.is_lock_busy(), "{error:?}");
@@ -143,7 +143,7 @@ fn a_busy_owner_release_backs_the_drain_off_and_it_claims_again_in_the_window() 
         pulls,
         "a backed-off drain asks the owner for nothing: {pass}"
     );
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .and_then(|state| state.pull_drain.drain_last_pass)
         .and_then(|last| last.admission_refusal);

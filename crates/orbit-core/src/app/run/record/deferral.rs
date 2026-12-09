@@ -14,8 +14,8 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{HeldFailure, JobRun};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::log_best_effort;
+use crate::runtime::Stored;
 
 /// Record that `run_id` deferred its work for `reason`, explained by
 /// `message`, with `detail` kept in the row's arguments. Best effort: the
@@ -26,7 +26,7 @@ use crate::app::run::log_best_effort;
 /// Per-run specifics belong in `detail`, so repeated deferrals share one
 /// message and collapse into one incident.
 pub(crate) fn record_run_deferral(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: Option<&str>,
     reason: &str,
     message: &str,
@@ -47,7 +47,7 @@ pub(crate) fn record_run_deferral(
 /// Record deferrals for local provider conditions, busy footprints and
 /// pilot sandbox setup blocked on Git object links.
 pub(crate) fn record_held_deferral(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     held: Option<HeldFailure>,
     message: &str,

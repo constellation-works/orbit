@@ -14,6 +14,7 @@ use crate::app::task;
 use crate::app::task::UsagePressure;
 use crate::app::task::UsagePressureRead;
 use crate::app::task::{CrewCandidate, CrewPoolDraw};
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -111,7 +112,7 @@ pub(crate) fn draw_crew_pool(
 /// and shell tools. Nothing here names a provider; the declaration lives
 /// in executor configuration. A crew that cannot is passed over before
 /// dispatch rather than launched to fail its observed-revision proof.
-pub(crate) fn can_inspect(rt: &OrbitRuntime, crew: &Crew) -> Result<bool, OrbitError> {
+pub(crate) fn can_inspect(rt: &Stored, crew: &Crew) -> Result<bool, OrbitError> {
     let provider = crew.assignment.provider.as_str();
     if !Provider::parse(provider).is_ok_and(Provider::has_cli_runtime) {
         return Ok(false);
@@ -122,7 +123,7 @@ pub(crate) fn can_inspect(rt: &OrbitRuntime, crew: &Crew) -> Result<bool, OrbitE
 
 /// `candidates` split into the crews that can inspect and the rest.
 pub(super) fn partition_inspecting(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     candidates: Vec<CrewCandidate>,
 ) -> Result<(Vec<CrewCandidate>, Vec<CrewCandidate>), OrbitError> {
     let mut capable = Vec::new();

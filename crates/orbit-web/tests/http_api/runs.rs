@@ -1097,9 +1097,11 @@ fn pull_request_holds_body(fixture: &Fixture) {
     });
     persist_admission(&store, &workspace, &request.request_id, &admission);
     let runtime = &fixture.runtime;
-    let settlements =
-        orbit_core::unit::distributed::pull_drain_refused_settlements(runtime, &drain.run_id)
-            .unwrap();
+    let settlements = orbit_core::unit::distributed::pull_drain_refused_settlements(
+        runtime.stored(),
+        &drain.run_id,
+    )
+    .unwrap();
     let expected = serde_json::to_value(settlements).unwrap();
     assert_eq!(expected.as_array().unwrap().len(), 1);
     assert_eq!(expected[0]["reason"], "owner validation commands missing");

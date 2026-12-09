@@ -426,7 +426,7 @@ fn refusal_code(error: &OrbitError) -> Option<DecisionRefusalCode> {
 #[allow(clippy::print_stderr)] // Print the per-route remote-call counts as evidence.
 fn board_reads_make_no_remote_calls_and_the_explicit_read_derives_the_answer() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    let task = orbit_core::app::task::get_task(&f.runtime, &f.task).unwrap();
+    let task = orbit_core::app::task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Blocked);
     assert!(
         task.external_refs.iter().any(|r| r.system == "github-pr"),
@@ -552,7 +552,7 @@ fn the_chosen_answer_is_judged_again_on_fresh_evidence() {
             .any(|id| id == ACCEPT_FINDINGS_ANSWER_ID)
     );
     let unchanged = |f: &Fixture| {
-        let task = orbit_core::app::task::get_task(&f.runtime, &f.task).unwrap();
+        let task = orbit_core::app::task::get_task(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked);
         assert_eq!(recorded_by_anyone(f, FINDING_ACCEPTANCE_EVENT), 0);
         let current = orbit_core::app::task::get_task_decision_requests(&f.runtime, &f.task)

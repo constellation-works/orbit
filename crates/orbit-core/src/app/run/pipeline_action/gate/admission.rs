@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -93,7 +94,7 @@ pub(crate) fn gate_admission_stop(
     // A live claim leaves its task `in-progress`, which workflow admission
     // still accepts, so status alone cannot stop a gate that was queued before
     // the claim landed.
-    let claimed: BTreeSet<String> = task::inspect_live_execution_claims(runtime)
+    let claimed: BTreeSet<String> = task::inspect_live_execution_claims(runtime.stored())
         .map_err(|err| {
             DispatchError::action_failed(action, format!("read execution claims: {err}"))
         })?
@@ -110,7 +111,7 @@ pub(crate) fn gate_admission_stop(
 
     for task_id in &task_ids {
         if claimed.contains(task_id) {
-            let task = task::get_task(runtime, task_id).map_err(|err| {
+            let task = task::get_task(runtime.stored(), task_id).map_err(|err| {
                 DispatchError::action_failed(action, format!("load task {task_id}: {err}"))
             })?;
             task_statuses.push(serde_json::json!({
@@ -129,7 +130,7 @@ pub(crate) fn gate_admission_stop(
                     "admissible": true,
                 }));
             }
-            Err(error) => match task::get_task(runtime, task_id) {
+            Err(error) => match task::get_task(runtime.stored(), task_id) {
                 Ok(task) => {
                     let status = task.status;
                     task_statuses.push(serde_json::json!({
@@ -180,7 +181,7 @@ pub(crate) fn gate_admission_stop(
             summarize_statuses(&withdrawn_statuses)
         );
         record_gate_admission_stop(
-            runtime,
+            runtime.stored(),
             action,
             input,
             &task_ids,
@@ -210,7 +211,7 @@ pub(crate) fn gate_admission_stop(
             "task_gate_pipeline ineligible: workflow admission for '{workflow}' refused child dispatch: {detail}"
         );
         record_gate_admission_stop(
-            runtime,
+            runtime.stored(),
             action,
             input,
             &task_ids,
@@ -235,7 +236,7 @@ pub(crate) fn gate_admission_stop(
             summarize_statuses(&claimed_statuses)
         );
         record_gate_admission_stop(
-            runtime,
+            runtime.stored(),
             action,
             input,
             &task_ids,
@@ -261,7 +262,7 @@ pub(crate) fn gate_admission_stop(
         summarize_statuses(&stale_statuses)
     );
     record_gate_admission_stop(
-        runtime,
+        runtime.stored(),
         action,
         input,
         &task_ids,
@@ -345,7 +346,7 @@ fn parent_run_id_or_unknown(input: &Value) -> &str {
 /// distributed claim is executing it [ORB-13918]); each is recorded so a run
 /// that launched nothing is still explainable from the audit log alone.
 fn record_gate_admission_stop(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
     task_ids: &[String],

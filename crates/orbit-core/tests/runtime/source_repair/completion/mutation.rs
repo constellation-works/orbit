@@ -83,7 +83,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
             git(&checkout, &["commit", "-qm", "admitted local repair"]);
         }
         admit(&f);
-        let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
@@ -97,7 +97,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
         );
         assert_eq!(
             state,
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
                 .unwrap()
                 .unwrap(),
             "{case}: authentication never rewrites checkpoints"
@@ -111,7 +111,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
         if case == "local" {
             assert_ne!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
             assert!(
-                task::get_task_artifact_manifest(&f.runtime, &f.task)
+                task::get_task_artifact_manifest(f.runtime.stored(), &f.task)
                     .unwrap()
                     .iter()
                     .any(|a| a.path.contains("/attempts/")),
@@ -127,7 +127,7 @@ pub(crate) fn expired_completion_budget_never_merges() {
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .completion_deadline(&f.source.run_id, "17", 1)
         .unwrap();
-    let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let before = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     let input = json!({"job_run_id":f.source.run_id,"completed_task_ids":[f.task],
@@ -149,7 +149,7 @@ pub(crate) fn expired_completion_budget_never_merges() {
             "{failure}"
         );
     }
-    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(

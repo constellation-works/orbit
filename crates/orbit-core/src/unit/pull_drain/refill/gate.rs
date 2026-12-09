@@ -74,13 +74,16 @@ impl Pass<'_, '_> {
         // A windowless drain's only admission pass is this one if nothing has
         // taken it yet; a timed window is open until it expires.
         let open = if self.refill.single_pass {
-            crate::unit::distributed::take_pull_single_pass(self.runtime, &self.refill.run_id)
-                .map_err(|error| {
-                    deterministic_failure(
-                        self.action,
-                        format!("pull drain could not record its single admission pass: {error}"),
-                    )
-                })?
+            crate::unit::distributed::take_pull_single_pass(
+                self.runtime.stored(),
+                &self.refill.run_id,
+            )
+            .map_err(|error| {
+                deterministic_failure(
+                    self.action,
+                    format!("pull drain could not record its single admission pass: {error}"),
+                )
+            })?
         } else {
             !expired
         };
@@ -172,7 +175,7 @@ impl Pass<'_, '_> {
             Some(BreakerGate::Open) => true,
             Some(BreakerGate::HalfOpen) => {
                 match crate::unit::distributed::pull_drain_admissions(
-                    self.runtime,
+                    self.runtime.stored(),
                     &self.refill.run_id,
                 ) {
                     Ok(carried) => !carried.is_empty(),

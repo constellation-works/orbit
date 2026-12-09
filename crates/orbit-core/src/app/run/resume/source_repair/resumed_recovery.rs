@@ -49,7 +49,7 @@ pub(super) fn resumed_recovery(
     if source.state != JobRunState::Failed {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(rt, &source.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), &source.run_id)? else {
         return Ok(None);
     };
     let Some(owner_id) = state
@@ -96,7 +96,7 @@ pub(super) fn resumed_recovery(
             .retry_source_run_id
             .clone()
             .ok_or_else(|| refuse("source does not resume its checkpoint owner"))?;
-        let parent = crate::app::run::get_job_run_backend(rt, &parent_id)?
+        let parent = crate::app::run::get_job_run_backend(rt.stored(), &parent_id)?
             .ok_or_else(|| refuse("resume lineage run is missing"))?;
         if parent.job_id != source.job_id || chain.contains(&parent.run_id) {
             return Err(refuse("resume lineage crosses jobs or repeats a run"));
@@ -123,7 +123,7 @@ pub(super) fn resumed_recovery(
             "final-recovery receipt was not recorded on this resume lineage",
         ));
     }
-    let owner_state = crate::app::run::read_run_state(rt, &owner.run_id)?
+    let owner_state = crate::app::run::read_run_state(rt.stored(), &owner.run_id)?
         .ok_or_else(|| refuse("checkpoint owner state is missing"))?;
     if owner_state.run_id != owner.run_id || owner_state.job_id != owner.job_id {
         return Err(refuse("checkpoint owner state identity disagrees"));

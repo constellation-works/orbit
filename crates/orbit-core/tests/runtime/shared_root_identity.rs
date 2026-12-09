@@ -185,9 +185,11 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
         (&alpha, "alpha-run", "beta-run", "alpha-event"),
         (&beta, "beta-run", "alpha-run", "beta-event"),
     ] {
-        let events =
-            orbit_core::runtime::list_v2_audit_events(runtime, V2AuditEventFilter::default())
-                .unwrap();
+        let events = orbit_core::runtime::list_v2_audit_events(
+            runtime.stored(),
+            V2AuditEventFilter::default(),
+        )
+        .unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_id, event_id);
         let recovery = runtime
@@ -299,7 +301,7 @@ fn ordinary_checkout_keeps_its_partition_after_logical_registration() {
     );
     assert_eq!(
         orbit_core::runtime::list_v2_audit_events(
-            &registered,
+            registered.stored(),
             V2AuditEventFilter {
                 source: Some("v2_envelope".into()),
                 ..Default::default()

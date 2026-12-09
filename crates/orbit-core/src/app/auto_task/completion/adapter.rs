@@ -35,13 +35,13 @@ pub(super) fn run_adapter(
             contract.contract, contract.adapter
         )
     };
-    let tasks =
-        trust::trusted_task_facts(runtime, contract, candidate, task).map_err(&unavailable)?;
+    let tasks = trust::trusted_task_facts(runtime.stored(), contract, candidate, task)
+        .map_err(&unavailable)?;
     // Only release preparation needs pinned survey facts; obtaining them is
     // read-only Git and owner records, never candidate evidence.
     let release_survey = if contract.form == "release-prep" {
         Some(
-            trust::trusted_release_survey(runtime, &trusted.binding.source_revision)
+            trust::trusted_release_survey(runtime.stored(), &trusted.binding.source_revision)
                 .map_err(&unavailable)?,
         )
     } else {

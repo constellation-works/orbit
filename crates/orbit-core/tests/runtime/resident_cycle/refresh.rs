@@ -394,7 +394,7 @@ fn call_refresh(runtime: &OrbitRuntime, task: &str, workspace: &str) -> Result<V
 
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in task::get_task_history(&fx.runtime, mandate)
+    for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -456,7 +456,7 @@ fn record_passing_review_certificate(
     base_commit: &str,
     reviewed_head: &str,
 ) {
-    let task = task::get_task(&fx.runtime, task_id).unwrap();
+    let task = task::get_task(fx.runtime.stored(), task_id).unwrap();
     let digest = orbit_automation::review::combined_task_meaning_digest(&[(
         task_id.to_string(),
         orbit_automation::review::task_meaning_digest(&task).unwrap(),
@@ -612,7 +612,7 @@ fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_w
     // Refresh never lands the PR or changes task status.
     assert!(forge.0.lock().unwrap().merge_requests.is_empty());
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -1118,7 +1118,9 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         "none of the unreviewed heads may merge"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task_bad).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task_bad)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
 

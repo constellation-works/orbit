@@ -102,7 +102,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
     assert!(result["changed"].is_null());
 
     let clock_audits =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 20)
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 20)
             .expect("list audit events")
             .into_iter()
             .filter(|event| {
@@ -261,7 +261,7 @@ fn forged_clock_disable(machine_name: &str) -> Request<Body> {
 
 #[cfg(unix)]
 fn clock_audit_rows(runtime: &FixtureRuntime) -> Vec<orbit_types::telemetry::AuditEvent> {
-    orbit_core::app::audit::list_audit_events(runtime, None, None, None, None, 20)
+    orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 20)
         .expect("list audit events")
         .into_iter()
         .filter(|event| {

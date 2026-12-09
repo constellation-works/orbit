@@ -587,7 +587,7 @@ fn run_coupling_pairs_analytics(
             // may share a file without tripping the live lock.
             let reservation_id = reservation["reservation_id"].as_str().unwrap().to_string();
             let released = orbit_core::runtime::stored::locks::release(
-                &runtime,
+                runtime.stored(),
                 json!({ "reservation_id": reservation_id }),
                 None,
                 None,
@@ -930,7 +930,7 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 auto_effort: None,
             },
         );
-        orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
         runtime
             .insert_invocation_trace_record(
                 &orbit_core::test_support::fixture_store::InvocationInsertParams {

@@ -205,7 +205,7 @@ impl Host<'_> {
         {
             return Ok(notices.clone());
         }
-        let notices = AutomationNotice(self.runtime).effective_notices()?;
+        let notices = AutomationNotice(self.runtime.stored()).effective_notices()?;
         *self.notice_scan.borrow_mut() = Some((now, notices.clone()));
         Ok(notices)
     }
@@ -230,7 +230,7 @@ impl Host<'_> {
             EffectiveStatus::Closed => NoticeDisposition::Closed,
             EffectiveStatus::Expired => NoticeDisposition::Expired,
             EffectiveStatus::Open => {
-                if !AutomationNotice(self.runtime)
+                if !AutomationNotice(self.runtime.stored())
                     .standing_notices(vec![notice], now, Some(wait))
                     .is_empty()
                 {
@@ -247,7 +247,7 @@ impl Host<'_> {
             return Ok(Vec::new());
         };
         let now = self.notice_clock(now);
-        Ok(AutomationNotice(self.runtime).standing_notices(
+        Ok(AutomationNotice(self.runtime.stored()).standing_notices(
             self.effective_notices(now)?,
             now,
             Some(wait),

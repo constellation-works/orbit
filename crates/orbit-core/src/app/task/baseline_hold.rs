@@ -52,6 +52,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskDispatchPort, TaskRecords};
+use crate::runtime::Stored;
 
 /// The job a clock tick dispatches to check holds whose base moved to a tip
 /// with no recorded result; at most one run per workspace is live.
@@ -124,7 +125,7 @@ impl StandingHold {
 /// no hold stands. Reads only the task's history: the verdict is the
 /// clock tick's or its refresh run's, never computed here.
 pub(crate) fn standing_baseline_hold(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<String>, OrbitError> {
     if task.status != TaskStatus::Backlog {
@@ -157,7 +158,7 @@ pub fn run_baseline_hold_tick(
     }
     let needs_refresh =
         !refresh.unchecked.is_empty() || rt.recovery_base_refresh_needed(deadline)?;
-    if !needs_refresh || baseline_hold_refresh_live(rt)? {
+    if !needs_refresh || baseline_hold_refresh_live(rt.stored())? {
         return Ok(refresh);
     }
     let run_id = crate::app::port::TaskJob(rt).submit_routine_run(
@@ -223,13 +224,19 @@ fn check_baseline_holds(
         ));
         return Ok(refresh);
     }
-    for task in
-        task::list_tasks_filtered(rt, Some(TaskStatus::Backlog), None, None, None, None, None)?
-    {
+    for task in task::list_tasks_filtered(
+        rt.stored(),
+        Some(TaskStatus::Backlog),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )? {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             break;
         }
-        let history = match baseline_hold_task_history(rt, &task.id) {
+        let history = match baseline_hold_task_history(rt.stored(), &task.id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(
@@ -283,7 +290,7 @@ fn check_baseline_holds(
         if standing.verdict.as_ref() == Some(&verdict) {
             continue;
         }
-        match record_baseline_hold_verdict(rt, &task.id, &standing.hold, &verdict) {
+        match record_baseline_hold_verdict(rt.stored(), &task.id, &standing.hold, &verdict) {
             Ok(false) => {}
             Ok(true) if verdict.lifted => {
                 tracing::info!(
@@ -306,7 +313,7 @@ fn check_baseline_holds(
 /// History of one backlog task. A failure here is one task's document,
 /// not a reason to abandon every later hold in the workspace.
 fn baseline_hold_task_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
     #[cfg(test)]
@@ -319,7 +326,7 @@ fn baseline_hold_task_history(
 }
 
 /// Whether a [`BASELINE_HOLD_REFRESH_JOB`] run is still live here.
-fn baseline_hold_refresh_live(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
+fn baseline_hold_refresh_live(rt: &Stored) -> Result<bool, OrbitError> {
     Ok(rt
         .stores()
         .jobs()
@@ -338,7 +345,7 @@ fn baseline_hold_refresh_live(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
 /// latest verdict already says the same: the tick and a refresh run may
 /// judge one hold at once.
 fn record_baseline_hold_verdict(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     hold: &BaselineRedHold,
     verdict: &BaselineHoldVerdict,

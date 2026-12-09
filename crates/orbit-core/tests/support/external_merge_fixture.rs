@@ -531,7 +531,9 @@ impl Fixture {
     }
 
     pub(crate) fn status(&self, task_id: &str) -> TaskStatus {
-        task::get_task(&self.runtime, task_id).unwrap().status
+        task::get_task(self.runtime.stored(), task_id)
+            .unwrap()
+            .status
     }
 
     pub(crate) fn boundary(&self) -> TaskCoordination {
@@ -697,7 +699,7 @@ impl Fixture {
         };
         task::mutate_execution_claim(&self.runtime, Some(&worker), "release", &mutation).unwrap();
         assert!(
-            task::get_task(&self.runtime, &task)
+            task::get_task(self.runtime.stored(), &task)
                 .unwrap()
                 .external_refs
                 .is_empty()
@@ -817,9 +819,10 @@ impl Fixture {
         )
         .expect("the owner accepts the handoff");
         assert_eq!(self.status(&task), TaskStatus::Review);
-        let handoff_id = orbit_core::app::review::accepted_task_handoff(&self.runtime, &claim_id)
-            .unwrap()
-            .handoff_id;
+        let handoff_id =
+            orbit_core::app::review::accepted_task_handoff(self.runtime.stored(), &claim_id)
+                .unwrap()
+                .handoff_id;
 
         let operator =
             ClaimInvocation::trusted_operator(task.clone(), claim_id.clone(), "operator".into());
@@ -882,7 +885,7 @@ impl Fixture {
 
     /// The phase of `claim_id` on the owner.
     pub(crate) fn claim_phase(&self, claim_id: &str) -> ExecutionClaimPhase {
-        task::inspect_execution_claims(&self.runtime)
+        task::inspect_execution_claims(self.runtime.stored())
             .unwrap()
             .into_iter()
             .find(|state| state.claim.claim_id == claim_id)
@@ -994,7 +997,7 @@ impl Fixture {
     }
 
     pub(crate) fn settled_entry(&self, task: &str) -> orbit_types::task::TaskHistoryEntry {
-        task::get_task_history(&self.runtime, task)
+        task::get_task_history(self.runtime.stored(), task)
             .unwrap()
             .into_iter()
             .find(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT)
@@ -1007,7 +1010,7 @@ impl Fixture {
 
     pub(crate) fn assert_no_settled(&self, task: &str, case: &str) {
         assert!(
-            !task::get_task_history(&self.runtime, task)
+            !task::get_task_history(self.runtime.stored(), task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT),

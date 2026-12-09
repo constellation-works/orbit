@@ -523,7 +523,7 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
                 json_ok(restarted.send("POST", ACTION, body.clone())),
                 *receipt
             );
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 1);
         },
     );
 }
@@ -614,7 +614,11 @@ fn proposed_creation_refuses_invalid_selection_authority_and_input_without_write
                 registry.checkouts[0].repo_root = fixture.path("missing-checkout")
             });
             assert!(!server.send("POST", ACTION, body).status().is_success());
-            assert!(task::list_tasks(&fixture.runtime).unwrap().is_empty());
+            assert!(
+                task::list_tasks(fixture.runtime.stored())
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -630,7 +634,7 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
             // First attempt commits; discarding this receipt models the lost
             // response that leaves the browser with only its frozen key.
             let receipt = json_ok(server.send("POST", ACTION, body.clone()));
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 1);
             // The workspace becomes unavailable before the uncertain retry.
             // The refusal is environmental (live registry state, checked
             // before the idempotent key lookup), so it stays a 400 but must
@@ -649,7 +653,7 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
                 "workspace_unavailable",
             );
             assert!(refused.get("id").is_none(), "{refused}");
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 1);
             // A fresh first attempt while unavailable is likewise refused
             // before any write, so clearing it on the client loses nothing.
             let mut fresh = body.clone();
@@ -660,16 +664,16 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
                 "workspace_unavailable",
             );
             assert!(fresh_refused.get("id").is_none(), "{fresh_refused}");
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 1);
             // After reactivation the retained frozen submission (same
             // request_id and payload) returns the original receipt, and the
             // fresh attempt can still be submitted as its own proposal.
             std::fs::write(&registry_path, &original_registry).unwrap();
             assert_eq!(json_ok(server.send("POST", ACTION, body.clone())), receipt);
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 1);
             let fresh_receipt = json_ok(server.send("POST", ACTION, fresh));
             assert_ne!(fresh_receipt["id"], receipt["id"]);
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 2);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 2);
             // A genuinely body-definitive refusal (changed payload under a
             // committed key) stays a plain 400 without the environmental
             // code, so the client may clear and correct it.
@@ -693,7 +697,7 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
                 .send()
                 .unwrap();
             assert_eq!(unsupported.status().as_u16(), 415);
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 2);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 2);
         },
     );
 }
@@ -776,7 +780,7 @@ fn replay_rechecks_live_permission_owner_role_binding_and_registry() {
             std::fs::write(&registry_path, &original).unwrap();
             assert_eq!(json_ok(server.send("POST", ACTION, body)), receipt);
             std::fs::write(&comments, original_comments).unwrap();
-            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
+            assert_eq!(task::list_tasks(fixture.runtime.stored()).unwrap().len(), 1);
         },
     );
 }

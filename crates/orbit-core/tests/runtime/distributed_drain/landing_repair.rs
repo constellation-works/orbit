@@ -834,7 +834,7 @@ impl OwnerLocal {
             handoff_id,
             job_run_id,
             ..
-        } = landing::landing_attempts(owner)
+        } = landing::landing_attempts(owner.stored())
             .unwrap()
             .into_iter()
             .find(|attempt| {
@@ -959,7 +959,7 @@ impl OwnerLocal {
     }
 
     fn accepted(&self, claim_id: &str) -> AcceptedHandoff {
-        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, claim_id)
+        orbit_core::app::review::accepted_task_handoff(self.pair.wire.owner.stored(), claim_id)
             .expect("accepted handoff")
     }
 
@@ -980,7 +980,7 @@ impl OwnerLocal {
 
     /// The handoff of `task`'s dispatched landing attempt.
     fn dispatched_handoff(&self, task: &str) -> String {
-        landing::landing_attempts(&self.pair.wire.owner)
+        landing::landing_attempts(self.pair.wire.owner.stored())
             .unwrap()
             .into_iter()
             .find(|attempt| {
@@ -999,7 +999,7 @@ impl OwnerLocal {
         evidence: &str,
     ) -> String {
         let runtime = &self.pair.wire.owner;
-        let attempt = landing::landing_attempts(runtime)
+        let attempt = landing::landing_attempts(runtime.stored())
             .unwrap()
             .into_iter()
             .find(|attempt| {
@@ -1036,7 +1036,7 @@ impl Drop for OwnerLocal {
     fn drop(&mut self) {
         let cleanup = || -> Result<(), OrbitError> {
             let runtime = &self.pair.wire.owner;
-            for attempt in landing::landing_attempts(runtime)? {
+            for attempt in landing::landing_attempts(runtime.stored())? {
                 for number in 1..=attempt.attempt {
                     let Some(run) = self.pair.follower_jobs.automation_job_for_key(&format!(
                         "landing:{}:{number}",
@@ -1125,7 +1125,7 @@ fn owner_landing_refusal(reason: &str, sentinel: &str) -> String {
 }
 
 fn attempt_evidence(owner: &OwnerLocal, handoff_id: &str) -> Option<String> {
-    landing::landing_attempt_record(&owner.pair.wire.owner, handoff_id, 1)
+    landing::landing_attempt_record(owner.pair.wire.owner.stored(), handoff_id, 1)
         .unwrap()
         .expect("landing attempt")
         .evidence

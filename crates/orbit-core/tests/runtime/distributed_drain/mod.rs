@@ -438,7 +438,7 @@ impl DrainOwnerTransport for Wire {
             && !*self.observe_handoffs.lock().unwrap()
             && let Some(handoff) = input["settlement"].get("AcceptHandoff")
             && handoff["candidate"]["delivery"]["kind"] != "no_diff"
-            && task::inspect_execution_claims(&self.owner)?
+            && task::inspect_execution_claims(self.owner.stored())?
                 .iter()
                 .any(|state| {
                     state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
@@ -926,7 +926,7 @@ impl Pair {
             .insert_job_run("workspace_pull_pipeline", 1, Utc::now(), None, None)
             .expect("drain run");
         orbit_core::app::run::write_run_state(
-            &self.follower,
+            self.follower.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
         )
@@ -978,7 +978,7 @@ impl Pair {
             )
             .expect("drain run");
         orbit_core::app::run::write_run_state(
-            &self.follower,
+            self.follower.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
         )
@@ -997,7 +997,7 @@ impl Pair {
             .insert_job_run("workspace_pull_pipeline", 1, Utc::now(), Some(input), None)
             .expect("drain run");
         orbit_core::app::run::write_run_state(
-            &self.follower,
+            self.follower.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
         )
@@ -1104,7 +1104,7 @@ impl Pair {
     }
 
     fn owner_claims(&self) -> Vec<Value> {
-        orbit_core::unit::distributed::inspect_distributed_claims(&self.wire.owner)
+        orbit_core::unit::distributed::inspect_distributed_claims(self.wire.owner.stored())
             .expect("owner claims")
     }
 

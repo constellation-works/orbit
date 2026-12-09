@@ -108,7 +108,7 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
     }
     let before = ids
         .iter()
-        .map(|id| task::get_task(&workspace.runtime, id).unwrap())
+        .map(|id| task::get_task(workspace.runtime.stored(), id).unwrap())
         .collect::<Vec<_>>();
     let mut input = apply_input(&workspace, &prepared);
     // The operator's rejection can also make the agent's reported snapshot
@@ -118,9 +118,12 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
     assert_superseded(&workspace, &output, tasks.len());
     assert_eq!(output["applied_count"], 0);
     for task in &before {
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), *task);
+        assert_eq!(
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            *task
+        );
         assert!(
-            task::get_task_history(&workspace.runtime, &task.id)
+            task::get_task_history(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != "task_pilot_applied")
@@ -174,7 +177,7 @@ fn human_material_edits_supersede_preparation_without_writes() {
             let output = workspace.action("apply_task_pilot_results", input);
             assert_superseded(&workspace, &output, 1);
             assert_eq!(
-                task::get_task(&workspace.runtime, &task.id).unwrap(),
+                task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
                 edited
             );
         }
@@ -219,9 +222,9 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
             output["tasks"][0]["context_files_before"],
             prepared["tasks"][0]["context_files_before"]
         );
-        let applied = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let applied = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
         assert_eq!(applied.context_files, ["file:README.md"]);
-        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+        let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
         let mut replay = apply_input(&workspace, &prepared);
         replay["results"][0]["tasks"][0]["context_files_before"] = json!(["a different echo"]);
         let replayed = workspace.action("apply_task_pilot_results", replay);
@@ -232,11 +235,11 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
             output["tasks"][0]["operation_id"]
         );
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id).unwrap(),
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
             applied
         );
         assert_eq!(
-            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+            task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
             history
         );
     }
@@ -272,10 +275,10 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["tasks"][0]["outcome"], "applied", "{output}");
     assert_eq!(output["ci_sweep_admission"][0]["decision"], "promote");
-    let applied = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let applied = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(applied.status, TaskStatus::Backlog);
     assert_eq!(applied.context_files, ["file:README.md"]);
-    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
 
     // The atomic promotion landed, but the step checkpoint was lost. The
     // engine retries the identical input against the now-backlog task.
@@ -295,11 +298,11 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
         true
     );
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
         applied
     );
     assert_eq!(
-        task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+        task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
         history
     );
 
@@ -313,11 +316,11 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     assert_eq!(changed["ci_sweep_admission"], json!([]), "{changed}");
     assert_eq!(changed["task_outcomes"][0]["reason"], "promoted_elsewhere");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
         applied
     );
     assert_eq!(
-        task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+        task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
         history
     );
 }

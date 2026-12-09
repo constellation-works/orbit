@@ -146,7 +146,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -483,7 +483,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run_a.run_id,
         &PipelineState::new(run_a.run_id.clone(), run_a.job_id, input_a),
     )
@@ -638,7 +638,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &verify_run.run_id,
         &PipelineState::new(verify_run.run_id.clone(), verify_run.job_id, verify_input),
     )
@@ -682,7 +682,8 @@ model = "muse-spark-1.3"
                 .unwrap(),
             },
         });
-        orbit_core::app::run::write_run_state(&expiry_fx.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(expiry_fx.runtime.stored(), &run.run_id, &state)
+            .unwrap();
         orbit_core::test_support::EngineHost::new(&expiry_fx.runtime)
             .mark_job_run_running(&run.run_id, at, std::process::id())
             .unwrap();
@@ -768,7 +769,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -830,7 +831,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         assert_eq!(hold.run_id, run.run_id);
         assert!(hold.not_before > stored.finished_at.unwrap());
         let deferred = orbit_core::app::audit::audit_failure_incidents(
-            &fx.runtime,
+            fx.runtime.stored(),
             &orbit_store::contract::FailureIncidentQuery::default(),
         )
         .unwrap()
@@ -843,12 +844,16 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         .map(|incident| incident.class)
         .collect::<Vec<_>>();
         assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
-        let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
+        let replay_count = task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len();
         orbit_core::test_support::EngineHost::new(&fx.runtime)
             .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(
-            task::get_task_history(&fx.runtime, &task).unwrap().len(),
+            task::get_task_history(fx.runtime.stored(), &task)
+                .unwrap()
+                .len(),
             replay_count,
             "held cleanup is idempotent"
         );
@@ -901,7 +906,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
     )
     .unwrap();
     assert!(history.iter().any(|row| row.run_id == run.run_id));
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &run.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1042,7 +1047,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -1060,7 +1065,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert!(
         history
             .last()
@@ -1317,7 +1322,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         Some("task_blocked_by_agent")
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert!(
         history.iter().any(|entry| matches!(
             &entry.decision,
@@ -1326,7 +1331,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         )),
         "{history:?}"
     );
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &stored.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &stored.run_id)
         .unwrap()
         .unwrap();
     let handoff = state.failure_activity_checkpoint.as_ref().unwrap();
@@ -1364,7 +1369,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
             "{expected} missing: {recovery}"
         );
     }
-    let comment = task::get_task_comments(&fx.runtime, &task)
+    let comment = task::get_task_comments(fx.runtime.stored(), &task)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)

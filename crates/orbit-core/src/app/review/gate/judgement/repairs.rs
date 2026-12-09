@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use super::super::context::GateContext;
 use super::Judgement;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 impl Judgement {
     /// Commit whatever the reviewer changed as its own attributed work: the
@@ -24,12 +24,12 @@ impl Judgement {
     /// review provenance in its history, and does not abandon the review.
     pub(in crate::app::review::gate) fn commit_repairs(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         context: &mut GateContext,
         reviewer: &ReviewerIdentity,
         attempt: &ReviewAttempt,
     ) -> Result<Option<CommitIdentity>, OrbitError> {
-        let changed = uncommitted_paths(runtime.env(), &context.workspace_path)?;
+        let changed = uncommitted_paths(runtime.base().env(), &context.workspace_path)?;
         if changed.is_empty() {
             return Ok(None);
         }
@@ -54,7 +54,7 @@ impl Judgement {
         // The provider names the agent family the repair commit is attributed
         // to; the model alone may carry no family hint.
         let commit = commit_reviewer_repairs(
-            runtime.env(),
+            runtime.base().env(),
             &context.workspace_path,
             &repair_author_label(reviewer),
             &message,
@@ -69,7 +69,7 @@ impl Judgement {
     /// reported as widened even though it is in scope by now.
     pub(in crate::app::review::gate) fn adopt_repairs(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         context: &mut GateContext,
         committed: &[String],
         admitted_selectors: &BTreeMap<String, Vec<String>>,
@@ -104,7 +104,7 @@ impl Judgement {
     /// certificate to the post-widening task-meaning digest.
     fn widen_reviewer_selectors(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         context: &mut GateContext,
         paths: &[String],
     ) -> Result<(), OrbitError> {

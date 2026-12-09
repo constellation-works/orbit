@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use orbit_store::contract::{ClaimSettlementKind, ExecutionClaimPhase};
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::distributed::LeafSettlement;
 
 pub(crate) use crate::app::task::{SettledFailure, actor_kind, classify_block, entry_marks_run};
@@ -17,9 +17,7 @@ pub(crate) use crate::app::task::{SettledFailure, actor_kind, classify_block, en
 /// Every failed claim's settlement, by task, for `claim_failed` entries
 /// written before their note named the cause. An owner whose claims cannot
 /// be read classifies those entries as unclassified rather than failing.
-pub(crate) fn failed_claim_settlements(
-    runtime: &OrbitRuntime,
-) -> BTreeMap<String, Vec<SettledFailure>> {
+pub(crate) fn failed_claim_settlements(runtime: &Stored) -> BTreeMap<String, Vec<SettledFailure>> {
     let settlements = crate::unit::distributed::leaf_settlements(runtime, None, false)
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "codebase analytics: claim settlements unreadable");

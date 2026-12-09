@@ -13,6 +13,7 @@ use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 use crate::app::run::{gate_admission_stop, wait_success_status};
 use crate::app::run::{kept_candidate, kept_clause};
+use crate::runtime::Stored;
 
 /// A child the wait's expiry cancelled, with the candidate it kept.
 struct CancelledChild {
@@ -107,7 +108,7 @@ where
     let invoke_output = invoke(invoke_args(&job_name, input)).map_err(|error| {
         let message = format!("pipeline.invoke failed: {error}");
         child_dispatch::record_dispatch_failure(
-            runtime,
+            runtime.stored(),
             action,
             parent_run_id.as_deref(),
             parent_step_id.as_deref(),
@@ -135,7 +136,7 @@ where
     )
     .inspect_err(|error| {
         child_dispatch::record_dispatch_failure(
-            runtime,
+            runtime.stored(),
             action,
             parent_run_id.as_deref(),
             parent_step_id.as_deref(),
@@ -144,7 +145,7 @@ where
         );
     })?;
     child_dispatch::checkpoint_submitted_child(
-        runtime,
+        runtime.stored(),
         action,
         parent_run_id.as_deref(),
         &dispatch,
@@ -154,7 +155,7 @@ where
     // as this blocks.
     let child_run_id = dispatch.child_run_id.clone();
     child_dispatch::advance_child_phase(
-        runtime,
+        runtime.stored(),
         parent_run_id.as_deref(),
         &child_run_id,
         ChildDispatchPhase::Waiting,
@@ -199,7 +200,7 @@ fn close_child_wait(
         Err(error) => {
             let message = format!("pipeline.wait failed: {error}");
             child_dispatch::advance_child_phase(
-                runtime,
+                runtime.stored(),
                 parent_run_id,
                 child_run_id,
                 ChildDispatchPhase::Terminal,
@@ -207,7 +208,7 @@ fn close_child_wait(
                 Some(message.clone()),
             );
             child_dispatch::record_child_wait_outcome(
-                runtime,
+                runtime.stored(),
                 action,
                 parent_run_id,
                 child_run_id,
@@ -239,7 +240,7 @@ fn close_child_wait(
     let error_message = entry.error.clone().filter(|value| !value.trim().is_empty());
 
     child_dispatch::advance_child_phase(
-        runtime,
+        runtime.stored(),
         parent_run_id,
         child_run_id,
         ChildDispatchPhase::Terminal,
@@ -247,7 +248,7 @@ fn close_child_wait(
         error_message.clone(),
     );
     child_dispatch::record_child_wait_outcome(
-        runtime,
+        runtime.stored(),
         action,
         parent_run_id,
         child_run_id,
@@ -258,7 +259,7 @@ fn close_child_wait(
     let mut summary = child_result_summary(action, entry)?;
     // A child left running, or one whose cancel failed, is named live so the
     // caller does not take it for settled.
-    if is_unfinished(&status) && child_is_live(runtime, child_run_id) {
+    if is_unfinished(&status) && child_is_live(runtime.stored(), child_run_id) {
         summary["child_live"] = Value::Bool(true);
     }
     if let Some(cancelled) = cancelled {
@@ -288,7 +289,7 @@ fn cancels_child_on_timeout(input: &Value) -> bool {
 
 /// Whether `child_run_id` is still pending or running. An unreadable child
 /// counts as live: a caller is never told an unobserved child settled.
-fn child_is_live(runtime: &OrbitRuntime, child_run_id: &str) -> bool {
+fn child_is_live(runtime: &Stored, child_run_id: &str) -> bool {
     match crate::app::run::get_job_run_backend(runtime, child_run_id) {
         Ok(Some(run)) => !run.state.is_terminal(),
         Ok(None) => false,
@@ -314,7 +315,7 @@ fn stop_unfinished_child(
     child_run_id: &str,
     entry: PipelineWaitEntry,
 ) -> (PipelineWaitEntry, Option<CancelledChild>) {
-    if !child_is_live(runtime, child_run_id) {
+    if !child_is_live(runtime.stored(), child_run_id) {
         // The entry's `timeout` may be the wait's projection onto a child
         // that settled after its last look; report what it settled as.
         let settled = observe_settled_child(runtime, child_run_id).unwrap_or(entry);
@@ -333,7 +334,7 @@ fn stop_unfinished_child(
     let mut stopped = entry;
     match crate::app::run::cancel_timed_out_child(runtime, child_run_id, &reason) {
         Ok(result) if result.outcome == JobRunCancelOutcome::Cancelled => {
-            let handoff = crate::app::run::read_run_state(runtime, child_run_id)
+            let handoff = crate::app::run::read_run_state(runtime.stored(), child_run_id)
                 .ok()
                 .flatten()
                 .and_then(|state| state.failure_activity_checkpoint)
@@ -446,7 +447,7 @@ pub(in super::super) fn invoke_detached(
     // state inside the SQLite transaction that creates and links the child.
     if parent_run_id
         .as_deref()
-        .is_some_and(|run_id| crate::app::run::drain_admissions_stopped(runtime, run_id))
+        .is_some_and(|run_id| crate::app::run::drain_admissions_stopped(runtime.stored(), run_id))
     {
         return Ok(serde_json::json!({
             "skipped": true,
@@ -471,7 +472,7 @@ pub(in super::super) fn invoke_detached(
     .map_err(|err| {
         let message = format!("pipeline.invoke failed: {err}");
         child_dispatch::record_dispatch_failure(
-            runtime,
+            runtime.stored(),
             action,
             parent_run_id.as_deref(),
             parent_step_id.as_deref(),
@@ -496,7 +497,7 @@ pub(in super::super) fn invoke_detached(
         &invoke_output,
     )?;
     child_dispatch::checkpoint_submitted_child(
-        runtime,
+        runtime.stored(),
         action,
         parent_run_id.as_deref(),
         &dispatch,

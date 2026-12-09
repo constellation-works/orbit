@@ -35,7 +35,7 @@ fn seed_cycle_change(fx: &Fixture, mandate: &str, at: DateTime<Utc>, note: &str)
 
 /// The note of the newest cycle-change row.
 fn latest_cycle_note(fx: &Fixture, mandate: &str) -> String {
-    task::get_task_history(&fx.runtime, mandate)
+    task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .rev()
@@ -208,7 +208,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
     let mut record = written["checkpoint"].clone();
     record["cycle"] = brief["cycle"].clone();
     record["run_id"] = json!(run);
-    let before = task::get_task_comments(&fx.runtime, &mandate)
+    let before = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .len();
     for length in [601, 2001] {
@@ -225,7 +225,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
                 "{tool}: {error}"
             );
             assert_eq!(
-                task::get_task_comments(&fx.runtime, &mandate)
+                task::get_task_comments(fx.runtime.stored(), &mandate)
                     .unwrap()
                     .len(),
                 before
@@ -323,7 +323,7 @@ fn agent_checkpoint_refuses_the_system_heartbeat_skip_outcome() {
     record["cycle"] = brief["cycle"].clone();
     record["run_id"] = json!(run);
     record["outcome"] = json!("unchanged");
-    let before = task::get_task_comments(&fx.runtime, &mandate)
+    let before = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .len();
     for tool in ["orbit.resident.checkpoint", "orbit.task.update"] {
@@ -335,7 +335,7 @@ fn agent_checkpoint_refuses_the_system_heartbeat_skip_outcome() {
         let error = call(&fx.runtime, tool, input, McpCapability::Agent).unwrap_err();
         assert!(error.contains("reserved"), "{tool}: {error}");
         assert_eq!(
-            task::get_task_comments(&fx.runtime, &mandate)
+            task::get_task_comments(fx.runtime.stored(), &mandate)
                 .unwrap()
                 .len(),
             before
@@ -391,11 +391,11 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         "outcome": "progress",
         "probe": false
     });
-    let comments_before = task::get_task_comments(&fx.runtime, &mandate)
+    let comments_before = task::get_task_comments(fx.runtime.stored(), &mandate)
         .unwrap()
         .len();
     let accepted_for_cycle = || {
-        task::get_task_comments(&fx.runtime, &mandate)
+        task::get_task_comments(fx.runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter_map(|comment| ResidentComment::parse(&comment.message).ok())
@@ -417,7 +417,7 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         "unexpected refusal: {error}"
     );
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &mandate)
+        task::get_task_comments(fx.runtime.stored(), &mandate)
             .unwrap()
             .len(),
         comments_before
@@ -476,7 +476,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     let now = Utc::now();
 
     let checkpoints_for_cycle = |cycle: &str| -> Vec<orbit_types::workflow::ResidentCheckpoint> {
-        task::get_task_comments(&fx.runtime, &mandate)
+        task::get_task_comments(fx.runtime.stored(), &mandate)
             .unwrap()
             .iter()
             .filter_map(
@@ -506,7 +506,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             .unwrap()
             .to_owned()
     });
-    let watched_comments_after_action = task::get_task_comments(&fx.runtime, &watched)
+    let watched_comments_after_action = task::get_task_comments(fx.runtime.stored(), &watched)
         .unwrap()
         .len();
     let invalid_record = json!({
@@ -566,7 +566,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         checkpoints_for_cycle(&dead_cycle).is_empty(),
         "validation refusal wrote no checkpoint"
     );
-    let run_state = orbit_core::app::run::read_run_state(&fx.runtime, &dead_run)
+    let run_state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &dead_run)
         .unwrap()
         .unwrap();
     let recorded_refusal = run_state.resident_checkpoint_refusal.unwrap();
@@ -608,7 +608,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     assert_eq!(replayed["resident_action"], "already_done", "{replayed}");
     assert_eq!(replayed["key"], action_key);
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         watched_comments_after_action,
@@ -741,7 +741,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     let audit_dead_brief = fx.begin_cycle(&audit_dead_run, now + Duration::minutes(65));
     let audit_dead_cycle = audit_dead_brief["cycle"].as_str().unwrap().to_owned();
     orbit_core::app::audit::record_audit_event(
-        &fx.runtime,
+        fx.runtime.stored(),
         &orbit_store::contract::AuditEventInsertParams {
             execution_id: format!("exec-{audit_dead_run}"),
             command: "tool".into(),
@@ -817,7 +817,7 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
             .unwrap()
             .to_owned()
     });
-    let comments_after_action = task::get_task_comments(&fx.runtime, &watched)
+    let comments_after_action = task::get_task_comments(fx.runtime.stored(), &watched)
         .unwrap()
         .len();
 
@@ -888,13 +888,13 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
     });
     assert_eq!(accepted["checkpoint"]["actions"][0]["key"], key);
     assert_eq!(
-        task::get_task_comments(&fx.runtime, &watched)
+        task::get_task_comments(fx.runtime.stored(), &watched)
             .unwrap()
             .len(),
         comments_after_action,
         "correcting the checkpoint must not repeat the earlier action"
     );
-    let run_state = orbit_core::app::run::read_run_state(&fx.runtime, &run)
+    let run_state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &run)
         .unwrap()
         .unwrap();
     assert!(

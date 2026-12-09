@@ -75,7 +75,7 @@ fn legacy(f: &Fixture, missing: &str) -> (Value, Value) {
         authorizer_provenance: "operator-override".into(),
         authorized_at: Utc::now(),
         attempt: orbit_types::workflow::pr_auto_fix_attempts(
-            &task::get_task_history(&f.runtime, &f.task).unwrap(),
+            &task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
             "17",
         )
         .len() as u32
@@ -102,10 +102,11 @@ fn reconcile(f: &Fixture, original: &Value) -> Value {
 }
 
 fn snapshot(f: &Fixture) -> Value {
-    json!({"task":task::get_task(&f.runtime, &f.task).unwrap(),
-        "history":task::get_task_history(&f.runtime, &f.task).unwrap(),
+    json!({"task":task::get_task(f.runtime.stored(), &f.task).unwrap(),
+        "history":task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         "runs":orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap(),
-        "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        "source":
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
 }
 
@@ -149,7 +150,8 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
             )
             .unwrap();
         let (old, original) = legacy(&f, missing);
-        let receipts = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap();
+        let receipts =
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap();
         let before_runs =
             orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap();
         let lineage_receipts = before_runs
@@ -157,7 +159,7 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
             .map(|run| {
                 (
                     run.run_id.clone(),
-                    orbit_core::app::run::read_run_state(&f.runtime, &run.run_id).unwrap(),
+                    orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id).unwrap(),
                 )
             })
             .collect::<Vec<_>>();
@@ -205,7 +207,7 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
                 .len(),
             before_runs.len() + 1
         );
-        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -239,7 +241,7 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
             originals[0].binding.task_digest
         );
         assert!(authorized[0].authorized_at >= originals[0].authorized_at);
-        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["completion"], "review");
         assert_eq!(run.input.as_ref().unwrap()["auto_fix"], false);
         assert_eq!(
@@ -256,12 +258,12 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
         assert_eq!(resumed["prior_pull_request"], "17");
         assert_eq!(resumed["reused_head_sha"], f.head);
         assert_eq!(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
             receipts
         );
         for (id, before) in lineage_receipts {
             assert_eq!(
-                orbit_core::app::run::read_run_state(&f.runtime, &id).unwrap(),
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &id).unwrap(),
                 before,
                 "historical lineage receipts and deadlines remain immutable"
             );
@@ -319,7 +321,7 @@ fn reconciliation_lost_spawn_answer_does_not_admit_twice() {
         !worker_starts.exists(),
         "a lost-start reply must never spawn a replacement worker"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     for event in ["source_repair_reserved", "source_repair_reconciled"] {
         assert_eq!(history.iter().filter(|e| e.event == event).count(), 1);
     }
@@ -361,7 +363,7 @@ fn reconciliation_refuses_adjacent_identity_and_meaning_drift() {
         changed["source_repair"][field] = json!("changed");
         refuse(&f, changed, field);
     }
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     for params in [
         TaskUpdateParams {
             title: Some("Other task meaning".into()),
@@ -462,9 +464,9 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
         refuse(&f, request.clone(), field);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
     }
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let successor = orbit_core::app::run::show_job_run_observed(
-        &f.runtime,
+        f.runtime.stored(),
         task.job_run_id.as_deref().unwrap(),
     )
     .unwrap();

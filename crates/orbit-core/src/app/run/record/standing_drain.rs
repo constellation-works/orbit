@@ -11,7 +11,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// One drain's admission window: from when it started to when it stopped
 /// admitting (its deadline, an admissions stop or cancel, or its end,
@@ -26,7 +26,7 @@ pub(crate) struct DrainAdmissionWindow {
 /// open at any time since `since`, unclipped and in no particular order.
 /// A drain that never started held no window.
 pub(crate) fn drain_admission_windows_since(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<Vec<DrainAdmissionWindow>, OrbitError> {
@@ -78,7 +78,7 @@ pub(crate) fn drain_admission_windows_since(
 }
 
 /// This workspace's recorded drain intent; `None` is `off`.
-pub fn workspace_drain_intent(rt: &OrbitRuntime) -> Result<Option<DrainIntentRecord>, OrbitError> {
+pub fn workspace_drain_intent(rt: &Stored) -> Result<Option<DrainIntentRecord>, OrbitError> {
     rt.stores().jobs().drain_intent()
 }
 
@@ -86,7 +86,7 @@ pub fn workspace_drain_intent(rt: &OrbitRuntime) -> Result<Option<DrainIntentRec
 /// agent asked for it (CLI, dashboard or MCP); a routine or child
 /// submission records nothing.
 pub(crate) fn record_drain_start_intent(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     trigger: orbit_types::workflow::JobRunTriggerKind,
 ) {
     use orbit_types::workflow::JobRunTriggerKind;
@@ -105,14 +105,14 @@ pub(crate) fn record_drain_start_intent(
 /// best effort: the start or stop it describes has already happened, and a
 /// failed write is logged rather than turning that success into an error.
 pub(crate) fn record_hand_drain_intent(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     intent: DrainIntentState,
     source: &str,
     reason: Option<&str>,
 ) {
     let record = DrainIntentRecord {
         intent,
-        actor: rt.actor_label().to_string(),
+        actor: rt.base().actor_label().to_string(),
         source: source.to_string(),
         reason: reason.map(str::to_string),
         updated_at: Utc::now(),

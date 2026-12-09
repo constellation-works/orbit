@@ -69,7 +69,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         failed_step_id: "validate".into(),
         durable_ref: Some(format!("refs/orbit/candidates/{}/{}", task.id, run.run_id)),
         carry_failure: None,
-        task_spec_digest: task::get_task(&runtime, &task.id)
+        task_spec_digest: task::get_task(runtime.stored(), &task.id)
             .expect("task")
             .spec_digest(),
     };
@@ -120,7 +120,9 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         "{requeued:#}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
 }

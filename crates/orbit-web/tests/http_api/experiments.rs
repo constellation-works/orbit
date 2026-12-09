@@ -220,7 +220,8 @@ fn experiment_authoring_routes_are_operator_only_and_record_core_events() {
             seed_horizon(14);
             // The detail response exposes the ordinary horizon using the
             // same calendar and origin as the public runtime readout.
-            let ordinary = experiment::experiment_readout(&fixture.runtime, &id, None).unwrap();
+            let ordinary =
+                experiment::experiment_readout(fixture.runtime.stored(), &id, None).unwrap();
             assert_eq!(
                 ordinary.experiment.horizon_at.as_deref(),
                 started["horizon_at"].as_str()
@@ -259,7 +260,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 reason: None,
             };
             let experiment = experiment::create_experiment(
-                runtime,
+                runtime.stored(),
                 "per-line-cumulative",
                 ExperimentDefinitionInput {
                     arms: Some(json!([

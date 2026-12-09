@@ -532,8 +532,13 @@ fn a_graceful_drain_cancel_releases_unlaunched_claims_and_waits_for_running_leav
         "the leaf's own success is delivered: {settles:?}"
     );
     assert_eq!(pair.run_state(&drain), JobRunState::Cancelled);
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
-    let state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
+    let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .expect("state");
     assert!(
@@ -550,7 +555,8 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     let (running, worker) = pair.running_leaf_with_worker(&drain, 2);
     let queued = pair.queued_leaf(&drain, 2);
     let claims_before = pair.owner_claims();
-    let state_before = orbit_core::app::run::read_run_state(&pair.follower, &drain).unwrap();
+    let state_before =
+        orbit_core::app::run::read_run_state(pair.follower.stored(), &drain).unwrap();
 
     let error = orbit_core::app::run::cancel_job_run_with_options(
         &pair.follower,
@@ -568,7 +574,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     assert!(diagnostic.contains("self_not_signalled"), "{diagnostic}");
     assert_eq!(pair.run_state(&drain), JobRunState::Running);
     assert_eq!(
-        orbit_core::app::run::read_run_state(&pair.follower, &drain).unwrap(),
+        orbit_core::app::run::read_run_state(pair.follower.stored(), &drain).unwrap(),
         state_before
     );
     assert!(worker.running(), "the leaf is never signalled");
@@ -580,7 +586,12 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     }
     assert_eq!(pair.owner_claims(), claims_before);
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
 }
 
 /// An owner that already exited still permits forced leaf cancellation and
@@ -630,7 +641,12 @@ fn a_forced_drain_cancel_accepts_an_already_exited_drain_owner() {
             .iter()
             .all(|settle| settle["settlement"].get("Release").is_some())
     );
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
 }
 
 /// [ORB-13892] `force` stops a running leaf instead of waiting for it: its
@@ -692,7 +708,12 @@ fn a_forced_drain_cancel_stops_running_leaves_and_returns_their_tasks_to_backlog
             .all(|settle| settle["settlement"].get("Release").is_some()),
         "nothing is failed: {settles:?}"
     );
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
 }
 
 /// [ORB-13892] `force` stops only what the cancelled drain carries: a leaf
@@ -860,7 +881,7 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
             Utc::now(),
         ));
     }
-    orbit_core::app::run::write_run_state(&pair.follower, &drain.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &drain.run_id, &state).unwrap();
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
         &pair.follower,
         &drain.run_id,
@@ -902,7 +923,7 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(&pair.follower, &another.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &another.run_id, &state).unwrap();
     let error = orbit_core::test_support::EngineHost::new(&pair.follower).run_tool_with_context(
         "orbit.workflow.auto",
         json!({"workspace": pair.follower.workspace_id().unwrap(), "action": "stop", "force": true}),

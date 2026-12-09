@@ -482,12 +482,12 @@ fn visual_hold_survives_more_than_500_unrelated_canary_events() {
         })
         .unwrap();
 
-    let hold = orbit_core::app::agent::visual_hold(&runtime, "held")
+    let hold = orbit_core::app::agent::visual_hold(runtime.stored(), "held")
         .unwrap()
         .expect("two consecutive misses behind 510 unrelated events still hold the crew");
     assert_eq!(hold.consecutive_misses, 2);
     assert!(
-        orbit_core::app::agent::visual_hold(&runtime, "other")
+        orbit_core::app::agent::visual_hold(runtime.stored(), "other")
             .unwrap()
             .is_none(),
         "passing crew stays unheld"

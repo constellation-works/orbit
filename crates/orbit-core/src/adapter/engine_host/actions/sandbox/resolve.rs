@@ -13,11 +13,13 @@ use super::runtime_grants::{
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::worktree::{active_worktree_root, recovery_checkout_root};
+#[cfg(test)]
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 pub(crate) fn resolve_executor_sandbox(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     env: &Env,
     provider: &str,
     fs_profile: Option<&str>,
@@ -44,7 +46,7 @@ pub(super) fn resolve_executor_sandbox_on(
     host_os: &str,
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
     resolve_executor_sandbox_on_with_env(
-        runtime,
+        runtime.stored(),
         runtime.execution_env_policy().process_env(),
         provider,
         fs_profile,
@@ -54,7 +56,7 @@ pub(super) fn resolve_executor_sandbox_on(
 }
 
 fn resolve_executor_sandbox_on_with_env(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     env: &Env,
     provider: &str,
     fs_profile: Option<&str>,

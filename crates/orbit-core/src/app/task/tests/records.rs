@@ -28,7 +28,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
         },
     )
     .expect("add task");
-    let history_before = task::get_task_history(&runtime, &task.id)
+    let history_before = task::get_task_history(runtime.stored(), &task.id)
         .expect("history")
         .len();
 
@@ -47,18 +47,18 @@ fn cas_failure_leaves_no_companion_edits_behind() {
     );
     assert!(refused.is_err(), "{refused:?}");
 
-    let after = task::get_task(&runtime, &task.id).expect("task");
+    let after = task::get_task(runtime.stored(), &task.id).expect("task");
     assert_eq!(after.title, "Original title");
     assert_eq!(after.status, task.status);
     assert_eq!(
-        task::get_task_history(&runtime, &task.id)
+        task::get_task_history(runtime.stored(), &task.id)
             .expect("history")
             .len(),
         history_before,
         "no history entry landed"
     );
     assert!(
-        task::get_task_artifact(&runtime, &task.id, "cas-evidence.txt")
+        task::get_task_artifact(runtime.stored(), &task.id, "cas-evidence.txt")
             .expect("artifact read")
             .is_none(),
         "no artifact landed"
@@ -77,7 +77,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
     );
     assert!(refused.is_err(), "{refused:?}");
     assert!(
-        task::get_task_artifact(&runtime, &task.id, "cas-evidence.txt")
+        task::get_task_artifact(runtime.stored(), &task.id, "cas-evidence.txt")
             .expect("artifact read")
             .is_none(),
         "an artifact-only CAS failure lands nothing"
@@ -168,8 +168,8 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
         result
     });
 
-    let after = task::get_task(&runtime, &task.id).expect("task");
-    let comments = task::get_task_comments(&runtime, &task.id).expect("comments");
+    let after = task::get_task(runtime.stored(), &task.id).expect("task");
+    let comments = task::get_task_comments(runtime.stored(), &task.id).expect("comments");
     match &result {
         Ok(_) => {
             assert_eq!(after.status, TaskStatus::Review);

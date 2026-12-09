@@ -114,7 +114,7 @@ impl DashboardAudit {
             workspace,
             working_directory,
         );
-        if let Err(error) = crate::app::exec::record_audit_event(runtime, &row) {
+        if let Err(error) = crate::app::exec::record_audit_event(runtime.stored(), &row) {
             tracing::error!(operation = ?row.target_type, target = ?row.target_id, %error,
                 "failed to persist dashboard operation audit");
         }

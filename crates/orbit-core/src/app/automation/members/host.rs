@@ -64,7 +64,7 @@ impl<'a> Host<'a> {
         if let Some(owner) = self.owner.borrow().as_ref() {
             return Ok(owner.clone());
         }
-        let owner = PinOwner::of(self.runtime, &self.source())?;
+        let owner = PinOwner::of(self.runtime.stored(), &self.source())?;
         *self.owner.borrow_mut() = Some(owner.clone());
         Ok(owner)
     }
@@ -122,7 +122,7 @@ pub(crate) fn evaluate_with_cache(
         .as_ref()
         .ok_or_else(|| OrbitError::InvalidInput("not a state routine".into()))?;
 
-    let consumer = consumer_key(runtime, "routine", &definition.name)?;
+    let consumer = consumer_key(runtime.stored(), "routine", &definition.name)?;
 
     // Timing edits apply to pending work; the active attempt retains its budget.
     let epoch = definition_epoch(&(

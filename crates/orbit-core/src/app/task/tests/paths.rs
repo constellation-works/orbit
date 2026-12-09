@@ -115,14 +115,22 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     )
     .expect("add task");
 
-    let (_, screened) =
-        task::ensure_context_selectors_exist_for_task_write(&runtime, &task.id, None, &declared)
-            .expect("the declared target passes the strict check");
+    let (_, screened) = task::ensure_context_selectors_exist_for_task_write(
+        runtime.stored(),
+        &task.id,
+        None,
+        &declared,
+    )
+    .expect("the declared target passes the strict check");
     let revoke = vec!["file:src/main.rs".to_string()];
-    let context_creation =
-        task::ensure_context_selectors_exist_for_task_write(&runtime, &task.id, None, &revoke)
-            .expect("screen revocation")
-            .1;
+    let context_creation = task::ensure_context_selectors_exist_for_task_write(
+        runtime.stored(),
+        &task.id,
+        None,
+        &revoke,
+    )
+    .expect("screen revocation")
+    .1;
     task::update_task(
         &runtime,
         &task.id,
@@ -147,7 +155,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
         "{stale:?}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task.id)
+        task::get_task(runtime.stored(), &task.id)
             .expect("task")
             .context_files,
         revoke

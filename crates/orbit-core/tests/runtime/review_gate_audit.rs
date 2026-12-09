@@ -372,7 +372,7 @@ impl Fixture {
 
     fn rows(&self) -> Vec<AuditEvent> {
         orbit_core::app::audit::list_audit_events(
-            &self.runtime,
+            self.runtime.stored(),
             None,
             Some("review.gate".into()),
             None,
@@ -531,8 +531,8 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
                 .as_str()
                 .is_some_and(|reason| !reason.is_empty())
         );
-        let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
-        let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+        let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
+        let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
         let typed = orbit_types::task::recorded_review_settlements(&history, &comments);
         let legacy = orbit_types::task::recorded_review_settlements(&[], &comments);
         assert_eq!(typed.len(), 1);
@@ -572,11 +572,11 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
         .expect_err("ordinary callers cannot publish gate metadata");
         assert!(refused.to_string().contains("system verdict comment"));
         assert_eq!(
-            task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
+            task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap(),
             history
         );
         assert_eq!(
-            task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
+            task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap(),
             comments
         );
         let mut display = comments.clone();
@@ -598,7 +598,7 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
             "before-PR review settled attempt `legacy`: verdict **unknown**".into();
         assert!(orbit_types::task::recorded_review_settlements(&[], &malformed).is_empty());
         let stats = orbit_core::app::audit::audit_event_stats(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             None,
             Some("review.gate".into()),
         )
@@ -672,10 +672,14 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         )
         .unwrap();
     let certificate: ReviewCertificate = serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     // Replay each persisted partial-publication shape through the real gate.
@@ -704,8 +708,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     fixture
         .settle()
         .expect("artifact-only publication acquires comment and decision");
-    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
-    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
     assert_eq!(comments.len(), 1);
     assert_eq!(
         orbit_types::task::recorded_review_settlements(&history, &comments).len(),
@@ -726,16 +730,20 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         .settle()
         .expect("comment-only publication reacquires the certificate artifact");
     assert!(
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .is_some()
+        task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_GATE_ARTIFACT
+        )
+        .unwrap()
+        .is_some()
     );
     assert_eq!(
-        task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         comments
     );
     assert_eq!(
-        task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         history
     );
 
@@ -748,7 +756,7 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     .unwrap();
     let typed_hands = orbit_core::app::agent::task_handled_by(
         &fixture.runtime,
-        &task::get_task_row(&fixture.runtime, &fixture.task_id).unwrap(),
+        &task::get_task_row(fixture.runtime.stored(), &fixture.task_id).unwrap(),
     );
     assert_eq!(
         typed_hands
@@ -760,16 +768,17 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
 
     // A pre-metadata publication remains comment-only, with no eager rewrite.
     std::fs::write(&events_path, without_settlement()).unwrap();
-    let legacy_history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
+    let legacy_history =
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
     fixture
         .settle()
         .expect("an older peer's comment-only settlement replays");
     assert_eq!(
-        task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         legacy_history
     );
     assert_eq!(
-        task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
+        task::get_task_comments(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         comments
     );
     let legacy_scorecard = orbit_core::app::agent::agent_role_scorecard(
@@ -785,7 +794,7 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     assert_eq!(
         orbit_core::app::agent::task_handled_by(
             &fixture.runtime,
-            &task::get_task_row(&fixture.runtime, &fixture.task_id).unwrap(),
+            &task::get_task_row(fixture.runtime.stored(), &fixture.task_id).unwrap(),
         ),
         typed_hands
     );

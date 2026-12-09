@@ -18,7 +18,7 @@ pub(super) fn run_private_vcs_operation(
     let runtime = host.runtime;
     // [ORB-26389] Every merge the engine requests leaves an audit row.
     if operation == orbit_engine::PRIVATE_VCS_PR_MERGE {
-        return crate::app::task::audited_private_vcs_merge(runtime, &input);
+        return crate::app::task::audited_private_vcs_merge(runtime.stored(), &input);
     }
     orbit_engine::run_private_vcs_operation(runtime.env(), operation, &input)
 }

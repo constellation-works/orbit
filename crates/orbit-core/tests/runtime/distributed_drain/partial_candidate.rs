@@ -36,7 +36,7 @@ fn fail_implementation(pair: &Pair, repo: &Path, base: &str) -> (String, Value) 
             "run_id": leaf,
         }),
     );
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     state.pipeline["worktree"] = steps["worktree"].clone();
@@ -45,7 +45,7 @@ fn fail_implementation(pair: &Pair, repo: &Path, base: &str) -> (String, Value) 
         "implement_bundle".into(),
         carry.clone(),
     );
-    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, error);
     pair.pass_over(&drain, json!({"window_expired": true}));
     (leaf, carry)
@@ -124,7 +124,7 @@ fn an_uncommitted_claimed_candidate_is_carried_and_resumed_on_another_host() {
     assert_eq!(kept["head_sha"], head, "{kept}");
     assert_eq!(kept["failed_step_id"], "implement_bundle", "{kept}");
     assert!(
-        task::get_task_history(&pair.wire.owner, &task)
+        task::get_task_history(pair.wire.owner.stored(), &task)
             .unwrap()
             .iter()
             .any(|entry| {

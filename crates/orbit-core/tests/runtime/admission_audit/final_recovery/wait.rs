@@ -214,7 +214,7 @@ pub(super) fn provider_wait_reuses_the_named_provider_hold() {
         .unwrap()
     };
     record_hold(Utc::now() + Duration::hours(1));
-    let current = task::get_task(&rt, &task.id).unwrap();
+    let current = task::get_task(rt.stored(), &task.id).unwrap();
     assert_eq!(
         requeue_after(&rt, &current, "provider: codex"),
         FinalRecoveryOutcome::Requeued
@@ -241,7 +241,7 @@ pub(super) fn provider_wait_holds_on_a_live_host_usage_limit_until_it_clears() {
                    resets_at: DateTime<Utc>,
                    observed_at: DateTime<Utc>| {
         orbit_core::runtime::record_provider_limit(
-            &rt,
+            rt.stored(),
             &ProviderLimitObservation {
                 provider: provider.into(),
                 account: None,
@@ -271,7 +271,7 @@ pub(super) fn provider_wait_holds_on_a_live_host_usage_limit_until_it_clears() {
         now + Duration::hours(2),
         now - Duration::seconds(30),
     );
-    let current = task::get_task(&rt, &task.id).unwrap();
+    let current = task::get_task(rt.stored(), &task.id).unwrap();
     assert_eq!(
         requeue_after(&rt, &current, "provider: codex"),
         FinalRecoveryOutcome::Requeued
@@ -326,7 +326,7 @@ pub(super) fn provider_wait_releases_once_the_usage_limit_reset_has_passed() {
     let task = failed_task(&rt, "Usage limit reset delivery");
     let reading = |resets_at: DateTime<Utc>, observed_at: DateTime<Utc>| {
         orbit_core::runtime::record_provider_limit(
-            &rt,
+            rt.stored(),
             &ProviderLimitObservation {
                 provider: "codex".into(),
                 account: None,
@@ -349,7 +349,7 @@ pub(super) fn provider_wait_releases_once_the_usage_limit_reset_has_passed() {
     };
     let now = Utc::now();
     reading(now + Duration::hours(1), now - Duration::seconds(30));
-    let current = task::get_task(&rt, &task.id).unwrap();
+    let current = task::get_task(rt.stored(), &task.id).unwrap();
     assert_eq!(
         requeue_after(&rt, &current, "provider: codex"),
         FinalRecoveryOutcome::Requeued
@@ -437,7 +437,7 @@ pub(super) fn expired_wait_raises_one_reversible_request_with_its_history() {
         requeue_after(&rt, &task, &after),
         FinalRecoveryOutcome::Requeued
     );
-    let wait = task::get_task_history(&rt, &task.id)
+    let wait = task::get_task_history(rt.stored(), &task.id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "final_recovery_wait")

@@ -29,6 +29,7 @@ use crate::app::task::pilot::{
     unresolved_pilot_run_id,
 };
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 
 /// One task-pilot child this drain dispatched.
 pub(super) struct PilotChild {
@@ -72,7 +73,7 @@ pub(super) struct RecordedPilot {
 /// Stored rows only: the reconciling job list resolves the job's catalog
 /// entry and can finalize another run, and selection must do neither.
 pub(super) fn live_pilot_run(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     holders: &BTreeMap<String, BTreeSet<String>>,
     task_id: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -106,7 +107,7 @@ pub(super) fn live_pilot_run(
 /// `get_job_run` read of that pilot. Open dispatches are still read, as
 /// their phase alone does not say whether the child has ended.
 pub(super) fn pilot_children(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     liveness_only: bool,
 ) -> Result<Vec<PilotChild>, OrbitError> {
@@ -195,7 +196,7 @@ pub(super) fn is_decision_neutral(entry: &TaskHistoryEntry) -> bool {
 /// Whether an earlier unresolved-pilot marker names a failure the task could
 /// not affect, so configuration can release the hold without a task edit.
 pub(super) fn unresolved_pilot_failed_independently(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     entry: &TaskHistoryEntry,
 ) -> Result<bool, OrbitError> {
     let Some(run_id) = unresolved_pilot_run_id(entry) else {
@@ -250,7 +251,7 @@ fn record_unresolved_pilot(
     task_id: &str,
     pilot: &PilotChild,
 ) -> Result<(), OrbitError> {
-    let task = task::get_task(runtime, task_id)?;
+    let task = task::get_task(runtime.stored(), task_id)?;
     if task.status != TaskStatus::Proposed {
         return Ok(());
     }
@@ -268,7 +269,7 @@ fn record_unresolved_pilot(
         } => {}
         _ => return Ok(()),
     }
-    let history = task::get_task_history(runtime, task_id)?;
+    let history = task::get_task_history(runtime.stored(), task_id)?;
     let latest = history
         .iter()
         .rev()
@@ -304,7 +305,7 @@ fn record_unresolved_pilot(
 }
 
 pub(super) fn read_pilots(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run_id: &str,
 ) -> Result<Vec<PilotChild>, DispatchError> {
@@ -314,7 +315,7 @@ pub(super) fn read_pilots(
 }
 
 fn read_pilots_liveness_only(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run_id: &str,
 ) -> Result<Vec<PilotChild>, DispatchError> {
@@ -328,11 +329,11 @@ fn read_pilots_liveness_only(
 /// worker died is finalized `interrupted` there and so reads as ended.
 /// A missing run reads as ended, matching `pilot_children` skipping it.
 fn pilot_run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
-    let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(runtime.stored(), run_id)? else {
         return Ok(false);
     };
     if crate::app::run::reconcile_stale_job_run(runtime, &run)? {
-        let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
+        let Some(run) = crate::app::run::get_job_run_backend(runtime.stored(), run_id)? else {
             return Ok(false);
         };
         return Ok(!run.state.is_terminal());
@@ -342,7 +343,7 @@ fn pilot_run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, Orbit
 
 /// The tasks this drain approved, read back from the approve transition's
 /// history decision rather than from the pilot's output.
-fn approved_by(runtime: &OrbitRuntime, run_id: &str, task_ids: &[String]) -> Vec<String> {
+fn approved_by(runtime: &Stored, run_id: &str, task_ids: &[String]) -> Vec<String> {
     task_ids
         .iter()
         .filter(|task_id| {
@@ -365,7 +366,7 @@ fn approved_by(runtime: &OrbitRuntime, run_id: &str, task_ids: &[String]) -> Vec
 /// report must still approve and admit work, and a pilot it failed to record
 /// is recorded by a later pass.
 pub(super) fn record_report(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     snapshot: &ApprovalSnapshot,
     pilots: &[RecordedPilot],
@@ -442,7 +443,7 @@ pub(crate) fn record_proposed_approvals(
     let run_id = drain_run_id(input).ok_or_else(|| {
         DispatchError::action_failed(action, "the drain run id is unavailable".to_string())
     })?;
-    let pilots = read_pilots(runtime, action, run_id)?;
+    let pilots = read_pilots(runtime.stored(), action, run_id)?;
     record_unresolved_pilots(runtime, &pilots);
     let recorded = pilots
         .iter()
@@ -451,17 +452,17 @@ pub(crate) fn record_proposed_approvals(
             Some(RecordedPilot {
                 run_id: pilot.run_id.clone(),
                 status: pilot.finished?,
-                approved: approved_by(runtime, run_id, &pilot.task_ids),
+                approved: approved_by(runtime.stored(), run_id, &pilot.task_ids),
             })
         })
         .collect::<Vec<_>>();
-    let admissions_stopped = live_admissions_stop(runtime, input).is_some();
-    let snapshot = proposed_tasks(runtime)
+    let admissions_stopped = live_admissions_stop(runtime.stored(), input).is_some();
+    let snapshot = proposed_tasks(runtime.stored())
         .and_then(|proposed| approval_snapshot(runtime, proposed, &pilots, !admissions_stopped))
         .map_err(|error| {
             DispatchError::action_failed(action, format!("read proposed tasks: {error}"))
         })?;
-    record_report(runtime, run_id, &snapshot, &recorded, &[]);
+    record_report(runtime.stored(), run_id, &snapshot, &recorded, &[]);
     let approved = recorded
         .iter()
         .flat_map(|pilot| pilot.approved.iter().cloned())
@@ -506,7 +507,7 @@ pub(crate) fn await_approval_pilot(
     let started_at = Instant::now();
     // Resolve the live pilots once; each poll then reads only those runs,
     // never the drain's own state blob or its finished pilots.
-    let mut live = read_pilots_liveness_only(runtime, action, run_id)?
+    let mut live = read_pilots_liveness_only(runtime.stored(), action, run_id)?
         .into_iter()
         .filter(PilotChild::is_live)
         .map(|pilot| pilot.run_id)
@@ -535,7 +536,7 @@ pub(crate) fn await_approval_pilot(
             // full reads did. A wait that never polled already holds
             // that list from its initial read.
             if polled {
-                live = read_pilots(runtime, action, run_id)?
+                live = read_pilots(runtime.stored(), action, run_id)?
                     .into_iter()
                     .filter(PilotChild::is_live)
                     .map(|pilot| pilot.run_id)

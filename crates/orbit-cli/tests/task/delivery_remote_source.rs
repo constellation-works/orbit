@@ -212,7 +212,7 @@ fn baseline_named_consumer(
 
 fn observed_commit(runtime: &orbit_core::runtime::OrbitRuntime) -> String {
     let consumer =
-        orbit_core::app::automation::consumer_key(runtime, "auto-task", CONSUMER).unwrap();
+        orbit_core::app::automation::consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     runtime
         .sqlite_store()
         .unwrap()
@@ -443,7 +443,8 @@ fn named_consumer_state(
     runtime: &orbit_core::runtime::OrbitRuntime,
     name: &str,
 ) -> AutomationState {
-    let consumer = orbit_core::app::automation::consumer_key(runtime, "auto-task", name).unwrap();
+    let consumer =
+        orbit_core::app::automation::consumer_key(runtime.stored(), "auto-task", name).unwrap();
     runtime
         .sqlite_store()
         .unwrap()
@@ -773,7 +774,7 @@ fn put_coverage(
         .assert()
         .success();
     assert!(
-        task::get_task_artifact(runtime, action_id, EVIDENCE_AUTHORITY_ARTIFACT)
+        task::get_task_artifact(runtime.stored(), action_id, EVIDENCE_AUTHORITY_ARTIFACT)
             .expect("read authority")
             .is_some(),
         "coverage put did not record the executor run"

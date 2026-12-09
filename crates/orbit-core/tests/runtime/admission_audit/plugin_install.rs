@@ -111,7 +111,7 @@ fn an_ungranted_plugin_call_is_audited_as_denied_with_plugin_provenance() {
         .call(&runtime, "demo.hello")
         .expect_err("the grant is missing");
     let events = orbit_core::app::audit::list_audit_events(
-        &runtime,
+        runtime.stored(),
         None,
         Some("demo.hello".to_string()),
         None,

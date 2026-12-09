@@ -134,7 +134,7 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
 
     // A new open friction record is a delta.
     use orbit_store::contract::FrictionAddParams;
-    orbit_core::runtime::stored::friction::store_for(&runtime)
+    orbit_core::runtime::stored::friction::store_for(runtime.stored())
         .unwrap()
         .add(FrictionAddParams {
             actor: None,

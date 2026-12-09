@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::RuntimeKernel;
 use crate::run::cost::IMPLEMENT_INVOCATION_IDS;
+use crate::stored::Stored;
 
 /// Rows fetched per page. A limit of 0 is the store's silent cap of 100, so
 /// every page asks for an explicit size.
@@ -89,6 +90,15 @@ pub struct FirstImplementEdits {
 }
 
 impl RuntimeKernel {
+    pub fn first_implement_edits(
+        &self,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<FirstImplementEdits, OrbitError> {
+        self.stored().first_implement_edits(since)
+    }
+}
+
+impl Stored {
     /// The first implement invocation of each task linked to this
     /// workspace's implement invocations recorded at or after `since` (all of
     /// them for `None`). A task whose first invocation the read does not

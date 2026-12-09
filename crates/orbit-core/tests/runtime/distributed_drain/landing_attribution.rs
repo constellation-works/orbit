@@ -146,7 +146,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
             }).unwrap();
             task
         };
-        let history = task::get_task_history(owner, &task).unwrap();
+        let history = task::get_task_history(owner.stored(), &task).unwrap();
         for (index, original) in records.iter().enumerate() {
             let actual = store.show(&original.id).unwrap().unwrap().record;
             if !named || index == 1 {
@@ -217,7 +217,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         store.show(&friction.id).unwrap().unwrap().record.status,
         FrictionStatus::Open
     );
-    let history = task::get_task_history(owner, &task).unwrap();
+    let history = task::get_task_history(owner.stored(), &task).unwrap();
     assert!(
         history
             .iter()
@@ -253,7 +253,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
     assert_eq!(resolved.status, FrictionStatus::Resolved);
     assert!(resolved.body.contains(&"e".repeat(40)) && resolved.body.contains("PR #42"));
     assert!(
-        task::get_task_history(owner, &task)
+        task::get_task_history(owner.stored(), &task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "resolves_side_effect_recovered")
@@ -275,7 +275,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         FrictionStatus::Open
     );
     assert_eq!(
-        task::get_task(owner, &task).unwrap().status,
+        task::get_task(owner.stored(), &task).unwrap().status,
         TaskStatus::Done
     );
 }

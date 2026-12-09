@@ -15,7 +15,7 @@ const INDEPENDENT: &str = "error: independent landing regression";
 const REPAIRED_DETAIL: &str = "error: repair-covered regression at this checkout";
 
 fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
-    task::get_task_artifacts(runtime, owner)
+    task::get_task_artifacts(runtime.stored(), owner)
         .unwrap()
         .into_iter()
         .map(|artifact| artifact.path)
@@ -24,7 +24,7 @@ fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
 }
 
 fn observation_comments(runtime: &OrbitRuntime, owner: &str) -> Vec<String> {
-    task::get_task_comments(runtime, owner)
+    task::get_task_comments(runtime.stored(), owner)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -123,7 +123,7 @@ fn compiler_observation_on_a_claimed_owner_waits_for_settlement() {
     assert_eq!(settled.len(), comments_before.len() + 2, "{settled:?}");
     assert!(settled.iter().any(|comment| comment.contains("run `11`")));
     assert!(settled.iter().any(|comment| comment.contains("run `12`")));
-    let authors = task::get_task_comments(&runtime, &owner).unwrap();
+    let authors = task::get_task_comments(runtime.stored(), &owner).unwrap();
     assert!(
         authors
             .iter()
@@ -279,7 +279,7 @@ fn record_verified_repair(
         })),
         None,
     );
-    orbit_core::app::run::write_run_state(runtime, &job.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &job.run_id, &state).unwrap();
     let record = |revision: &str, exit_code: i32, outcome: &str, output: &str| {
         json!({
             "schema_version": 1, "task_id": owner, "revision": revision,

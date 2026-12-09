@@ -73,7 +73,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
     let recorded_bytes = serde_json::to_string(&recorded)
         .expect("encode recorded state")
         .len();
-    crate::app::run::write_run_state(&runtime, &parent.run_id, &recorded)
+    crate::app::run::write_run_state(runtime.stored(), &parent.run_id, &recorded)
         .expect("seed sweep state");
     let entries = recorded.pipeline["pilots"]
         .as_array()
@@ -113,7 +113,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
         );
     }
     let guard = pipeline_success_guard(
-        &runtime,
+        runtime.stored(),
         "pipeline_success_guard",
         &json!({"context": "ci-failure sweep pilot child", "results": summaries}),
     )
@@ -154,7 +154,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
          encoding: {stored_bytes} of {recorded_bytes} bytes"
     );
 
-    let state = crate::app::run::read_run_state(&runtime, &parent.run_id)
+    let state = crate::app::run::read_run_state(runtime.stored(), &parent.run_id)
         .expect("read sweep")
         .expect("sweep state");
     assert!(state.step_outputs.is_empty() && state.compound_outputs.is_empty());
@@ -209,7 +209,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Option<Value>) -> Strin
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("start run");
     crate::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), job.to_string(), json!({})),
     )
@@ -269,7 +269,7 @@ fn dispatch_record(
     parent: &str,
     child: &str,
 ) -> (ChildDispatchPhase, Option<String>) {
-    let state = crate::app::run::read_run_state(runtime, parent)
+    let state = crate::app::run::read_run_state(runtime.stored(), parent)
         .expect("read parent")
         .expect("parent state");
     let dispatch = state
@@ -281,7 +281,7 @@ fn dispatch_record(
 }
 
 fn run_state(runtime: &OrbitRuntime, run_id: &str) -> JobRunState {
-    crate::app::run::get_job_run_backend(runtime, run_id)
+    crate::app::run::get_job_run_backend(runtime.stored(), run_id)
         .expect("read run")
         .expect("run exists")
         .state
@@ -341,7 +341,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     // child an owned, verifiable worker rather than this test process.
     #[cfg(unix)]
     let owner = orbit_common::test_env::spawn_unrelated_process();
-    let mut child_run = crate::app::run::get_job_run_backend(&runtime, &child)
+    let mut child_run = crate::app::run::get_job_run_backend(runtime.stored(), &child)
         .unwrap()
         .unwrap();
     #[cfg(unix)]
@@ -442,7 +442,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
         error.contains(&head),
         "the error names the candidate: {error}"
     );
-    let checkpoint = crate::app::run::read_run_state(&runtime, &child)
+    let checkpoint = crate::app::run::read_run_state(runtime.stored(), &child)
         .expect("read child")
         .expect("child state")
         .failure_activity_checkpoint
@@ -453,9 +453,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     assert_eq!(checkpoint.output["pr_created"], false);
 
     // The task goes back to the backlog naming the timeout and the candidate.
-    let settled = task::get_task(&runtime, &task).expect("task");
+    let settled = task::get_task(runtime.stored(), &task).expect("task");
     assert_eq!(settled.status, TaskStatus::Backlog);
-    let note = task::get_task_history(&runtime, &task)
+    let note = task::get_task_history(runtime.stored(), &task)
         .expect("history")
         .into_iter()
         .rev()

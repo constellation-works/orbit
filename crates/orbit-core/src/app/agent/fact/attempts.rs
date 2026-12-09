@@ -5,8 +5,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::model::{ExecutionMode, RunRecord, Runner};
-use crate::OrbitRuntime;
 use crate::app::agent::record::{landed, run_spans};
+use crate::runtime::Stored;
 
 /// The status event a claim's pull writes when it opens an attempt on
 /// another machine.
@@ -70,7 +70,7 @@ impl KnownCrewModels {
 /// delivery leaf on its own thread: each leaf's history is an independent
 /// read through the store's pooled readers, and a scan reads all four.
 pub(super) fn implementation_runs(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     horizon: DateTime<Utc>,
 ) -> BTreeMap<String, Vec<RunRecord>> {
     // The jobs whose runs implement a task: the PR and local delivery
@@ -98,7 +98,7 @@ pub(super) fn implementation_runs(
 /// One delivery leaf's runs since `horizon`, as (task, record) pairs in
 /// the order the store listed the runs.
 fn delivery_leaf_runs(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     job: &str,
     horizon: DateTime<Utc>,
 ) -> Vec<(String, RunRecord)> {
@@ -315,7 +315,7 @@ pub(super) fn execution_mode(
 /// agent scan derives it, from the implementation job runs active since
 /// `since`. For readers outside the scan, such as experiment readouts.
 pub(crate) fn task_execution_modes(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     since: DateTime<Utc>,
     tasks: &[(&Task, &[TaskHistoryEntry])],
     now: DateTime<Utc>,

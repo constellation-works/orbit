@@ -88,7 +88,7 @@ fn linux_tagged_consumer() -> Fixture {
 /// Put the consumer's batch back in the shape a failed mint leaves: claimed
 /// under `action_key`, with no action.
 pub(super) fn reclaim(runtime: &orbit_core::runtime::OrbitRuntime, action_key: &str) {
-    let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let before = store
         .read()
@@ -199,7 +199,7 @@ fn a_review_crew_no_host_can_run_under_the_tags_is_never_drawn() {
 
         // The same batch drawn again, once its first task is gone, carries
         // the same crew.
-        let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+        let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
         let minted = runtime
             .sqlite_store()
             .unwrap()
@@ -209,7 +209,7 @@ fn a_review_crew_no_host_can_run_under_the_tags_is_never_drawn() {
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
             .unwrap();
-        task::delete_task(&runtime, &minted).unwrap();
+        task::delete_task(runtime.stored(), &minted).unwrap();
         reclaim(&runtime, &key);
         assert_eq!(
             minted_crew(&fixture, &runtime),
@@ -354,7 +354,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         "sonnet",
         "the pool, not haiku"
     );
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let store = runtime.sqlite_store().unwrap();
     assert!(
         store

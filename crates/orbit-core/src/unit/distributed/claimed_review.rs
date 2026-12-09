@@ -17,8 +17,8 @@ use orbit_store::contract::{ClaimEvidence, ClaimedReviewCarry, ExecutionClaim};
 use orbit_types::workflow::{FinalRecoveryDecision, ReviewLedger};
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Reason the generated requeue command records. The regression runs that
 /// command verbatim, so this text is part of the operator contract.
@@ -30,7 +30,7 @@ const CLAIMED_REVIEW_REQUEUE_REASON: &str =
 /// Empty when the run has no local pull, the pull has no claim, or the
 /// review store has no lineage whose key ends with that claim. A store
 /// error is logged and treated as no carry: settlement still proceeds.
-pub(crate) fn claimed_review_carry(rt: &OrbitRuntime, run_id: &str) -> Option<ClaimedReviewCarry> {
+pub(crate) fn claimed_review_carry(rt: &Stored, run_id: &str) -> Option<ClaimedReviewCarry> {
     let record = match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(record) => record?,
         Err(error) => {
@@ -50,7 +50,7 @@ pub(crate) fn claimed_review_carry(rt: &OrbitRuntime, run_id: &str) -> Option<Cl
     }
     Some(ClaimedReviewCarry {
         executor_machine_id: record.destination.execution_machine_id.clone(),
-        executor_data_root: rt.global_root().display().to_string(),
+        executor_data_root: rt.base().global_root().display().to_string(),
         executor_workspace_id: command_workspace_selector(rt.base()).unwrap_or_default(),
         ledgers,
     })
@@ -71,12 +71,8 @@ fn command_workspace_selector(rt: &Base) -> Option<String> {
 
 /// Ledgers stored in this workspace for one claim. Errors log and yield
 /// an empty list so a settlement is not failed by the read.
-fn owner_review_ledgers_for_claim(
-    rt: &OrbitRuntime,
-    claim_id: &str,
-    task_id: &str,
-) -> Vec<ReviewLedger> {
-    let workspace_id = match rt.workspace_id() {
+fn owner_review_ledgers_for_claim(rt: &Stored, claim_id: &str, task_id: &str) -> Vec<ReviewLedger> {
+    let workspace_id = match rt.base().workspace_id() {
         Ok(workspace_id) => workspace_id,
         Err(error) => {
             tracing::warn!(
@@ -143,11 +139,11 @@ pub(super) fn validate_claimed_review_carry(
 /// Import a validated carry only after the journal accepts the settlement
 /// or its exact replay. A failure is logged; the settlement still stands.
 /// Replaying can finish an interrupted import without undoing owner resets.
-pub(super) fn import_claimed_review_ledgers(rt: &OrbitRuntime, carry: Option<&ClaimedReviewCarry>) {
+pub(super) fn import_claimed_review_ledgers(rt: &Stored, carry: Option<&ClaimedReviewCarry>) {
     let Some(carry) = carry else {
         return;
     };
-    let Ok(workspace_id) = rt.workspace_id() else {
+    let Ok(workspace_id) = rt.base().workspace_id() else {
         tracing::warn!(
             target: "orbit.distributed.claimed_review",
             "could not resolve the workspace while importing claimed review ledgers",
@@ -178,7 +174,7 @@ pub(super) fn import_claimed_review_ledgers(rt: &OrbitRuntime, carry: Option<&Cl
 /// For an exhausted claimed-leaf escalation, replace the human action with
 /// the owner's requeue. This preparation has no store writes.
 pub(super) fn prepare_claimed_review_settlement(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     claim: &ExecutionClaim,
     mut evidence: ClaimEvidence,
 ) -> ClaimEvidence {
@@ -192,7 +188,7 @@ pub(super) fn prepare_claimed_review_settlement(
 }
 
 fn claimed_review_requeue_action(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     claim: &ExecutionClaim,
     evidence: &ClaimEvidence,
 ) -> Option<String> {
@@ -228,7 +224,7 @@ fn claimed_review_requeue_action(
         .as_ref()
         .is_some_and(|failure| failure.candidate.is_some());
     let owner_machine = super::contract::distributed_owner_machine_id(rt)?;
-    let owner_root = rt.global_root();
+    let owner_root = rt.base().global_root();
     let owner_workspace = command_workspace_selector(rt.base())?;
     Some(executable_requeue_action(
         &owner_machine,

@@ -100,15 +100,19 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
         result.contains("review_awaiting_evidence"),
         "{result}; certificate: {}",
         String::from_utf8_lossy(
-            &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-                .unwrap()
-                .unwrap()
-                .content
+            &task::get_task_artifact(
+                fixture.runtime.stored(),
+                &fixture.task_id,
+                REVIEW_GATE_ARTIFACT
+            )
+            .unwrap()
+            .unwrap()
+            .content
         )
     );
     let hold: ReviewEvidenceHold = serde_json::from_slice(
         &task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_EVIDENCE_HOLD_ARTIFACT,
         )
@@ -135,7 +139,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
             result["candidate"]["tree"] = json!("0000000000000000000000000000000000000000");
             attach_as_operator(&fixture, &required.artifact, &result);
             assert_eq!(
-                task::get_task(&fixture.runtime, &fixture.task_id)
+                task::get_task(fixture.runtime.stored(), &fixture.task_id)
                     .unwrap()
                     .status,
                 TaskStatus::InProgress
@@ -144,7 +148,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
             result["outcome"] = json!("failed");
             attach_as_operator(&fixture, &required.artifact, &result);
             assert_eq!(
-                task::get_task(&fixture.runtime, &fixture.task_id)
+                task::get_task(fixture.runtime.stored(), &fixture.task_id)
                     .unwrap()
                     .status,
                 TaskStatus::InProgress
@@ -154,7 +158,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
         attach_as_operator(&fixture, &required.artifact, &result);
         if index == 0 {
             assert_eq!(
-                task::get_task(&fixture.runtime, &fixture.task_id)
+                task::get_task(fixture.runtime.stored(), &fixture.task_id)
                     .unwrap()
                     .status,
                 TaskStatus::InProgress
@@ -162,7 +166,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
         }
     }
     assert_eq!(
-        task::get_task(&fixture.runtime, &fixture.task_id)
+        task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
             .status,
         TaskStatus::Backlog
@@ -187,10 +191,14 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
     let settled = fixture.settle().expect("same tree owner evidence settles");
     assert_eq!(settled["gate"], "passed");
     let cert: ReviewCertificate = serde_json::from_slice(
-        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_GATE_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     assert!(cert.validation_complete && cert.verdict.passed());
@@ -257,7 +265,7 @@ fn multi_package_unproven_or_incomplete_evidence_never_holds() {
         );
         assert!(
             task::get_task_artifact(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &fixture.task_id,
                 REVIEW_EVIDENCE_HOLD_ARTIFACT
             )

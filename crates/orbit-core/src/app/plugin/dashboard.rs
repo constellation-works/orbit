@@ -105,7 +105,9 @@ pub(super) fn toggle(
             enable_plugin_in_workspace(runtime, &namespace, false)?.summary
         }
         (false, DashboardScope::Host) => disable_plugin(runtime, &namespace)?,
-        (false, DashboardScope::Workspace) => disable_plugin_in_workspace(runtime, &namespace)?,
+        (false, DashboardScope::Workspace) => {
+            disable_plugin_in_workspace(runtime.stored(), &namespace)?
+        }
     };
     Ok(Some(summary))
 }

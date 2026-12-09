@@ -66,7 +66,7 @@ fn scan() -> (Pair, String) {
 }
 
 fn assert_cursor(pair: &Pair, predecessor: &str) {
-    let artifact = task::get_task_artifact(&pair.wire.owner, predecessor, CURSOR_PATH)
+    let artifact = task::get_task_artifact(pair.wire.owner.stored(), predecessor, CURSOR_PATH)
         .unwrap()
         .unwrap();
     assert_eq!(

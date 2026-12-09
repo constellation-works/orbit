@@ -255,7 +255,7 @@ fn creation_landed_uses_nested_evidence_when_top_level_is_blank() {
             "{applied}"
         );
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files,
             task.context_files,
@@ -277,7 +277,10 @@ fn creation_landed_uses_nested_evidence_when_top_level_is_blank() {
             "invalid",
             "{top:?} / {nested:?}: {applied}"
         );
-        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+        assert_eq!(
+            task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+            task
+        );
     }
     let partial = {
         let readme = workspace.git(&["rev-parse", "HEAD~2"]).trim().to_string();
@@ -287,7 +290,10 @@ fn creation_landed_uses_nested_evidence_when_top_level_is_blank() {
     let _ = evidence;
     let applied = apply_creation_landed_split(&workspace, &complete, &task, Some(""), &partial);
     assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
 }
 
 fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof() {
@@ -313,7 +319,10 @@ fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof()
             let applied =
                 apply_creation_landed(&workspace, prepared, &task, &evidence, retain_selectors);
             assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-            assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+            assert_eq!(
+                task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+                task
+            );
         }
     }
     workspace.git(&["checkout", "-b", "side"]);
@@ -342,7 +351,10 @@ fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof()
                 "invalid",
                 "{evidence}: {applied}"
             );
-            assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+            assert_eq!(
+                task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+                task
+            );
         }
     }
     let applied = apply_creation_landed(&workspace, &complete, &task, &evidence, false);
@@ -353,7 +365,7 @@ fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof()
         true
     );
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files,
         task.context_files
@@ -375,7 +387,10 @@ fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof()
     let prepared = workspace.prepare(&[&task.id]);
     let applied = apply_creation_landed(&workspace, &prepared, &task, &evidence, false);
     assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
     // The failed finding must not poison ordinary preparation of unfulfilled work.
     let applied = workspace.apply_one(
         &prepared,
@@ -416,7 +431,7 @@ fn declared_creation_targets_survive_prepare_apply_restart_and_replay() {
             .get("context_reauthorization_required")
             .is_none()
     );
-    let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let stored = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(
         sorted(stored.context_files.clone()),
         sorted(owned(&[EXISTING, NEW_MODULE, NEW_TEST, NEW_DIR]))
@@ -436,7 +451,7 @@ fn declared_creation_targets_survive_prepare_apply_restart_and_replay() {
         &workspace.runtime.global_root(),
         &workspace.repo.join(".orbit"),
     );
-    let reread = task::get_task(&restarted, &task.id).unwrap();
+    let reread = task::get_task(restarted.stored(), &task.id).unwrap();
     assert_eq!(reread, stored);
     let again = workspace.prepare(&[&task.id]);
     assert_eq!(
@@ -452,14 +467,14 @@ fn declared_creation_targets_survive_prepare_apply_restart_and_replay() {
 
     // A dropping disposition cannot discard operator intent either.
     let third = workspace.prepare(&[&task.id]);
-    let before = task::get_task(&workspace.runtime, &task.id)
+    let before = task::get_task(workspace.runtime.stored(), &task.id)
         .unwrap()
         .context_files;
     let dropped = workspace.apply_disposition(&third, &before, &[], "verified_no_diff");
     assert_eq!(outcome(&dropped)["outcome"], "invalid", "{dropped}");
     assert_eq!(
         sorted(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files
         ),
@@ -492,7 +507,7 @@ fn undeclared_missing_selectors_stay_refused() {
         assert_eq!(applied["repair_count"], 1, "{proposal}");
     }
     assert_eq!(
-        task::get_task(&workspace.runtime, &declared.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &declared.id).unwrap(),
         declared
     );
 
@@ -554,7 +569,7 @@ fn legacy_missing_target_is_reported_and_reauthorized_through_task_update() {
     assert_eq!(findings.len(), 1, "{repaired}");
     assert!(findings[0].as_str().unwrap().contains(NEW_MODULE));
     assert_eq!(
-        task::get_task(&workspace.runtime, &legacy.id)
+        task::get_task(workspace.runtime.stored(), &legacy.id)
             .unwrap()
             .context_files,
         [EXISTING]
@@ -609,7 +624,7 @@ fn creation_grant_changed_after_preparation_supersedes_the_write() {
     assert_eq!(outcome(&applied)["outcome"], "superseded", "{applied}");
     assert_eq!(applied["status"], "succeeded");
     assert_eq!(outcome(&applied)["reason"], "context_creation_changed");
-    let after = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let after = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(after.context_files, task.context_files);
     assert_eq!(after.complexity, task.complexity);
 
@@ -628,7 +643,7 @@ fn revoke_and_same_scope_reauthorization_supersedes_an_older_preparation() {
 
     workspace.rescope(&task.id, &[EXISTING], false);
     workspace.rescope(&task.id, &[EXISTING, NEW_MODULE], true);
-    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let current = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     let applied = workspace.apply_one(&prepared, &task.context_files, &[EXISTING, NEW_MODULE]);
 
     assert_eq!(outcome(&applied)["outcome"], "superseded", "{applied}");
@@ -636,7 +651,7 @@ fn revoke_and_same_scope_reauthorization_supersedes_an_older_preparation() {
     assert_eq!(outcome(&applied)["reason"], "context_creation_changed");
     assert_eq!(current.context_files, task.context_files);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
         current
     );
 }
@@ -786,7 +801,7 @@ sys.stdout.write(json.dumps({{
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
     )
@@ -800,7 +815,7 @@ sys.stdout.write(json.dumps({{
     assert_eq!(observed[&task.id], json!(expected_selectors));
     assert_eq!(
         sorted(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files
         ),
@@ -977,7 +992,10 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
         json!(sorted(creations.clone())),
         "{creations_only}"
     );
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
 
     // Omitting even one required existing target is refused, naming only the
     // missing required target.
@@ -990,7 +1008,10 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
     let partial_error = outcome(&missing_one)["error"].as_str().unwrap();
     assert!(partial_error.contains(old_design), "{partial_error}");
     assert!(!partial_error.contains(old_scope), "{partial_error}");
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
 
     // An unproven verified_no_diff is refused for the creation grants by
     // landed_creation_scope, before any required existing target is checked.
@@ -1001,7 +1022,10 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
         "invalid",
         "{dropped_disposition}"
     );
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
 
     // An ungranted missing path alongside the required existing targets still refuses.
     let ungranted = workspace.apply_one(
@@ -1015,7 +1039,10 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
         ],
     );
     assert_eq!(outcome(&ungranted)["outcome"], "invalid", "{ungranted}");
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
 
     // Repair succeeds when the pilot returns both required existing targets
     // and creation grants while deliberately omitting the read-only reference.
@@ -1030,7 +1057,7 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
             .get("context_creation_retained")
             .is_none()
     );
-    let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let stored = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(
         sorted(stored.context_files.clone()),
         sorted(owned(&[
@@ -1105,7 +1132,7 @@ For each listed feature, migrate 1_scope.md into its overview and design. Delete
     assert_eq!(outcome(&narrowed)["outcome"], "applied", "{narrowed}");
     assert_eq!(
         sorted(
-            task::get_task(&workspace.runtime, &migration.id)
+            task::get_task(workspace.runtime.stored(), &migration.id)
                 .unwrap()
                 .context_files
         ),
@@ -1124,7 +1151,7 @@ For each listed feature, migrate 1_scope.md into its overview and design. Delete
     let applied = workspace.apply_one(&prepared, &narrowable.context_files, &[NEW_MODULE]);
     assert_eq!(outcome(&applied)["outcome"], "applied", "{applied}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &narrowable.id)
+        task::get_task(workspace.runtime.stored(), &narrowable.id)
             .unwrap()
             .context_files,
         [NEW_MODULE]
@@ -1143,7 +1170,7 @@ For each listed feature, migrate 1_scope.md into its overview and design. Delete
     assert_eq!(outcome(&applied)["outcome"], "applied", "{applied}");
     assert_eq!(
         sorted(
-            task::get_task(&workspace.runtime, &creation_only.id)
+            task::get_task(workspace.runtime.stored(), &creation_only.id)
                 .unwrap()
                 .context_files
         ),
@@ -1187,7 +1214,7 @@ fn required_existing_target_allows_no_diff_and_host_operational_dispositions() {
     let applied =
         workspace.apply_disposition(&prepared, &task.context_files, &[], "verified_no_diff");
     assert_eq!(outcome(&applied)["outcome"], "applied", "{applied}");
-    let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let stored = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert!(stored.context_files.is_empty(), "{stored:?}");
     assert!(
         stored.tags.iter().any(|tag| tag == "no-diff-expected"),
@@ -1209,7 +1236,7 @@ fn required_existing_target_allows_no_diff_and_host_operational_dispositions() {
     );
     assert_eq!(outcome(&applied)["outcome"], "applied", "{applied}");
     assert_eq!(applied["tasks"][0]["disposition"], "verified_no_diff");
-    let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let stored = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert!(stored.context_files.is_empty(), "{stored:?}");
 
     // A host-operational task settles without keeping the target.
@@ -1245,7 +1272,10 @@ fn required_existing_target_allows_no_diff_and_host_operational_dispositions() {
         error.contains(extra) && !error.contains(EXISTING),
         "{error}"
     );
-    assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &task.id).unwrap(),
+        task
+    );
 }
 
 // Related boundary scenarios share the isolated table fixture.

@@ -11,6 +11,7 @@ use super::attempt;
 use super::attempt::missing_attempt;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The owner state one landing attempt runs against.
 ///
@@ -18,7 +19,7 @@ use crate::app::task;
 /// merge intent this owner has not resolved. The activity treats none of it
 /// as evidence that anything merged.
 pub(crate) fn handoff_landing_context(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     handoff_id: &str,
 ) -> Result<HandoffLandingContext, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
@@ -53,7 +54,7 @@ pub(crate) fn handoff_landing_context(
         producing_run_id: accepted.handoff.run_id,
         candidate: accepted.handoff.candidate,
         unresolved_merge_intent: claim.unresolved_merge_intent,
-        workspace_path: rt.paths().repo_root.clone(),
+        workspace_path: rt.base().paths().repo_root.clone(),
         owed_hosted_checks,
         // [ORB-15956] A repair claim has spent the one automatic repair.
         automatic_repair_spent: claim.claim.repair.is_some() || requeued,
@@ -75,14 +76,14 @@ pub(crate) fn record_handoff_landing(
     update: &HandoffLandingUpdate,
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let (claim, accepted) = task::landing_claim(rt, &update.handoff_id)?;
+    let (claim, accepted) = task::landing_claim(rt.stored(), &update.handoff_id)?;
     let mut context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt, &update.handoff_id)?
+    let attempt = attempt::landing_attempt(rt.stored(), &update.handoff_id)?
         .ok_or_else(|| missing_attempt(&update.handoff_id))?
         .attempt;
     let completing = matches!(update.step, HandoffLandingStep::Complete);
     let previous_task = completing
-        .then(|| task::get_task(rt, &accepted.handoff.task_id))
+        .then(|| task::get_task(rt.stored(), &accepted.handoff.task_id))
         .transpose()?;
     // Retain the exact delivery identity in the durable completion note,
     // including paths with no external merge, so failed friction writes
@@ -176,7 +177,7 @@ pub(crate) fn record_handoff_landing(
     }
     task::mutate_execution_claim(rt, Some(&context), &mutation_id, &mutation)?;
     if let Some(previous_task) = previous_task {
-        let task = task::get_task(rt, &previous_task.id)?;
+        let task = task::get_task(rt.stored(), &previous_task.id)?;
         task::record_resolves_side_effects(rt, previous_task.status, &task);
     }
     Ok(())
@@ -190,9 +191,9 @@ pub(crate) fn record_handoff_landing_wait(
     reason: &str,
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     let context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt, handoff_id)?
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
     let digest = orbit_common::security::release::sha256_hex(reason.as_bytes());
@@ -217,9 +218,9 @@ pub(crate) fn record_handoff_landing_history(
     note: &str,
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     let context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt, handoff_id)?
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
     let digest = orbit_common::security::release::sha256_hex(note.as_bytes());
@@ -248,9 +249,9 @@ pub(crate) fn record_handoff_landing_completion_hold(
     comment: &str,
 ) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt, handoff_id)?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     let context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt, handoff_id)?
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?
         .attempt;
     let digest = orbit_common::security::release::sha256_hex(comment.as_bytes());

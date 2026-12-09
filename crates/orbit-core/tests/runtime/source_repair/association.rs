@@ -15,7 +15,9 @@ fn historical_refs_preserve_submit_identity() {
 
 fn historical_refs_preserve_identity(action: &str) {
     let f = Fixture::with_historical_pr();
-    let refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
+    let refs = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .external_refs;
     assert_eq!(
         refs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
         ["4805", "4817"]
@@ -41,7 +43,7 @@ fn historical_refs_preserve_identity(action: &str) {
     } else {
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
-        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(
             run.retry_source_run_id.as_deref(),
             Some(f.source.run_id.as_str())
@@ -59,7 +61,9 @@ fn historical_refs_preserve_identity(action: &str) {
     assert_eq!(binding["head_sha"], f.head);
     assert_eq!(binding["base_sha"], f.base);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+        task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .external_refs,
         refs
     );
     f.assert_original();
@@ -69,7 +73,9 @@ fn historical_refs_preserve_identity(action: &str) {
         f.replace_refs(key_only.clone());
         assert_eq!(f.inspect(), binding);
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+            task::get_task(f.runtime.stored(), &f.task)
+                .unwrap()
+                .external_refs,
             key_only
         );
     }
@@ -86,7 +92,9 @@ fn missing_or_conflicting_associations_refuse_before_reservation() {
     ] {
         let f = Fixture::with_historical_pr();
         let binding = f.inspect();
-        let mut refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
+        let mut refs = task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .external_refs;
         match case {
             "missing" => {
                 refs.pop();
@@ -122,18 +130,20 @@ fn missing_or_conflicting_associations_refuse_before_reservation() {
             );
         }
         assert!(
-            !task::get_task_history(&f.runtime, &f.task)
+            !task::get_task_history(f.runtime.stored(), &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "source_repair_reserved"),
             "{case}"
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Review
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+            task::get_task(f.runtime.stored(), &f.task)
+                .unwrap()
+                .external_refs,
             refs
         );
         assert_eq!(git(&f.repo, &["rev-parse", &f.branch]), f.head);

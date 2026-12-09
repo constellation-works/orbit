@@ -19,7 +19,7 @@ impl ReviewGate for EngineHost<'_> {
         workspace_path: &std::path::Path,
     ) -> Result<(), OrbitError> {
         recovery::validate_step_recovery_mutation(
-            self.runtime,
+            self.runtime.stored(),
             run_id,
             step_id,
             task_ids,
@@ -40,21 +40,21 @@ impl ReviewGate for EngineHost<'_> {
         request: &orbit_engine::ReviewLandingRequest,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::review::record_review_landing(self.runtime, request)
+        crate::app::review::record_review_landing(self.runtime.stored(), request)
     }
 
     fn release_review_attempt(
         &self,
         request: &orbit_engine::ReviewReleaseRequest,
     ) -> Result<(), OrbitError> {
-        crate::app::review::gate::release_review_attempt(self.runtime, request)
+        crate::app::review::gate::release_review_attempt(self.runtime.stored(), request)
     }
 
     fn record_reviewer_invocation(
         &self,
         request: &orbit_engine::ReviewerInvocationRequest,
     ) -> Result<Option<u64>, OrbitError> {
-        crate::app::review::gate::record_reviewer_invocation(self.runtime, request)
+        crate::app::review::gate::record_reviewer_invocation(self.runtime.stored(), request)
     }
 
     fn review_report_correction(
@@ -75,7 +75,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         handoff_id: &str,
     ) -> Result<orbit_engine::HandoffLandingContext, OrbitError> {
-        landing::handoff_landing_context(self.runtime, handoff_id)
+        landing::handoff_landing_context(self.runtime.stored(), handoff_id)
     }
 
     fn record_handoff_landing(
@@ -125,7 +125,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         task_id: &str,
     ) -> Result<Option<orbit_store::contract::KeptClaimCandidate>, OrbitError> {
-        claims::kept_claim_candidate(self.runtime, task_id)
+        claims::kept_claim_candidate(self.runtime.stored(), task_id)
     }
 
     fn claim_execution_context(&self) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {
@@ -185,7 +185,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         run_id: &str,
     ) -> Result<Option<orbit_types::workflow::SourceRepairAdmission>, OrbitError> {
-        recovery::source_repair_admission(self.runtime, run_id)
+        recovery::source_repair_admission(self.runtime.stored(), run_id)
     }
 
     fn owner_published_candidate(
@@ -255,7 +255,7 @@ impl ReviewGate for EngineHost<'_> {
         reported: &str,
     ) -> Result<Vec<String>, OrbitError> {
         crate::app::task::audited_delivery_refreshes(
-            self.runtime,
+            self.runtime.stored(),
             task_id,
             pr_number,
             head_branch,

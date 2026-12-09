@@ -355,7 +355,7 @@ exit 99
             .insert_job_run(job_name, 1, Utc::now(), Some(run_input.clone()), None)
             .unwrap();
         orbit_core::app::run::write_run_state(
-            &self.runtime,
+            self.runtime.stored(),
             &run.run_id,
             &PipelineState::new(run.run_id.clone(), run.job_id.clone(), run_input),
         )
@@ -390,12 +390,12 @@ exit 99
         )
         .expect("worktree_setup");
 
-        let mut state = orbit_core::app::run::read_run_state(&self.runtime, &run.run_id)
+        let mut state = orbit_core::app::run::read_run_state(self.runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap();
         state.record_step(0, JobRunState::Success, Some(setup_output.clone()), None);
         state.record_pipeline_output("worktree", setup_output.clone());
-        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
 
         let worktree_path = PathBuf::from(setup_output["workspace_path"].as_str().unwrap());
         (run.run_id, worktree_path)
@@ -980,7 +980,7 @@ fn pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agen
         "{gh_calls}"
     );
 
-    let task = task::get_task(&fixture.runtime, &task_id).unwrap();
+    let task = task::get_task(fixture.runtime.stored(), &task_id).unwrap();
     assert_eq!(task.status, TaskStatus::Done);
     assert_eq!(task.github_pr_number(), Some("42"));
     assert!(
@@ -988,8 +988,8 @@ fn pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agen
         "commit widened context_files over synced AGENTS.md: {:?}",
         task.context_files
     );
-    let run =
-        orbit_core::app::run::show_job_run_observed(&fixture.runtime, &result.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(fixture.runtime.stored(), &result.run_id)
+        .unwrap();
     assert!(run.resolved_crew.is_none(), "no agent crew ran: {run:?}");
 }
 
@@ -1352,7 +1352,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &run_step.run_id,
         &PipelineState::new(run_step.run_id.clone(), run_step.job_id.clone(), run_input),
     )
@@ -1390,14 +1390,16 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
     .expect("worktree_setup");
     let wt_step = PathBuf::from(setup_output["workspace_path"].as_str().unwrap());
 
-    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_step.run_id)
-        .unwrap()
-        .unwrap();
+    let mut state =
+        orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_step.run_id)
+            .unwrap()
+            .unwrap();
     state.record_step(0, JobRunState::Success, Some(prepare_output.clone()), None);
     state.record_pipeline_output("prepare", prepare_output.clone());
     state.record_step(1, JobRunState::Success, Some(setup_output.clone()), None);
     state.record_pipeline_output("worktree", setup_output.clone());
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run_step.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_step.run_id, &state)
+        .unwrap();
 
     let sync_config = json!({"tool": "syncproof.sync", "input": {}});
     let sync_calls_before = std::fs::read_to_string(fixture.invocation_marker())
@@ -1433,7 +1435,8 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
     forged_setup["workspace_path"] = json!(wt_orbit.to_string_lossy().as_ref());
     forged_wt.record_step(1, JobRunState::Success, Some(forged_setup.clone()), None);
     forged_wt.record_pipeline_output("worktree", forged_setup);
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run_step.run_id, &forged_wt).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_step.run_id, &forged_wt)
+        .unwrap();
     let unowned_err = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "plugin.tool_call",
@@ -1457,8 +1460,12 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
     // An inconsistent prior-step checkpoint must also fail closed.
     let mut tampered_prepare = state.clone();
     tampered_prepare.record_pipeline_output("prepare", json!({"prefix": "orbit"}));
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run_step.run_id, &tampered_prepare)
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        fixture.runtime.stored(),
+        &run_step.run_id,
+        &tampered_prepare,
+    )
+    .unwrap();
     let inconsistent_err = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "plugin.tool_call",
@@ -1490,7 +1497,8 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
     );
 
     // Restoring consistent state accepts the matching setup worktree.
-    orbit_core::app::run::write_run_state(&fixture.runtime, &run_step.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_step.run_id, &state)
+        .unwrap();
     let ok = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "plugin.tool_call",

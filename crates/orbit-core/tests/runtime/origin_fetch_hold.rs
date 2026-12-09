@@ -127,7 +127,9 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         JobRunState::Success
     );
     assert_eq!(
-        task::get_task(&runtime, &admitted[0].0).unwrap().status,
+        task::get_task(runtime.stored(), &admitted[0].0)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
 
@@ -148,7 +150,9 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        task::get_task(&runtime, &admitted[0].0).unwrap().status,
+        task::get_task(runtime.stored(), &admitted[0].0)
+            .unwrap()
+            .status,
         TaskStatus::Blocked
     );
 
@@ -163,7 +167,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        task::get_task(&runtime, &auth_task).unwrap().status,
+        task::get_task(runtime.stored(), &auth_task).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -179,7 +183,9 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        task::get_task(&runtime, &missing_task).unwrap().status,
+        task::get_task(runtime.stored(), &missing_task)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
@@ -330,7 +336,7 @@ fn submit_setup_run(runtime: &OrbitRuntime, task_id: &str, run_id: &str, base: &
         .insert_job_run(JOB, 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -352,7 +358,7 @@ fn assert_origin_hold(
         run.steps[0]
     );
     assert_eq!(
-        task::get_task(runtime, task_id).unwrap().status,
+        task::get_task(runtime.stored(), task_id).unwrap().status,
         TaskStatus::Backlog
     );
     run

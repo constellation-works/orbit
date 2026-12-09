@@ -45,7 +45,7 @@ fn owner_drain(owner: &OrbitRuntime) -> String {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        owner,
+        owner.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )

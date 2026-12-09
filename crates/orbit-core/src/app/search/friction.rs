@@ -3,7 +3,7 @@ use orbit_store::contract::FrictionListFilter;
 
 use super::filter::SearchStatusFilters;
 use super::{GlobalSearchHit, GlobalSearchParams};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Friction hits the filters admit, and whether more matched than
 /// `limit`. A listing spans every status unless a `friction:` status
@@ -12,7 +12,7 @@ use crate::OrbitRuntime;
 /// Read bounded store pages and stop after one extra matching record;
 /// tag filtering may need more pages, but never retains the whole corpus.
 pub(super) fn friction_branch(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     params: &GlobalSearchParams,
     status_filters: &SearchStatusFilters,
     query: Option<&str>,
@@ -106,7 +106,7 @@ pub(super) fn friction_branch(
 }
 
 fn shared_hits(
-    rt: &crate::runtime::RuntimeKernel,
+    rt: &crate::runtime::Stored,
     scope: &crate::unit::friction::ReadScope,
     page: FrictionListFilter,
     tags: &[String],
@@ -141,10 +141,10 @@ fn shared_hits(
                 workspace_id: row.workspace_id.clone(),
                 name: origin
                     .map(|target| target.name.clone())
-                    .unwrap_or_else(|| rt.workspace_label()),
+                    .unwrap_or_else(|| rt.base().workspace_label()),
                 repo_root: origin
                     .map(|target| target.repo_root.as_path())
-                    .unwrap_or(&rt.paths().repo_root)
+                    .unwrap_or(&rt.base().paths().repo_root)
                     .to_string_lossy()
                     .into_owned(),
             };

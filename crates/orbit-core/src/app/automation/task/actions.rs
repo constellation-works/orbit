@@ -17,6 +17,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 
 /// [ORB-15186] Settlement reason for a review task that closed while its
@@ -105,7 +106,7 @@ fn task_outcome(
         return Ok(ActionOutcome::Pending);
     };
 
-    let task = match task::get_task(runtime, id) {
+    let task = match task::get_task(runtime.stored(), id) {
         Ok(task) => task,
         Err(OrbitError::NotFound {
             kind: NotFoundKind::Task,
@@ -118,11 +119,11 @@ fn task_outcome(
         }
         Err(error) => return Err(error.into()),
     };
-    let stopped = task.status.is_terminal() || blocked_run_stopped(runtime, &task)?;
-    let artifact = task::get_task_artifact(runtime, id, COVERAGE_ARTIFACT)?;
+    let stopped = task.status.is_terminal() || blocked_run_stopped(runtime.stored(), &task)?;
+    let artifact = task::get_task_artifact(runtime.stored(), id, COVERAGE_ARTIFACT)?;
 
     if let Some(artifact) = artifact {
-        let manifest = task::get_task_artifact_manifest(runtime, id)?;
+        let manifest = task::get_task_artifact_manifest(runtime.stored(), id)?;
         let provenance = manifest.iter().find(|file| file.path == COVERAGE_ARTIFACT);
 
         if let Some(provenance) = provenance {
@@ -187,7 +188,7 @@ fn task_outcome(
 /// review the same batch twice. Run ids are machine-local and that block is
 /// written only for the local run, so a foreign run has no state to read and
 /// the history match stands alone.
-fn blocked_run_stopped(runtime: &OrbitRuntime, task: &Task) -> Result<bool, AutomationError> {
+fn blocked_run_stopped(runtime: &Stored, task: &Task) -> Result<bool, AutomationError> {
     if task.status != TaskStatus::Blocked {
         return Ok(false);
     }
@@ -315,7 +316,7 @@ fn validated_evidence(
 /// A claim can survive the mint but miss the action-id checkpoint. Resolve
 /// its permanent key without replaying creation against a changed definition.
 pub(crate) fn action_id(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     attempt: &BatchAttempt,
 ) -> Result<Option<String>, OrbitError> {
     if let Some(id) = &attempt.action_id {
@@ -434,7 +435,8 @@ fn evidence_owner(
     task: &Task,
     artifact_digest: &str,
 ) -> Result<Option<String>, AutomationError> {
-    let Some(artifact) = task::get_task_artifact(runtime, &task.id, EVIDENCE_AUTHORITY_ARTIFACT)?
+    let Some(artifact) =
+        task::get_task_artifact(runtime.stored(), &task.id, EVIDENCE_AUTHORITY_ARTIFACT)?
     else {
         return Ok(None);
     };
@@ -450,7 +452,7 @@ fn evidence_owner(
         return Ok(None);
     }
     if let Some(claimed) = &submission.claim {
-        return claimed_owner(runtime, task, &submission.run_id, claimed);
+        return claimed_owner(runtime.stored(), task, &submission.run_id, claimed);
     }
 
     // A follower's run is not in this store; only a claimed witness proves it.
@@ -476,7 +478,7 @@ fn evidence_owner(
 /// admitted for this task to the follower machine the task's run is linked
 /// to, bound to exactly that run.
 fn claimed_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     run_id: &str,
     claimed: &ClaimedSubmission,
@@ -508,13 +510,13 @@ fn claimed_owner(
 /// Whether `task_id` currently owns an open (`Claimed` or `Admitted`) delivery
 /// batch attempt in this workspace's automation consumers.
 pub(crate) fn has_open_delivery_batch_attempt(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
 ) -> Result<bool, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(false);
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
     let found = crate::app::automation::for_each_workspace_consumer_state(
         &prefix,

@@ -62,7 +62,7 @@ pub fn remove_plugin(
         return Err(not_visible("this plugin's state and secrets"));
     }
     let _namespace_lock = lock_plugin_namespace(&runtime.global_root(), name)?;
-    let installed = installed_plugin(runtime, name)?;
+    let installed = installed_plugin(runtime.stored(), name)?;
     if !options.record_only && !is_valid_namespace(name) {
         return Err(OrbitError::PolicyDenied(format!(
             "refusing to remove plugin with invalid namespace '{name}'; use --record-only to clear its record"

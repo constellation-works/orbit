@@ -161,7 +161,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
                 }))
                 .unwrap(),
             );
-            orbit_core::app::run::write_run_state(&alpha, &drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(alpha.stored(), &drain.run_id, &state).unwrap();
             // A second window started while that one runs waits behind it.
             let mut queued = seed_run(
                 &alpha,
@@ -781,7 +781,7 @@ fn check_aggregate_job_runs_pages(measure_latency: bool) {
     }
     assert_eq!(all["items"].as_array().expect("items").len(), 50);
     assert_eq!(failed["items"][0]["run_id"], "jrun-incomplete");
-    let stored = orbit_core::app::run::show_job_run_observed(&alpha, "jrun-incomplete")
+    let stored = orbit_core::app::run::show_job_run_observed(alpha.stored(), "jrun-incomplete")
         .expect("incomplete run");
     assert_eq!(
         (stored.state, stored.finished_at),
@@ -982,7 +982,7 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
                 orbit_core::composition::from_roots(&global_root, &bravo_repo.join(".orbit"))
                     .expect("bravo runtime");
             let off_page = [&alpha, &bravo].map(|runtime| {
-                let tasks = task::list_tasks(runtime).expect("list tasks");
+                let tasks = task::list_tasks(runtime.stored()).expect("list tasks");
                 let seeded = tasks.iter().find(|task| task.description == "seed");
                 seeded.expect("seeded task").id.clone()
             });

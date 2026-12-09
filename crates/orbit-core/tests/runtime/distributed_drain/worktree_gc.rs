@@ -304,7 +304,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             let delivered =
                 orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone()).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+            let state = orbit_core::app::run::read_run_state(runtime.stored(), &delivered.run_id)
                 .unwrap()
                 .unwrap();
             let cleanup = &state.pipeline["worktree_cleanup"];
@@ -366,9 +366,10 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                     orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone())
                         .unwrap();
                 assert!(delivered.success, "{delivered:?}");
-                let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
-                    .unwrap()
-                    .unwrap();
+                let state =
+                    orbit_core::app::run::read_run_state(runtime.stored(), &delivered.run_id)
+                        .unwrap()
+                        .unwrap();
                 let report = gc_report(
                     &state.pipeline["worktree_cleanup"],
                     &delivered.run_id,
@@ -393,7 +394,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             let delivered =
                 orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+            let state = orbit_core::app::run::read_run_state(runtime.stored(), &delivered.run_id)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -434,7 +435,7 @@ fn an_accepted_handoff_gives_back_its_build_output_and_then_its_worktree() {
         pair.admission(&leaf).settlement,
         Some(ClaimMutation::AcceptHandoff(_))
     ));
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -632,7 +633,7 @@ fn an_unsettled_claimed_worktree_asks_its_owner_and_reports_a_transport_failure(
     let lost = pair.pass(&drain);
     assert!(error_of(&lost).contains("dropped"), "{lost}");
     let leaf = pair.leaf_runs().pop().expect("leaf");
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settling");
@@ -907,7 +908,7 @@ fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
     let claimed_leaf = pair.leaf_runs().pop().expect("leaf");
     let claimed = pair.claimed_task(&claimed_leaf);
     assert_eq!(
-        orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &claimed_leaf)
+        orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &claimed_leaf)
             .unwrap()
             .expect("claimed leaf")
             .settlement_phase,

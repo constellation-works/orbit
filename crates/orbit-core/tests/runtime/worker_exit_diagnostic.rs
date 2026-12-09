@@ -510,7 +510,7 @@ fn a_terminated_run_names_who_sent_the_signal() {
     );
 
     let exit = orbit_core::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some("pipeline.worker.exited".into()),
         None,

@@ -11,6 +11,7 @@ use crate::OrbitRuntime;
 use crate::app::run::AdoptionAuthority;
 use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Start an out-of-run auto-fix for each blocked Orbit pull request whose
@@ -84,7 +85,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
                         ]),
                         ..TaskListFilter::default()
                     };
-                    match task::task_candidate_keys(rt, &open_filter, usize::MAX) {
+                    match task::task_candidate_keys(rt.stored(), &open_filter, usize::MAX) {
                         Ok(Some(keys)) => {
                             let open: std::collections::BTreeSet<String> =
                                 keys.items.into_iter().map(|key| key.id).collect();
@@ -94,7 +95,8 @@ pub(crate) fn repair_out_of_run_pull_requests(
                             // The index cannot serve this filter: read
                             // envelopes for the open statuses only (the
                             // bounded side) and keep the projected ones.
-                            let candidates = task::task_candidates(rt, &open_filter, usize::MAX)?;
+                            let candidates =
+                                task::task_candidates(rt.stored(), &open_filter, usize::MAX)?;
                             return Ok(candidates
                                 .items
                                 .into_iter()
@@ -105,7 +107,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
                         Err(error) => return Err(error),
                     }
                 }
-                task::list_task_metadata_for_ids(rt, &ids)
+                task::list_task_metadata_for_ids(rt.stored(), &ids)
             });
         match tasks {
             Ok(tasks) => tasks,
@@ -136,7 +138,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
             TaskStatus::Review | TaskStatus::Blocked | TaskStatus::Backlog
         ) && task.github_pr_number().is_some()
     }) {
-        match newest_own_delivery_leaf(rt, &task.id) {
+        match newest_own_delivery_leaf(rt.stored(), &task.id) {
             Ok(Some(run)) => leaves.push((
                 task.id.clone(),
                 task.github_pr_number().map(str::to_string),
@@ -149,7 +151,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
                     ..RepairObservation::default()
                 };
                 push_repair_skip(
-                    rt,
+                    rt.stored(),
                     &mut skipped,
                     &task.id,
                     None,
@@ -207,7 +209,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
             Verdict::Ignore(..) | Verdict::Repair(_) => {}
             Verdict::Started(entry) => started.push(entry),
             Verdict::Skip(reason, detail) => push_repair_skip(
-                rt,
+                rt.stored(),
                 &mut skipped,
                 task_id,
                 Some(&run.run_id),
@@ -221,7 +223,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
 }
 
 fn push_repair_skip(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     skipped: &mut Vec<Value>,
     task_id: &str,
     source_run_id: Option<&str>,
@@ -253,7 +255,7 @@ fn push_repair_skip(
 /// its state: a later finished run speaks for the task, so the verdict
 /// never resumes an older stopped one.
 pub(in crate::app::run::pr_repair) fn newest_own_delivery_leaf(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<JobRun>, OrbitError> {
     Ok(rt
@@ -276,7 +278,7 @@ pub(in crate::app::run::pr_repair) fn newest_own_delivery_leaf(
 
 /// The out-of-run auto-fixes live now, for readiness: each pending or
 /// running delivery leaf a drain resumed to repair its pull request.
-pub(crate) fn live_out_of_run_auto_fixes(rt: &OrbitRuntime) -> Result<Vec<Value>, OrbitError> {
+pub(crate) fn live_out_of_run_auto_fixes(rt: &Stored) -> Result<Vec<Value>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()

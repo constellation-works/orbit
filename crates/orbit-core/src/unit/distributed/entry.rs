@@ -7,6 +7,7 @@ use orbit_types::workflow::{JobRunState, ResourceThrottle};
 use crate::OrbitRuntime;
 use crate::app::run::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
 
@@ -142,7 +143,7 @@ pub fn drain_entry_admission(
     // already being executed" is the more actionable of the two, and a
     // saturated host would otherwise mask it.
     if !task_ids.is_empty() {
-        let claims = task::inspect_live_execution_claims(rt)?;
+        let claims = task::inspect_live_execution_claims(rt.stored())?;
         if let Some(claim) = claims
             .iter()
             .map(|inspection| &inspection.claim)
@@ -194,7 +195,7 @@ pub fn drain_entry_admission(
 /// Refuse a drain on a host whose Git protection would fail every leaf
 /// into `blocked`. Only an executor with an OS sandbox this host can apply
 /// runs the scan, so a host without one is never held for it.
-pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub fn preflight_git_protection(rt: &Stored) -> Result<(), OrbitError> {
     let sandboxed = rt.list_executor_defs()?.iter().any(|executor| {
         executor.sandbox.is_some_and(|kind| {
             kind.target_os().is_some() && kind.is_available_on(std::env::consts::OS)
@@ -220,12 +221,12 @@ pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
 pub fn admission_resource_throttle(rt: &OrbitRuntime) -> ResourceAdmission {
     let mut admission = rt.resource_admission();
     if admission.throttle.is_none() && rt.settings().resource_throttle().enabled {
-        admission.throttle = live_drain_resource_throttle(rt);
+        admission.throttle = live_drain_resource_throttle(rt.stored());
     }
     admission
 }
 
-fn live_drain_resource_throttle(rt: &OrbitRuntime) -> Option<ResourceThrottle> {
+fn live_drain_resource_throttle(rt: &Stored) -> Option<ResourceThrottle> {
     let auto = crate::app::run::find_workflow(crate::app::run::AUTO_WORKFLOW_ALIAS)?;
     let cutoff = Utc::now() - chrono::Duration::seconds(RECORDED_THROTTLE_MAX_AGE_SECONDS);
     [auto.job_id, PULL_DRAIN_JOB]

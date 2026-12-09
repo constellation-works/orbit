@@ -46,9 +46,9 @@ pub(in crate::app::run::pr_repair) fn start_repair(
     authority: &RepairAuthority<'_>,
     repair: Repair,
 ) -> Verdict {
-    match task::get_task(rt, &repair.task_id) {
+    match task::get_task(rt.stored(), &repair.task_id) {
         Ok(task) if task.status == repair.status => {
-            if let Some(live) = task::live_task_delivery(rt, &task) {
+            if let Some(live) = task::live_task_delivery(rt.stored(), &task) {
                 return Verdict::Skip("live_run", live);
             }
         }

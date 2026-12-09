@@ -242,13 +242,13 @@ fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
 }
 
 fn status(fx: &Fixture, task: &str) -> TaskStatus {
-    task::get_task(&fx.runtime, task).unwrap().status
+    task::get_task(fx.runtime.stored(), task).unwrap().status
 }
 
 /// The ledger rows the cycle recorded for `tool`, latest state per key.
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in task::get_task_history(&fx.runtime, mandate)
+    for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

@@ -38,7 +38,9 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ObservingForge {
         &self,
         _: &std::path::Path,
     ) -> Result<Vec<orbit_core::runtime::task_pr_forge::ForgePullRequest>, OrbitError> {
-        let status = task::get_task(&self.runtime, &self.task).unwrap().status;
+        let status = task::get_task(self.runtime.stored(), &self.task)
+            .unwrap()
+            .status;
         let state = task::get_decision_request(&self.runtime, &self.request)
             .unwrap()
             .unwrap()
@@ -76,7 +78,9 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ReconsideringForge {
         _: &std::path::Path,
     ) -> Result<Vec<orbit_core::runtime::task_pr_forge::ForgePullRequest>, OrbitError> {
         assert_eq!(
-            task::get_task(&self.runtime, &self.task).unwrap().status,
+            task::get_task(self.runtime.stored(), &self.task)
+                .unwrap()
+                .status,
             TaskStatus::Rejected
         );
         assert_eq!(
@@ -146,7 +150,7 @@ fn deferred_rejection_respects_reconsideration() {
             *forge.closed.lock().unwrap(),
             if reconsider { vec![] } else { vec![42] }
         );
-        let history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -261,7 +265,7 @@ fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation()
     assert_eq!(open["options"][0]["recommended"], true);
     assert_eq!(open["options"][1]["recommended"], false);
     // The request carries the options, so the comment only points at it.
-    let comment = task::get_task_comments(&fx.runtime, &task)
+    let comment = task::get_task_comments(fx.runtime.stored(), &task)
         .unwrap()
         .into_iter()
         .find(|comment| comment.message.starts_with("final_recovery run_id="))
@@ -335,13 +339,13 @@ fn a_requeue_option_rewrites_comments_the_choice_and_closes_the_request() {
     let (task, request_id) = blocked_on_decision(&fx, data_semantics_decision());
     answer(&fx, &request_id, "1", "Dashboard is the source of truth.");
 
-    let after = task::get_task(&fx.runtime, &task).unwrap();
+    let after = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(after.status, TaskStatus::Backlog);
     assert_eq!(
         after.acceptance_criteria,
         ["Recovered.", "The total counts active tasks only."]
     );
-    let comments = task::get_task_comments(&fx.runtime, &task).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &task).unwrap();
     let comment = comments
         .iter()
         .find(|comment| comment.message.starts_with("Decision answer:"))
@@ -373,7 +377,7 @@ fn a_rewrite_only_option_edits_the_task_and_unblocks_it() {
     let fx = fixture();
     let (task, request_id) = blocked_on_decision(&fx, data_semantics_decision());
     answer(&fx, &request_id, "3", "Wording fix is enough.");
-    let after = task::get_task(&fx.runtime, &task).unwrap();
+    let after = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(after.status, TaskStatus::Backlog);
     assert_eq!(
         after.description,
@@ -416,14 +420,14 @@ fn a_split_option_files_a_linked_follow_up_and_narrows_the_task() {
     );
     answer(&fx, &request_id, "1", "Ship them separately.");
 
-    let after = task::get_task(&fx.runtime, &task).unwrap();
+    let after = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(after.status, TaskStatus::Backlog);
     assert_eq!(
         after.acceptance_criteria,
         ["The API change stays in this task."],
         "the split option's rewrite narrows the original task"
     );
-    let tasks = task::list_tasks(&fx.runtime).unwrap();
+    let tasks = task::list_tasks(fx.runtime.stored()).unwrap();
     let follow_up = tasks
         .iter()
         .find(|candidate| candidate.title == "Migrate the stored totals")
@@ -512,9 +516,9 @@ fn a_reject_option_settles_the_blocked_task_once() {
 
     answer(&fx, &request_id, "1", "Superseded by another task.");
 
-    let after = task::get_task(&fx.runtime, &task).unwrap();
+    let after = task::get_task(fx.runtime.stored(), &task).unwrap();
     assert_eq!(after.status, TaskStatus::Rejected);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let rejections = history
         .iter()
         .filter(|entry| entry.event == "blocked_rejected")
@@ -555,7 +559,7 @@ fn a_reject_option_settles_the_blocked_task_once() {
         "a second answer is refused as superseded: {again}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Rejected
     );
 }
@@ -605,7 +609,7 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
         vec![(TaskStatus::Rejected, DecisionRequestState::Answered)],
         "the closure ran once, after the rejection and its resolution were both durable"
     );
-    let history = task::get_task_history(&human, &task).unwrap();
+    let history = task::get_task_history(human.stored(), &task).unwrap();
     for event in [
         "blocked_rejected",
         orbit_types::task::DECISION_ANSWERED_EVENT,
@@ -680,7 +684,7 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
             .state,
         DecisionRequestState::Open
     );
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     assert!(
         history
             .iter()

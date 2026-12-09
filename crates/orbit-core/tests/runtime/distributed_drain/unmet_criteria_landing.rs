@@ -449,7 +449,7 @@ fn pending_handoffs_against_older_owner_settle_or_hold_for_recovery() {
         let settled = pair.pass(&drain);
         assert!(settled["error"].is_null(), "{settled}");
         assert_eq!(settled["settlement_refused"], 0, "{settled}");
-        let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
             .unwrap()
             .unwrap();
         assert_eq!(claim.settlement_phase, "settled");
@@ -503,9 +503,11 @@ fn pending_handoffs_against_older_owner_settle_or_hold_for_recovery() {
             pulls_before,
             "protocol_skew settlement refusal must hold fresh pulls"
         );
-        let refused =
-            orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
-                .unwrap();
+        let refused = orbit_core::unit::distributed::pull_drain_refused_settlements(
+            pair.follower.stored(),
+            &drain,
+        )
+        .unwrap();
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(
             refused[0].code.as_deref(),
@@ -567,9 +569,10 @@ fn pending_handoffs_against_older_owner_settle_or_hold_for_recovery() {
         pair.elapse_settlement_backoff(&leaf);
         let closed = pair.pass(&drain);
         assert!(closed["error"].is_null(), "{closed}");
-        let claim_view = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
-            .unwrap()
-            .unwrap();
+        let claim_view =
+            orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
+                .unwrap()
+                .unwrap();
         assert_eq!(claim_view.settlement_phase, "settled");
         assert!(
             claim_view
@@ -603,9 +606,11 @@ fn a_claimed_handoff_with_a_malformed_unmet_list_is_refused() {
         .unwrap();
     let settled = pair.pass(&drain);
     assert_eq!(settled["settlement_refused"], 1, "{settled}");
-    let refused =
-        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
-            .unwrap();
+    let refused = orbit_core::unit::distributed::pull_drain_refused_settlements(
+        pair.follower.stored(),
+        &drain,
+    )
+    .unwrap();
     assert!(
         refused[0].reason.contains("names criterion 1 twice"),
         "{refused:?}"

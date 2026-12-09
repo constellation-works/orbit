@@ -71,7 +71,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
     );
     classify(&runtime, &drain);
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(state.pull_drain.crew_pool_exclusions[crew].passes, 1);
@@ -94,9 +94,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         .get_mut(crew)
         .unwrap()
         .since -= chrono::Duration::seconds(121);
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert_eq!(state.pull_drain.crew_pool_exclusions[crew].passes, 2);
@@ -109,7 +109,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             .any(|warning| warning.as_str().unwrap().contains(SOURCE)),
         "{readiness}"
     );
-    let run = orbit_core::app::run::show_job_run_observed(&runtime, &drain).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(runtime.stored(), &drain).unwrap();
     let shown = orbit_core::app::run::job_run_to_json(&run, Some(&state));
     assert_eq!(shown["crew_pool_warnings"], readiness["crew_pool_warnings"]);
     let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
@@ -135,7 +135,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     // same defaults seam clock ticks use; no process-global env mutation.
     runtime.apply_child_env_defaults(&[(SOURCE.into(), "fixture-secret-never-print".into())]);
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     assert!(
@@ -153,7 +153,10 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     assert_eq!(readiness_task(&readiness, &task.id)["reason"], "ready");
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&task.id));
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().crew.as_deref(),
+        task::get_task(runtime.stored(), &task.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some(crew)
     );
     let restricted = running_run(
@@ -165,7 +168,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         }),
     );
     classify(&runtime, &restricted);
-    let state = orbit_core::app::run::read_run_state(&runtime, &restricted)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &restricted)
         .unwrap()
         .unwrap();
     assert!(
@@ -374,7 +377,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let entry = readiness_task(&readiness, &task.id.to_string());
     assert_eq!(entry["reason"], "crew_not_allowed", "{entry}");
     runtime.apply_child_env_defaults(&[(SOURCE.into(), "observer-secret-never-print".into())]);
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     state
@@ -387,7 +390,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             ],
             file_problems: Default::default(),
         });
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     let readiness = default_readiness(&runtime);
     let entry = readiness_task(&readiness, &task.id.to_string());
     assert_eq!(entry["reason"], "crew_env_unset", "{entry}");
@@ -577,7 +580,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
                 )
                 .unwrap();
                 let input = runs[0].input.as_ref().unwrap();
-                let state = orbit_core::app::run::read_run_state(runtime, &runs[0].run_id)
+                let state = orbit_core::app::run::read_run_state(runtime.stored(), &runs[0].run_id)
                     .unwrap()
                     .unwrap();
                 let captured = state
@@ -635,7 +638,7 @@ model = "fixture-beta"
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
     // One provider quota, exhausted until a known reset, limits both claude crews.
     orbit_core::runtime::record_provider_limit(
-        &runtime,
+        runtime.stored(),
         &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
@@ -677,15 +680,15 @@ model = "fixture-beta"
     );
     classify(&runtime, &drain);
     // Backdate the first observation so both streaks are sustained, without sleeping.
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
         streak.since -= chrono::Duration::seconds(121);
     }
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for crew in ["quota-alpha", "quota-beta"] {
@@ -767,15 +770,15 @@ model = "fixture-beta"
     );
     classify(&runtime, &drain);
     // Backdate the first observation so both streaks are sustained, without sleeping.
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
         streak.since -= chrono::Duration::seconds(121);
     }
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for crew in ["restricted-alpha", "restricted-beta"] {
@@ -872,15 +875,15 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         }),
     );
     classify(&runtime, &drain);
-    let mut state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
         streak.since -= chrono::Duration::seconds(121);
     }
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     classify(&runtime, &drain);
-    let state = orbit_core::app::run::read_run_state(&runtime, &drain)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
         .unwrap()
         .unwrap();
     let warnings = state.pull_drain.pool_crew_exclusion_warnings();

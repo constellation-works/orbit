@@ -30,6 +30,7 @@ use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
@@ -68,15 +69,15 @@ pub fn begin_resident_cycle(
     now: DateTime<Utc>,
 ) -> Result<Value, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let task_id = resident_cycle_mandate_of_run(rt, run_id)?;
+    let task_id = resident_cycle_mandate_of_run(rt.stored(), run_id)?;
     // Finish a committed seat resume or pause before the mandate history is
     // read. When the seat publication still cannot land, this returns the
     // error and no cycle starts. A seat that remains paused does not admit
     // a cycle even if an earlier resume already marked the mandate active.
     let seats = super::seat::ResidentSeats(rt);
     seats.recover_seat_control_for_task(&task_id)?;
-    let task = task::get_task(rt, &task_id)?;
-    let history = task::get_task_history(rt, &task_id)?;
+    let task = task::get_task(rt.stored(), &task_id)?;
+    let history = task::get_task_history(rt.stored(), &task_id)?;
     let view = super::read::resident_view(rt, task.clone(), &history)?;
     let state = view.state().0;
     if state == ResidentMandateState::Active && seats.task_seat_is_paused(&task_id)? {
@@ -133,7 +134,7 @@ pub fn begin_resident_cycle(
     }
     // A mandate attached before core owned this status starts here.
     super::assignment::activate_resident_assignment(rt, &task_id);
-    let history = task::get_task_history(rt, &task_id)?;
+    let history = task::get_task_history(rt.stored(), &task_id)?;
     let brief = launch_resident_cycle_brief(
         rt,
         &task_id,
@@ -261,7 +262,7 @@ fn may_skip_unchanged_heartbeat(
     if !eligible {
         return Ok(false);
     }
-    let comments = task::get_task_comments(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
     let previous = checkpoints(task_id, &comments);
     let last_real = previous.iter().rev().find(|c| c.outcome != "unchanged");
     let previous_allows_skip = previous.last().is_some_and(|checkpoint| {
@@ -375,7 +376,7 @@ fn publish_and_grant_resident_cycle(
         wake_items: Some(due.wake_observation.to_legacy()),
     };
     append_resident_history(
-        rt,
+        rt.stored(),
         task_id,
         RESIDENT_CYCLE_GRANTED_EVENT,
         serde_json::to_string(&grant)
@@ -428,7 +429,7 @@ fn record_unchanged_heartbeat_skip(
         error: None,
         conversation_ref: None,
     };
-    append_system_resident_checkpoint(rt, task_id, record, now)?;
+    append_system_resident_checkpoint(rt.stored(), task_id, record, now)?;
     super::cycle::clear_resident_live_cycle(rt, task_id, &grant.cycle)?;
     Ok(skipped(task_id, "unchanged"))
 }
@@ -452,7 +453,7 @@ fn launch_resident_cycle_brief(
 }
 
 fn append_system_resident_checkpoint(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     record: ResidentCheckpoint,
     at: DateTime<Utc>,
@@ -491,19 +492,19 @@ pub fn record_resident_cycle_event_for_run(
     run_id: &str,
     event: ResidentCycleEvent,
 ) -> Result<(), OrbitError> {
-    let task_id = match resident_cycle_mandate_of_run(rt, run_id) {
+    let task_id = match resident_cycle_mandate_of_run(rt.stored(), run_id) {
         Ok(task_id) => task_id,
         Err(error) if event == ResidentCycleEvent::ModelLaunched => return Err(error),
         Err(_) => return Ok(()),
     };
-    let history = task::get_task_history(rt, &task_id)?;
+    let history = task::get_task_history(rt.stored(), &task_id)?;
     let live = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id);
     match event {
         ResidentCycleEvent::ModelLaunched => {
             let live = live.ok_or_else(|| {
                 OrbitError::Execution("resident cycle no longer holds its lease".into())
             })?;
-            append_resident_history(rt, &task_id, "resident_model_launched", live.cycle)
+            append_resident_history(rt.stored(), &task_id, "resident_model_launched", live.cycle)
         }
         ResidentCycleEvent::ContinuityRebuilt { reason } => {
             let cycle = live
@@ -516,7 +517,7 @@ pub fn record_resident_cycle_event_for_run(
                 })
                 .map_err(|error| OrbitError::Execution(format!("serialize note: {error}")))?;
                 append_resident_history(
-                    rt,
+                    rt.stored(),
                     &task_id,
                     orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT,
                     note,
@@ -538,7 +539,7 @@ pub fn record_resident_cycle_event_for_run(
             })
             .map_err(|error| OrbitError::Execution(format!("serialize note: {error}")))?;
             append_resident_history(
-                rt,
+                rt.stored(),
                 &task_id,
                 orbit_types::workflow::RESIDENT_CONVERSATION_REF_EVENT,
                 note,
@@ -592,7 +593,7 @@ fn resident_brief(
     notices: Option<&[orbit_types::record::Notice]>,
     worktree: Option<std::path::PathBuf>,
 ) -> Result<Value, OrbitError> {
-    let comments = task::get_task_comments(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
     let all = checkpoints(task_id, &comments);
     // Heartbeat skips record scheduling state, not a new agent observation.
     let real: Vec<_> = all.iter().filter(|c| c.outcome != "unchanged").collect();
@@ -664,14 +665,14 @@ fn resident_brief(
     }
     let mut shift_handoff = None;
     if mandate.seat.is_some() {
-        let assignment = task::get_task(rt, task_id)?;
+        let assignment = task::get_task(rt.stored(), task_id)?;
         if let Some(previous) = super::shift_handoff::ShiftHandoffs(rt)
             .previous_shift(&assignment, mandate.seat.as_deref())?
         {
             if since.is_none() {
                 let inherited = previous.acted_on();
                 let watched_tasks: Vec<_> =
-                    super::due::resident_wake_tasks(rt, mandate, None, None, &inherited)?
+                    super::due::resident_wake_tasks(rt.stored(), mandate, None, None, &inherited)?
                         .into_iter()
                         .map(|(task, _)| task.id)
                         .filter(|id| inherited.contains(&id.as_str()))
@@ -707,7 +708,8 @@ fn resident_brief(
     let in_scope_notices = match notices {
         Some(notices) => notices,
         None => {
-            resolved_notices = super::due::resident_notices(rt, mandate).unwrap_or_default();
+            resolved_notices =
+                super::due::resident_notices(rt.stored(), mandate).unwrap_or_default();
             &resolved_notices
         }
     };
@@ -788,7 +790,7 @@ pub(super) fn resident_open_requests(
             _ => {}
         }
     }
-    let watched = super::due::resident_watched_tasks(rt, mandate, last_checkpoint)?;
+    let watched = super::due::resident_watched_tasks(rt.stored(), mandate, last_checkpoint)?;
     let mut task_ids = Vec::new();
     let mut seen_tasks = std::collections::BTreeSet::new();
     for id in std::iter::once(task_id.to_string())
@@ -901,8 +903,8 @@ pub(super) fn resident_open_requests(
 /// replaced it) changes nothing.
 pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let task_id = resident_cycle_mandate_of_run(rt, run_id)?;
-    let history = task::get_task_history(rt, &task_id)?;
+    let task_id = resident_cycle_mandate_of_run(rt.stored(), run_id)?;
+    let history = task::get_task_history(rt.stored(), &task_id)?;
     let Some(live) = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id) else {
         return Ok(json!({"task_id": task_id, "finalized": false}));
     };
@@ -953,7 +955,7 @@ pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, O
 /// the run's audited checkpoint-tool failure, and otherwise preserve the
 /// `unknown:` fallback.
 fn resolve_synthesized_checkpoint_error(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     cycle: &ResidentLiveCycle,
     fallback: &str,
 ) -> String {
@@ -1019,17 +1021,17 @@ pub(crate) fn synthesize_resident_checkpoint(
     now: Option<DateTime<Utc>>,
 ) -> Result<bool, OrbitError> {
     let now = now.unwrap_or_else(Utc::now);
-    let resolved_error = resolve_synthesized_checkpoint_error(rt, cycle, error);
+    let resolved_error = resolve_synthesized_checkpoint_error(rt.stored(), cycle, error);
     let mut wrote = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let comments = task::get_task_comments(rt, task_id)?;
+        let comments = task::get_task_comments(rt.stored(), task_id)?;
         if checkpoints(task_id, &comments)
             .iter()
             .any(|checkpoint| checkpoint.cycle == cycle.cycle)
         {
             return Ok(());
         }
-        let history = task::get_task_history(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         let grant = cycle_grant(&history, &cycle.cycle);
         let mandate = super::resident_mandate_from_artifact(rt, task_id)?
             .map_err(OrbitError::InvalidInput)?;
@@ -1088,7 +1090,7 @@ pub(crate) fn synthesize_resident_checkpoint(
             error: Some(resolved_error.clone()),
             conversation_ref: None,
         };
-        append_system_resident_checkpoint(rt, task_id, record, now)?;
+        append_system_resident_checkpoint(rt.stored(), task_id, record, now)?;
         wrote = true;
         Ok(())
     })?;
@@ -1097,7 +1099,7 @@ pub(crate) fn synthesize_resident_checkpoint(
 
 /// Append one system history entry to the assignment.
 pub(crate) fn append_resident_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     event: &str,
     note: String,

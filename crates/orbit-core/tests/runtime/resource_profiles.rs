@@ -1099,7 +1099,7 @@ fn gc_preserves_profiles_behind_ineligible_deliveries() {
             vec![RunSeed::flat(1, 50.0, GIB), resumed],
         );
     }
-    gc::gc_runs(&fixture.runtime, true, Some(30)).unwrap();
+    gc::gc_runs(fixture.runtime.stored(), true, Some(30)).unwrap();
     assert!(
         fixture
             .store
@@ -1175,7 +1175,7 @@ fn gc_keeps_each_crew_models_newest_window() {
             }],
         );
     }
-    gc::gc_runs(&fixture.runtime, true, Some(30)).unwrap();
+    gc::gc_runs(fixture.runtime.stored(), true, Some(30)).unwrap();
     let found = fixture
         .runtime
         .resource_profile_for(

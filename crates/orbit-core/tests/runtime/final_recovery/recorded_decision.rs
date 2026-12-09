@@ -40,8 +40,8 @@ fn apply(fixture: &Fixture, task: &str, decision: Value) -> FinalRecoveryOutcome
 
 fn recovery_request(fixture: &Fixture, task: &str, run: &str) -> FinalRecoveryRequest {
     let observed = task::final_recovery_revision(
-        &fixture.runtime,
-        &task::get_task(&fixture.runtime, task).unwrap(),
+        fixture.runtime.stored(),
+        &task::get_task(fixture.runtime.stored(), task).unwrap(),
     )
     .unwrap();
     FinalRecoveryRequest {
@@ -57,7 +57,7 @@ fn recovery_request(fixture: &Fixture, task: &str, run: &str) -> FinalRecoveryRe
 
 /// The typed final-recovery decisions recorded on `task`, oldest first.
 fn typed_decisions(fixture: &Fixture, task: &str) -> Vec<(String, RecordedFinalRecovery)> {
-    task::get_task_history(&fixture.runtime, task)
+    task::get_task_history(fixture.runtime.stored(), task)
         .unwrap()
         .into_iter()
         .filter_map(|entry| match entry.decision {
@@ -185,7 +185,7 @@ fn a_decision_records_its_fault_and_shows_it() {
         apply(&fixture, &task, decision),
         FinalRecoveryOutcome::Rejected
     );
-    let recorded = task::get_task_history(&fixture.runtime, &task)
+    let recorded = task::get_task_history(fixture.runtime.stored(), &task)
         .unwrap()
         .into_iter()
         .find_map(|entry| match entry.decision {
@@ -270,8 +270,8 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
         set_status(initial_status);
         let request = recovery_request(&fixture, &id, &run);
         let apply = || task::apply_final_recovery(&fixture.runtime, &request, Some(&decision));
-        let history = || task::get_task_history(&fixture.runtime, &id).unwrap();
-        let comments = || task::get_task_comments(&fixture.runtime, &id).unwrap();
+        let history = || task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+        let comments = || task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
         let before_history = history();
         let before_comments = comments();
 
@@ -292,7 +292,9 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
             "{error}"
         );
         assert_eq!(
-            task::get_task(&fixture.runtime, &id).unwrap().status,
+            task::get_task(fixture.runtime.stored(), &id)
+                .unwrap()
+                .status,
             initial_status
         );
         assert_eq!(history(), before_history);

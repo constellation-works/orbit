@@ -31,7 +31,7 @@ pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl TaskReviewPort for TaskPort<'_> {
     fn reset_review(&self, input: &Value) -> Result<Value, OrbitError> {
-        super::reset_review(self.0, input)
+        super::reset_review(self.0.stored(), input)
     }
 
     fn reconcile_review(
@@ -84,7 +84,8 @@ impl TaskReviewPort for TaskPort<'_> {
             let request_key = input.required_string("request_key")?;
             resident_recovery_target(status)?;
             runtime.ensure_coordination_task_write_permitted()?;
-            let claim = current_claim(task::resolve_execution_claims(runtime)?, &claim_id)?;
+            let claim =
+                current_claim(task::resolve_execution_claims(runtime.stored())?, &claim_id)?;
             let host =
                 ClaimingHostRun::of(&claim, runtime.automation_machine_identity(), |run_id| {
                     runtime.stores().jobs().get_job_run(run_id)
@@ -240,7 +241,7 @@ impl TaskReviewPort for TaskPort<'_> {
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError> {
         super::admission::handoff_landing_review_ready_with(
-            self.0,
+            self.0.stored(),
             task,
             head,
             manifest,
@@ -258,12 +259,12 @@ impl TaskReviewPort for TaskPort<'_> {
         // Local certificate identity and digest. Empty when no system
         // certificate can be read. This does not fetch.
         let (certificate_identity, digest) = {
-            let manifest = task::get_task_artifact_manifest(self.0, &task.id)?;
+            let manifest = task::get_task_artifact_manifest(self.0.stored(), &task.id)?;
             let bound = manifest.iter().any(|file| {
                 file.path == REVIEW_GATE_ARTIFACT && file.writer == Some(ArtifactWriter::System)
             });
             let artifact = if bound {
-                task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+                task::get_task_artifact(self.0.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
             } else {
                 None
             };
@@ -292,7 +293,7 @@ impl TaskReviewPort for TaskPort<'_> {
         review: &HandoffLandingReview,
     ) -> Result<bool, OrbitError> {
         super::admission::handoff_landing_review_ready_with(
-            self.0,
+            self.0.stored(),
             task,
             head,
             None,
@@ -303,7 +304,8 @@ impl TaskReviewPort for TaskPort<'_> {
 
     fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError> {
         use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
-        let Some(artifact) = task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
         else {
             return Ok(None);
         };
@@ -312,7 +314,7 @@ impl TaskReviewPort for TaskPort<'_> {
         };
         let head = certificate.final_candidate.commit;
         Ok(super::admission::handoff_landing_review_ready_with(
-            self.0,
+            self.0.stored(),
             task,
             Some(&head),
             None,
@@ -327,7 +329,7 @@ impl TaskReviewPort for TaskPort<'_> {
         task: &Task,
         artifacts: &[ArtifactManifestFileV2],
     ) -> Result<Option<Value>, OrbitError> {
-        task_review_projection(self.0, task, artifacts)
+        task_review_projection(self.0.stored(), task, artifacts)
     }
 
     fn resume_review_evidence(&self, task_id: &str) -> Result<(), OrbitError> {
@@ -335,8 +337,8 @@ impl TaskReviewPort for TaskPort<'_> {
     }
 
     fn owner_question_evidence(&self, task_id: &str) -> Result<OwnerQuestionEvidence, OrbitError> {
-        let task = task::get_task(self.0, task_id)?;
-        let Some(hold) = evidence::evidence_hold(self.0, task_id)? else {
+        let task = task::get_task(self.0.stored(), task_id)?;
+        let Some(hold) = evidence::evidence_hold(self.0.stored(), task_id)? else {
             return Ok(OwnerQuestionEvidence::Absent);
         };
         if task.status != TaskStatus::Blocked
@@ -354,11 +356,12 @@ impl TaskReviewPort for TaskPort<'_> {
         if let Some(owner) = task.job_run_id.as_deref()
             && owner != hold.run_id
             && (!self.0.task_run_is_local(&task)
-                || !super::resumes_owner(self.0, &hold.run_id, owner)?)
+                || !super::resumes_owner(self.0.stored(), &hold.run_id, owner)?)
         {
             return Ok(OwnerQuestionEvidence::Absent);
         }
-        let Some(artifact) = task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
         else {
             return Ok(OwnerQuestionEvidence::Absent);
         };
@@ -372,7 +375,7 @@ impl TaskReviewPort for TaskPort<'_> {
         {
             return Ok(OwnerQuestionEvidence::Absent);
         }
-        if evidence::evidence_ready(self.0, task_id, &hold)? {
+        if evidence::evidence_ready(self.0.stored(), task_id, &hold)? {
             Ok(OwnerQuestionEvidence::Ready)
         } else {
             Ok(OwnerQuestionEvidence::Pending)
@@ -385,6 +388,11 @@ impl TaskReviewPort for TaskPort<'_> {
         accepted: &AcceptedHandoff,
         pull_request: &HandoffPullRequest,
     ) -> Result<Option<String>, OrbitError> {
-        reconciliation::merged_head_completion_refusal(self.0, task, accepted, pull_request)
+        reconciliation::merged_head_completion_refusal(
+            self.0.stored(),
+            task,
+            accepted,
+            pull_request,
+        )
     }
 }

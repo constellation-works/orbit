@@ -5,13 +5,13 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::automation::{DeliveryOwnership, DeliveryTrigger, OwnerAuthority};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Resolve the ownership, effective trigger and epoch shared by delivery
 /// auto-task evaluation, inspection, recovery and reset.
 pub(super) fn resolve_delivery_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Result<(DeliveryOwnership, DeliveryTrigger, String), OrbitError> {
     let AutoTaskSchedule::Deliveries {
@@ -31,7 +31,7 @@ pub(super) fn resolve_delivery_auto_task(
 /// Resolve a delivery routine identically for evaluation and inspection.
 /// Hash the uncapped trigger before applying the routine's retry policy.
 pub(super) fn resolve_delivery_routine(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &RoutineDefinition,
 ) -> Result<(DeliveryOwnership, DeliveryTrigger, String), OrbitError> {
     let declared = definition
@@ -56,7 +56,7 @@ pub(super) fn resolve_delivery_routine(
 /// it by omission. Ownership that is unregistered or self-contradictory
 /// resolves to no owner at all: nothing is admitted, and the diagnostic says
 /// which of the two it was.
-pub(crate) fn resolve(runtime: &OrbitRuntime, explicit: Option<&str>) -> DeliveryOwnership {
+pub(crate) fn resolve(runtime: &Stored, explicit: Option<&str>) -> DeliveryOwnership {
     let (owner_machine, authority) = match explicit {
         Some(owner) => (Some(owner.to_string()), OwnerAuthority::Definition),
         None => registered_owner(runtime.base()),

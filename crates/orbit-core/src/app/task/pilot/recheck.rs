@@ -41,8 +41,8 @@ use super::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_DROPPED, CONTEXT_EVIDENCE_RETAINED,
     VALIDATION_TOOL_WARNINGS,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Prepared-snapshot fields: the mode prepare chose, why a full pilot was
 /// chosen when a prior assessment exists, and that assessment's id.
@@ -174,7 +174,7 @@ impl RecheckPlan {
 /// Decide whether `task` is re-checked against its latest assessment or
 /// piloted in full at `source_revision`.
 pub(super) fn plan(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     workspace_root: &Path,
     task: &Task,
     source_revision: Option<&str>,

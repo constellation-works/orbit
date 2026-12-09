@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use super::*;
+use crate::runtime::Stored;
 
 const PIPELINE_WAIT_DEFAULT_TIMEOUT_SECONDS: u64 = 3600;
 
@@ -297,7 +298,7 @@ pub(crate) fn wait_pipeline_runs_readout(
         "timeout_seconds": timeout_seconds,
     });
     crate::app::run::record_pipeline_audit(
-        rt,
+        rt.stored(),
         "pipeline.wait.started",
         None,
         actor,
@@ -314,20 +315,20 @@ pub(crate) fn wait_pipeline_runs_readout(
         // One stale-run pass per poll tick; the cheap check then reads
         // awaited states without repeating per-run owner probes.
         crate::app::run::reconcile_stale_job_runs(rt, None)?;
-        if pipeline_wait_runs_settled(rt, run_ids)? {
+        if pipeline_wait_runs_settled(rt.stored(), run_ids)? {
             let result = PipelineWaitReadout {
-                results: collect_pipeline_wait_entries(rt, run_ids, false)?,
+                results: collect_pipeline_wait_entries(rt.stored(), run_ids, false)?,
             };
-            record_pipeline_wait_finished(rt, actor, &result)?;
+            record_pipeline_wait_finished(rt.stored(), actor, &result)?;
             return Ok(result);
         }
 
         let elapsed = clock.elapsed();
         if elapsed >= timeout {
             let result = PipelineWaitReadout {
-                results: collect_pipeline_wait_entries(rt, run_ids, true)?,
+                results: collect_pipeline_wait_entries(rt.stored(), run_ids, true)?,
             };
-            record_pipeline_wait_finished(rt, actor, &result)?;
+            record_pipeline_wait_finished(rt.stored(), actor, &result)?;
             return Ok(result);
         }
 
@@ -355,7 +356,7 @@ pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
 /// [`collect_pipeline_wait_entries`], so it counts as settled.
 /// The full entry list is built once by the caller, when this returns
 /// true or the deadline passes.
-fn pipeline_wait_runs_settled(rt: &OrbitRuntime, run_ids: &[String]) -> Result<bool, OrbitError> {
+fn pipeline_wait_runs_settled(rt: &Stored, run_ids: &[String]) -> Result<bool, OrbitError> {
     for run_id in run_ids {
         let Some(state) = crate::app::run::get_job_run_state_backend(rt, run_id)? else {
             continue;
@@ -368,7 +369,7 @@ fn pipeline_wait_runs_settled(rt: &OrbitRuntime, run_ids: &[String]) -> Result<b
 }
 
 fn collect_pipeline_wait_entries(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_ids: &[String],
     timeout_incomplete: bool,
 ) -> Result<Vec<PipelineWaitReadoutEntry>, OrbitError> {
@@ -445,7 +446,7 @@ fn collect_pipeline_wait_entries(
 }
 
 fn record_pipeline_wait_finished(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     actor: Option<&str>,
     result: &PipelineWaitReadout,
 ) -> Result<(), OrbitError> {

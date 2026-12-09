@@ -162,7 +162,7 @@ impl ResidentWouldWake<'_> {
             selectors.push(home);
         }
         for selector in &effective.workspaces {
-            let resolved = super::guard::resident_workspace_ids(self.0, selector);
+            let resolved = super::guard::resident_workspace_ids(self.0.stored(), selector);
             if resolved.is_empty() {
                 unresolved = true;
                 continue;
@@ -270,7 +270,7 @@ impl ResidentWouldWake<'_> {
         }
 
         record_system_audit_event(
-            self.0,
+            self.0.stored(),
             SystemAuditEvent {
                 execution_id_prefix: "audit-resident-wake",
                 command: "resident",

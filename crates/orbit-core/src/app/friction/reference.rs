@@ -6,7 +6,7 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::StoredFrictionRecord;
 use serde_json::Value;
 
-use crate::runtime::RuntimeKernel;
+use crate::runtime::Stored;
 use crate::runtime::stored::friction::{FrictionPartition, FrictionReach, ResolvedFriction};
 use crate::unit::friction::identify;
 
@@ -19,7 +19,7 @@ pub(super) struct Target {
 impl Target {
     /// Resolve `reference` within the caller's reach and bind its partition.
     pub(super) fn resolve(
-        runtime: &RuntimeKernel,
+        runtime: &Stored,
         reference: &str,
         hub_granted: bool,
     ) -> Result<Self, OrbitError> {
@@ -49,11 +49,7 @@ impl Target {
     /// Refuse `write` unless the report's owning workspace accepts it here:
     /// the caller's own workspace under its existing rules, or another
     /// registered workspace that accepts coordination writes on this host.
-    pub(super) fn authorize(
-        &self,
-        runtime: &RuntimeKernel,
-        write: Write,
-    ) -> Result<(), OrbitError> {
+    pub(super) fn authorize(&self, runtime: &Stored, write: Write) -> Result<(), OrbitError> {
         if self.resolved.local {
             return match write {
                 Write::Resolve => {

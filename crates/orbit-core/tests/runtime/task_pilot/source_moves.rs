@@ -117,7 +117,7 @@ fn outcome_for<'a>(output: &'a Value, task: &Task) -> &'a Value {
 }
 
 fn pilot_applied(workspace: &Workspace, task: &Task) -> bool {
-    task::get_task_history(&workspace.runtime, &task.id)
+    task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .iter()
         .any(|entry| entry.event == "task_pilot_applied")
@@ -164,7 +164,7 @@ fn a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags() {
     let output = claimed(&workspace, &attempt, "apply_task_pilot_results", input);
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["assessment"]["assessment_rationale"],
@@ -566,7 +566,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             .unwrap();
             "material_changed"
         };
-        let before = task::get_task(&workspace.runtime, &edited.id).unwrap();
+        let before = task::get_task(workspace.runtime.stored(), &edited.id).unwrap();
         let output = apply_claim(&workspace, &attempt, &prepared);
         let skip_count = if instructions { 2 } else { 1 };
         assert_eq!(output["status"], "succeeded", "{output}");
@@ -580,7 +580,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
         assert_eq!(outcome_for(&output, &edited)["reason"], expected_reason);
         assert_eq!(output["partition_decisions"][0]["outcome"], "superseded");
         assert_eq!(
-            task::get_task(&workspace.runtime, &edited.id).unwrap(),
+            task::get_task(workspace.runtime.stored(), &edited.id).unwrap(),
             before
         );
         assert!(!pilot_applied(&workspace, &edited));
@@ -754,7 +754,7 @@ fn deleting_a_pending_pilot_task_does_not_block_its_successor() {
         now + Duration::minutes(1),
     )
     .unwrap();
-    task::delete_task_guarded(&workspace.runtime, &deleted.id, false).unwrap();
+    task::delete_task_guarded(workspace.runtime.stored(), &deleted.id, false).unwrap();
 
     let due = now + Duration::minutes(3);
     let preview = evaluate_routine(&workspace.runtime, &routine, true, due).unwrap();

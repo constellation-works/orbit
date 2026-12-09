@@ -84,15 +84,18 @@ fn codeql_failed_report(fixture: &Fixture) -> Value {
 }
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
-    let artifact =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .expect("settlement issues a certificate");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_GATE_ARTIFACT,
+    )
+    .unwrap()
+    .expect("settlement issues a certificate");
     serde_json::from_slice(&artifact.content).unwrap()
 }
 
 fn verdict_comment(fixture: &Fixture) -> String {
-    task::get_task_comments(&fixture.runtime, &fixture.task_id)
+    task::get_task_comments(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -156,17 +159,20 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
             .contains("required validation record `V10` (`scripts/codeql-rust-local.sh"),
         "the refusal names the missing id and command: {refusal}"
     );
-    let current =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
-            .unwrap()
-            .unwrap();
+    let current = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_REPORT_ARTIFACT,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&current.content).unwrap(),
         codeql_failed_report(&fixture),
         "the refusal leaves the earlier report untouched"
     );
     let history_before = task::get_task_artifact(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &fixture.task_id,
         REVIEW_REPORT_HISTORY_ARTIFACT,
     )
@@ -219,7 +225,7 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
 
     // Both revisions are retained; the retry added none.
     let history = task::get_task_artifact(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &fixture.task_id,
         REVIEW_REPORT_HISTORY_ARTIFACT,
     )
@@ -235,10 +241,13 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
         verdicts,
         vec![ReviewVerdict::Incomplete, ReviewVerdict::AcceptWithFixes]
     );
-    let current =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
-            .unwrap()
-            .unwrap();
+    let current = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_REPORT_ARTIFACT,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&current.content).unwrap(),
         replacement,
@@ -289,7 +298,7 @@ fn first_replacement_imports_a_legacy_report_without_a_history_sidecar() {
     );
     assert!(
         task::get_task_artifact(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             &fixture.task_id,
             REVIEW_REPORT_HISTORY_ARTIFACT
         )
@@ -328,7 +337,7 @@ fn first_replacement_imports_a_legacy_report_without_a_history_sidecar() {
         ValidationOutcome::Failed
     );
     let history = task::get_task_artifact(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &fixture.task_id,
         REVIEW_REPORT_HISTORY_ARTIFACT,
     )
@@ -438,10 +447,13 @@ fn a_diagnostic_failing_inside_the_candidate_scope_is_refused() {
 fn owner_required_commands_are_bound_at_admission_and_rechecked_by_consumers() {
     let mut fixture = Fixture::new_with_required_commands(&["make ci-fast"]);
     fixture.admit();
-    let manifest =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "review-manifest.json")
-            .unwrap()
-            .expect("admission manifest");
+    let manifest = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        "review-manifest.json",
+    )
+    .unwrap()
+    .expect("admission manifest");
     let manifest: Value = serde_json::from_slice(&manifest.content).unwrap();
     assert_eq!(
         manifest["required_validation_commands"],

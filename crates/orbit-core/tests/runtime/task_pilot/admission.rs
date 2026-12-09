@@ -95,7 +95,7 @@ fn bump_priority(workspace: &Workspace, task: &Task) {
 }
 
 fn hist(workspace: &Workspace, task: &Task) -> Vec<TaskHistoryEntry> {
-    task::get_task_history(&workspace.runtime, &task.id).unwrap()
+    task::get_task_history(workspace.runtime.stored(), &task.id).unwrap()
 }
 
 fn has_event(workspace: &Workspace, task: &Task, event: &str) -> bool {
@@ -120,7 +120,7 @@ fn assert_no_event(workspace: &Workspace, task: &Task, event: &str) {
 }
 
 fn task_comments(workspace: &Workspace, task: &Task) -> Vec<TaskComment> {
-    task::get_task_comments(&workspace.runtime, &task.id).unwrap()
+    task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap()
 }
 
 fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
@@ -132,7 +132,7 @@ fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
 }
 
 fn got(workspace: &Workspace, task: &Task) -> Task {
-    task::get_task(&workspace.runtime, &task.id).unwrap()
+    task::get_task(workspace.runtime.stored(), &task.id).unwrap()
 }
 
 fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
@@ -1064,9 +1064,13 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
         }
         if decision == "evaluated" {
             assert!(
-                task::get_task_artifact(&workspace.runtime, &task.id, "operator-evaluation.json")
-                    .unwrap()
-                    .is_some()
+                task::get_task_artifact(
+                    workspace.runtime.stored(),
+                    &task.id,
+                    "operator-evaluation.json"
+                )
+                .unwrap()
+                .is_some()
             );
         }
         assert_admission(&workspace, &task, None);
@@ -2217,7 +2221,7 @@ fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
         json!({"id": fresh.id, "model": "codex", "tags": ["no-pilot"]}),
     );
     for id in [&task.id, &fresh.id] {
-        let skips = task::get_task_history(&workspace.runtime, id)
+        let skips = task::get_task_history(workspace.runtime.stored(), id)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "pilot_skipped")

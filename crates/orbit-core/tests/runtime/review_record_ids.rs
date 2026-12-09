@@ -40,16 +40,19 @@ fn report(fixture: &Fixture, verdict: &str, validation: Value, retired: Value) -
 }
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
-    let artifact =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
-            .unwrap()
-            .expect("settlement issues a certificate");
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_GATE_ARTIFACT,
+    )
+    .unwrap()
+    .expect("settlement issues a certificate");
     serde_json::from_slice(&artifact.content).unwrap()
 }
 
 fn history_len(fixture: &Fixture) -> usize {
     let history = task::get_task_artifact(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &fixture.task_id,
         REVIEW_REPORT_HISTORY_ARTIFACT,
     )
@@ -290,10 +293,13 @@ fn a_revision_dropping_a_record_id_is_refused_at_attach_and_resubmitted() {
     );
 
     // Neither refusal replaced the report or entered the history.
-    let current =
-        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
-            .unwrap()
-            .unwrap();
+    let current = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &fixture.task_id,
+        REVIEW_REPORT_ARTIFACT,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&current.content).unwrap(),
         first
@@ -337,7 +343,7 @@ fn a_revision_dropping_a_record_id_is_refused_at_attach_and_resubmitted() {
         }]
     );
     assert_eq!(certificate_acceptable(&certificate), Ok(()));
-    let comment = task::get_task_comments(&fixture.runtime, &fixture.task_id)
+    let comment = task::get_task_comments(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)

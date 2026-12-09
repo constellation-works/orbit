@@ -6,6 +6,7 @@ use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -33,7 +34,7 @@ pub(super) enum SubmissionAuditOutcome<'a> {
 /// Record the `pipeline.invoke` audit for a pipeline submission. Audit
 /// failures are logged without replacing the submission outcome.
 pub(super) fn record_submission_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     job_name: &str,
     input: &Value,
     priority: Option<&str>,
@@ -207,7 +208,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     // child inherits its parent's snapshot, an ordinary delivery
     // submission captures the effective policy once, and ordinary input
     // naming the key is refused.
-    crate::app::port::JobReview(rt).install_review_admission(
+    crate::app::port::JobReview(rt.stored()).install_review_admission(
         job_name,
         &mut input,
         admission.map(|admission| admission.parent_run_id.as_str()),
@@ -253,7 +254,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 &mut crew_pool::random_crew_ticket,
             )?;
             super::worker::install_resource_class_admission(
-                rt,
+                rt.stored(),
                 job_name,
                 &mut input,
                 admission.map(|admission| admission.parent_run_id.as_str()),
@@ -416,7 +417,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             // resolve a pending run whose worker has already started
             // writing checkpoints or controls.
             if !existing_automation_run {
-                record_run_trigger(rt, &run.run_id, &trigger)?;
+                record_run_trigger(rt.stored(), &run.run_id, &trigger)?;
                 // [ORB-14777] A child inherits its drain's environment, so
                 // only the submission that starts a process records it.
                 if admission.is_none() {
@@ -524,7 +525,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 .and_then(ChildSubmission::run_id)
                 .unwrap_or_default(),
             crate::app::run::record_pipeline_audit(
-                rt,
+                rt.stored(),
                 "pipeline.resume",
                 result.as_ref().ok().and_then(ChildSubmission::run_id),
                 actor,
@@ -563,7 +564,7 @@ fn freeze_auto_task_submission(
     submitted_at: chrono::DateTime<Utc>,
 ) -> Result<(), OrbitError> {
     if let Some(checkpoint) =
-        crate::app::run::read_run_state(rt, run_id)?.and_then(|state| state.auto_task)
+        crate::app::run::read_run_state(rt.stored(), run_id)?.and_then(|state| state.auto_task)
     {
         return write_run_definition_snapshot(rt.base(), run_id, &checkpoint.frozen_job);
     }
@@ -596,11 +597,11 @@ fn freeze_auto_task_submission(
 /// longer admits it. A task that does not resolve is left to the
 /// submission's own checks to report.
 fn refuse_step_bound_start(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
-    let Ok(task) = task::get_task(rt, task_id) else {
+    let Ok(task) = task::get_task(rt.stored(), task_id) else {
         return Ok(());
     };
     match crate::app::port::JobAutoTask(rt)
-        .step_bound_start_hold(&task, &|| task::get_task_history(rt, task_id))
+        .step_bound_start_hold(&task, &|| task::get_task_history(rt.stored(), task_id))
     {
         Some(hold) => Err(OrbitError::InvalidInput(format!(
             "{task_id} is held: {hold}; nothing was submitted"
@@ -657,7 +658,7 @@ pub(super) fn record_deduplicated_start(
 }
 
 pub(crate) fn record_run_trigger(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     trigger: &JobRunTrigger,
 ) -> Result<(), OrbitError> {

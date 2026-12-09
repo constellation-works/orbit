@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::super::drains::drain_run_id;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::ForecastPoints;
 use crate::unit::admission::task_lookup;
 
@@ -15,7 +15,7 @@ use crate::unit::admission::task_lookup;
 /// decisions, for the forecast accuracy report. Best effort, like the last
 /// pass: a drain that cannot record it must still admit work.
 pub(super) fn record_admission_forecast(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
     mut forecast: ForecastPoints,
     record: &DrainAdmissionForecast,
@@ -25,7 +25,7 @@ pub(super) fn record_admission_forecast(
     let Some(run_id) = drain_run_id(input) else {
         return;
     };
-    let result = runtime.workspace_id().and_then(|workspace_id| {
+    let result = runtime.base().workspace_id().and_then(|workspace_id| {
         for task in admitted.iter().filter_map(|task_id| tasks.get(task_id)) {
             let lookup = task_lookup(&workspace_id, task, forecast.profiles());
             forecast.admit(&task.id, &lookup);
@@ -73,7 +73,7 @@ pub(super) fn record_admission_forecast(
 /// `observation`, when given, counts the pass in the drain's pass counters
 /// in the same write; a rewrite of an already counted pass passes `None`.
 pub(super) fn record_last_pass(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &Value,
     pass: DrainAdmissionPass,
     observation: Option<DrainPassObservation>,

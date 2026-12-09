@@ -84,14 +84,14 @@ fn complete_queued_cancel(
     request: CancellationRequest<'_>,
     finished_at: chrono::DateTime<Utc>,
 ) -> Result<JobRunCancelResult, OrbitError> {
-    let cancelled = super::query::get_job_run_backend(rt, run_id)?
+    let cancelled = super::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let mut queued = cancelled.clone();
     queued.state = JobRunState::Pending;
     queued.finished_at = None;
     let request_id = audit_execution_id("cancel");
     super::action::record_cancellation_request(
-        rt,
+        rt.stored(),
         &queued,
         &request_id,
         request.actor,
@@ -102,7 +102,7 @@ fn complete_queued_cancel(
     let provenance = RunCancellationProvenance::new(request.actor, request.source, request.reason);
     let diagnostic = cancellation_note(request.actor, request.reason);
     super::action::persist_task_cancellation_policy(
-        rt,
+        rt.stored(),
         &cancelled,
         TaskCancellationPolicy {
             block: request.block_task,
@@ -119,7 +119,7 @@ fn complete_queued_cancel(
         Some(("RUN_CANCELLED", &diagnostic)),
     );
     super::action::record_run_cancelled_audit(
-        rt,
+        rt.stored(),
         &cancelled,
         &request_id,
         request.actor,
@@ -127,7 +127,7 @@ fn complete_queued_cancel(
         request.reason,
         JobRunState::Pending,
     )?;
-    super::action::mark_cancelled_pipeline_state(rt, &cancelled)?;
+    super::action::mark_cancelled_pipeline_state(rt.stored(), &cancelled)?;
     super::action::settle_child_dispatches_on_cancel(rt, &cancelled, request, 0)?;
     crate::runtime::record_event(
         rt.base(),
@@ -143,7 +143,7 @@ fn complete_queued_cancel(
         },
     )?;
     super::action::record_cancellation_completion(
-        rt,
+        rt.stored(),
         &cancelled,
         &request_id,
         "cancelled",

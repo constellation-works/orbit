@@ -92,8 +92,8 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
         0,
         "a backlog task is not a completion: {before}"
     );
-    let settled = task::list_task_metadata(&runtime).unwrap();
-    let observed = task::observe_task_metadata(&runtime).unwrap();
+    let settled = task::list_task_metadata(runtime.stored()).unwrap();
+    let observed = task::observe_task_metadata(runtime.stored()).unwrap();
     let projection = |tasks: &[orbit_types::task::Task]| {
         tasks
             .iter()
@@ -470,7 +470,7 @@ fn date_filtered_friction_stats_leaves_pending_commit_untouched_and_surfaces_inc
     }
 
     // Ordinary coordinated task reads continue to recover where permitted.
-    task::get_task_history(&runtime, &done_task.id).unwrap();
+    task::get_task_history(runtime.stored(), &done_task.id).unwrap();
     assert_eq!(journal_state().as_deref(), Some("aborted"));
     assert!(!lease.exists());
     let settled_stats = orbit_core::adapter::tool_execution::run_tool(

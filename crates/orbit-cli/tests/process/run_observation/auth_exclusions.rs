@@ -46,7 +46,7 @@ fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe()
         default_crew: Some("opus".into()),
         excluded: vec![],
     });
-    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), drain, &state).unwrap();
     let expected_fields = [
         "claude",
         "fixture-mac",
@@ -88,7 +88,7 @@ fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe()
         );
     }
     assert!(
-        orbit_core::app::run::read_run_state(&runtime, drain)
+        orbit_core::app::run::read_run_state(runtime.stored(), drain)
             .unwrap()
             .unwrap()
             .pull_drain

@@ -91,9 +91,9 @@ pub(crate) fn pilot_evidence(
             continue;
         }
         let runs = runs.get_or_insert_with(|| PilotRuns::load(runtime));
-        runs.prefetch_attribution_inputs(runtime);
+        runs.prefetch_attribution_inputs(runtime.stored());
         let run = runs.attribute(
-            runtime,
+            runtime.stored(),
             &task.id,
             inputs.run_id.as_deref(),
             inputs.at,

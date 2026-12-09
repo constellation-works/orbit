@@ -12,9 +12,9 @@ use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskStatus};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::live_local_run_owning;
+use crate::runtime::Stored;
 
 /// Admit a `granted_tools` change on `task`, or refuse it because the
 /// task has a live or preserved attempt. Call under the task write lock.
@@ -30,7 +30,7 @@ use crate::app::task::live_local_run_owning;
 /// Returns the run/claim/worktree state the change was made in, for its
 /// history entry.
 pub(super) fn admit_granted_tools_change(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     target: Option<TaskStatus>,
 ) -> Result<String, OrbitError> {
@@ -78,7 +78,9 @@ pub(super) fn admit_granted_tools_change(
         include_steps: false,
         ..Default::default()
     })? {
-        for path in orbit_engine::run_worktree_paths(rt.env(), &rt.paths().repo_root, &run)? {
+        for path in
+            orbit_engine::run_worktree_paths(rt.base().env(), &rt.base().paths().repo_root, &run)?
+        {
             if path.try_exists()? {
                 return Err(refuse(format!(
                     "worktree '{}' still exists for it",

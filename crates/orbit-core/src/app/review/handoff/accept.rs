@@ -13,9 +13,10 @@ use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
+use crate::runtime::Stored;
 
 pub fn accepted_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     claim_id: &str,
 ) -> Result<orbit_types::workflow::handoff::AcceptedHandoff, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
@@ -58,8 +59,8 @@ pub(crate) fn accept_task_handoff_outcome(
     let claim_id = handoff.claim_id.clone();
     // A worker cannot owe a criterion its pilot finding did not type.
     task::check_owed_criteria(
-        rt,
-        &task::get_task(rt, &handoff.task_id)?,
+        rt.stored(),
+        &task::get_task(rt.stored(), &handoff.task_id)?,
         &handoff.owed_criteria,
     )?;
     let context = context.clone().with_handoff_observation(observation);
@@ -70,12 +71,13 @@ pub(crate) fn accept_task_handoff_outcome(
         &ClaimMutation::AcceptHandoff(handoff),
     )?;
     record_handoff_review_certificate(rt, &claim_id)?;
-    let accepted = accepted_task_handoff(rt, &claim_id)?;
+    let accepted = accepted_task_handoff(rt.stored(), &claim_id)?;
     for reference in &accepted.handoff.validation {
-        let artifact = task::get_task_artifact(rt, &accepted.handoff.task_id, &reference.path)?
-            .ok_or_else(|| {
-                OrbitError::PolicyDenied("accepted validation artifact missing".into())
-            })?;
+        let artifact =
+            task::get_task_artifact(rt.stored(), &accepted.handoff.task_id, &reference.path)?
+                .ok_or_else(|| {
+                    OrbitError::PolicyDenied("accepted validation artifact missing".into())
+                })?;
         if orbit_common::security::release::sha256_hex(&artifact.content) != reference.sha256 {
             return Err(OrbitError::PolicyDenied(
                 "accepted validation artifact changed".into(),
@@ -125,7 +127,7 @@ pub(crate) fn approve_task_handoff(
             handoff_id,
             candidate,
         },
-        || task::guard_open_approval_decision(rt, &task::get_task(rt, context.task_id())?),
+        || task::guard_open_approval_decision(rt, &task::get_task(rt.stored(), context.task_id())?),
     )?
     .result;
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
@@ -150,7 +152,7 @@ pub(crate) fn revoke_task_handoff(
 #[cfg(feature = "test-support")]
 /// The durable outbox, readable without a live drain. Dispatch and external
 /// merge reconciliation belong to the owner landing consumer.
-pub fn landing_start_requests(rt: &OrbitRuntime) -> Result<Vec<LandingStartRequest>, OrbitError> {
+pub fn landing_start_requests(rt: &Stored) -> Result<Vec<LandingStartRequest>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     rt.stores().tasks().landing_start_requests()
 }

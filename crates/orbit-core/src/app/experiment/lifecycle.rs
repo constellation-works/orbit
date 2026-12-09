@@ -24,6 +24,7 @@ use super::record::{delete_experiment as delete_experiment_record, write_experim
 use super::view::ExperimentView;
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 const DRAFT: &str = "draft";
 
@@ -84,7 +85,7 @@ struct ExperimentRevisionEvent<'a> {
 
 /// Define a new draft experiment named `name`.
 pub fn create_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     name: &str,
     input: ExperimentDefinitionInput,
     by: ExperimentActor,
@@ -92,7 +93,7 @@ pub fn create_experiment(
     validate_experiment_name(name)?;
     let now = Utc::now();
     let mut experiment = ExperimentRow {
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         id: String::new(),
         name: name.to_string(),
         hypothesis: String::new(),
@@ -123,7 +124,7 @@ pub fn create_experiment(
 
 /// Edit a draft experiment's definition.
 pub fn update_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     input: ExperimentDefinitionInput,
     by: ExperimentActor,
@@ -160,7 +161,7 @@ pub fn update_experiment(
 
 /// Copy an experiment's definition into a new draft named `name`.
 pub(crate) fn clone_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     name: &str,
     by: ExperimentActor,
@@ -211,7 +212,7 @@ pub fn change_experiment(
     change: ExperimentChange,
     by: ExperimentActor,
 ) -> Result<ExperimentView, OrbitError> {
-    let record = experiment_record(rt, id_or_name)?;
+    let record = experiment_record(rt.stored(), id_or_name)?;
     let current = &record.experiment;
     let mut experiment = current.clone();
     let mut arms = None;
@@ -287,7 +288,7 @@ pub fn change_experiment(
             // Snapshot the readout before the status flip, and file any
             // promotion task before the event write. The event is
             // append-only, so a failed write retries onto the same task.
-            let readout = super::experiment_readout(rt, &current.id, None)?;
+            let readout = super::experiment_readout(rt.stored(), &current.id, None)?;
             let readout_json = serde_json::to_value(&readout).map_err(|error| {
                 OrbitError::Execution(format!("experiment readout is not JSON: {error}"))
             })?;
@@ -312,7 +313,7 @@ pub fn change_experiment(
         }
     };
     write_change(
-        rt,
+        rt.stored(),
         &record,
         experiment,
         arms,
@@ -331,7 +332,7 @@ pub fn change_experiment(
 /// Shadow assignments applied nothing. The event log goes with the
 /// experiment, so the deletion itself is logged here.
 pub(crate) fn delete_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id_or_name: &str,
     by: ExperimentActor,
 ) -> Result<Value, OrbitError> {
@@ -345,7 +346,7 @@ pub(crate) fn delete_experiment(
         )));
     }
     let store = rt.sqlite_store()?;
-    let workspace = rt.workspace_id()?;
+    let workspace = rt.base().workspace_id()?;
     let applied = store
         .read()?
         .experiment_assignment()
@@ -386,13 +387,13 @@ pub(crate) fn delete_experiment(
 }
 
 /// The experiment whose id, or else whose name, is `id_or_name`.
-pub fn experiment_view(rt: &OrbitRuntime, id_or_name: &str) -> Result<ExperimentView, OrbitError> {
+pub fn experiment_view(rt: &Stored, id_or_name: &str) -> Result<ExperimentView, OrbitError> {
     ExperimentView::from_record(experiment_record(rt, id_or_name)?)
 }
 
 /// The workspace's experiments, oldest first.
 pub(crate) fn experiment_views(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     status: Option<&str>,
 ) -> Result<Vec<ExperimentView>, OrbitError> {
     if let Some(status) = status
@@ -405,7 +406,7 @@ pub(crate) fn experiment_views(
     rt.sqlite_store()?
         .read()?
         .experiment()
-        .list(&rt.workspace_id()?, status)?
+        .list(&rt.base().workspace_id()?, status)?
         .into_iter()
         .map(ExperimentView::from_record)
         .collect()
@@ -433,18 +434,18 @@ fn review_derived_start_warning(rt: &Base, experiment: &ExperimentRow) -> Option
     ))
 }
 
-fn experiment_record(rt: &OrbitRuntime, id_or_name: &str) -> Result<ExperimentRecord, OrbitError> {
+fn experiment_record(rt: &Stored, id_or_name: &str) -> Result<ExperimentRecord, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .experiment()
-        .get(&rt.workspace_id()?, id_or_name)?
+        .get(&rt.base().workspace_id()?, id_or_name)?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!("no experiment `{id_or_name}` in this workspace"))
         })
 }
 
 fn insert_experiment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mut experiment: ExperimentRow,
     arms: Vec<ExperimentArmRow>,
     kind: &str,
@@ -477,7 +478,7 @@ fn insert_experiment(
 }
 
 fn write_change(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     record: &ExperimentRecord,
     mut experiment: ExperimentRow,
     arms: Option<Vec<ExperimentArmRow>>,

@@ -217,7 +217,8 @@ fn every_allowlisted_owner_call_reaches_the_owner_through_the_broker_on_the_clai
     assert_eq!(content, br#"{"checked": true}"#);
 
     let rows =
-        crate::app::audit::list_audit_events(&fixture.runtime, None, None, None, None, 50).unwrap();
+        crate::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 50)
+            .unwrap();
     for (name, _) in &calls {
         assert!(
             rows.iter().any(|row| row.brokered

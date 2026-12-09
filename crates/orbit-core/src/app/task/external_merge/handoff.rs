@@ -35,7 +35,7 @@ pub(super) fn external_handoff_settlement_context(
     .map_err(|error| OrbitError::Execution(format!(
             "external merge does not verify the accepted handoff: {error}; reconcile_review is required for a merged head with other changes"
         )))?;
-    let (_, accepted) = task::landing_claim(rt, &handoff.handoff_id)?;
+    let (_, accepted) = task::landing_claim(rt.stored(), &handoff.handoff_id)?;
     if accepted.handoff.candidate != *candidate {
         return Err(OrbitError::Execution(
             "accepted handoff changed during external merge settlement".into(),

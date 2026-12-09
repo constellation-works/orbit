@@ -56,12 +56,12 @@ use std::path::Path;
 
 use super::context::GateContext;
 use super::judgement::Judgement;
-use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
 use crate::app::review::fulfilment_artifact_paths;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Words that mark a changed test source, or its path, as touching the
 /// sandbox: a sandbox test, its fixture or its support code.
@@ -715,7 +715,7 @@ fn linux_codeql(required: &ReviewEvidenceRequirement) -> bool {
 /// arrived for the held tree, and `candidate` is that tree on the held base
 /// under the same task meaning. `None` sends the candidate to a reviewer.
 pub(super) fn owed_hold_received(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     candidate: &CandidateIdentity,
 ) -> Result<Option<(ReviewEvidenceHold, ReviewCertificate)>, OrbitError> {

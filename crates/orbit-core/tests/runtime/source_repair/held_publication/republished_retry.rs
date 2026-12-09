@@ -55,7 +55,7 @@ fn name_branch_by_convention(f: &mut Fixture) {
     let named = format!("orbit/{}-0c0ffee0", f.task);
     git(&f.repo, &["branch", "-m", &f.branch, &named]);
     git(&f.repo, &["push", "-q", "origin", &named]);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     state.pipeline = serde_json::from_str(
@@ -65,7 +65,7 @@ fn name_branch_by_convention(f: &mut Fixture) {
             .replace(&format!("\"{}\"", f.branch), &format!("\"{named}\"")),
     )
     .unwrap();
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     f.state = state;
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefName"] = json!(named);
@@ -131,7 +131,7 @@ fn republished_retry_lineage() -> Republished {
     answer["headRefOid"] = json!(republished);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
 
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &retry.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &retry.run_id)
         .unwrap()
         .unwrap();
     let original_base = state.pipeline["worktree"]["base_sha"].clone();
@@ -207,9 +207,9 @@ fn republished_retry_lineage() -> Republished {
         }))
         .unwrap(),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &retry.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &retry.run_id, &state).unwrap();
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -225,7 +225,7 @@ fn republished_retry_lineage() -> Republished {
 }
 
 fn follow_ups(f: &Fixture) -> Vec<String> {
-    task::get_task_history(&f.runtime, &f.task)
+    task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == task::LANDING_FOLLOW_UP_EVENT)
@@ -314,7 +314,8 @@ fn source_repair_admits_a_held_retry_that_republished_its_pull_request() {
     .unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(admitted["retry_source_run_id"], retry.run_id);
     let reservations =
-        source_repair_reservations(&task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+            .unwrap();
     let [reservation] = reservations.as_slice() else {
         panic!("one reservation expected: {reservations:?}");
     };
@@ -333,7 +334,7 @@ fn a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route() {
         "{runs:?}"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
 
@@ -361,7 +362,7 @@ fn a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route() {
     )
     .unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(admitted["retry_source_run_id"], retry.run_id);
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert!(
         history
             .iter()

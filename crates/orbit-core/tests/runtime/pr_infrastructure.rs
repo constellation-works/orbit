@@ -76,7 +76,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         .unwrap(),
         PrInfrastructureAdmission::Observe(_)
     ));
-    let history = task::get_task_history(&reopened, &task.id).unwrap();
+    let history = task::get_task_history(reopened.stored(), &task.id).unwrap();
     let reservations = pr_infrastructure_reservations(&history).unwrap();
     assert_eq!(reservations.len(), 1);
     assert_eq!(
@@ -108,7 +108,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         PrInfrastructureAdmission::Refused(_)
     ));
     assert_eq!(
-        task::get_task_history(&reopened, &task.id).unwrap(),
+        task::get_task_history(reopened.stored(), &task.id).unwrap(),
         history,
         "observation/refusal never resets or consumes another attempt"
     );
@@ -248,7 +248,8 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         );
     }
     assert_eq!(
-        pr_base_update_reservations(&task::get_task_history(&reopened, &task.id).unwrap()).unwrap(),
+        pr_base_update_reservations(&task::get_task_history(reopened.stored(), &task.id).unwrap())
+            .unwrap(),
         vec![request]
     );
     RunLifecycle::apply_task_automation_update(

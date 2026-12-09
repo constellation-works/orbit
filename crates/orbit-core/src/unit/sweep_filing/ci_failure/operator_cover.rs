@@ -75,7 +75,7 @@ impl<'a> OperatorCovers<'a> {
         if let Some(decision) = self.decisions.get(owner_id) {
             return Ok(decision.clone());
         }
-        let history = task::get_task_history(self.runtime, owner_id)?;
+        let history = task::get_task_history(self.runtime.stored(), owner_id)?;
         let decision = history
             .iter()
             .rev()

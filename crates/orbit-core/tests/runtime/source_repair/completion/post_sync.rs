@@ -42,7 +42,7 @@ fn configure_post_sync(f: &mut Fixture, post_sync: &str) {
 /// Record the native validation of the synced candidate, as the pipeline
 /// would with `base_synchronized` taken from the rewriting `sync_base`.
 fn validate_after_sync(f: &Fixture, checkout: &std::path::Path, synchronized: bool) {
-    let sync = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let sync = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap()
         .pipeline["sync_base"]
@@ -70,7 +70,7 @@ fn authenticate(f: &Fixture) -> Result<bool, orbit_common::OrbitError> {
 /// post-sync checks, and a lost status read retries the unchanged completion.
 pub(crate) fn rewritten_candidate_with_only_post_sync_checks_retries_completion() {
     let (f, checkout) = rewritten_fixture(false, POST_SYNC);
-    let validation = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let validation = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap()
         .pipeline["validate"]
@@ -81,7 +81,7 @@ pub(crate) fn rewritten_candidate_with_only_post_sync_checks_retries_completion(
     let (outcome, _) = run_tail(&f);
     assert!(outcome.as_ref().is_ok_and(|o| o.success), "{outcome:?}");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -102,7 +102,7 @@ pub(crate) fn rewritten_candidate_with_only_post_sync_checks_retries_completion(
 pub(crate) fn rewritten_candidate_with_both_command_kinds_validates_the_ordered_list() {
     {
         let (f, _checkout) = rewritten_fixture(true, POST_SYNC);
-        let validation = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let validation = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap()
             .pipeline["validate"]

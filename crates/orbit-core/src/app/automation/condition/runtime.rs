@@ -37,7 +37,7 @@ pub(crate) fn clear_condition_stall(
     reason: &str,
 ) -> Result<ConditionStallCleared, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    if let Some(refusal) = condition_refusal(rt) {
+    if let Some(refusal) = condition_refusal(rt.stored()) {
         return Err(OrbitError::InvalidInput(format!(
             "clear-stall runs on the workspace owner; this checkout is {refusal}"
         )));
@@ -49,7 +49,7 @@ pub(crate) fn clear_condition_stall(
         ));
     }
     let found = condition_definition_for(rt, selector)?;
-    let consumer = condition_consumer(rt, found.carrier, &found.name)?;
+    let consumer = condition_consumer(rt.stored(), found.carrier, &found.name)?;
     let store = rt.sqlite_store()?;
     let state = store
         .read()

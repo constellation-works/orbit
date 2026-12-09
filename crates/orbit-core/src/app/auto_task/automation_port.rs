@@ -39,7 +39,7 @@ impl AutomationAutoTaskPort for AutomationPort<'_> {
         &self,
         definition: &AutoTaskDefinition,
     ) -> Result<Option<String>, OrbitError> {
-        super::scheduler::open_auto_task_instance(self.0, definition)
+        super::scheduler::open_auto_task_instance(self.0.stored(), definition)
     }
 
     fn auto_task_template_task_params(

@@ -94,27 +94,27 @@ pub(crate) trait DuplicateTaskLookup {
 
 impl DuplicateTaskLookup for crate::OrbitRuntime {
     fn list_tasks_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
-        task::list_tasks_by_tags(self, tags)
+        task::list_tasks_by_tags(self.stored(), tags)
     }
 
     fn list_tasks(&self) -> Result<Rc<[Task]>, OrbitError> {
-        task::list_tasks(self).map(Rc::from)
+        task::list_tasks(self.stored()).map(Rc::from)
     }
 
     fn list_task_metadata(&self) -> Result<Rc<[Task]>, OrbitError> {
-        task::list_task_metadata(self).map(Rc::from)
+        task::list_task_metadata(self.stored()).map(Rc::from)
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        task::get_task(self, task_id)
+        task::get_task(self.stored(), task_id)
     }
 
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
-        task::get_task_comments(self, task_id).map(Rc::from)
+        task::get_task_comments(self.stored(), task_id).map(Rc::from)
     }
 
     fn get_task_history(&self, task_id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError> {
-        task::get_task_history(self, task_id).map(Rc::from)
+        task::get_task_history(self.stored(), task_id).map(Rc::from)
     }
 }
 

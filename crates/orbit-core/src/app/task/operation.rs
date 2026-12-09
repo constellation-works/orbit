@@ -59,11 +59,11 @@ pub(super) fn dispatch(
             "artifact preparation dispatch invariant violated".into(),
         )),
         TaskVerb::ArtifactGet => read(super::read::artifact_get(
-            runtime,
+            runtime.stored(),
             call.caller.session_context,
             &input,
         )),
-        TaskVerb::LocksList => read(crate::runtime::stored::locks::list(runtime)),
+        TaskVerb::LocksList => read(crate::runtime::stored::locks::list(runtime.stored())),
         TaskVerb::LocksReserve => read(job.reserve_task_locks(
             input.into_value(),
             call.caller.agent,
@@ -71,15 +71,15 @@ pub(super) fn dispatch(
             call.caller.reservation_owner,
         )),
         TaskVerb::LocksRelease => read(crate::runtime::stored::locks::release(
-            runtime,
+            runtime.stored(),
             input.into_value(),
             call.caller.agent,
             call.caller.model,
         )),
         TaskVerb::List => read(list(runtime, &input)),
-        TaskVerb::Eligible => read(eligible(runtime, &input)),
+        TaskVerb::Eligible => read(eligible(runtime.stored(), &input)),
         TaskVerb::Show => read(show(runtime, &input)),
-        TaskVerb::Lint => read(lint(runtime, &input)),
+        TaskVerb::Lint => read(lint(runtime.stored(), &input)),
         TaskVerb::ReviewReset => reviewed(review.reset_review(input.as_value())),
         TaskVerb::Repilot => {
             if !resident_cycle_admitted {
@@ -183,7 +183,7 @@ pub(super) fn dispatch(
             call.caller.agent,
             call.caller.model,
         )),
-        TaskVerb::Delete => read(delete(runtime, &input)),
+        TaskVerb::Delete => read(delete(runtime.stored(), &input)),
     }
 }
 

@@ -81,7 +81,7 @@ fn write_metadata_later(fixture: &Fixture, task: &str) {
 }
 
 fn assert_index_moved_to_now(fixture: &Fixture, tasks: &[&str], now: DateTime<Utc>) {
-    let rows = task::task_terminal_transitions(&fixture.runtime, Some(now)).unwrap();
+    let rows = task::task_terminal_transitions(fixture.runtime.stored(), Some(now)).unwrap();
     for task in tasks {
         assert!(
             rows.iter()

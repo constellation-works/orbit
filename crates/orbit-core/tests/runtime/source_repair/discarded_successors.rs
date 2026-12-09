@@ -27,7 +27,7 @@ const LEGACY_REFUSAL: &str = "a published candidate predates the current binding
 /// The publisher's failure handoff kept its candidate, as in the incident:
 /// the next attempt's fresh outcome then names it as the discarded source.
 fn keep_publisher_candidate(f: &Fixture) {
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     state.failure_activity_checkpoint = Some(FailureActivityCheckpoint {
@@ -36,7 +36,7 @@ fn keep_publisher_candidate(f: &Fixture) {
         output: json!({"decision":"blocked_failure_pr","task_id":f.task,
             "branch":f.branch,"head":f.head,"head_sha":f.head}),
     });
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
 }
 
 /// The supported operator route: `orbit task update --status backlog
@@ -118,9 +118,11 @@ fn clean(setup: &Value) -> String {
 pub(super) fn discard_survives_unpublished_held_successors() {
     let f = Fixture::new();
     keep_publisher_candidate(&f);
-    let refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
+    let refs = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .external_refs;
     let publisher_state = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
     discard(&f);
@@ -156,18 +158,18 @@ pub(super) fn discard_survives_unpublished_held_successors() {
         "after two held attempts",
     );
 
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task.external_refs, refs, "closed publication refs are kept");
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap()
         )
         .unwrap(),
         publisher_state,
         "the discarded publication's evidence is untouched"
     );
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task)
+        task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
@@ -215,7 +217,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             (_, resumed) => resumed.unwrap_or_else(|error| panic!("{case}: {error}")),
         };
         hold(&f, &mut held, resumed.clone());
-        let mut state = orbit_core::app::run::read_run_state(&f.runtime, &held.run_id)
+        let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &held.run_id)
             .unwrap()
             .unwrap();
         match case {
@@ -226,7 +228,8 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
                     "push",
                     json!({"phase":"push","local_sha":f.head,"branch":f.branch}),
                 );
-                orbit_core::app::run::write_run_state(&f.runtime, &held.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &held.run_id, &state)
+                    .unwrap();
             }
             "successor_handoff_published" => {
                 state.failure_activity_checkpoint = Some(FailureActivityCheckpoint {
@@ -234,12 +237,14 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
                     failed_step_id: "resume_candidate".into(),
                     output: json!({"decision":"blocked_failure_pr","task_id":f.task}),
                 });
-                orbit_core::app::run::write_run_state(&f.runtime, &held.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &held.run_id, &state)
+                    .unwrap();
             }
             "successor_committed" => {
                 // [ORB-20970] A commit the next adoption would not resume.
                 state.record_pipeline_output("commit", json!({"committed":true}));
-                orbit_core::app::run::write_run_state(&f.runtime, &held.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &held.run_id, &state)
+                    .unwrap();
             }
             "successor_uncommitted_work" => {
                 // [ORB-20970] Files in the held attempt's checkout, no commit.
@@ -255,7 +260,8 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             "successor_unauthenticated_output" => {
                 // The pipeline record no longer matches the step's output.
                 state.pipeline["resume_candidate"]["source_run_id"] = json!("jrun-forged");
-                orbit_core::app::run::write_run_state(&f.runtime, &held.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(f.runtime.stored(), &held.run_id, &state)
+                    .unwrap();
             }
             "successor_resumed_candidate" => {
                 let mut changed = resumed.clone();
@@ -359,14 +365,14 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     let (mut held, _setup, resumed) = attempt(&f);
     let resumed = resumed.expect("the discarded publication implements fresh once");
     hold(&f, &mut held, resumed);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &held.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &held.run_id)
         .unwrap()
         .unwrap();
     state.record_pipeline_output(
         "push",
         json!({"phase":"push","local_sha":f.head,"branch":f.branch}),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &held.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &held.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
@@ -391,7 +397,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     incoming.started_at = Some(Utc::now());
     save_run(&f, &incoming);
     orbit_core::app::run::write_run_state(
-        &f.runtime,
+        f.runtime.stored(),
         &incoming.run_id,
         &PipelineState::new(
             incoming.run_id.clone(),
@@ -408,7 +414,8 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         setup["prior_job_run_id"], held.run_id,
         "the pushed successor is the publication this resume judges"
     );
-    incoming = orbit_core::app::run::show_job_run_observed(&f.runtime, &incoming.run_id).unwrap();
+    incoming =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &incoming.run_id).unwrap();
     incoming.state = JobRunState::Pending;
     incoming.pid = None;
     incoming.pid_start_time = None;
@@ -416,7 +423,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     incoming.finished_at = None;
     save_run(&f, &incoming);
     orbit_core::app::run::write_run_state(
-        &f.runtime,
+        f.runtime.stored(),
         &incoming.run_id,
         &PipelineState::new(
             incoming.run_id.clone(),
@@ -456,12 +463,12 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     )
     .unwrap();
 
-    let discards_before = task::get_task_history(&f.runtime, &f.task)
+    let discards_before = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
         .count();
-    let status_before = task::get_task(&f.runtime, &f.task).unwrap().status;
+    let status_before = task::get_task(f.runtime.stored(), &f.task).unwrap().status;
     let executed = orbit_core::app::run::execute_pipeline_run_worker(&f.runtime, &incoming.run_id);
     let run = orbit_core::app::run::show_job_run(&f.runtime, &incoming.run_id).unwrap();
     let step = run
@@ -496,11 +503,11 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     );
     assert!(message.contains("--discard-candidate"), "{message}");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         status_before,
         "the hold leaves the task for the operator"
     );
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
         history
             .iter()

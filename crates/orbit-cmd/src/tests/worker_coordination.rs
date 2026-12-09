@@ -388,9 +388,10 @@ fn seed_stopped_follower_repair_pending(
     )
     .expect("accept follower handoff");
 
-    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &claim.claim_id)
-        .unwrap()
-        .handoff_id;
+    let handoff_id =
+        orbit_core::app::review::accepted_task_handoff(owner.stored(), &claim.claim_id)
+            .unwrap()
+            .handoff_id;
     let landing = ClaimInvocation::trusted_operator(
         task_id.to_string(),
         claim.claim_id.clone(),
@@ -611,7 +612,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .to_string();
 
         // Single-current-claim: superseded follower claim is now revoked.
-        let claims = task::inspect_execution_claims(&owner).unwrap();
+        let claims = task::inspect_execution_claims(owner.stored()).unwrap();
         let superseded = claims
             .iter()
             .find(|state| state.claim.claim_id == follower_claim_id)
@@ -636,7 +637,9 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             "repair-only pull must not admit backlog work: {idle}"
         );
         assert_eq!(
-            task::get_task(&owner, &backlog_task).unwrap().status,
+            task::get_task(owner.stored(), &backlog_task)
+                .unwrap()
+                .status,
             TaskStatus::Backlog
         );
 
@@ -723,7 +726,9 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .expect("local owner settlement must succeed without SSH");
         assert_eq!(settled["phase"], "handed_off", "{settled}");
         assert_eq!(
-            task::get_task(&owner, &repaired_task).unwrap().status,
+            task::get_task(owner.stored(), &repaired_task)
+                .unwrap()
+                .status,
             TaskStatus::Review
         );
         assert!(

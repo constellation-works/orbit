@@ -714,7 +714,7 @@ fn exercise_reader(shadow: bool) {
     );
     assert_eq!(operator_queue_contains(&fx, &id), shadow);
 
-    let watched_task = task::get_task(&fx.runtime, &watched).unwrap();
+    let watched_task = task::get_task(fx.runtime.stored(), &watched).unwrap();
     let mut explicit = DecisionRequest::new(
         watched.clone(),
         DecisionGate::AgentRequest,

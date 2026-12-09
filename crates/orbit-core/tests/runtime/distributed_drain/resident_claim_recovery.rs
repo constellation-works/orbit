@@ -18,7 +18,7 @@ fn evidence(
     claim_id: &str,
     now: chrono::DateTime<Utc>,
 ) -> Result<&'static str, OrbitError> {
-    let claim = current_claim(task::resolve_execution_claims(owner)?, claim_id)?;
+    let claim = current_claim(task::resolve_execution_claims(owner.stored())?, claim_id)?;
     let host = ClaimingHostRun::of(&claim, owner.automation_machine_identity(), |run_id| {
         owner.stores().jobs().get_job_run(run_id)
     })?;
@@ -111,8 +111,11 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
     let task = pair.claimed_task(&leaf);
     let claim_id = claim_id(&pair, &leaf);
     let owner = &pair.wire.owner;
-    let inspected =
-        current_claim(task::resolve_execution_claims(owner).unwrap(), &claim_id).unwrap();
+    let inspected = current_claim(
+        task::resolve_execution_claims(owner.stored()).unwrap(),
+        &claim_id,
+    )
+    .unwrap();
     assert_eq!(
         evidence(owner, &claim_id, after_reservation()).unwrap(),
         "claiming_host_unreachable"
@@ -152,7 +155,11 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
         "the claim stays active"
     );
 
-    let fresh = current_claim(task::resolve_execution_claims(owner).unwrap(), &claim_id).unwrap();
+    let fresh = current_claim(
+        task::resolve_execution_claims(owner.stored()).unwrap(),
+        &claim_id,
+    )
+    .unwrap();
     let recovered = recover_inspected(owner, &fresh, "fresh-snapshot").unwrap();
     assert_eq!(recovered["phase"], "revoked", "{recovered}");
     let replayed = recover_inspected(owner, &fresh, "fresh-snapshot")

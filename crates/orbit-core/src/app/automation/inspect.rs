@@ -17,6 +17,7 @@ use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// An enabled delivery definition this host owns whose configured branch does
 /// not resolve in the repository. No tick can baseline it, so `orbit doctor`
@@ -157,7 +158,7 @@ pub fn unresolvable_delivery_branches(
             continue;
         };
         if !super::auto_task_enabled(runtime.base(), &definition)
-            || !ownership::resolve(runtime, declared.owner_machine.as_deref()).owned_here
+            || !ownership::resolve(runtime.stored(), declared.owner_machine.as_deref()).owned_here
         {
             continue;
         }
@@ -179,7 +180,7 @@ pub fn unresolvable_delivery_branches(
 /// A disabled definition is deliberately quiet: `disabled` already means the
 /// operator turned it off, and saying it is also unadmittable adds nothing.
 pub(crate) fn delivery_ownership_refusal(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Option<UnadmittableDefinition> {
     let AutoTaskSchedule::Deliveries {
@@ -214,7 +215,7 @@ pub fn unadmittable_delivery_definitions(
     Ok(crate::app::port::AutomationAutoTask(runtime)
         .listed_auto_task_definitions()?
         .iter()
-        .filter_map(|definition| delivery_ownership_refusal(runtime, definition))
+        .filter_map(|definition| delivery_ownership_refusal(runtime.stored(), definition))
         .collect())
 }
 
@@ -235,7 +236,7 @@ pub fn wedged_delivery_consumers(
         if !matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
             continue;
         }
-        let consumer = super::consumer_key(runtime, "auto-task", &definition.name)?;
+        let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
         let state = store
             .read()
             .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -245,10 +246,12 @@ pub fn wedged_delivery_consumers(
             continue;
         }
         if let Some(active) = state.and_then(|state| state.active) {
-            let Some(action_id) = crate::app::automation::task::action_id(runtime, &active)? else {
+            let Some(action_id) =
+                crate::app::automation::task::action_id(runtime.stored(), &active)?
+            else {
                 continue;
             };
-            let terminal_status = match task::get_task(runtime, &action_id) {
+            let terminal_status = match task::get_task(runtime.stored(), &action_id) {
                 Ok(task) => task.status.to_string(),
                 Err(OrbitError::NotFound {
                     kind: orbit_common::NotFoundKind::Task,
@@ -308,7 +311,8 @@ fn inspect_auto_task_inner(
     now: DateTime<Utc>,
     has_open_instance: impl FnOnce() -> Result<bool, OrbitError>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
     let admission_deferred = definition.dedupe == DedupePolicy::SkipIfOpen && has_open_instance()?;
 
     inspect(
@@ -368,7 +372,7 @@ fn inspect_routine_status(
     }
 
     let (ownership, effective_trigger, epoch) =
-        ownership::resolve_delivery_routine(runtime, definition)?;
+        ownership::resolve_delivery_routine(runtime.stored(), definition)?;
 
     inspect(
         runtime,
@@ -406,7 +410,7 @@ fn inspect(
         definition,
     } = request;
 
-    let consumer = super::consumer_key(runtime, kind, name)?;
+    let consumer = super::consumer_key(runtime.stored(), kind, name)?;
     let store = runtime.sqlite_store()?;
     let state = store
         .read()

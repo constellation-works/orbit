@@ -16,7 +16,7 @@ impl JobAutoTaskPort for JobPort<'_> {
         yaml: &str,
         now: DateTime<Utc>,
     ) -> Result<(), OrbitError> {
-        super::job_step::freeze_auto_task_run(self.0, run_id, yaml, now)
+        super::job_step::freeze_auto_task_run(self.0.stored(), run_id, yaml, now)
     }
 
     fn step_bound_start_hold(

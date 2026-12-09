@@ -20,6 +20,7 @@ use crate::app::run::{
 };
 use crate::app::run::{RunListFilter, RunListProfile};
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
 };
@@ -45,14 +46,14 @@ pub(super) fn read(
         return Err(invalid("limit must be between 1 and 50"));
     }
     let mut result = match scope.as_str() {
-        "tasks" => tasks(runtime, &input, limit)?,
+        "tasks" => tasks(runtime.stored(), &input, limit)?,
         "task" => task(runtime, session, &input, limit)?,
-        "runs" => runs(runtime, &input, limit)?,
+        "runs" => runs(runtime.stored(), &input, limit)?,
         "drain" => super::drain::readiness(runtime, session, &input, limit)?,
         "routines" | "auto_tasks" | "jobs" => {
             super::automation::read(runtime, &scope, number(&input, "offset", 0)?, limit)?
         }
-        "run" => run(runtime, &input, limit)?,
+        "run" => run(runtime.stored(), &input, limit)?,
         _ => {
             return Err(invalid(
                 "scope must be tasks, task, runs, run, drain, routines, auto_tasks or jobs",
@@ -68,7 +69,7 @@ pub(super) fn read(
     Ok(result)
 }
 
-fn tasks(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
+fn tasks(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let offset = number(input, "offset", 0)?;
     let statuses = match input.get("status") {
         None | Some(Value::Null) => None,
@@ -199,7 +200,7 @@ fn task(
     Ok(value)
 }
 
-fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
+fn runs(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let offset = number(input, "offset", 0)?;
     prefix_bound(offset, MAX_RUN_PREFIX, "offset")?;
     let states = optional_string(input, "status")?
@@ -243,7 +244,7 @@ fn run_summary(run: &JobRun, url: Option<&str>) -> Value {
     )
 }
 
-fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
+fn run(runtime: &Stored, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let id = required_string(input, &["id"], "id")?;
     let offset = number(input, "log_offset", 0)?;
     prefix_bound(offset, MAX_LOG_PREFIX, "log_offset")?;

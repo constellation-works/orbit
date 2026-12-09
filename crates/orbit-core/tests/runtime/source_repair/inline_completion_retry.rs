@@ -91,7 +91,7 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
             refused_without_effects(&f, f.request("inspect"), case);
             save_run(&f, member);
         }
-        let original = orbit_core::app::run::read_run_state(&f.runtime, &member.run_id)
+        let original = orbit_core::app::run::read_run_state(f.runtime.stored(), &member.run_id)
             .unwrap()
             .unwrap();
         for case in [
@@ -124,9 +124,11 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
                 _ => unreachable!(),
             }
             assert_ne!(changed, original, "{case} must change the host proof");
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &changed).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &changed)
+                .unwrap();
             refused_without_effects(&f, f.request("inspect"), case);
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &original).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &original)
+                .unwrap();
         }
         for key in [
             "handoff_run_id",
@@ -139,9 +141,11 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
         ] {
             let mut changed = original.clone();
             changed.failure_activity_checkpoint.as_mut().unwrap().output[key] = json!("foreign");
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &changed).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &changed)
+                .unwrap();
             refused_without_effects(&f, f.request("inspect"), key);
-            orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &original).unwrap();
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &original)
+                .unwrap();
         }
         // A changed host record must invalidate the previously inspected binding
         // even when it still proves that this retry had no source effects.

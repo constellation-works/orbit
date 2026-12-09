@@ -67,7 +67,7 @@ impl Host<'_> {
                 })?;
                 filter.select_ordered_snapshot(&snapshot, 50)
             }
-            _ => task::task_candidates(self.runtime, &filter, 50)?,
+            _ => task::task_candidates(self.runtime.stored(), &filter, 50)?,
         };
 
         let next = if tasks.total > tasks.items.len() {
@@ -110,7 +110,7 @@ impl Host<'_> {
             .then(|| self.pilot_provider_withhold(now))
             .flatten();
         let execution_claims = if self.trigger.kind == StateTriggerKind::PreparationEligible {
-            pilot::live_execution_claim_tasks(self.runtime)?
+            pilot::live_execution_claim_tasks(self.runtime.stored())?
         } else {
             BTreeSet::new()
         };
@@ -118,9 +118,9 @@ impl Host<'_> {
         for envelope in tasks.items {
             let task = match self.inspection_cache {
                 Some(cache) if self.dry_run => cache.task(&workspace_key, &envelope.id, || {
-                    task::get_task(self.runtime, &envelope.id)
+                    task::get_task(self.runtime.stored(), &envelope.id)
                 })?,
-                _ => task::get_task(self.runtime, &envelope.id)?,
+                _ => task::get_task(self.runtime.stored(), &envelope.id)?,
             };
 
             match self.trigger.kind {
@@ -247,7 +247,7 @@ impl Host<'_> {
                             // diagnose grouped, not one task's stored crew,
                             // so the member's own bundle must agree before
                             // it can carry a crew identity at all [ORB-12796].
-                            let crew = match incident_crew(self.runtime, &task_ids) {
+                            let crew = match incident_crew(self.runtime.stored(), &task_ids) {
                                 Ok(Some(crew)) => crew,
                                 Ok(None) => {
                                     withheld.insert(task.id, "incident_mixed_crew".into());
@@ -306,12 +306,12 @@ impl Host<'_> {
             ..Default::default()
         };
         if !self.dry_run {
-            return Ok(task::task_candidates(self.runtime, &filter, usize::MAX)?.items);
+            return Ok(task::task_candidates(self.runtime.stored(), &filter, usize::MAX)?.items);
         }
         if let Some(envelopes) = self.indexed_snapshot(cache, workspace_key)? {
             return Ok(envelopes);
         }
-        Ok(task::observe_task_candidates(self.runtime, &filter, usize::MAX)?.items)
+        Ok(task::observe_task_candidates(self.runtime.stored(), &filter, usize::MAX)?.items)
     }
 
     /// Snapshot envelopes selected through the cached status index alone, or
@@ -324,7 +324,7 @@ impl Host<'_> {
         workspace_key: &str,
     ) -> Result<Option<Vec<TaskEnvelopeV2>>, OrbitError> {
         let index = cache.status_index(workspace_key, || {
-            task::task_status_index_for(self.runtime, &BTreeSet::new())
+            task::task_status_index_for(self.runtime.stored(), &BTreeSet::new())
         })?;
         if index.is_empty() {
             return Ok(None);

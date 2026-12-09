@@ -71,7 +71,11 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         error.to_string().contains("operator or runner capability"),
         "{error}"
     );
-    assert!(task::list_tasks(&runtime).expect("tasks").is_empty());
+    assert!(
+        task::list_tasks(runtime.stored())
+            .expect("tasks")
+            .is_empty()
+    );
     for name in ["demo.hello", "demo.propose"] {
         let task = file(name).expect("agent-callable plugin requirement is accepted");
         assert_eq!(task.required_tools, [name]);

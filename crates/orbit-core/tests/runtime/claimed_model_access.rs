@@ -112,7 +112,7 @@ fn seed_claimed_refusal(runtime: &OrbitRuntime, task: &str, ago: Duration) {
             .unwrap(),
         },
     });
-    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
@@ -219,7 +219,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
             .map(|at| at.machine_id.as_str()),
         Some(FOLLOWER)
     );
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &first.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &first.run_id)
         .unwrap()
         .unwrap();
     let access = &state.pipeline[IMPLEMENT_ONE_STEP_ID][MUSE_MODEL_ACCESS_OUTPUT_KEY];

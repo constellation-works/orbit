@@ -21,7 +21,7 @@ pub(crate) fn record_frictions(
             "invalid flaky validation evidence".into(),
         ));
     }
-    let store = crate::runtime::stored::friction::store_for(runtime)?;
+    let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
     for failure in &record.failures {
         let key = FrictionDedupeKey::new(format!(
             "flaky-test:{}",

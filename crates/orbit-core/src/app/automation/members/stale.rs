@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::super::source::Source;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Which of `task_ids` the branch made stale since `claim` froze its source,
 /// each with the reason; empty while every one is still fresh.
@@ -34,7 +34,7 @@ use crate::app::task;
 /// A rewritten branch, or a diff that cannot be read, makes every task stale.
 /// Incident claims are not tied to the head.
 pub(crate) fn stale_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     claim: &MemberAttempt,
     policy: &PreparationPolicy,
     prepared: &Value,
@@ -50,8 +50,8 @@ pub(crate) fn stale_tasks(
         .and_then(|snapshot| snapshot.automation().state(&claim.consumer))?
         .ok_or_else(|| OrbitError::InvalidInput("state claim missing".into()))?
         .branch;
-    let root = &runtime.paths().repo_root;
-    let source = Source::new(root, runtime.execution_env_policy().process_env());
+    let root = &runtime.base().paths().repo_root;
+    let source = Source::new(root, runtime.base().execution_env_policy().process_env());
     let (_, head) = source
         .local_head(&branch)
         .map_err(automation_error_to_orbit)?;

@@ -27,7 +27,7 @@ pub(super) fn cancelling_pass(
     // Only what this drain carries: another live drain's work is its own.
     let mut error = None;
     let carried = carried_admissions(
-        || crate::unit::distributed::pull_drain_admissions(runtime, run_id),
+        || crate::unit::distributed::pull_drain_admissions(runtime.stored(), run_id),
         &mut error,
     );
     let carries = |record: &LocalPullAdmission| {
@@ -50,7 +50,8 @@ pub(super) fn cancelling_pass(
         error.get_or_insert(failure.to_string());
     }
     let reclaimed_build_bytes = reclaim_settled_leaf_build_output(runtime, &settled_before_pass);
-    let unsettled = match crate::unit::distributed::pull_drain_admissions(runtime, run_id) {
+    let unsettled = match crate::unit::distributed::pull_drain_admissions(runtime.stored(), run_id)
+    {
         Ok(records) => Some(records.len()),
         Err(failure) => {
             error.get_or_insert(failure.to_string());
@@ -58,7 +59,7 @@ pub(super) fn cancelling_pass(
         }
     };
     let waiting_leaves = waiting_leaves(
-        || crate::unit::distributed::pull_drain_claimed_leaves(runtime, run_id),
+        || crate::unit::distributed::pull_drain_claimed_leaves(runtime.stored(), run_id),
         &mut error,
     );
     let mut done = unsettled == Some(0);
@@ -76,7 +77,7 @@ pub(super) fn cancelling_pass(
         );
     }
     let health = crate::unit::distributed::record_pull_pass(
-        runtime,
+        runtime.stored(),
         run_id,
         PullPassRecord {
             resource_throttle: None,

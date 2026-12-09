@@ -269,7 +269,7 @@ pub(super) fn complete_with_evidence(
         .unwrap();
     jobs.finalize_job_run(&execution.run_id, JobRunState::Success, Utc::now(), None)
         .unwrap();
-    let state = orbit_core::app::run::read_run_state(runtime, run)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run)
         .unwrap()
         .unwrap();
     let digest = &state.auto_task.unwrap().frozen_targets[TARGET].digest;
@@ -387,7 +387,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     ));
     let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
     git(&runtime, &["update-ref", &branch, &revision]);
-    assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
+    assert_eq!(task::list_tasks(runtime.stored()).unwrap().len(), 1);
 
     let execution = complete_with_evidence(&runtime, &child, &consumers[0].0, &revision);
     orbit_core::test_support::with_completion_adapter_run(adapter, || {
@@ -437,7 +437,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         }
     });
     assert_eq!(
-        task::list_tasks(&runtime).unwrap().len(),
+        task::list_tasks(runtime.stored()).unwrap().len(),
         1,
         "acceptance never remints"
     );

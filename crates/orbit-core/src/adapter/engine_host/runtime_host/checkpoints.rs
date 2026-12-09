@@ -4,8 +4,8 @@ use orbit_engine::{DispatchError, RebaseRecoveryAttemptScope};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 /// One completed top-level step's checkpoint, as the engine hands it over.
@@ -34,7 +34,7 @@ pub(super) struct StepCheckpoint<'a> {
 /// `execute_job` callers that never persisted a run) is a silent no-op —
 /// there is nothing durable to checkpoint into.
 pub(super) fn checkpoint_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     checkpoint: &StepCheckpoint<'_>,
 ) -> Result<(), DispatchError> {
     let StepCheckpoint {
@@ -81,7 +81,7 @@ pub(super) fn checkpoint_step(
 }
 
 pub(super) fn checkpoint_failure_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     activity_name: &str,
     failed_step_id: &str,
@@ -138,12 +138,12 @@ pub(super) fn begin_rebase_recovery_attempt(
 /// identical payload is issued again, and a reservation that was never
 /// certified certifies nothing.
 pub(super) fn checkpoint_rebase_recovery(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     output: &Value,
 ) -> Result<(), DispatchError> {
-    RecoveryAuthority::open(&runtime.global_root())
+    RecoveryAuthority::open(&runtime.base().global_root())
         .and_then(|authority| authority.issue(run_id, step_id, output))
         .map_err(|error| {
             DispatchError::JobExecution(format!(
@@ -200,7 +200,7 @@ pub(super) fn rebase_recovery_attempts(
 }
 
 pub(super) fn checkpoint_step_diagnostic(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     output: &Value,
@@ -224,7 +224,7 @@ pub(super) fn checkpoint_step_diagnostic(
 }
 
 pub(super) fn completion_deadline(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     pull_request: &str,
     proposed: u64,

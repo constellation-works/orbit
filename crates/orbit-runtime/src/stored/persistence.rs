@@ -9,6 +9,7 @@ use orbit_store::{Store, workspace_id_for_orbit_dir};
 use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::base::binding::selected_explicit_root_workspace_id;
+use crate::stored::Stored;
 
 impl Base {
     pub fn ensure_persistence_ready(&self) -> Result<(), OrbitError> {
@@ -32,28 +33,16 @@ impl Base {
 
 impl RuntimeKernel {
     pub fn sqlite_store(&self) -> Result<Store, OrbitError> {
-        Ok(self.stored().stores().host.clone())
+        self.stored().sqlite_store()
     }
 
-    /// Persist native CLI and tool-dispatch telemetry without widening a
-    /// foreign-generation reader's state access or running database migrations.
     pub fn record_audit_event_with_invocation(
         &self,
         params: &AuditEventInsertParams,
         invocation: AuditInvocationFields<'_>,
     ) -> Result<(), OrbitError> {
-        if self.is_write_free() {
-            Store::append_audit_event_at_path(
-                &self.base().persistence().audit_db,
-                params,
-                invocation,
-            )
-        } else {
-            self.stored()
-                .stores()
-                .host
-                .write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
-        }
+        self.stored()
+            .record_audit_event_with_invocation(params, invocation)
     }
 
     /// Check write readiness at the configured path without recreating or
@@ -72,21 +61,58 @@ impl RuntimeKernel {
 
     pub fn list_v2_audit_events(
         &self,
-        mut filter: V2AuditEventFilter,
+        filter: V2AuditEventFilter,
     ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
-        if filter.workspace_id.trim().is_empty() {
-            filter.workspace_id = self.workspace_id()?;
-        }
-        self.stored().stores().host.read()?.v2_audit().list(&filter)
+        self.stored().list_v2_audit_events(filter)
     }
 
     pub fn insert_v2_audit_event(
         &self,
         params: &orbit_store::contract::V2AuditEventInsertParams,
     ) -> Result<(), OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.v2_audit().insert(params))
+        self.stored().insert_v2_audit_event(params)
+    }
+}
+
+impl Stored {
+    pub fn sqlite_store(&self) -> Result<Store, OrbitError> {
+        Ok(self.stores().host.clone())
+    }
+
+    /// Persist native CLI and tool-dispatch telemetry without widening a
+    /// foreign-generation reader's state access or running database migrations.
+    pub fn record_audit_event_with_invocation(
+        &self,
+        params: &AuditEventInsertParams,
+        invocation: AuditInvocationFields<'_>,
+    ) -> Result<(), OrbitError> {
+        if self.is_write_free() {
+            Store::append_audit_event_at_path(
+                &self.base().persistence().audit_db,
+                params,
+                invocation,
+            )
+        } else {
+            self.stores()
+                .host
+                .write(|tx| tx.audit_event().insert_with_invocation(params, invocation))
+        }
+    }
+
+    pub fn list_v2_audit_events(
+        &self,
+        mut filter: V2AuditEventFilter,
+    ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
+        if filter.workspace_id.trim().is_empty() {
+            filter.workspace_id = self.base().workspace_id()?;
+        }
+        self.stores().host.read()?.v2_audit().list(&filter)
+    }
+
+    pub fn insert_v2_audit_event(
+        &self,
+        params: &orbit_store::contract::V2AuditEventInsertParams,
+    ) -> Result<(), OrbitError> {
+        self.stores().host.write(|tx| tx.v2_audit().insert(params))
     }
 }

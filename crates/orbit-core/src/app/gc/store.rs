@@ -23,10 +23,11 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::OrbitError;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::accuracy::ACCURACY_FORECASTS_KEPT;
 use crate::runtime::host_resource::profile::RESOURCE_HISTORY_DELIVERIES_PER_KEY;
-use crate::{OrbitError, OrbitRuntime};
 
 /// Rows one retention write transaction deletes or archives at most.
 const RETENTION_BATCH_ROWS: usize = 1_000;
@@ -270,11 +271,8 @@ fn retention_days(rt: &Base) -> Result<RetentionDays, OrbitError> {
 /// `(workspace_id, time)` index. When the registry is missing or a
 /// checkout's partition id cannot be confirmed, legacy ids stay `None`
 /// and only this workspace is selected.
-fn retention_pass(
-    rt: &OrbitRuntime,
-    source: RetentionIdSource,
-) -> Result<RetentionPass, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+fn retention_pass(rt: &Stored, source: RetentionIdSource) -> Result<RetentionPass, OrbitError> {
+    let workspace_id = rt.base().workspace_id()?;
     let Some(registered) = registered_workspace_ids(rt.base())? else {
         return Ok(RetentionPass {
             workspace_id,
@@ -303,7 +301,7 @@ fn retention_pass(
 /// Another registered workspace keeps its own window. `retention_days`
 /// overrides `retention.audit_days`.
 pub fn gc_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<AuditGcReport, OrbitError> {
@@ -375,7 +373,7 @@ pub fn gc_audit(
 /// except each workspace's newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows and
 /// its newest 60 mature rows per model version.
 pub fn gc_runs(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<RunGcReport, OrbitError> {
@@ -528,7 +526,7 @@ pub fn gc_runs(
 /// `RETENTION_BATCH_ROWS`, so no write transaction scans the table.
 /// `retention_days` overrides `JOURNAL_RETENTION_DAYS`.
 pub fn gc_journal(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     apply: bool,
     retention_days: Option<u32>,
 ) -> Result<JournalGcReport, OrbitError> {
@@ -573,7 +571,7 @@ pub fn gc_journal(
 
 /// Reclaimable audit, run-state and blob bytes under the configured
 /// windows, without scanning blob references.
-pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverview, OrbitError> {
+pub fn store_retention_overview(rt: &Stored) -> Result<StoreRetentionOverview, OrbitError> {
     let days = retention_days(rt.base())?;
     let audit_cutoff = cutoff_for(days.audit)?;
     let store = rt.sqlite_store()?;
@@ -652,7 +650,7 @@ pub fn store_retention_overview(rt: &OrbitRuntime) -> Result<StoreRetentionOverv
     }
     let largest_objects = retention.largest_objects()?;
     drop(snapshot);
-    let root = AuditBlobRoot::new(&rt.paths().audit_dir);
+    let root = AuditBlobRoot::new(&rt.base().paths().audit_dir);
     let past_cutoff = SystemTime::from(audit_cutoff);
     let marked: HashSet<String> = root
         .pending()?

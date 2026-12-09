@@ -10,8 +10,8 @@ use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{BranchObservationOutcome, DeferredBranchObservation};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::unit::sweep_filing::bounded_error;
 
 /// What one retention pass did. `observation_errors` are recorded and do not
@@ -38,7 +38,7 @@ pub(super) fn note_branch_retention(audit: &mut Value, retention: &BranchRetenti
 
 /// Retain each observation on its own. Never returns an error for one item.
 pub(super) fn retain_branch_observations(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     observations: &[(String, Value)],
 ) -> BranchRetention {
     let mut attributed = Vec::new();
@@ -98,7 +98,7 @@ pub(super) fn retain_branch_observations(
 /// when a claim protects the owner. The store decides under the claim boundary,
 /// so an unscoped write can neither race a new claim nor pass the fence.
 pub(super) fn retain_owner_receipt(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     owner: &str,
     run: &Value,
     artifact_path: String,

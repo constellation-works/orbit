@@ -43,13 +43,13 @@ fn stopped_on_pair(pair: Pair, blocker: Value, committed: bool) -> (Pair, String
     let leaf = pair.running_leaf(&drain, 1);
     let task = pair.claimed_task(&leaf);
     if committed {
-        let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+        let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf)
             .unwrap()
             .expect("the leaf's pipeline state");
         state.pipeline["commit"] = json!({"commit_sha": HEAD});
         state.pipeline["prepare_branch"] =
             json!({"head": BRANCH, "head_sha": HEAD, "base": "main", "base_sha": "b0"});
-        orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     }
     let blocker =
         agent_blocker_from_output(&json!({ "blocker": blocker })).expect("a well-formed blocker");
@@ -114,7 +114,7 @@ fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
         "the owner keeps the candidate: {claim}"
     );
 
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -209,7 +209,7 @@ fn an_incompatible_assigned_crew_holds_the_candidate() {
     let claim = pair.owner_claim_for_leaf(&leaf);
     assert_eq!(claim["claim"]["phase"], "failed", "{claim}");
     assert_eq!(claim["preserved_candidate"]["candidate"]["head_sha"], HEAD);
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     assert!(
         history.iter().any(|entry| entry
             .note

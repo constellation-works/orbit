@@ -12,9 +12,9 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::Host;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{PilotWarningCandidacy, triaged_at};
+use crate::runtime::Stored;
 use crate::unit::crew_pool;
 
 impl MemberHost for Host<'_> {
@@ -97,12 +97,15 @@ impl MemberHost for Host<'_> {
         let indexed: &std::collections::BTreeMap<String, TaskStatus> = match self.inspection_cache {
             Some(cache) if self.dry_run => {
                 cached_index = cache.status_index(&workspace_key, || {
-                    task::task_status_index_for(self.runtime, &std::collections::BTreeSet::new())
+                    task::task_status_index_for(
+                        self.runtime.stored(),
+                        &std::collections::BTreeSet::new(),
+                    )
                 })?;
                 &cached_index
             }
             _ => {
-                direct_index = task::task_status_index_for(self.runtime, keys)?;
+                direct_index = task::task_status_index_for(self.runtime.stored(), keys)?;
                 &direct_index
             }
         };
@@ -207,7 +210,7 @@ impl MemberHost for Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime, task_id)
+        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime.stored(), task_id)
             .map_err(Into::into)
     }
 
@@ -241,9 +244,11 @@ impl Host<'_> {
         match self.inspection_cache {
             Some(cache) if self.dry_run => {
                 let workspace_key = self.runtime.shared_root().display().to_string();
-                cache.task(&workspace_key, id, || task::get_task(self.runtime, id))
+                cache.task(&workspace_key, id, || {
+                    task::get_task(self.runtime.stored(), id)
+                })
             }
-            _ => task::get_task(self.runtime, id),
+            _ => task::get_task(self.runtime.stored(), id),
         }
     }
 
@@ -345,7 +350,7 @@ impl Host<'_> {
     /// fingerprint it would carry: the held assessment's receipt.
     pub(super) fn escalation_of(&self, task: &Task) -> Result<Escalation, OrbitError> {
         Ok(
-            match task::pilot_warning_candidacy_of(self.runtime, task)? {
+            match task::pilot_warning_candidacy_of(self.runtime.stored(), task)? {
                 PilotWarningCandidacy::Qualifies(held) => Escalation::Qualifies(held.operation_id),
                 other => Escalation::Gone(format!("pilot_warning_{}", other.as_str())),
             },
@@ -382,7 +387,7 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
-            let task = match task::get_task(self.runtime, task_id) {
+            let task = match task::get_task(self.runtime.stored(), task_id) {
                 Ok(task) => task,
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,
@@ -393,7 +398,7 @@ impl Host<'_> {
                 }
                 Err(error) => return Err(error.into()),
             };
-            let history = task::get_task_history(self.runtime, task_id)?;
+            let history = task::get_task_history(self.runtime.stored(), task_id)?;
             if let Some(at) = self.escalation_triaged_at(&history, &member.fingerprint) {
                 applied.push(MemberEvidence {
                     action_id: action_id.into(),
@@ -475,7 +480,7 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
-            match task::get_task(self.runtime, task_id) {
+            match task::get_task(self.runtime.stored(), task_id) {
                 Ok(_) => {}
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,
@@ -559,7 +564,7 @@ pub(super) fn already_preparing(run_ids: &BTreeSet<String>) -> String {
 /// execution-failed member's ids come from incident grouping and can
 /// themselves carry mixed crews [ORB-12796].
 pub(super) fn incident_crew(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_ids: &[String],
 ) -> Result<Option<Option<String>>, AutomationError> {
     let mut agreed: Option<Option<String>> = None;

@@ -179,7 +179,7 @@ fn assert_refused(
     } else {
         assert!(output["error"].is_null());
     }
-    let after = task::get_task(&workspace.runtime, &before.id).expect("task");
+    let after = task::get_task(workspace.runtime.stored(), &before.id).expect("task");
     assert_eq!(after.status, before.status);
     assert_eq!(after.title, before.title);
     assert_eq!(after.description, before.description);
@@ -189,7 +189,7 @@ fn assert_refused(
     assert_eq!(after.complexity, before.complexity);
     assert_eq!(after.crew, before.crew);
     assert_eq!(after.dependencies(), before.dependencies());
-    let history = task::get_task_history(&workspace.runtime, &before.id).expect("history");
+    let history = task::get_task_history(workspace.runtime.stored(), &before.id).expect("history");
     assert!(
         history
             .iter()
@@ -201,10 +201,10 @@ fn assert_refused(
 fn assert_applied(workspace: &Workspace, task_id: &str, output: &Value) {
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let task = task::get_task(&workspace.runtime, task_id).expect("task");
+    let task = task::get_task(workspace.runtime.stored(), task_id).expect("task");
     assert_eq!(task.context_files, vec!["file:README.md".to_string()]);
     assert_eq!(task.complexity, Some(TaskComplexity::Low));
-    let comments = task::get_task_comments(&workspace.runtime, task_id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), task_id).unwrap();
     let comment = comments
         .iter()
         .rev()
@@ -259,7 +259,7 @@ fn assert_applied(workspace: &Workspace, task_id: &str, output: &Value) {
         json!(["file:README.md"])
     );
 
-    let history = task::get_task_history(&workspace.runtime, task_id).expect("history");
+    let history = task::get_task_history(workspace.runtime.stored(), task_id).expect("history");
     assert!(
         history
             .iter()
@@ -396,7 +396,7 @@ fn task_prepared_in_progress_is_not_rewritten() {
         None,
     )
     .expect("start");
-    let started = task::get_task(&workspace.runtime, &task.id).expect("started");
+    let started = task::get_task(workspace.runtime.stored(), &task.id).expect("started");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -426,7 +426,7 @@ fn proposed_to_backlog_still_applies() {
     let output = apply(&workspace, &prepared).expect("apply");
     assert_applied(&workspace, &task.id, &output);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .expect("task")
             .status,
         TaskStatus::Backlog
@@ -436,18 +436,18 @@ fn proposed_to_backlog_still_applies() {
 fn malformed_component_map_fails_apply_without_writing() {
     let workspace = workspace(None);
     let task = add_task(&workspace.runtime, "malformed", TaskStatus::Backlog);
-    let before = task::get_task(&workspace.runtime, &task.id).expect("task");
+    let before = task::get_task(workspace.runtime.stored(), &task.id).expect("task");
     let mut prepared = prepare(&workspace, &task.id);
     prepared["tasks"][0]["material_components"] = json!("not-an-object");
     let error = apply(&workspace, &prepared).expect_err("malformed components");
     assert!(error.contains("material_components"), "{error}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .expect("task")
             .complexity,
         before.complexity
     );
-    let history = task::get_task_history(&workspace.runtime, &task.id).expect("history");
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).expect("history");
     assert!(
         history
             .iter()
@@ -523,7 +523,7 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
         None,
     )
     .expect("edit dependency");
-    let before = task::get_task(&workspace.runtime, &main.id).expect("dependent");
+    let before = task::get_task(workspace.runtime.stored(), &main.id).expect("dependent");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -624,7 +624,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
     let healthy = add_task(&workspace.runtime, "healthy", TaskStatus::Proposed);
     let output = apply(&workspace, &prepare(&workspace, &broken.id)).expect("apply");
     assert_eq!(output["status"], "succeeded", "{output}");
-    let comment = task::get_task_comments(&workspace.runtime, &broken.id)
+    let comment = task::get_task_comments(workspace.runtime.stored(), &broken.id)
         .expect("comments")
         .into_iter()
         .rev()
@@ -641,7 +641,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
         &path,
     );
     assert!(
-        task::get_task_artifact(&workspace.runtime, &broken.id, &path)
+        task::get_task_artifact(workspace.runtime.stored(), &broken.id, &path)
             .expect("artifact read")
             .is_none(),
         "the assessment artifact must now be missing"
@@ -712,7 +712,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
         let task = add_task(&workspace.runtime, "unreadable audit", TaskStatus::Proposed);
         let output = apply(&workspace, &prepare(&workspace, &task.id)).expect("apply");
         assert_eq!(output["status"], "succeeded", "{output}");
-        let comment = task::get_task_comments(&workspace.runtime, &task.id)
+        let comment = task::get_task_comments(workspace.runtime.stored(), &task.id)
             .expect("comments")
             .into_iter()
             .rev()
@@ -794,7 +794,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         let task = add_task(&workspace.runtime, "dangling audit", TaskStatus::Proposed);
         let output = apply(&workspace, &prepare(&workspace, &task.id)).expect("apply");
         assert_eq!(output["status"], "succeeded", "{output}");
-        let comment = task::get_task_comments(&workspace.runtime, &task.id)
+        let comment = task::get_task_comments(workspace.runtime.stored(), &task.id)
             .expect("comments")
             .into_iter()
             .rev()
@@ -825,7 +825,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         // Store integrity and admission stay fail-closed.
         assert!(
             matches!(
-                task::get_task(&workspace.runtime, &task.id),
+                task::get_task(workspace.runtime.stored(), &task.id),
                 Err(orbit_common::OrbitError::TaskBundleCorrupt { .. })
             ),
             "variant {variant}: full bundle read must refuse damaged evidence"
@@ -861,7 +861,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
     );
     let output = apply(&workspace, &prepare(&workspace, &task.id)).expect("apply");
     assert_eq!(output["status"], "succeeded", "{output}");
-    let comment = task::get_task_comments(&workspace.runtime, &task.id)
+    let comment = task::get_task_comments(workspace.runtime.stored(), &task.id)
         .expect("comments")
         .into_iter()
         .rev()

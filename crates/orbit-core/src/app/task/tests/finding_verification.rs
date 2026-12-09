@@ -85,7 +85,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
         verdict_note(FINDING_VERIFICATION_SCHEMA_VERSION),
     );
     assert!(
-        task::finding_verification(&runtime, &task.id)
+        task::finding_verification(runtime.stored(), &task.id)
             .expect("read verdict")
             .is_some(),
         "the valid verdict is the latest"
@@ -93,7 +93,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
 
     append_verdict(&runtime, &task.id, "not a verdict record".into());
     assert!(
-        task::finding_verification(&runtime, &task.id)
+        task::finding_verification(runtime.stored(), &task.id)
             .expect("read verdict")
             .is_none(),
         "an unparseable newest verdict revives no older verdict"
@@ -101,7 +101,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
 
     append_verdict(&runtime, &task.id, verdict_note(99));
     assert!(
-        task::finding_verification(&runtime, &task.id)
+        task::finding_verification(runtime.stored(), &task.id)
             .expect("read verdict")
             .is_none(),
         "an unsupported schema version revives no older verdict"

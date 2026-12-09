@@ -106,14 +106,14 @@ pub(super) fn reserve_landing_retry(
             });
         }
     }
-    let (claim, accepted) = task::landing_claim(rt, &request.handoff_id)?;
+    let (claim, accepted) = task::landing_claim(rt.stored(), &request.handoff_id)?;
     if claim.claim.phase != ExecutionClaimPhase::HandedOff || claim.landing_invalidated {
         return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
     }
-    let prior = attempt::landing_attempt(rt, &request.handoff_id)?
+    let prior = attempt::landing_attempt(rt.stored(), &request.handoff_id)?
         .ok_or_else(|| super::attempt::missing_attempt(&request.handoff_id))?;
     // Reconcile the prior owner-local job, never the immutable foreign leaf.
-    if receipt.is_none() && dispatch::landing_job_is_live(rt, &prior)? {
+    if receipt.is_none() && dispatch::landing_job_is_live(rt.stored(), &prior)? {
         // A same-key caller may have reserved and attached between our
         // receipt peek and this job read. Resolve that receipt; an
         // independent request still receives the live-job refusal.
@@ -187,13 +187,13 @@ fn attach_retry_job(
     request: &LandingRetryRequest,
     run_id: &str,
 ) -> Result<(), OrbitError> {
-    let (claim, _) = task::landing_claim(rt, &request.handoff_id)?;
+    let (claim, _) = task::landing_claim(rt.stored(), &request.handoff_id)?;
     // A worker may finish before the submitter receives its reply. The
     // run key is already durable; a settled attempt needs no launch attach.
     if claim.claim.phase == ExecutionClaimPhase::Landed {
         return Ok(());
     }
-    if let Some(attempt) = attempt::landing_attempt(rt, &request.handoff_id)?
+    if let Some(attempt) = attempt::landing_attempt(rt.stored(), &request.handoff_id)?
         && attempt.state == LandingAttemptState::Stopped
     {
         return Ok(());

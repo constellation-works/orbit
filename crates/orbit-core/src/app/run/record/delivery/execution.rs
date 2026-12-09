@@ -8,7 +8,7 @@ use orbit_types::workflow::{DeliveryEvidenceGap, JobRun, JobRunState, JobRunStep
 use std::collections::HashMap;
 
 use super::observation::DeliveryJobShape;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 /// Bound execution metadata independently of retry depth.
 const MAX_STEP_AUDIT_EVENTS: usize = 256;
@@ -19,7 +19,7 @@ const MAX_STEP_AUDIT_EVENTS: usize = 256;
 /// synthetic terminal-state projection. Checkpoints remain the authority
 /// for commit/landing bytes; these records bind execution and timestamps.
 pub(super) fn delivery_execution_records(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     shape: &DeliveryJobShape,
 ) -> Result<JobRun, DeliveryEvidenceGap> {
@@ -35,6 +35,7 @@ pub(super) fn delivery_execution_records(
         rt,
         V2AuditEventFilter {
             workspace_id: rt
+                .base()
                 .workspace_id()
                 .map_err(|_| DeliveryEvidenceGap::OwnershipMismatch)?,
             run_id: Some(run.run_id.clone()),

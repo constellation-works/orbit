@@ -33,11 +33,13 @@ fn admitted(fixture: &Fixture) -> (String, String) {
 type Change<'a> = dyn Fn(&str) + 'a;
 
 fn updated_at(fixture: &Fixture, task: &str) -> chrono::DateTime<Utc> {
-    task::get_task(&fixture.runtime, task).unwrap().updated_at
+    task::get_task(fixture.runtime.stored(), task)
+        .unwrap()
+        .updated_at
 }
 
 fn context_files(fixture: &Fixture, task: &str) -> Vec<String> {
-    task::get_task(&fixture.runtime, task)
+    task::get_task(fixture.runtime.stored(), task)
         .unwrap()
         .context_files
 }

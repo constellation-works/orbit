@@ -157,7 +157,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     assert_eq!(outcome.pipeline["apply"]["status"], "succeeded");
     assert_eq!(workspace.status(&task), TaskStatus::Backlog);
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .required_tools,
         expected_required_tools,

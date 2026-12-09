@@ -598,9 +598,9 @@ fn resident_stale_comment_is_refused_without_writes() {
     // Compare all durable task state, not just the checkpoint read model.
     let snapshot = || {
         (
-            task::get_task(&runtime, &id).unwrap(),
-            task::get_task_comments(&runtime, &id).unwrap(),
-            task::get_task_history(&runtime, &id).unwrap(),
+            task::get_task(runtime.stored(), &id).unwrap(),
+            task::get_task_comments(runtime.stored(), &id).unwrap(),
+            task::get_task_history(runtime.stored(), &id).unwrap(),
         )
     };
     let refuse = |tool: &str, payload: Value, reason: &str| {
@@ -723,7 +723,7 @@ fn resident_stale_comment_is_refused_without_writes() {
         &orchestrator(),
     )
     .unwrap();
-    let comments = task::get_task_comments(&runtime, &id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
     let stored_answer: Value = serde_json::from_str(&comments.last().unwrap().message).unwrap();
     assert_eq!(
         stored_answer, answer,
@@ -794,9 +794,9 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
         "continuity": "off", "outcome": "idle", "probe": false});
     let snapshot = || {
         (
-            task::get_task(&runtime, &id).unwrap(),
-            task::get_task_comments(&runtime, &id).unwrap(),
-            task::get_task_history(&runtime, &id).unwrap(),
+            task::get_task(runtime.stored(), &id).unwrap(),
+            task::get_task_comments(runtime.stored(), &id).unwrap(),
+            task::get_task_history(runtime.stored(), &id).unwrap(),
         )
     };
     let home = std::env::var("HOME").unwrap();
@@ -866,7 +866,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
     )
     .unwrap();
     assert_eq!(written["checkpoint"], record);
-    let comments = task::get_task_comments(&runtime, &id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
     let stored: Value = serde_json::from_str(&comments.last().unwrap().message).unwrap();
     assert_eq!(stored, record, "safe checkpoint text stays verbatim");
 }
@@ -895,7 +895,7 @@ fn relay_returns_comment_and_answer_matching_the_advertised_output() {
     keys.sort_unstable();
     assert_eq!(keys, ["answer", "comment", "task_id"]);
     assert_eq!(relayed["task_id"], id);
-    let comments = task::get_task_comments(&runtime, &id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
     assert_eq!(relayed["comment"]["index"], comments.len());
     assert!(relayed["comment"]["at"].is_string());
     assert!(relayed["comment"]["by"].is_string());

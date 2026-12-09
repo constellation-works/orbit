@@ -39,7 +39,7 @@ pub fn post_notice(
     let result = post_notice_unaudited(rt, caller, request, &mut audit);
     if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
         audit.record(
-            rt,
+            rt.stored(),
             &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
         );
     }
@@ -125,7 +125,7 @@ pub(crate) fn post_resident_control_line(
         .and_then(|poster| post_notice_as(rt, &poster, request, &mut audit));
     if !result.as_ref().is_ok_and(|(_, repeated)| *repeated) {
         audit.record(
-            rt,
+            rt.stored(),
             &result.as_ref().map(|(posted, _)| posted.notice.id.clone()),
         );
     }
@@ -143,7 +143,7 @@ fn post_notice_as(
     let now = crate::app::notice::test_support::notice_post_time();
     #[cfg(not(feature = "test-support"))]
     let now = chrono::Utc::now();
-    let post = validate_notice_post(rt, poster, request)?;
+    let post = validate_notice_post(rt.stored(), poster, request)?;
     audit.detail["dedupe_key"] = serde_json::Value::String(post.dedupe_key.clone());
     if post.status_line
         && poster.run_id.is_some()
@@ -154,7 +154,7 @@ fn post_notice_as(
         // pause, takeover or stop. Keep the manager's final status,
         // including its expiry, rather than making that cycle fail.
         post.resolve_expiry(poster, now)?;
-        let notice = read::resident_status_line(rt, task_id)?.ok_or_else(|| {
+        let notice = read::resident_status_line(rt.stored(), task_id)?.ok_or_else(|| {
             refuse(
                 NoticeRefusalCode::InvalidField,
                 "the controlled resident has no status line to preserve; checkpoint and finish the admitted cycle",
@@ -182,7 +182,7 @@ fn post_notice_as(
         .read()?
         .notice()
         .list(NoticeScopeFilter::WorkspaceAndGlobal(&workspace.id))?;
-    let linked_done = read::linked_done_tasks(rt, &existing);
+    let linked_done = read::linked_done_tasks(rt.stored(), &existing);
     let events_since = match poster.class {
         // A resident's rate is hourly, like an orchestrator's.
         AuthorClass::Agent if poster.resident.is_some() => now - Duration::hours(1),

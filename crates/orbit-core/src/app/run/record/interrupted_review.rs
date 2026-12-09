@@ -48,7 +48,7 @@ fn try_keep_interrupted_review(
     run: &JobRun,
     carry: bool,
 ) -> Result<(), OrbitError> {
-    let Some(state) = super::action::read_run_state(rt, &run.run_id)? else {
+    let Some(state) = super::action::read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(());
     };
     let Some(review) = review_in_flight(&state.pipeline) else {
@@ -89,7 +89,7 @@ fn try_keep_interrupted_review(
         "carried": false,
     });
     // The commit type is the task's own; an unreadable task counts as a chore.
-    let commit_type = task::get_task(rt, task_id)
+    let commit_type = task::get_task(rt.stored(), task_id)
         .map(|task| workflow::CommitType::for_task_type(task.task_type))
         .unwrap_or(workflow::CommitType::Chore);
     match preserve_interrupted_review(

@@ -124,7 +124,7 @@ pub(crate) fn resident_promotion_assessment(
 /// task alone, so list and show readers keep serving every other task.
 /// Drain admission still fails closed on the same resolution.
 pub fn task_pilot_warning_findings(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task: &orbit_types::task::Task,
     comments: &[TaskComment],
     is_done: &dyn Fn(&str) -> bool,
@@ -145,7 +145,7 @@ pub fn task_pilot_warning_findings(
 /// Advisory warning read for a settled task display. Unreadable evidence
 /// belongs to this task's readout, so neighboring rows remain available.
 pub(crate) fn observe_task_pilot_warning_findings(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task: &Task,
     comments: &[TaskComment],
 ) -> Vec<DrainHoldFinding> {
@@ -171,7 +171,7 @@ pub(crate) fn observe_task_pilot_warning_findings(
 /// Holding warnings from resolved receipts and settled prerequisite
 /// bundles. Return an evidence failure so Attention can degrade its source.
 pub(crate) fn observe_held_pilot_warnings(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     task: &Task,
     comments: &[TaskComment],
 ) -> Result<Option<HeldPilotWarnings>, OrbitError> {

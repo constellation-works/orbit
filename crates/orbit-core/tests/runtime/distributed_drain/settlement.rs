@@ -186,7 +186,7 @@ fn operator_cancelled_claimed_leaf_returns_to_backlog_with_reason() {
             .is_some_and(|note| note.contains(cancel_reason)),
         "owner comment should preserve the operator reason: {comments:?}"
     );
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     assert_eq!(claim.settlement_phase, "settled");
@@ -266,7 +266,12 @@ fn a_settlement_whose_reply_is_lost_is_redelivered_and_applied_once() {
         "blocked",
         "the owner applied the prerequisite hold"
     );
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 1);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        1
+    );
     let applied = pair.owner_task(&task);
 
     let redelivered = pair.pass(&drain);
@@ -277,9 +282,14 @@ fn a_settlement_whose_reply_is_lost_is_redelivered_and_applied_once() {
         settles.iter().all(|settlement| *settlement == settles[0]),
         "the recorded settlement, re-sent unchanged"
     );
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
     let leaf = pair.leaf_runs().pop().expect("leaf");
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -342,8 +352,13 @@ fn a_recovered_claim_closes_its_pending_handoff_before_observing_the_pr() {
     let _logging = tracing::subscriber::set_default(subscriber);
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
-    let closed = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
+    let closed = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     assert_eq!(closed.settlement_phase, "settled");
@@ -434,9 +449,11 @@ fn a_settlement_the_owner_refuses_while_holding_its_claim_backs_off_until_it_acc
         pulls,
         "no new claim is requested while the owner refuses what is owed"
     );
-    let refused =
-        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
-            .unwrap();
+    let refused = orbit_core::unit::distributed::pull_drain_refused_settlements(
+        pair.follower.stored(),
+        &drain,
+    )
+    .unwrap();
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert_eq!(refused[0].code.as_deref(), Some("policy_denied"));
     assert!(
@@ -444,7 +461,7 @@ fn a_settlement_the_owner_refuses_while_holding_its_claim_backs_off_until_it_acc
         "{refused:?}"
     );
     assert!(!refused[0].remedy.is_empty());
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     assert_eq!(claim.settlement_phase, "settling");
@@ -473,15 +490,18 @@ fn a_settlement_the_owner_refuses_while_holding_its_claim_backs_off_until_it_acc
         "the recorded handoff is re-sent unchanged"
     );
     assert!(settles[0]["settlement"].get("AcceptHandoff").is_some());
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     assert_eq!(claim.settlement_phase, "settled");
     assert_eq!(claim.settlement_refusal, None);
     assert!(
-        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
-            .unwrap()
-            .is_empty()
+        orbit_core::unit::distributed::pull_drain_refused_settlements(
+            pair.follower.stored(),
+            &drain
+        )
+        .unwrap()
+        .is_empty()
     );
     pair.pass(&drain);
     assert!(
@@ -605,8 +625,13 @@ fn a_delivery_refused_settlement_backs_off_closes_and_lets_other_work_proceed() 
         closed["error"].is_null() || launch_refused(&closed),
         "{closed}"
     );
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
-    let claim_view = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
+    let claim_view = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     assert_eq!(claim_view.settlement_phase, "settled");
@@ -654,7 +679,7 @@ fn an_operator_stop_delivers_a_refused_settlement_without_waiting_for_its_backof
         2,
         "{stopped:#}"
     );
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     assert_eq!(claim.settlement_phase, "settled", "{stopped:#}");
@@ -692,19 +717,29 @@ fn a_pending_settlement_is_retried_after_an_owner_outage_before_the_drain_ends()
         "{outage}"
     );
     assert_eq!(pair.run_state(&drain), JobRunState::Running);
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 1);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        1
+    );
 
     *pair.wire.unreachable.lock().unwrap() = false;
     let recovered = pair.pass(&drain);
     assert_eq!(recovered["done"], true, "{recovered}");
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
     assert_eq!(pair.run_state(&drain), JobRunState::Cancelled);
     assert_eq!(
         pair.wire.calls("orbit.task.pull").len(),
         1,
         "no new request"
     );
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(pair.follower.stored(), &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -759,7 +794,12 @@ fn a_forced_release_the_owner_missed_is_delivered_by_the_clock_sweep() {
     assert_eq!(cancel.forced_runs, vec![leaf.clone()]);
     assert!(worker.stopped());
     assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 1);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        1
+    );
     assert_eq!(pair.owner_status(&task), "in-progress");
 
     *pair.wire.unreachable.lock().unwrap() = false;
@@ -775,7 +815,12 @@ fn a_forced_release_the_owner_missed_is_delivered_by_the_clock_sweep() {
     )
     .expect("sweep");
     assert!(!sweep.lock_busy);
-    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    assert_eq!(
+        pending_pull_settlements(pair.follower.stored())
+            .unwrap()
+            .count,
+        0
+    );
     let owner = pair.owner_task(&task);
     assert_eq!(owner["status"], "backlog", "{owner:#}");
     assert!(
@@ -1134,7 +1179,7 @@ fn backfill_recovers_a_settled_claimed_leafs_crew_from_its_settlement() {
     )
     .expect("a direct claim failure stores its settlement");
     assert_eq!(pair.owner_task(&task)["crew"], "sol");
-    let report = crew_pool::backfill_admitted_task_crews(&pair.wire.owner)
+    let report = crew_pool::backfill_admitted_task_crews(pair.wire.owner.stored())
         .expect("backfill runs over settled claims");
     assert_eq!(report.changed, 1, "{report:?}");
     let after = pair.owner_task(&task);
@@ -1176,7 +1221,7 @@ fn backfill_ignores_a_settlement_older_than_a_newer_run_without_a_crew_selection
     )
     .expect("a direct claim failure stores its settlement");
     assert_eq!(pair.owner_task(&task)["crew"], "sol");
-    let settled_at = task::inspect_execution_claims(&pair.wire.owner)
+    let settled_at = task::inspect_execution_claims(pair.wire.owner.stored())
         .expect("owner claims")
         .into_iter()
         .find(|inspection| inspection.claim.task_id == task)
@@ -1221,7 +1266,7 @@ fn backfill_ignores_a_settlement_older_than_a_newer_run_without_a_crew_selection
             })
             .expect("the newer run stays newer");
     }
-    let report = crew_pool::backfill_admitted_task_crews(&pair.wire.owner)
+    let report = crew_pool::backfill_admitted_task_crews(pair.wire.owner.stored())
         .expect("backfill runs over the newer run");
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),

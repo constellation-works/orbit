@@ -54,7 +54,7 @@ pub(crate) fn apply(
         None => BTreeMap::new(),
     };
     let authority = selection::authority(
-        runtime,
+        runtime.stored(),
         action,
         &envelope.authority,
         &selection::PreparedSelection {

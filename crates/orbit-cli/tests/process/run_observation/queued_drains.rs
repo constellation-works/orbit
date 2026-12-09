@@ -56,7 +56,7 @@ fn insert_drain(
         input.clone(),
     );
     shape(&mut run_state);
-    orbit_core::app::run::write_run_state(runtime, run_id, &run_state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), run_id, &run_state).unwrap();
 }
 
 #[test]

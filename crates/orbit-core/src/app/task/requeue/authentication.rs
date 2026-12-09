@@ -40,7 +40,7 @@ pub(crate) fn authenticate_published_backlog_return_with(
     // blocked by hand is the PR-closure path's concern, not a stopped
     // run's candidate).
     if task.job_run_id.is_none() {
-        kept_claim_requeue_with(rt, task, history, observational)?;
+        kept_claim_requeue_with(rt.stored(), task, history, observational)?;
         return Ok(None);
     }
     let receipt = handoff_receipt(rt, task)?;
@@ -51,8 +51,8 @@ pub(crate) fn authenticate_published_backlog_return_with(
     }
     // A kept claim candidate the specification has outgrown is refused
     // the same way, as a requeue refuses it.
-    let kept = kept_claim_requeue_with(rt, task, history, observational)?;
-    if kept.is_none() && held_candidate_requeue(rt, task)?.is_none() {
+    let kept = kept_claim_requeue_with(rt.stored(), task, history, observational)?;
+    if kept.is_none() && held_candidate_requeue(rt.stored(), task)?.is_none() {
         guard_uncommitted_requeue(rt, task)?;
     }
     Ok(None)
@@ -77,7 +77,9 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
             .filter(|run| !run.state.is_terminal())
             .map(|_| format!("orbit run cancel {run_id} --confirm"))
     };
-    if let Ok(Some((live_run_id, _))) = crate::app::task::live_local_run_owning(rt, &task.id) {
+    if let Ok(Some((live_run_id, _))) =
+        crate::app::task::live_local_run_owning(rt.stored(), &task.id)
+    {
         return Some(format!("orbit run cancel {live_run_id} --confirm"));
     }
     if unsettled_run(rt, task).ok().flatten().is_some() {
@@ -89,7 +91,9 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
         return Some(discard);
     }
     if task.job_run_id.is_none() {
-        return kept_claim_requeue(rt, task).is_err().then_some(discard);
+        return kept_claim_requeue(rt.stored(), task)
+            .is_err()
+            .then_some(discard);
     }
     if let Ok(Some(receipt)) = handoff_receipt(rt, task) {
         if !task.spec_digest_matches(&receipt.task_spec_digest) {
@@ -120,7 +124,7 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
         return None;
     }
     if crate::app::port::TaskJob(rt).unbound_publication(task).ok() == Some(true)
-        || kept_claim_requeue(rt, task).is_err()
+        || kept_claim_requeue(rt.stored(), task).is_err()
     {
         return Some(discard);
     }

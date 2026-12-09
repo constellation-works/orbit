@@ -35,12 +35,12 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
     // workspace index. Dashboard list and stats polls hit that window on
     // every in-flight commit. A worker still reads through its owner.
     if runtime.stored().task().held_by_owner() {
-        let tasks = task::list_task_metadata(runtime)?;
-        return crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks);
+        let tasks = task::list_task_metadata(runtime.stored())?;
+        return crate::runtime::stored::friction::store_for(runtime.stored())?.stats(&tasks);
     }
     if !runtime.cache_friction_tasks {
-        let tasks = task::observe_task_metadata(runtime)?;
-        return crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks);
+        let tasks = task::observe_task_metadata(runtime.stored())?;
+        return crate::runtime::stored::friction::store_for(runtime.stored())?.stats(&tasks);
     }
 
     let tasks_done = {
@@ -49,7 +49,7 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
         })?;
         // Sample before reading metadata: a concurrent index commit forces the
         // following request to refresh, even if it overlaps this read.
-        let raw_stamps = crate::unit::change_watch::task_change_stamps(runtime)?;
+        let raw_stamps = crate::unit::change_watch::task_change_stamps(runtime.stored())?;
         if let Some(snapshot) = cache
             .as_ref()
             .filter(|snapshot| Arc::ptr_eq(&snapshot.raw_stamps, &raw_stamps))
@@ -73,7 +73,7 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
                 .entered();
                 let (tasks, complete) = match cache.as_ref() {
                     None => (
-                        task::observe_task_metadata(runtime)?
+                        task::observe_task_metadata(runtime.stored())?
                             .into_iter()
                             .filter(|task| {
                                 matches!(task.status, TaskStatus::Done | TaskStatus::Archived)
@@ -94,12 +94,13 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
                             .filter(|stamp| old.get(&stamp.id).copied() != Some(*stamp))
                             .map(|stamp| stamp.id.clone())
                             .collect();
-                        let updated = task::observe_task_metadata_for_ids(runtime, &changed)?;
+                        let updated =
+                            task::observe_task_metadata_for_ids(runtime.stored(), &changed)?;
                         // An in-flight bundle may be absent. Do not remember that
                         // incomplete read under the new stamp; retry next time.
                         if updated.len() != changed.len() {
                             (
-                                task::observe_task_metadata(runtime)?
+                                task::observe_task_metadata(runtime.stored())?
                                     .into_iter()
                                     .filter(|task| {
                                         matches!(
@@ -140,7 +141,8 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
             }
         }
     };
-    crate::runtime::stored::friction::store_for(runtime)?.stats_with_family_counts(&tasks_done)
+    crate::runtime::stored::friction::store_for(runtime.stored())?
+        .stats_with_family_counts(&tasks_done)
 }
 
 /// A filtered report read uses the same origin predicate as the page.
@@ -158,7 +160,7 @@ pub(super) fn requested(
     if !options.uses_hub_query() && from.is_none() && to.is_none() {
         return stats(runtime);
     }
-    let scope = options.resolve(runtime, hub_granted)?;
+    let scope = options.resolve(runtime.stored(), hub_granted)?;
     let partitions = scope.partitions();
     let (month_start, next_month_start) = current_month()?;
     let counts = runtime.sqlite_store()?.read()?.friction().visible_counts(
@@ -216,7 +218,7 @@ fn completed_tasks_by_family_in_scope(
         let label = target
             .as_ref()
             .map_or_else(|| runtime.workspace_label(), |target| target.name.clone());
-        let owner = origin_runtime(runtime, &own, &id, target.as_ref())?;
+        let owner = origin_runtime(runtime.stored(), &own, &id, target.as_ref())?;
         let owner = owner.as_ref().unwrap_or(runtime);
         let tasks_access = owner.stored().task();
         let tasks = if tasks_access.held_by_owner() {
@@ -237,7 +239,7 @@ fn completed_tasks_by_family_in_scope(
                 .collect()
         };
         let tasks = if from.is_some() || to.is_some() {
-            match completed_tasks_in_period(owner, tasks, from, to)? {
+            match completed_tasks_in_period(owner.stored(), tasks, from, to)? {
                 Some(dated) => dated,
                 None => {
                     period_pending.push(label);
@@ -258,7 +260,7 @@ fn completed_tasks_by_family_in_scope(
 }
 
 fn origin_runtime(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     own: &str,
     id: &str,
     target: Option<&crate::runtime::workspace::catalog::FederatedWorkspaceTarget>,
@@ -276,7 +278,7 @@ fn origin_runtime(
 }
 
 fn completed_tasks_in_period(
-    owner: &crate::runtime::RuntimeKernel,
+    owner: &crate::runtime::Stored,
     tasks: Vec<Task>,
     from: Option<chrono::DateTime<chrono::Utc>>,
     to: Option<chrono::DateTime<chrono::Utc>>,
@@ -289,7 +291,7 @@ fn completed_tasks_in_period(
         })
         .collect();
     let ids: Vec<String> = candidates.iter().map(|task| task.id.clone()).collect();
-    match owner.stored().task().observe_histories(&ids)? {
+    match owner.task().observe_histories(&ids)? {
         orbit_store::contract::ObservedTaskHistories::Pending => Ok(None),
         orbit_store::contract::ObservedTaskHistories::Settled(histories) => Ok(Some(
             candidates

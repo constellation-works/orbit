@@ -16,6 +16,7 @@ use super::{ExternalMergeSettlement, SETTLEABLE_STATUSES, names_delivery, refuse
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 pub(super) struct RecoveredMerge {
@@ -60,14 +61,14 @@ pub fn settle_recovered_claim_merge(
             "a recovered claim, pull request number and full published head commit are required",
         ));
     }
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if !SETTLEABLE_STATUSES.contains(&task.status) {
         return Err(refused(
             id,
             "only a blocked, in-progress or review task settles",
         ));
     }
-    if let Some(live) = task::live_task_delivery(rt, &task) {
+    if let Some(live) = task::live_task_delivery(rt.stored(), &task) {
         return Err(refused(id, &live));
     }
     let landing = rt
@@ -78,7 +79,7 @@ pub fn settle_recovered_claim_merge(
         claim_id: claim_id.to_string(),
         published_head: published_head.to_ascii_lowercase(),
     };
-    check_recovered_merge(rt, &task, &rescue, &landing)?;
+    check_recovered_merge(rt.stored(), &task, &rescue, &landing)?;
     let authors = settlement_authors(rt, &rt.paths().repo_root);
     if !authors.contains(&landing.pull.author.to_ascii_lowercase()) {
         return Err(refused(
@@ -97,7 +98,7 @@ pub fn settle_recovered_claim_merge(
 
 /// Rechecked under the task lock immediately before writing `done`.
 pub(super) fn check_recovered_merge(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     rescue: &RecoveredMerge,
     landing: &MergedPullRequest,
@@ -169,7 +170,7 @@ pub(super) fn check_recovered_merge(
         ));
     }
     if !names_delivery(
-        &rt.settings().pr_settings().conventions.branch_name,
+        &rt.base().settings().pr_settings().conventions.branch_name,
         landing,
         id,
     ) || !is_sha1_commit_id(&landing.head_sha)

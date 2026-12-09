@@ -112,21 +112,21 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     retain_legacy_missing_pr_ref(owner, task);
-    let claims = task::inspect_execution_claims(owner).unwrap();
-    let requests = orbit_core::app::review::landing_start_requests(owner).unwrap();
+    let claims = task::inspect_execution_claims(owner.stored()).unwrap();
+    let requests = orbit_core::app::review::landing_start_requests(owner.stored()).unwrap();
     assert_eq!(
         orbit_core::app::review::repair_missing_handoff_pr_refs(owner).unwrap(),
         vec![task.clone()]
     );
     assert_eq!(
-        task::get_task(owner, task).unwrap().external_refs,
+        task::get_task(owner.stored(), task).unwrap().external_refs,
         vec![
             unrelated,
             orbit_types::task::ExternalRef::github_pr_with_url("42", Some(PR_URL)).unwrap()
         ]
     );
     assert_eq!(
-        task::get_task(owner, task).unwrap().status,
+        task::get_task(owner.stored(), task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
@@ -134,13 +134,16 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(task::inspect_execution_claims(owner).unwrap(), claims);
     assert_eq!(
-        orbit_core::app::review::landing_start_requests(owner).unwrap(),
+        task::inspect_execution_claims(owner.stored()).unwrap(),
+        claims
+    );
+    assert_eq!(
+        orbit_core::app::review::landing_start_requests(owner.stored()).unwrap(),
         requests
     );
     assert_eq!(
-        task::get_task_history(owner, task)
+        task::get_task_history(owner.stored(), task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "pull_request_ref_repaired")
@@ -1496,7 +1499,7 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
     assert_contains(&task_comments, "[REDACTED_SECRET]", "baseline");
 
     let audit_events = orbit_core::app::audit::list_audit_events(
-        &delivery.owner,
+        delivery.owner.stored(),
         None,
         Some(RECONCILE.into()),
         None,
@@ -2339,7 +2342,8 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(claim["claim"]["phase"], "revoked", "release: {claim:#}");
     assert_eq!(claim["bound_run"]["machine_id"], FOLLOWER, "release");
     assert_eq!(claim["bound_run"]["run_id"], leaf, "release");
-    let settlements = orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap();
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(owner.stored(), None, false).unwrap();
     let settlement = &settlements[0];
     assert_eq!(settlement.kind, Some(ClaimSettlementKind::Release));
     assert_eq!(settlement.evidence, "baseline_red", "release");
@@ -2371,7 +2375,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     .unwrap()
     .task
     .document;
-    let original = task::get_task(owner, &task).unwrap();
+    let original = task::get_task(owner.stored(), &task).unwrap();
     let bind = |run, location| {
         // A location is immutable while its run remains linked. Each hostile
         // fixture binding is established anew, rather than rewriting one.
@@ -2509,7 +2513,8 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(completed["job_run_machine"]["machine_id"], FOLLOWER);
     assert!(owner_jobs.get_job_run(&leaf).unwrap().is_none(), "release");
     assert_eq!(
-        orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap()[0].kind,
+        orbit_core::unit::distributed::leaf_settlements(owner.stored(), None, false).unwrap()[0]
+            .kind,
         Some(ClaimSettlementKind::Release),
         "release"
     );

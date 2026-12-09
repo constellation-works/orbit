@@ -13,11 +13,12 @@ use super::super::auto_effort::PILOT_CREW_FIELD;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
+use crate::runtime::Stored;
 
 const STORAGE_APPLY_ATTEMPTS: usize = 3;
 
 pub(super) fn apply_atomic_with_retries(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     params: &AtomicTaskMutationParams,
 ) -> Result<AtomicTaskMutationOutcome, OrbitError> {
@@ -52,7 +53,7 @@ pub(super) fn resulting_fingerprint(
     let Some((_, revision)) = &snapshot.material else {
         return Ok(None);
     };
-    let current = task::get_task(runtime, task_id)?;
+    let current = task::get_task(runtime.stored(), task_id)?;
     crate::app::port::TaskAutomation(runtime)
         .task_material_fingerprint(&current, revision, policy)
         .map(Some)
@@ -62,7 +63,7 @@ pub(super) fn resulting_fingerprint(
 /// Read only the output sealed by this operation. A legacy audit without it
 /// cannot authorize approval over a crew redraw or tag change on replay.
 pub(super) fn applied_material(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     operation_id: &str,
 ) -> Result<Option<AppliedTaskMaterial>, OrbitError> {
@@ -153,7 +154,7 @@ pub(in super::super) fn record_applied_assessment(
 }
 
 pub(in super::super) fn with_task_locks(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     write_task_id: &str,
     task_ids: &[String],
     index: usize,

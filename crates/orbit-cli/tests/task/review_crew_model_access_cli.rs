@@ -96,7 +96,7 @@ fn seed_access(
             .unwrap(),
         },
     });
-    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
@@ -201,7 +201,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
         true,
         Duration::minutes(5),
     );
-    let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
     let mut drawn = std::collections::BTreeSet::new();
     for batch in 0..12 {
         let key = format!("automation:fixture-batch-{batch}:1");
@@ -221,7 +221,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
             .unwrap();
-        task::delete_task(&runtime, &minted).unwrap();
+        task::delete_task(runtime.stored(), &minted).unwrap();
     }
     assert_eq!(
         drawn.len(),
@@ -258,7 +258,7 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
         "no review task is minted with a refused model"
     );
     let held_state = |runtime: &OrbitRuntime| {
-        let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
+        let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
         runtime
             .sqlite_store()
             .unwrap()

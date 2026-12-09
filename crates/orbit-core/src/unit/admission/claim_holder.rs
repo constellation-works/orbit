@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Each task a live execution claim holds, with that claim.
 #[derive(Debug, Default)]
@@ -26,7 +26,7 @@ pub(crate) struct ClaimHolders {
 impl ClaimHolders {
     /// Diagnostic claim annotations. An unavailable journal leaves waits
     /// unannotated; admission uses the strict read below for its lock map.
-    pub(crate) fn read(runtime: &OrbitRuntime) -> Self {
+    pub(crate) fn read(runtime: &Stored) -> Self {
         match Self::read_for_admission(runtime) {
             Ok(claims) => claims,
             Err(error) => {
@@ -37,7 +37,7 @@ impl ClaimHolders {
     }
 
     /// Read protecting claims without treating an unavailable ledger as empty.
-    pub(crate) fn read_for_admission(runtime: &OrbitRuntime) -> Result<Self, OrbitError> {
+    pub(crate) fn read_for_admission(runtime: &Stored) -> Result<Self, OrbitError> {
         Ok(Self {
             by_task: task::inspect_live_execution_claims(runtime)?
                 .into_iter()

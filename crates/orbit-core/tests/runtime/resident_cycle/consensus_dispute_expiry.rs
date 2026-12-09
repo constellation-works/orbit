@@ -335,8 +335,8 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
     assert_eq!(reversed.expires_at, disputed.extended_expiry());
 
     // The window the dispute opened still ends at its extended expiry.
-    let task_record = task::get_task(&disputed.peers[0], &disputed.requester).unwrap();
-    let history = task::get_task_history(&disputed.peers[0], &disputed.requester).unwrap();
+    let task_record = task::get_task(disputed.peers[0].stored(), &disputed.requester).unwrap();
+    let history = task::get_task_history(disputed.peers[0].stored(), &disputed.requester).unwrap();
     let read = |at| {
         orbit_types::task::decision_requests_from_history(&task_record, &history, None, at)
             .into_iter()
@@ -455,8 +455,9 @@ fn later_disputes_extend_each_escalation_across_original_expiry() {
         if source == ConsensusList::LeaderApproval {
             assert_eq!(route.list, ConsensusList::QuorumApproval);
             assert_eq!(route.panel.as_ref().unwrap().opened_at, latest);
-            let record = task::get_task(&fixture.peers[0], &fixture.requester).unwrap();
-            let history = task::get_task_history(&fixture.peers[0], &fixture.requester).unwrap();
+            let record = task::get_task(fixture.peers[0].stored(), &fixture.requester).unwrap();
+            let history =
+                task::get_task_history(fixture.peers[0].stored(), &fixture.requester).unwrap();
             let later = orbit_types::task::decision_requests_from_history(
                 &record,
                 &history,

@@ -95,7 +95,7 @@ fn an_owners_failed_login_does_not_keep_the_task_from_a_follower() {
     owner_run_fails(&pair, &task, "luna", ProviderFailureClass::Capacity);
     owner_run_fails(&pair, &task, "sol", ProviderFailureClass::Unavailable);
 
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     let entry = history.last().expect("history");
     assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
     let hold = ProviderFailureHold::from_text(entry.note.as_deref().unwrap_or_default())

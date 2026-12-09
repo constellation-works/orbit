@@ -415,11 +415,11 @@ fn equivalent_questions_are_deduplicated_only_within_their_task() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fx.runtime, &first).unwrap().status,
+        task::get_task(fx.runtime.stored(), &first).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &second).unwrap().status,
+        task::get_task(fx.runtime.stored(), &second).unwrap().status,
         TaskStatus::Backlog
     );
     assert_eq!(
@@ -430,9 +430,9 @@ fn equivalent_questions_are_deduplicated_only_within_their_task() {
         (&first_dependent, &first, TaskStatus::Done),
         (&second_dependent, &second, TaskStatus::Backlog),
     ] {
-        let task = task::get_task(&fx.runtime, dependent).unwrap();
+        let task = task::get_task(fx.runtime.stored(), dependent).unwrap();
         assert_eq!(
-            task::dependency_status_index(&fx.runtime, [&task])
+            task::dependency_status_index(fx.runtime.stored(), [&task])
                 .unwrap()
                 .get(decision)
                 .copied(),
@@ -520,14 +520,16 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
             .expect_err("an agent label is refused");
     assert!(as_agent.to_string().contains("automation"), "{as_agent}");
     assert_eq!(
-        task::get_task(&fx.runtime, &decision).unwrap().status,
+        task::get_task(fx.runtime.stored(), &decision)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
     // The dependent waits while the decision is open.
     let blocker = |fx: &Fixture| {
-        let task = task::get_task(&fx.runtime, &dependent).unwrap();
-        task::dependency_status_index(&fx.runtime, [&task])
+        let task = task::get_task(fx.runtime.stored(), &dependent).unwrap();
+        task::dependency_status_index(fx.runtime.stored(), [&task])
             .unwrap()
             .get(&decision)
             .copied()
@@ -549,18 +551,20 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
     assert_eq!(resolution.answer_id, "2");
     assert_eq!(resolution.answered_by, "human:operator");
     assert_eq!(
-        task::get_task(&fx.runtime, &decision).unwrap().status,
+        task::get_task(fx.runtime.stored(), &decision)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
     assert_eq!(blocker(&fx), Some(TaskStatus::Done));
 
-    let history = task::get_task_history(&fx.runtime, &decision).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &decision).unwrap();
     let entry = history
         .iter()
         .find(|entry| entry.event == DECISION_ANSWERED_EVENT)
         .expect("the answer is in the task history");
     assert_eq!(entry.by, "human:operator");
-    let comments = task::get_task_comments(&fx.runtime, &decision).unwrap();
+    let comments = task::get_task_comments(fx.runtime.stored(), &decision).unwrap();
     let comment = comments
         .iter()
         .find(|comment| comment.message.starts_with("Decision answer:"))
@@ -886,7 +890,7 @@ fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
             },
         )
         .unwrap();
-    let before = task::get_task_history(&fx.runtime, &task_id).unwrap();
+    let before = task::get_task_history(fx.runtime.stored(), &task_id).unwrap();
     let replica = orbit_core::runtime::with_coordination_write_owner(
         fx.operator(),
         Some("owner-machine".into()),
@@ -918,7 +922,7 @@ fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
         "{error:?}"
     );
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task_id).unwrap(),
+        task::get_task_history(fx.runtime.stored(), &task_id).unwrap(),
         before
     );
     assert_eq!(

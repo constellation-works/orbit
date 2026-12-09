@@ -397,7 +397,7 @@ fn refresh_runs(fixture: &Fixture) -> Vec<String> {
 
 /// Every verdict recorded on the task since its hold, oldest first.
 fn verdicts(fixture: &Fixture) -> Vec<Value> {
-    task::get_task_history(&fixture.runtime, &fixture.task_id)
+    task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "baseline_red_hold_verdict")
@@ -541,7 +541,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
     let run_id = first.dispatched.clone().expect("a refresh run");
     assert_eq!(base_check_runs(&fixture), 0, "the tick ran the command");
     execute(&fixture, &workers, &run_id);
-    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+    let output = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
         .unwrap()
         .unwrap()
         .pipeline["refresh"]

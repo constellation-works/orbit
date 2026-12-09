@@ -22,7 +22,7 @@ pub(crate) fn record_pool_crew_health(
 ) {
     let result = (|| {
         let members = crew_pool::pool_health_crew_names(runtime, input)?;
-        let recorded = crate::app::run::read_run_state(runtime, run_id)?;
+        let recorded = crate::app::run::read_run_state(runtime.stored(), run_id)?;
         if members.is_empty()
             && recorded
                 .as_ref()
@@ -139,7 +139,7 @@ pub(crate) fn record_pool_crew_health(
             if quota_limited.contains(&crew) || allowlist_restricted.contains(&crew) {
                 continue;
             }
-            let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+            let frictions = crate::runtime::stored::friction::store_for(runtime.stored())?;
             let key = dedupe_key(&crew, &streak.reason);
             let accepted = frictions.tags()?;
             let tags = ["automation", "other"]

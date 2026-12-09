@@ -32,9 +32,9 @@ use orbit_types::workflow::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::auth_failures::{SCAN_LIMIT, clearing_at, host_of};
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::base_backoff;
 use crate::unit::crew_pool::{HostProviderHold, canonical_provider};
 
@@ -64,7 +64,7 @@ type AccountKey = (String, Option<String>);
 /// advisory: a missed scan must not stop every routine, and the provider
 /// still refuses a run it cannot serve.
 pub(crate) fn standing_host_provider_holds(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Vec<HostProviderHold> {
     match project_host_provider_holds(rt, now) {
@@ -77,7 +77,7 @@ pub(crate) fn standing_host_provider_holds(
 }
 
 fn project_host_provider_holds(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<HostProviderHold>, OrbitError> {
     let since = now - LOOKBACK;
@@ -324,7 +324,7 @@ fn open_failure(
 }
 
 fn note_probe_recoveries(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     aliases: &BTreeSet<String>,
     fallback: &str,
     provider_probe: &mut BTreeMap<AccountKey, DateTime<Utc>>,
@@ -352,7 +352,7 @@ fn note_probe_recoveries(
     Ok(())
 }
 
-fn pull_drain_runs_by_recency(rt: &OrbitRuntime) -> Result<Vec<JobRun>, OrbitError> {
+fn pull_drain_runs_by_recency(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
     rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
         job_id: Some(PULL_DRAIN_JOB.to_string()),
         limit: Some(SCAN_LIMIT),
@@ -362,7 +362,7 @@ fn pull_drain_runs_by_recency(rt: &OrbitRuntime) -> Result<Vec<JobRun>, OrbitErr
     })
 }
 
-fn active_pull_drain_runs(rt: &OrbitRuntime) -> Result<Vec<JobRun>, OrbitError> {
+fn active_pull_drain_runs(rt: &Stored) -> Result<Vec<JobRun>, OrbitError> {
     rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
         job_id: Some(PULL_DRAIN_JOB.to_string()),
         active_only: true,
@@ -373,7 +373,7 @@ fn active_pull_drain_runs(rt: &OrbitRuntime) -> Result<Vec<JobRun>, OrbitError> 
     })
 }
 
-fn host_aliases(rt: &OrbitRuntime, fallback: &str) -> BTreeSet<String> {
+fn host_aliases(rt: &Stored, fallback: &str) -> BTreeSet<String> {
     let mut aliases = BTreeSet::new();
     aliases.insert(fallback.to_string());
     let Some(location) = rt.automation_execution_location() else {

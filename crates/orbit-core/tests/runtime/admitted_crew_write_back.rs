@@ -68,7 +68,7 @@ fn started_crew_experiment(runtime: &OrbitRuntime) -> String {
         reason: None,
     };
     let experiment = experiment::create_experiment(
-        runtime,
+        runtime.stored(),
         "cheap",
         ExperimentDefinitionInput {
             arms: Some(json!([
@@ -125,7 +125,7 @@ fn submit(fx: &Fixture, job: &std::path::Path, input: Value) -> Value {
         Some("admitted-crew-test"),
     )
     .unwrap();
-    orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id)
+    orbit_core::app::run::show_job_run_observed(fx.runtime.stored(), &submitted.run_id)
         .unwrap()
         .input
         .unwrap()
@@ -157,7 +157,7 @@ fn enroll_both_arms_tagged(fx: &Fixture, job: &std::path::Path, tags: &[&str]) -
     for _ in 0..40 {
         let task = fx.tagged_task(tags, None).id;
         submit(fx, job, json!({ "task_id": task }));
-        let arm = experiment::task_experiments(&fx.runtime, &task).unwrap()[0]
+        let arm = experiment::task_experiments(fx.runtime.stored(), &task).unwrap()[0]
             .arm
             .clone();
         match arm.as_deref() {
@@ -218,7 +218,7 @@ fn readout_with_config(
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
     let global = fx.repo.parent().unwrap().join("global");
     let runtime = orbit_core::composition::from_roots(&global, &fx.repo.join(".orbit")).unwrap();
-    experiment::experiment_readout(&runtime, experiment, None).unwrap()
+    experiment::experiment_readout(runtime.stored(), experiment, None).unwrap()
 }
 
 fn mismatches_for(
@@ -234,12 +234,12 @@ fn mismatches_for(
 }
 
 fn crew_of(fx: &Fixture, task: &str) -> (Option<String>, Option<String>) {
-    let task = task::get_task(&fx.runtime, task).unwrap();
+    let task = task::get_task(fx.runtime.stored(), task).unwrap();
     (task.crew, task.crew_source.map(|source| source.to_string()))
 }
 
 fn last_crew_note(fx: &Fixture, task: &str) -> String {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .into_iter()
         .rev()
@@ -269,7 +269,7 @@ fn an_experiment_arm_crew_is_written_back_to_the_task_and_read_by_the_readout() 
         let task = fx.tagged_task(&[], None).id;
         assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
         let input = submit(&fx, &job, json!({ "task_id": task }));
-        let arm = experiment::task_experiments(&fx.runtime, &task).unwrap()[0]
+        let arm = experiment::task_experiments(fx.runtime.stored(), &task).unwrap()[0]
             .arm
             .clone();
         match arm.as_deref() {
@@ -310,7 +310,7 @@ fn an_experiment_arm_crew_is_written_back_to_the_task_and_read_by_the_readout() 
         )
     );
 
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     let cheap = readout
         .arms
         .iter()
@@ -407,11 +407,11 @@ fn an_explicit_crew_is_excluded_from_crew_experiments_until_forced() {
 
     let input = submit(&fx, &job, json!({ "task_id": task }));
     assert_eq!(input["crew_selection"]["crew"], "sol", "{input}");
-    let rows = experiment::task_experiments(&fx.runtime, &task).unwrap();
+    let rows = experiment::task_experiments(fx.runtime.stored(), &task).unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].arm, None, "{rows:?}");
     assert_eq!(rows[0].exclusion_reason.as_deref(), Some("explicit_crew"));
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     assert_eq!(readout.enrollment.explicit_crew_excluded, 1);
     assert_eq!(readout.enrollment.surface_conflict_excluded, 0);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
@@ -429,7 +429,7 @@ fn an_explicit_crew_is_excluded_from_crew_experiments_until_forced() {
 }
 
 fn crew_assigned_entries(fx: &Fixture, task: &str) -> usize {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "crew_assigned")
@@ -495,7 +495,7 @@ fn an_admitted_delivery_records_its_crew_exactly_once() {
         "crew changed from `sol` to `luna` at admission (run_crew)"
     );
     // The write-back records the change as a typed decision beside the note.
-    let recorded = task::get_task_history(&fx.runtime, &task)
+    let recorded = task::get_task_history(fx.runtime.stored(), &task)
         .unwrap()
         .iter()
         .rev()
@@ -593,7 +593,7 @@ fn a_complexity_rerate_after_admission_does_not_invent_a_control_mismatch() {
     // readout's actual implementation identity.
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
 
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -622,7 +622,7 @@ fn a_run_level_pool_override_is_checked_against_its_admission_pool() {
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("luna"));
 
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -663,7 +663,7 @@ enabled = true
         enroll_both_arms_tagged(&fx, &job, &["crew-purpose:baseline_red_repair"]);
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("luna"));
 
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -703,7 +703,7 @@ fn a_control_crew_without_admission_evidence_is_unavailable_not_a_mismatch() {
         }
     }
 
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -752,7 +752,7 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
         (Some("opus".to_string()), Some("explicit".to_string()))
     );
 
-    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(fx.runtime.stored()).unwrap();
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),
         "{report:?}"
@@ -813,14 +813,14 @@ fn backfill_skips_a_latest_run_cancelled_before_implementation() {
     let task = fx.tagged_task(&[], None).id;
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
     let run_id = submit_and_cancel_before_the_worker_settles(&fx, &job, &task);
-    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(fx.runtime.stored(), &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Cancelled, "{run:?}");
     // Seed the historical system redraw that older binaries allowed after
     // cancellation, without an explicit assignment.
     seed_historical_scope_redraw(&fx, &task);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
 
-    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(fx.runtime.stored()).unwrap();
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),
         "{report:?}"
@@ -853,7 +853,7 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
     )
     .unwrap();
     let deadline = std::time::Instant::now() + HOLD_DEADLINE;
-    while !orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id)
+    while !orbit_core::app::run::show_job_run_observed(fx.runtime.stored(), &submitted.run_id)
         .unwrap()
         .state
         .is_terminal()
@@ -870,12 +870,13 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
         JobRunCancelOutcome::AlreadyTerminal,
         "{cancelled:?}"
     );
-    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(fx.runtime.stored(), &submitted.run_id)
+        .unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     seed_historical_scope_redraw(&fx, &task);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
 
-    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(fx.runtime.stored()).unwrap();
     assert!(
         report.tasks.iter().any(|change| change.task_id == task),
         "{report:?}"
@@ -925,7 +926,7 @@ fn backfill_does_not_overwrite_an_explicit_crew_assigned_during_the_backfill() {
         }
     };
     let report = orbit_core::test_support::with_crew_backfill_checkpoint(hook, || {
-        crew_pool::backfill_admitted_task_crews(&fx.runtime)
+        crew_pool::backfill_admitted_task_crews(fx.runtime.stored())
     })
     .unwrap();
     assert!(ran.get(), "the checkpoint never landed the explicit crew");
@@ -1004,7 +1005,7 @@ fn a_rerate_onto_a_superseded_delivery_crew_is_unavailable_not_a_mismatch() {
     seed_historical_scope_redraw(&fx, &target);
     assert_eq!(crew_of(&fx, &target).0.as_deref(), Some("luna"));
 
-    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
+    let readout = experiment::experiment_readout(fx.runtime.stored(), &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &target).is_empty(),
         "{:?}",

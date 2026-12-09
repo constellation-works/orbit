@@ -242,8 +242,8 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         std::iter::once(allowed.id.as_str())
             .chain(unsupported.iter().map(|(id, _)| id.as_str()))
             .map(|id| {
-                serde_json::json!({"task": task::get_task(&runtime, id).unwrap(),
-                "history": task::get_task_history(&runtime, id).unwrap()})
+                serde_json::json!({"task": task::get_task(runtime.stored(), id).unwrap(),
+                "history": task::get_task_history(runtime.stored(), id).unwrap()})
             })
             .collect::<Vec<_>>()
     };
@@ -362,7 +362,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
             shown["pipeline_state"]["pipeline"]["apply"]["applied_count"], 1,
             "{shown}"
         );
-        let after = task::get_task(&open(), &task.id).unwrap();
+        let after = task::get_task(open().stored(), &task.id).unwrap();
         assert_eq!(after.status, status);
         assert_eq!(after.context_files, ["file:README.md"]);
     }
@@ -528,7 +528,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
         let run = orbit_core::app::run::show_job_run(&runtime, entry["run_id"].as_str().unwrap())
             .unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
-        let state = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .expect("completed pilot run state");
         assert_eq!(
@@ -661,7 +661,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
     let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(submitted["state"], "success", "{submitted}");
     let run_id = submitted["run_id"].as_str().expect("submitted run id");
-    let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
         .unwrap()
         .expect("completed pilot run state");
     let prepared = state.pipeline["prepare"]["task_ids"]

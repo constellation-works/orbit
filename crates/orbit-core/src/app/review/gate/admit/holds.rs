@@ -10,6 +10,7 @@ use crate::OrbitRuntime;
 use crate::app::task::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
 };
+use crate::runtime::Stored;
 
 /// Why a `skip-review` candidate within the light-delivery paths is not
 /// reviewed [ORB-16855].
@@ -78,14 +79,18 @@ pub(super) fn light_review_skipped(
 /// evidence: the hold matches its task meaning and tree, and not every
 /// requirement has arrived.
 pub(super) fn awaiting_external_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
     for task in &context.tasks {
         if let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, &task.id)?
             && hold.task_meaning_digest == context.task_digests.1
-            && orbit_engine::review_gate::revision(runtime.env(), &context.workspace_path, "HEAD")?
-                .tree
+            && orbit_engine::review_gate::revision(
+                runtime.base().env(),
+                &context.workspace_path,
+                "HEAD",
+            )?
+            .tree
                 == hold.candidate.tree
             && !crate::app::review::evidence::evidence_ready(runtime, &task.id, &hold)?
         {
@@ -100,7 +105,7 @@ pub(super) fn awaiting_external_evidence(
 /// step is skipped on review-only and no-diff routes, and a `when:` may not
 /// read a skippable step's output.
 pub(super) fn completion_rebase(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     step_id: &str,
     input: &Value,

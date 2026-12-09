@@ -73,13 +73,13 @@ pub(super) fn toggle_enabled(
     expected_enabled: bool,
     enabled: bool,
 ) -> Result<Result<RoutineEnabledOutcome, RoutineEditRefusal>, OrbitError> {
-    let before = FootprintPilots::load(&runtime).state();
+    let before = FootprintPilots::load(runtime.stored()).state();
     let edit = match toggle_listed_routine(report, name, source, target, expected_enabled, enabled)?
     {
         Ok(edit) => edit,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let after = FootprintPilots::load(&runtime).state();
+    let after = FootprintPilots::load(runtime.stored()).state();
     let pilot = match (before, after) {
         (TaskPilotState::Enabled, TaskPilotState::Off) => Some(TaskPilotSwitch::Off),
         (TaskPilotState::Off, TaskPilotState::Enabled) => Some(TaskPilotSwitch::On),

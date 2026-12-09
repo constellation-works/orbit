@@ -68,11 +68,11 @@ pub(super) fn finish_resident_mandate_attachment(
 /// the next cycle retries, so a refusal is only logged.
 pub(super) fn activate_resident_assignment(rt: &OrbitRuntime, task_id: &str) -> Option<Task> {
     let activate = || -> Result<Option<Task>, OrbitError> {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
             return Ok(None);
         }
-        let history = task::get_task_history(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         let view = super::read::resident_view(rt, task.clone(), &history)?;
         if view.state().0 != ResidentMandateState::Active {
             return Ok(None);
@@ -146,7 +146,7 @@ pub(super) fn settle_resident_assignment(
     summary: Option<String>,
 ) -> Result<String, OrbitError> {
     if matches!(handoff, AssignmentHandoff::Review) {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if task.status != TaskStatus::InProgress
             && task.status != TaskStatus::Review
             && !resident_mandate_ended(task.status)
@@ -155,8 +155,8 @@ pub(super) fn settle_resident_assignment(
             return Ok(format!("refused: {error}"));
         }
     }
-    task::with_task_write_locked(rt, task_id, || {
-        let task = task::get_task(rt, task_id)?;
+    task::with_task_write_locked(rt.stored(), task_id, || {
+        let task = task::get_task(rt.stored(), task_id)?;
         if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
             super::ConsensusLeader(rt).release(task_id)?;
             return Ok("already".into());
@@ -197,7 +197,7 @@ pub(super) fn settle_resident_handoff(
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<String>, OrbitError> {
-    let history = task::get_task_history(rt, task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
     let deadline_stop = super::control::resident_control_from_history(&history)
         .ok()
         .and_then(|control| control.last)
@@ -216,11 +216,11 @@ pub(super) fn settle_resident_handoff(
             return Ok(Some(result));
         }
     }
-    let comments = task::get_task_comments(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
     let Some(checkpoint) = unsettled_resident_handoff(task_id, &comments, &history) else {
         return Ok(None);
     };
-    let task = task::get_task(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
     let summary = task.execution_summary.trim().is_empty().then(|| {
         format!(
             "Resident handed off in cycle {}.\n\n{}",

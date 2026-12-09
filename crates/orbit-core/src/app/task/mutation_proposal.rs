@@ -29,6 +29,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Stored;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// Contract label folded into every proposal idempotency key.
@@ -151,7 +152,7 @@ fn check_granted_mutation(
 /// The task's proposals in path order, each with its digest and receipt.
 /// Only a receipt the system writer stored counts.
 fn stored_mutation_proposals(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<StoredProposal>, OrbitError> {
     let manifest = task::get_task_artifact_manifest(rt, task_id)?;
@@ -208,7 +209,7 @@ fn stored_mutation_proposals(
 /// The task's proposals no applied receipt covers, bound to their bytes:
 /// what the review gate names and its reviewer judges.
 pub(crate) fn unapplied_mutation_proposals(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<ReviewedMutationProposal>, OrbitError> {
     Ok(stored_mutation_proposals(rt, task_id)?
@@ -236,10 +237,10 @@ pub(crate) fn apply_reviewed_mutation_proposals(
 ) -> Result<Vec<MutationReceipt>, OrbitError> {
     let mut receipts = Vec::new();
     for task_id in task_ids {
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         let mut failures = Vec::new();
         let mut attempted_keys = BTreeSet::new();
-        for stored in stored_mutation_proposals(rt, task_id)? {
+        for stored in stored_mutation_proposals(rt.stored(), task_id)? {
             if applied(&stored) {
                 continue;
             }
@@ -385,10 +386,10 @@ fn record_mutation_receipt(rt: &OrbitRuntime, receipt: &MutationReceipt) -> Resu
 /// unreviewed one waits. A claimed worker completes nothing itself; its
 /// owner's completion is the one held.
 pub(crate) fn ensure_mutation_proposals_applied(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<(), OrbitError> {
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return Ok(());
     }
     let unapplied = unapplied_mutation_proposals(rt, &task.id)?;

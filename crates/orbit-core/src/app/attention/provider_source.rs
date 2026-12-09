@@ -20,6 +20,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 const CI_BRANCH_RUN_LIMIT: usize = 100;
 
@@ -197,7 +198,7 @@ fn call_provider(
 /// this while one is pending; a shared-listing failure yields an empty
 /// lookup, as the former per-workflow read's failure yielded no repair.
 fn build_repair_lookup(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     open_tasks: &SharedOpenTasks,
 ) -> BTreeMap<String, (String, Option<AttentionTask>)> {
     use orbit_types::task::CiFailureIdentity;
@@ -472,7 +473,7 @@ pub(super) fn read_ci_attention(
     // A pending task commit makes the repair-task association
     // unavailable: history reads would settle it. The CI evidence itself
     // is still safe to report, degraded explicitly below.
-    let pending_commit = super::source::pending_commit_message(runtime);
+    let pending_commit = super::source::pending_commit_message(runtime.stored());
     let mut repair_lookup_degraded = false;
     let mut repair_lookup: Option<BTreeMap<String, (String, Option<AttentionTask>)>> = None;
     for (workflow_key, run) in newest_by_workflow {
@@ -512,8 +513,8 @@ pub(super) fn read_ci_attention(
         let repair = if run_id.is_empty() || pending_commit.is_some() {
             None
         } else {
-            let lookup =
-                repair_lookup.get_or_insert_with(|| build_repair_lookup(runtime, open_tasks));
+            let lookup = repair_lookup
+                .get_or_insert_with(|| build_repair_lookup(runtime.stored(), open_tasks));
             lookup.get(&run_id).cloned()
         };
         let (next, refs_task, task_meta) = if let Some((task_id, task_meta)) = &repair {

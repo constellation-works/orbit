@@ -29,6 +29,7 @@ use crate::app::task;
 use crate::app::task::FINDING_VERIFICATION_JOB;
 use crate::app::task::InspectionPool;
 use crate::app::task::{TaskCrewPoolPort, TaskRecords};
+use crate::runtime::Stored;
 
 /// The actor every verdict write is attributed to.
 pub(crate) const FINDING_VERIFICATION_ACTOR: &str = "finding-verification";
@@ -363,7 +364,7 @@ pub(crate) fn draw_finding_verifier(
 /// The latest verdict recorded for `task_id`.
 #[cfg(feature = "test-support")]
 pub fn finding_verification(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<FindingVerification>, OrbitError> {
     Ok(latest_verification(&task::get_task_history(rt, task_id)?))
@@ -378,7 +379,7 @@ pub fn finding_verification(
 /// recorded for the same material returns `Recorded(rejected)` without a
 /// second write.
 pub(crate) fn reject_invalid_finding(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     finding: &InvalidFinding<'_>,
 ) -> Result<VerdictWrite, OrbitError> {
@@ -465,7 +466,7 @@ pub(crate) fn reject_invalid_finding(
 /// its material, or was verified by another run since is left untouched.
 /// Legacy prepared records without a fingerprint are stale.
 pub(crate) fn record_finding_verification(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     record: &FindingVerification,
     prepared_status: TaskStatus,

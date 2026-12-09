@@ -91,11 +91,14 @@ pub(crate) trait RecoveryWaitRead {
 
 impl RecoveryWaitRead for OrbitRuntime {
     fn wait_history_for_task(&self, id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        task::get_task_history(self, id)
+        task::get_task_history(self.stored(), id)
     }
 
     fn dependency_done(&self, task: &Task, id: &str) -> Result<bool, OrbitError> {
-        Ok(task::observe_dependency_status_index(self, [task])?.get(id) == Some(&TaskStatus::Done))
+        Ok(
+            task::observe_dependency_status_index(self.stored(), [task])?.get(id)
+                == Some(&TaskStatus::Done),
+        )
     }
 
     fn base_green_since(&self, branch: &str, since: DateTime<Utc>) -> bool {
@@ -126,8 +129,8 @@ impl RecoveryWaitMaintenance for OrbitRuntime {
             if now < wait.expires_at {
                 continue;
             }
-            let result = task::with_task_write_locked(self, &id, || {
-                let Some(row) = task::get_listed_task_row(self, &id)? else {
+            let result = task::with_task_write_locked(self.stored(), &id, || {
+                let Some(row) = task::get_listed_task_row(self.stored(), &id)? else {
                     return Ok(());
                 };
                 let Some(wait) = recovery_wait_in(self, &row.task, &row.history, now)? else {
@@ -228,14 +231,14 @@ impl RecoveryWaitInventory for OrbitRuntime {
         deadline: Option<Instant>,
     ) -> Result<Vec<(String, RecoveryWait)>, OrbitError> {
         let mut waits = Vec::new();
-        for task in task::observe_open_task_metadata(self)? {
+        for task in task::observe_open_task_metadata(self.stored())? {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 break;
             }
             if task.status != TaskStatus::Backlog {
                 continue;
             }
-            match task::observe_listed_task_row(self, &task.id) {
+            match task::observe_listed_task_row(self.stored(), &task.id) {
                 Ok(Some(row)) => {
                     if let Some(wait) = recorded_wait(&row.task, &row.history) {
                         waits.push((task.id, wait));

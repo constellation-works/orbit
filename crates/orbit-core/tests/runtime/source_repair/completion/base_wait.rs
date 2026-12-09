@@ -102,7 +102,7 @@ fn base_wait(f: &Fixture) {
     let (result, attempts) = run_tail_expect(f, 1);
     assert!(!result.is_ok_and(|outcome| outcome.success));
     assert_eq!(attempts, ["complete_pr"]);
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert!(matches!(
@@ -113,7 +113,7 @@ fn base_wait(f: &Fixture) {
         })
     ));
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     assert!(
@@ -163,7 +163,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     run.pid = None;
     run.finished_at = Some(Utc::now());
     published_owner::save_run(&f, &run);
-    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+    let state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
     assert!(state.failure_activity_checkpoint.is_none());
@@ -171,14 +171,14 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     // recorded head.
     let forge = green_forge(&mut f);
     forge.set(&f.head, &["native"], &[], &[]);
-    let wait = task::get_task_history(&f.runtime, &f.task)
+    let wait = task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .into_iter()
         .rfind(|entry| entry.event == "final_recovery_wait")
         .unwrap();
     tick(&f.runtime, wait.at + Duration::hours(24));
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
     let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
@@ -210,7 +210,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     assert!(refusal.contains("required checks failed"), "{refusal}");
     assert!(!refusal.contains("no receipt"), "{refusal}");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -220,7 +220,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     let answered = answer("done").unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     // The final-recovery preservation stays the run's one binding, and the
@@ -230,7 +230,7 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
 }
 
 fn preservations(f: &Fixture) -> usize {
-    task::get_task_history(&f.runtime, &f.task)
+    task::get_task_history(f.runtime.stored(), &f.task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "published_owner_requeued")
@@ -243,9 +243,11 @@ fn preservations(f: &Fixture) -> usize {
 pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_answer() {
     let mut f = Fixture::new();
     published_owner::publication(&mut f);
-    let observed =
-        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
-            .unwrap();
+    let observed = task::final_recovery_revision(
+        f.runtime.stored(),
+        &task::get_task(f.runtime.stored(), &f.task).unwrap(),
+    )
+    .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -301,7 +303,7 @@ pub(crate) fn published_base_wait_past_the_requeue_bound_offers_a_settleable_ans
     .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
 }
@@ -330,9 +332,9 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
         None,
         Some("forge rate limit".into()),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
 
-    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
         current.job_run_id.as_deref(),
         Some(f.source.run_id.as_str())
@@ -341,7 +343,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
         state.published_through_pipeline(),
         "push alone satisfies published_through_pipeline"
     );
-    let observed = task::final_recovery_revision(&f.runtime, &current).unwrap();
+    let observed = task::final_recovery_revision(f.runtime.stored(), &current).unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -369,7 +371,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
         "{outcome:?}"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
     let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
@@ -406,7 +408,7 @@ pub(crate) fn push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidanc
     .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Blocked
     );
 }

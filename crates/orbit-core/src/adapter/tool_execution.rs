@@ -11,6 +11,7 @@ use crate::OrbitRuntime;
 use crate::app::resident;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, check_activity_tool_policy, corrupted_drain_identity,
     populate_filesystem_policy_context, resolve_task_id_from_context,
@@ -191,7 +192,9 @@ pub(crate) fn authorize_registered_tool(
     capability_enforcement: CapabilityEnforcement,
 ) -> Result<(), OrbitError> {
     let resident_drain_status = match rt.admit_registered_tool(name, input, tool_context)? {
-        Some(run_id) => resident::resident_cycle_drain_status_allowed(rt, &run_id, name, input)?,
+        Some(run_id) => {
+            resident::resident_cycle_drain_status_allowed(rt.stored(), &run_id, name, input)?
+        }
         None => false,
     };
     rt.authorize_admitted_tool(
@@ -215,7 +218,7 @@ fn execute_registered_tool(
 ) -> Result<Value, OrbitError> {
     // The host is already built, and this call does not replace it.
     // Read liveness before the context moves into the checked path.
-    let live = resident_cycle_liveness_passed(rt, &tool_context);
+    let live = resident_cycle_liveness_passed(rt.stored(), &tool_context);
     let result =
         execute_registered_tool_checked(rt, name, input, tool_context, capability_enforcement);
     if result.is_err() {
@@ -379,7 +382,7 @@ fn execute_registered_tool_checked(
 /// This is the liveness half of the drain-status exemption, read from the
 /// same host run id, including for a call that never reached that
 /// exemption because it omitted `mode`.
-fn resident_cycle_liveness_passed(rt: &OrbitRuntime, tool_context: &ToolContext) -> bool {
+fn resident_cycle_liveness_passed(rt: &Stored, tool_context: &ToolContext) -> bool {
     tool_context
         .orbit_host
         .as_ref()

@@ -15,6 +15,7 @@ use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
 use crate::app::task::AutoEffortSubject;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, seeded_crew_ticket};
 
@@ -33,7 +34,7 @@ pub(super) fn resolve_reviewer_crew(
     base: &str,
     head: &str,
 ) -> Result<ReviewGateReviewer, OrbitError> {
-    let run = crate::app::run::get_job_run_backend(runtime, &context.run_id)?;
+    let run = crate::app::run::get_job_run_backend(runtime.stored(), &context.run_id)?;
     let run_input = run.and_then(|run| run.input).unwrap_or(Value::Null);
     let allowlist = runtime.crew_allowlist_from_input(&run_input)?;
     if !admission.crew_pool.is_empty() {
@@ -194,7 +195,7 @@ pub(super) fn held_reviewer(reviewer: &ReviewerIdentity) -> ReviewGateReviewer {
 }
 
 pub(in crate::app::review::gate) fn reviewer_identity(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
     reviewer: &ReviewGateReviewer,
 ) -> Result<ReviewerIdentity, OrbitError> {
@@ -218,7 +219,7 @@ pub(in crate::app::review::gate) fn reviewer_identity(
 /// next candidate is a new review. This does not reserve an attempt, load Git
 /// objects or write a manifest.
 pub(super) fn preflight_budget(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     context: &GateContext,
 ) -> Result<ReviewGateAdmissionOutput, OrbitError> {
     let lineage = context.lineage_key();

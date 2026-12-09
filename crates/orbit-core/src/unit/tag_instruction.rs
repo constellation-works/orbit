@@ -227,7 +227,7 @@ pub(crate) fn tag_instructions_for_activity(
     let Some(task_id) = singular_task_id_from_input(input) else {
         return Ok(Vec::new());
     };
-    let tags = task::get_task(rt, task_id)
+    let tags = task::get_task(rt.stored(), task_id)
         .map_err(TagInstructionFailure::Store)?
         .tags;
     let selected = match claimed_tag_instructions(rt) {

@@ -49,7 +49,8 @@ fn split_filing_with_allow_missing_context_grants_the_exact_destination() {
     .task;
     assert_eq!(filed.context_files, vec![NEW_MODULE.to_string()]);
 
-    let state = task::context_creation_state(&runtime, &filed).expect("read creation grant");
+    let state =
+        task::context_creation_state(runtime.stored(), &filed).expect("read creation grant");
     assert!(
         matches!(&state, ContextCreationState::Current(grant) if grant.selectors == vec![NEW_MODULE.to_string()]),
         "expected a current grant for {NEW_MODULE}, got {state:?}"

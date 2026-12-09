@@ -12,6 +12,7 @@ use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 
 use crate::app::task::EngineHostPort;
+use crate::runtime::Stored;
 use crate::{OrbitError, OrbitRuntime};
 
 /// Inspect declared reclaimable paths without reconciling or writing state.
@@ -78,7 +79,7 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
                     reports = ?result.reports, "admission reclaimed oldest kept worktree output");
                 if result.bytes_reclaimed > 0
                     && let Err(error) = crate::app::run::record_pipeline_audit(
-                        rt,
+                        rt.stored(),
                         "worktree.reclaim",
                         Some(&run.run_id),
                         None,
@@ -162,7 +163,7 @@ pub(crate) fn worktree_gc_task_lookup(
     task_id: &str,
 ) -> WorktreeGcTaskLookup {
     let Some(owner_machine) = rt.role().replica_owner() else {
-        return worktree_gc_local_task_lookup(rt, task_id);
+        return worktree_gc_local_task_lookup(rt.stored(), task_id);
     };
     // Uninitialized legacy runtimes allocate under ORB. Registered runtime
     // composition keeps the allocator and machine identity in agreement.
@@ -171,7 +172,7 @@ pub(crate) fn worktree_gc_task_lookup(
         return WorktreeGcTaskLookup::TaskPrefixUnroutable;
     };
     if prefix == local_prefix {
-        return worktree_gc_local_task_lookup(rt, task_id);
+        return worktree_gc_local_task_lookup(rt.stored(), task_id);
     }
     let Some(transport) = rt.drain_owner_transport() else {
         return WorktreeGcTaskLookup::NoOwnerRoute(
@@ -196,7 +197,7 @@ pub(crate) fn worktree_gc_task_lookup(
         "fields": ["status", "pr_status", "updated_at"],
     });
     let (route, answer) = if holder == owner_machine {
-        let Some(selector) = worktree_gc_owner_selector(rt, owner_machine, run_id) else {
+        let Some(selector) = worktree_gc_owner_selector(rt.stored(), owner_machine, run_id) else {
             return WorktreeGcTaskLookup::NoOwnerRoute(
                 "this replica checkout is not a registered workspace and the run holds no \
                  claim naming its owner; register it with `orbit workspace init --role \
@@ -271,7 +272,7 @@ pub(crate) fn worktree_gc_task_lookup(
     }
 }
 
-fn worktree_gc_local_task_lookup(rt: &OrbitRuntime, task_id: &str) -> WorktreeGcTaskLookup {
+fn worktree_gc_local_task_lookup(rt: &Stored, task_id: &str) -> WorktreeGcTaskLookup {
     // Read the store directly: get_task can route through a managed
     // worker's coordinator, which is not the authority for local ids.
     match rt.stores().tasks().get_task(task_id) {
@@ -298,18 +299,14 @@ fn worktree_gc_local_task_lookup(rt: &OrbitRuntime, task_id: &str) -> WorktreeGc
 
 /// Scope for memoizing owner lookups during one worktree GC sweep.
 /// Different claimed leaves can belong to different owner destinations.
-pub(crate) fn worktree_gc_task_lookup_scope(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
-    let Some(owner_machine) = rt.role().replica_owner() else {
+pub(crate) fn worktree_gc_task_lookup_scope(rt: &Stored, run_id: &str) -> Option<String> {
+    let Some(owner_machine) = rt.base().role().replica_owner() else {
         return Some("local".to_string());
     };
     worktree_gc_owner_selector(rt, owner_machine, run_id)
 }
 
-fn worktree_gc_owner_selector(
-    rt: &OrbitRuntime,
-    owner_machine: &str,
-    run_id: &str,
-) -> Option<String> {
+fn worktree_gc_owner_selector(rt: &Stored, owner_machine: &str, run_id: &str) -> Option<String> {
     let claim_selector = match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(record) => record.map(|record| record.destination.selector),
         Err(error) => {
@@ -323,7 +320,8 @@ fn worktree_gc_owner_selector(
         }
     };
     claim_selector.or_else(|| {
-        rt.workspace_runtime_binding()
+        rt.base()
+            .workspace_runtime_binding()
             .map(|binding| format!("{owner_machine}/{}", binding.logical_workspace_id))
     })
 }
@@ -332,7 +330,7 @@ fn worktree_gc_owner_selector(
 /// [ORB-16385]. The follower may still owe the owner the leaf's delivery,
 /// so a parked task's age does not license removing its worktree. A
 /// claim admission that cannot be read counts as live.
-pub(crate) fn worktree_gc_live_claim(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
+pub(crate) fn worktree_gc_live_claim(rt: &Stored, run_id: &str) -> Option<String> {
     match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(Some(record))
             if !matches!(
@@ -358,7 +356,7 @@ pub(crate) fn worktree_gc_live_claim(rt: &OrbitRuntime, run_id: &str) -> Option<
 /// obsolete settlement was never accepted; both still need the owner's
 /// task status to decide eligibility. Read without creating the pull
 /// schema, so a workspace that never pulled reads nothing.
-pub(crate) fn worktree_gc_settled_claim(rt: &OrbitRuntime, run_id: &str) -> Option<String> {
+pub(crate) fn worktree_gc_settled_claim(rt: &Stored, run_id: &str) -> Option<String> {
     let record = match rt.stores().jobs().local_pull_for_run(run_id) {
         Ok(record) => record?,
         Err(error) => {

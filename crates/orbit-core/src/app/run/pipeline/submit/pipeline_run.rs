@@ -128,7 +128,7 @@ pub fn submit_job_run(
         },
     );
     crate::app::run::pipeline::admission::record_submission_audit(
-        rt,
+        rt.stored(),
         &job_name,
         &input,
         None,
@@ -211,7 +211,7 @@ pub(crate) fn submit_automation_pipeline_run(
         .with_trigger(trigger),
     );
     crate::app::run::pipeline::admission::record_submission_audit(
-        rt,
+        rt.stored(),
         job_name,
         &input,
         None,
@@ -245,7 +245,7 @@ pub(crate) fn submit_pipeline_run_with_trigger(
     );
 
     crate::app::run::pipeline::admission::record_submission_audit(
-        rt,
+        rt.stored(),
         job_name,
         &input,
         priority,
@@ -278,7 +278,7 @@ pub(crate) fn submit_child_pipeline_run(
     );
 
     crate::app::run::pipeline::admission::record_submission_audit(
-        rt,
+        rt.stored(),
         job_name,
         &input,
         priority,

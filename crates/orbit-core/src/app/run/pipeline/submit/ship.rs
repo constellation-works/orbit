@@ -243,7 +243,7 @@ pub fn submit_ship_run(
     if ignore_dependency_delivery && !task_ids.is_empty() {
         input["dependency_delivery"] = json!("ignore");
     }
-    crate::app::port::JobReview(rt).admit_review_request(
+    crate::app::port::JobReview(rt.stored()).admit_review_request(
         &mut input,
         review,
         mode == crate::app::run::ShipMode::Local,
@@ -267,7 +267,7 @@ pub fn submit_ship_run(
             !operator_override,
         )?;
         if operator_override {
-            let hold = task::schedule_hold(rt, &task)?;
+            let hold = task::schedule_hold(rt.stored(), &task)?;
             let gates =
                 crate::app::port::JobAdmission(rt).operator_overridden_gates(&task, hold.is_some());
             if !gates.is_empty() {
@@ -330,7 +330,7 @@ pub fn submit_ship_run(
         {
             return Err(OrbitError::InvalidInput(format!(
                 "explicit ship task '{task_id}' is routed to local-only delivery: {}",
-                crate::app::port::JobReview(rt).local_route_review_refusal(layer)
+                crate::app::port::JobReview(rt.stored()).local_route_review_refusal(layer)
             )));
         }
     }
@@ -351,7 +351,7 @@ pub fn submit_ship_run(
     let overrider = actor.unwrap_or(&rt.actor().label).to_string();
     for (task_id, not_before, gates) in &overridden {
         if let Some(not_before) = not_before {
-            task::record_schedule_override(rt, task_id, *not_before, &overrider)?;
+            task::record_schedule_override(rt.stored(), task_id, *not_before, &overrider)?;
         }
         crate::app::port::JobAdmission(rt).record_readiness_override(task_id, gates, &overrider)?;
     }
@@ -432,7 +432,7 @@ pub fn submit_workspace_auto_run(
     if request.strict_containment {
         input["__worker_containment_strict"] = json!(true);
     }
-    crate::app::port::JobReview(rt).admit_review_request(
+    crate::app::port::JobReview(rt.stored()).admit_review_request(
         &mut input,
         request.review,
         rt.automatic_delivery_ship_mode() == crate::app::run::ShipMode::Local,
@@ -447,7 +447,7 @@ pub fn submit_workspace_auto_run(
         request.trigger,
     )?;
     // [ORB-25965] A hand start lifts a pause; it changes nothing else.
-    crate::app::run::record_drain_start_intent(rt, trigger);
+    crate::app::run::record_drain_start_intent(rt.stored(), trigger);
     Ok(submitted)
 }
 

@@ -105,8 +105,10 @@ impl App for AttentionApp {
                 AttentionVerb::Query,
                 input,
                 |runtime, input, caller| {
-                    let resident_scope =
-                        resident::resident_cycle_attention_scope(runtime, caller.run_id.as_deref());
+                    let resident_scope = resident::resident_cycle_attention_scope(
+                        runtime.stored(),
+                        caller.run_id.as_deref(),
+                    );
                     let mint = input.get("wait_grant").and_then(Value::as_bool) == Some(true);
                     query::attention_query(runtime, input, &caller.session, resident_scope.as_ref())
                         .and_then(|response| {

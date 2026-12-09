@@ -18,14 +18,12 @@ use super::task_type::{task_type_pool_route, type_pool_candidates};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{CreationCrewAssignment, CrewCandidate};
+use crate::runtime::Stored;
 use crate::runtime::run_input::non_empty;
 
 /// Recover legacy assignment provenance only from the latest assignment
 /// that names the current crew. Missing evidence preserves an explicit pin.
-pub(crate) fn task_crew_source(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<Option<CrewSource>, OrbitError> {
+pub(crate) fn task_crew_source(rt: &Stored, task: &Task) -> Result<Option<CrewSource>, OrbitError> {
     if task.crew_source.is_some() {
         return Ok(task.crew_source.clone());
     }
@@ -60,10 +58,11 @@ pub(crate) fn rerate_task_crew(
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     // A task assigned to a human crew keeps it: no re-rate draws it onto
     // an agent.
-    if rt.is_human_crew(task.crew.as_deref()) || task_crew_has_admitted_delivery(rt, task)? {
+    if rt.is_human_crew(task.crew.as_deref()) || task_crew_has_admitted_delivery(rt.stored(), task)?
+    {
         return Ok(None);
     }
-    let Some(source) = task_crew_source(rt, task)? else {
+    let Some(source) = task_crew_source(rt.stored(), task)? else {
         return Ok(None);
     };
     let assigned_tier = source
@@ -194,7 +193,7 @@ pub(crate) fn creation_crew_assignment(
     }
     let required =
         crate::unit::host_label::effective_task_host_labels(rt.base(), tags, requires_labels);
-    let task_os = label_narrowed_os(rt, TaskOsRequirement::from_tags(tags), &required);
+    let task_os = label_narrowed_os(rt.stored(), TaskOsRequirement::from_tags(tags), &required);
     if let Some(route) = task_type_pool_route(rt, complexity, tags, context_files)
         && let Some((candidates, _)) =
             type_pool_candidates(rt, &route, PoolHost::Serving(&task_os))?
@@ -248,7 +247,7 @@ pub(crate) fn creation_crew_assignment(
     // draw, and waits for that follower. An explicit crew is returned
     // above and is never replaced.
     let declared = rt.declared_executor_host_os()?;
-    if !task::crew_runs_on_serving_host(rt, &default, &declared) {
+    if !task::crew_runs_on_serving_host(rt.stored(), &default, &declared) {
         return Ok(None);
     }
     Ok(Some(CreationCrewAssignment {
@@ -263,7 +262,7 @@ pub(crate) fn creation_crew_assignment(
 /// with no label, invalid tags, or no carrier of a known OS keeps its
 /// tag requirement.
 fn label_narrowed_os(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_os: TaskOsRequirement,
     requires_labels: &[String],
 ) -> TaskOsRequirement {

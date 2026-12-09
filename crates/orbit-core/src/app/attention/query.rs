@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{host, provider_source, runtime_source, source};
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
@@ -134,7 +135,7 @@ impl AttentionQueryExec<'_> {
             || !scope.is_federated()
             || runtime.workspace_catalog().is_none()
         {
-            Some(attention_local_workspace(runtime)?)
+            Some(attention_local_workspace(runtime.stored())?)
         } else {
             None
         };
@@ -412,19 +413,19 @@ impl AttentionQueryExec<'_> {
     }
 }
 
-fn attention_local_workspace(runtime: &OrbitRuntime) -> Result<AttentionWorkspace, OrbitError> {
-    let id = match runtime.workspace_runtime_binding() {
+fn attention_local_workspace(runtime: &Stored) -> Result<AttentionWorkspace, OrbitError> {
+    let id = match runtime.base().workspace_runtime_binding() {
         Some(binding) => binding.logical_workspace_id.clone(),
-        None => runtime.workspace_id()?,
+        None => runtime.base().workspace_id()?,
     };
     let name = if let Some(catalog) = runtime.workspace_catalog() {
         catalog
             .resolve_scope(&WorkspaceScope::Selectors(vec![id.clone()]))?
             .first()
             .map(|target| target.name.clone())
-            .unwrap_or_else(|| runtime.workspace_label())
+            .unwrap_or_else(|| runtime.base().workspace_label())
     } else {
-        runtime.workspace_label()
+        runtime.base().workspace_label()
     };
     Ok(AttentionWorkspace::local(id, name))
 }

@@ -9,7 +9,7 @@ use orbit_types::workflow::{
     DrainPassObservation, DrainPassOutcome, PullAdmissionFit, PullBreaker, ResourceThrottle,
 };
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::distributed::{OwnerAnswer, PullPassRecord, RefusedPullSettlement};
 use crate::unit::pull_drain::drain::{BreakerGate, PullDrain};
 
@@ -81,7 +81,7 @@ impl PullPass<'_> {
 /// Preserve the cause before the engine terminalizes the drain. Its outbox
 /// remains available to leaf workers and later settlement-only passes.
 pub(super) fn protocol_skew_failure(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     run_id: &str,
     throttle: Option<orbit_types::workflow::ResourceThrottle>,
@@ -126,7 +126,7 @@ fn refusal_code(refusal: &str) -> String {
 /// Record the drain's failure breaker as this pass left it; `None` closes it
 /// [ORB-15639].
 pub(super) fn record_breaker(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     breaker: Option<&PullBreaker>,
 ) -> Result<(), OrbitError> {
@@ -143,7 +143,7 @@ pub(super) fn record_breaker(
 /// Record what the drain's host load forecast last had room for; `None`
 /// clears it once nothing is forecast.
 pub(super) fn record_admission_fit(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     fit: Option<&PullAdmissionFit>,
 ) -> Result<(), OrbitError> {

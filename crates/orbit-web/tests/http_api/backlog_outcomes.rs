@@ -353,7 +353,7 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
                     .collect();
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: done_at - Duration::hours(1) - Duration::minutes(minutes),
@@ -456,7 +456,7 @@ fn whole_forecast_baseline_scores_without_filling_withheld_adjusted_totals() {
             let store = |when, result: Value| {
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: when,
@@ -1038,7 +1038,9 @@ fn stored_task_forecasts_count_failed_attempts_and_score_like_measures() {
             let cohort = &response["forecast"];
             assert_eq!(cohort["tasks"], 1, "{response}");
             let simulated = prediction(&response, &queued);
-            let stored = backlog_forecasts(&fixture.runtime, 1).unwrap().remove(0);
+            let stored = backlog_forecasts(fixture.runtime.stored(), 1)
+                .unwrap()
+                .remove(0);
             assert_eq!(stored.model_version, 25);
             let tasks: Value = serde_json::from_str(&stored.tasks_json).unwrap();
             let task = &tasks[0]["forecast"];
@@ -1095,7 +1097,7 @@ fn stored_task_forecasts_count_failed_attempts_and_score_like_measures() {
                 let tasks = json!([{"id": retried, "complexity": "medium", "forecast": forecast}]);
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: forecast_at - Duration::minutes(minutes),
@@ -1270,7 +1272,7 @@ fn mature_model10_cohort_keeps_retry_slot_hours_outside_the_sample_window() {
                 }]);
                 assert!(
                     record_backlog_forecast(
-                        &fixture.runtime,
+                        fixture.runtime.stored(),
                         StoredBacklogForecast {
                             workspace_id: String::new(),
                             forecast_at: at,
@@ -1386,7 +1388,7 @@ fn calibrated_origin_with_unmeasured_fix(
     });
     assert!(
         record_backlog_forecast(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             StoredBacklogForecast {
                 workspace_id: String::new(),
                 forecast_at: at - Duration::hours(2),

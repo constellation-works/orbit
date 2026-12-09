@@ -11,6 +11,7 @@ use super::reconcile::ReconcilePass;
 use super::types::JobRunListParams;
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainLeafPort;
+use crate::runtime::Stored;
 
 pub fn job_history(rt: &OrbitRuntime, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();
@@ -38,9 +39,9 @@ pub fn list_job_runs(
     ensure_listable_job(rt, params.job_id.as_deref())?;
 
     let query = job_run_query(params);
-    let runs = list_job_runs_filtered_backend(rt, &query)?;
+    let runs = list_job_runs_filtered_backend(rt.stored(), &query)?;
     if super::reconcile::reconcile_job_run_records_with_pass(rt, &runs, &mut pass)? > 0 {
-        list_job_runs_filtered_backend(rt, &query)
+        list_job_runs_filtered_backend(rt.stored(), &query)
     } else {
         Ok(runs)
     }
@@ -50,7 +51,7 @@ pub fn show_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitErro
     let run = show_job_run_without_drain_leaf_settlement(rt, run_id)?;
     // [ORB-23198] A drain's leaf can end after the drain's last admission
     // pass; this reconciling read records it terminal on the dispatch.
-    crate::app::port::JobDrainLeaf(rt).record_finished_drain_leaves(&run);
+    crate::app::port::JobDrainLeaf(rt.stored()).record_finished_drain_leaves(&run);
     Ok(run)
 }
 
@@ -61,9 +62,9 @@ pub fn show_job_run_without_drain_leaf_settlement(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<JobRun, OrbitError> {
-    let run = show_job_run_observed(rt, run_id)?;
+    let run = show_job_run_observed(rt.stored(), run_id)?;
     Ok(if super::reconcile::reconcile_stale_job_run(rt, &run)? {
-        show_job_run_observed(rt, run_id)?
+        show_job_run_observed(rt.stored(), run_id)?
     } else {
         run
     })
@@ -81,7 +82,7 @@ pub fn show_job_run_without_drain_leaf_settlement(
 /// record. Keep their effort unknown, never reconstruct it from audit or
 /// current crew settings.
 pub fn activity_invocation_evidence(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<Vec<ActivityInvocationEvidence>, OrbitError> {
     Ok(crate::runtime::invocation_records(
@@ -125,15 +126,12 @@ pub fn list_job_runs_observed(
     params: JobRunListParams,
 ) -> Result<Vec<JobRun>, OrbitError> {
     ensure_listable_job(rt, params.job_id.as_deref())?;
-    list_job_runs_filtered_backend(rt, &job_run_query(params))
+    list_job_runs_filtered_backend(rt.stored(), &job_run_query(params))
 }
 
 /// [`count_job_runs`] without its stale-run reconciliation, for the
 /// same no-mutation readers as [`list_job_runs_observed`].
-pub fn count_job_runs_observed(
-    rt: &OrbitRuntime,
-    params: JobRunListParams,
-) -> Result<u64, OrbitError> {
+pub fn count_job_runs_observed(rt: &Stored, params: JobRunListParams) -> Result<u64, OrbitError> {
     rt.stores()
         .jobs()
         .count_job_runs_filtered(&job_run_query(params))
@@ -141,7 +139,7 @@ pub fn count_job_runs_observed(
 
 /// [`show_job_run`] without its stale-run reconciliation; see
 /// [`list_job_runs_observed`].
-pub fn show_job_run_observed(rt: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitError> {
+pub fn show_job_run_observed(rt: &Stored, run_id: &str) -> Result<JobRun, OrbitError> {
     get_job_run_backend(rt, run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))
 }
@@ -153,10 +151,7 @@ pub fn show_job_run_observed(rt: &OrbitRuntime, run_id: &str) -> Result<JobRun, 
 /// limited to the task keys the run list labels from. Missing ids are
 /// omitted. This does not reconcile; a non-terminal child still needs
 /// [`show_job_run`] so a dead leaf is not shown as running.
-pub fn get_job_runs_by_id(
-    rt: &OrbitRuntime,
-    run_ids: &[String],
-) -> Result<Vec<JobRun>, OrbitError> {
+pub fn get_job_runs_by_id(rt: &Stored, run_ids: &[String]) -> Result<Vec<JobRun>, OrbitError> {
     rt.stores().jobs().get_job_runs_by_id(run_ids)
 }
 
@@ -164,7 +159,7 @@ pub fn get_job_runs_by_id(
 fn ensure_listable_job(rt: &OrbitRuntime, job_id: Option<&str>) -> Result<(), OrbitError> {
     if let Some(job_id) = job_id
         && let Err(error) = crate::app::run::load_v2_job_asset_by_name(rt, job_id)
-        && list_job_history_backend(rt, job_id)?.is_empty()
+        && list_job_history_backend(rt.stored(), job_id)?.is_empty()
     {
         return Err(error);
     }
@@ -175,14 +170,14 @@ fn ensure_listable_job(rt: &OrbitRuntime, job_id: Option<&str>) -> Result<(), Or
 // reconcile helpers that share ReconcilePass live in reconcile.rs.
 
 pub(super) fn list_job_history_backend(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     job_id: &str,
 ) -> Result<Vec<JobRun>, OrbitError> {
     rt.stores().jobs().list_job_runs(job_id)
 }
 
 pub(super) fn list_job_runs_filtered_backend(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     query: &JobRunQuery,
 ) -> Result<Vec<JobRun>, OrbitError> {
     rt.stores().jobs().list_job_runs_filtered(query)
@@ -209,17 +204,14 @@ pub fn list_job_run_durations(
         .list_job_run_durations_filtered(&job_run_query(params))
 }
 
-pub(crate) fn get_job_run_backend(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<Option<JobRun>, OrbitError> {
+pub(crate) fn get_job_run_backend(rt: &Stored, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
     rt.stores().jobs().get_job_run(run_id)
 }
 
 /// Only the run's lifecycle state, for polls that must not hydrate
 /// steps, input or pipeline state.
 pub(crate) fn get_job_run_state_backend(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::JobRunState>, OrbitError> {
     rt.stores().jobs().get_job_run_state(run_id)

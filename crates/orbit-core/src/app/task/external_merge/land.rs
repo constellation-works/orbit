@@ -20,6 +20,7 @@ use super::entry::settle_externally_merged_task_as;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskReviewPort, TaskWorkspaceAutoPort};
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
 /// How long a landing waits while GitHub reports mergeability `UNKNOWN`.
@@ -142,7 +143,7 @@ pub(crate) fn open_recorded_pull_requests(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Vec<u64>, OrbitError> {
-    let recorded = recorded_pull_requests(rt, task);
+    let recorded = recorded_pull_requests(rt.stored(), task);
     if recorded.is_empty() {
         return Ok(Vec::new());
     }
@@ -166,20 +167,20 @@ pub fn land_task_pull_request(
     actor: Option<&str>,
 ) -> Result<TaskPullRequestLanding, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if task.status != TaskStatus::Review {
         return Err(landing_refused(
             id,
             format_args!("it is '{}'; only a task in review lands", task.status),
         ));
     }
-    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let candidate =
         settlement_candidate(rt, task, &carried).map_err(|reason| landing_refused(id, reason))?;
     if let Some(handoff) = &candidate.revoked {
         return Err(landing_refused(id, handoff.handoff_landing_refusal()));
     }
-    task::ensure_mutation_proposals_applied(rt, &candidate.task)
+    task::ensure_mutation_proposals_applied(rt.stored(), &candidate.task)
         .map_err(|error| landing_refused(id, error))?;
 
     let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)? {
@@ -251,7 +252,7 @@ pub(crate) fn preflight_handoff_landing(
     let candidate = settlement_candidate(
         rt,
         task.clone(),
-        &crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?,
+        &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
     )
     .map_err(|reason| landing_refused(&task.id, reason))?;
     if candidate.revoked.is_some() {
@@ -270,7 +271,7 @@ pub(crate) fn preflight_handoff_landing(
             &task.id,
         )
         || !delivers_candidate(
-            rt,
+            rt.stored(),
             &candidate,
             pr.number,
             &pr.author,
@@ -283,8 +284,8 @@ pub(crate) fn preflight_handoff_landing(
             "the handoff pull request is not its delivery into its target branch",
         ));
     }
-    task::ensure_mutation_proposals_applied(rt, task)?;
-    task::ensure_resolves_are_workspace_local(rt, task)?;
+    task::ensure_mutation_proposals_applied(rt.stored(), task)?;
+    task::ensure_resolves_are_workspace_local(rt.stored(), task)?;
     Ok(())
 }
 
@@ -320,7 +321,14 @@ pub(super) fn open_delivery_pull_request(
                 &pull.head_branch,
                 &pull.body,
                 id,
-            ) && delivers_candidate(rt, candidate, pull.number, &pull.author, base, &authors)
+            ) && delivers_candidate(
+                rt.stored(),
+                candidate,
+                pull.number,
+                &pull.author,
+                base,
+                &authors,
+            )
         });
         let Some(target_branch) = target_branch else {
             return Err(landing_refused(
@@ -379,7 +387,7 @@ pub(super) fn merge_delivery_pull_request(
     if blockers.conflicting {
         return Ok(DeliveryMergeOutcome::Conflicting);
     }
-    let task = task::get_task(rt, id)?;
+    let task = task::get_task(rt.stored(), id)?;
     if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(
         &task,
         Some(&blockers.head_sha),
@@ -387,7 +395,8 @@ pub(super) fn merge_delivery_pull_request(
     )? {
         return Ok(DeliveryMergeOutcome::ReviewNotSettled);
     }
-    let refreshed_head = head_is_refreshed_past_reviewed_commit(rt, &task, &blockers.head_sha)?;
+    let refreshed_head =
+        head_is_refreshed_past_reviewed_commit(rt.stored(), &task, &blockers.head_sha)?;
     let require_passed_check = require_passed_check || refreshed_head;
     if !blockers.failed_required_checks.is_empty()
         || !blockers.pending_required_checks.is_empty()
@@ -414,7 +423,7 @@ pub(super) fn merge_delivery_pull_request(
         number,
     );
     match super::audited_forge_merge(
-        rt,
+        rt.stored(),
         forge,
         &repo_root,
         number,
@@ -435,7 +444,7 @@ pub(super) fn merge_delivery_pull_request(
 /// differs from `head_sha` (meaning `head_sha` is a refreshed head on
 /// which required checks must explicitly pass before landing).
 fn head_is_refreshed_past_reviewed_commit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     head_sha: &str,
 ) -> Result<bool, OrbitError> {

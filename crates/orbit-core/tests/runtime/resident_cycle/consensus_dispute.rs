@@ -435,13 +435,17 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         ("dr-kept-election-typed", "resting"),
     ] {
         let task_id = request(&peers[1], id).task_id;
-        let history_before = task::get_task_history(&peers[1], &task_id).unwrap().len();
+        let history_before = task::get_task_history(peers[1].stored(), &task_id)
+            .unwrap()
+            .len();
         let refused = task::reverse_decision_answer(&operator, id, "human:fixture")
             .unwrap_err()
             .to_string();
         assert!(refused.contains("nothing was changed"), "{refused}");
         assert!(refused.contains("incumbent"), "{refused}");
-        let history_after = task::get_task_history(&peers[1], &task_id).unwrap().len();
+        let history_after = task::get_task_history(peers[1].stored(), &task_id)
+            .unwrap()
+            .len();
         assert_eq!(history_after, history_before);
         let after = request(&peers[1], id);
         assert_eq!(after.state, DecisionRequestState::Answered);
@@ -1131,8 +1135,8 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
 
     // The operator only gets it once a full leader interval has run from the
     // dispute, not from the original raise.
-    let task = task::get_task(&peers[0], &requester).unwrap();
-    let history = task::get_task_history(&peers[0], &requester).unwrap();
+    let task = task::get_task(peers[0].stored(), &requester).unwrap();
+    let history = task::get_task_history(peers[0].stored(), &requester).unwrap();
     let disputed_at = disputed.consensus_disputes()[0].at;
     let window = Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS);
     assert!(disputed_at < original_expiry && original_expiry < disputed_at + window);

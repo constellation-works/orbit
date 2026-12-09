@@ -10,7 +10,7 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState};
 use std::sync::Arc;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 pub use orbit_store::contract::TaskChangeStamp;
 
@@ -54,8 +54,8 @@ impl RunStateStamp {
 /// While the registry is unchanged this is the same `Arc` as the previous
 /// successful read, so a watcher can skip rebuilding its comparison. A
 /// failed read leaves that previous snapshot with the caller.
-pub fn task_change_stamps(rt: &OrbitRuntime) -> Result<Arc<Vec<TaskChangeStamp>>, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+pub fn task_change_stamps(rt: &Stored) -> Result<Arc<Vec<TaskChangeStamp>>, OrbitError> {
+    if !rt.task().reads_visible() {
         return Ok(Arc::new(Vec::new()));
     }
     rt.stores().tasks().task_change_stamps()
@@ -66,7 +66,7 @@ pub fn task_change_stamps(rt: &OrbitRuntime) -> Result<Arc<Vec<TaskChangeStamp>>
 /// at or after `since`. A run's state change stamps that activity, so a
 /// watcher that reads from its previous read's time sees each change.
 pub fn run_state_stamps(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     since: DateTime<Utc>,
 ) -> Result<Vec<RunStateStamp>, OrbitError> {
     let jobs = rt.stores().jobs();
@@ -92,10 +92,7 @@ pub fn run_state_stamps(
 }
 
 /// One run's current stamp, `None` once it is gone.
-pub fn run_state_stamp(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<Option<RunStateStamp>, OrbitError> {
+pub fn run_state_stamp(rt: &Stored, run_id: &str) -> Result<Option<RunStateStamp>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()

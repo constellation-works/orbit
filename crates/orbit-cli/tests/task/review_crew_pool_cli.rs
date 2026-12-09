@@ -54,7 +54,7 @@ fn minted_review(
     let runtime = open_runtime(&fixture);
     if let Some(provider) = limited_provider {
         orbit_core::runtime::record_provider_limit(
-            &runtime,
+            runtime.stored(),
             &ProviderLimitObservation {
                 provider: provider.into(),
                 account: None,

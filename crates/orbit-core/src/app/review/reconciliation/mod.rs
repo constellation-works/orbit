@@ -37,8 +37,8 @@ use orbit_types::workflow::handoff::AcceptedHandoff;
 use orbit_types::workflow::{ReconciliationOutcome, ReviewReconciliation};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task::HandoffPullRequest;
+use crate::runtime::Stored;
 
 pub(crate) use run::{prepare, settle, validate};
 pub(crate) use submit::reconcile_review;
@@ -62,11 +62,11 @@ enum Change {
 /// runs on every fresh read; an `Err` from it ends the update without a write.
 /// After the last failed write the final write error is returned.
 fn update_reconciliation(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     reconciliation_id: &str,
     mut change: impl FnMut(&mut ReviewReconciliation) -> Result<Change, OrbitError>,
 ) -> Result<ReviewReconciliation, OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     let store = runtime.sqlite_store()?;
     let mut last_error = None;
     for _ in 0..UPDATE_ATTEMPTS {
@@ -120,7 +120,7 @@ pub(super) fn safe_reconciliation_text(text: &str) -> String {
 /// Why a changed merged head cannot complete its task, or `None` when an
 /// accepted reconciliation binds exactly this observation.
 pub(crate) fn merged_head_completion_refusal(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &orbit_types::task::Task,
     accepted: &AcceptedHandoff,
     pull_request: &HandoffPullRequest,
@@ -128,7 +128,7 @@ pub(crate) fn merged_head_completion_refusal(
     let records = runtime.sqlite_store()?.read().and_then(|snapshot| {
         snapshot
             .review()
-            .reconciliations_for_task(&runtime.workspace_id()?, &task.id)
+            .reconciliations_for_task(&runtime.base().workspace_id()?, &task.id)
     })?;
     let digest = observe::task_digest(task)?;
     let matching: Vec<&ReviewReconciliation> = records

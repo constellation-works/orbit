@@ -261,7 +261,7 @@ pub(crate) fn auto_task_crew_candidates(
     {
         return Ok((candidates, source, reason));
     }
-    let crew_source = task_crew_source(rt, task)?;
+    let crew_source = task_crew_source(rt.stored(), task)?;
     let assigned = rt
         .crew_unless_retired(task.crew.as_deref())
         .and_then(non_empty)
@@ -269,7 +269,7 @@ pub(crate) fn auto_task_crew_candidates(
     if assigned && !crew_source.as_ref().is_some_and(CrewSource::is_automatic) {
         return Ok((candidates, source, reason));
     }
-    let refusals = pass_workspace_muse_model_refusals(rt)?;
+    let refusals = pass_workspace_muse_model_refusals(rt.stored())?;
     let mut excluded = BTreeSet::new();
     let mut keep = |candidate: &CrewCandidate| {
         if !refusals.rejects_crew_model(&candidate.crew) {
@@ -348,7 +348,7 @@ fn auto_task_crew_candidates_unresolved(
     {
         return Ok(result);
     }
-    let Some(source) = task_crew_source(rt, task)? else {
+    let Some(source) = task_crew_source(rt.stored(), task)? else {
         return Ok(result);
     };
     let pool = if source == CrewSource::Other(orbit_config::REVIEW_CREW_KEY.to_string()) {
@@ -372,7 +372,7 @@ fn auto_task_crew_candidates_unresolved(
     };
     let mut candidates =
         reresolve_auto_candidates(rt, candidates, &task_auto_effort_subject(task))?;
-    let hold = task::admission_provider_hold(rt, task);
+    let hold = task::admission_provider_hold(rt.stored(), task);
     let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     candidates.retain(|candidate| {
         hold.as_ref()
@@ -412,7 +412,8 @@ pub(crate) fn usage_pressure_redraw_view(
     {
         return Ok(None);
     }
-    let Some(source) = task_crew_source(rt, task)?.filter(|source| source.is_automatic()) else {
+    let Some(source) = task_crew_source(rt.stored(), task)?.filter(|source| source.is_automatic())
+    else {
         return Ok(None);
     };
     let mut redraw = task.clone();
@@ -474,7 +475,7 @@ pub(crate) fn claimed_leaf_redrawn_crew(
     {
         return Ok(None);
     }
-    let refusals = claimed_leaf_muse_model_refusals(rt, task_id, chrono::Utc::now())
+    let refusals = claimed_leaf_muse_model_refusals(rt.stored(), task_id, chrono::Utc::now())
         .unwrap_or_else(|error| {
             tracing::warn!(
                 task_id,
@@ -583,7 +584,7 @@ fn claimed_leaf_redraw(
     };
     let mut crews = reresolve_auto_candidates(rt, crews, &task_auto_effort_subject(&view))?;
     if type_source {
-        let hold = task::admission_provider_hold(rt, &view);
+        let hold = task::admission_provider_hold(rt.stored(), &view);
         let gate = task::provider_limit_gate(rt, now);
         crews.retain(|candidate| {
             hold.as_ref().is_none_or(|hold| {
@@ -707,7 +708,7 @@ fn unheld_task_crew_candidates_for(
             ))
         });
     }
-    let source = task_crew_source(rt, task)?;
+    let source = task_crew_source(rt.stored(), task)?;
     let pool_tier = source.as_ref().and_then(|source| source.pool_tier());
     let purpose_source = source.as_ref().and_then(|source| source.purpose());
     let type_source = source
@@ -945,7 +946,7 @@ pub(crate) fn inspection_capable_pool(
     let mut skipped = Vec::new();
     for tier in COMPLEXITIES.into_iter().skip_while(|each| *each != tier) {
         let (capable, unable) = partition_inspecting(
-            rt,
+            rt.stored(),
             configured_complexity_pool(rt, tier)?
                 .unwrap_or_default()
                 .into_iter()
@@ -973,7 +974,7 @@ pub(crate) fn inspection_capable_default_crew(
     tier: TaskComplexity,
 ) -> Result<Crew, OrbitError> {
     let crew = rt.resolve_crew_for_task(None, None)?;
-    if can_inspect(rt, &crew)? {
+    if can_inspect(rt.stored(), &crew)? {
         return Ok(crew);
     }
     Err(OrbitError::InvalidInput(format!(

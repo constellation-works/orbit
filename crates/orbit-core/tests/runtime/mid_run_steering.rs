@@ -112,7 +112,7 @@ impl Fixture {
             "human:operator".into(),
         )
         .unwrap();
-        task::get_task_comments(&self.runtime, &self.task)
+        task::get_task_comments(self.runtime.stored(), &self.task)
             .unwrap()
             .last()
             .unwrap()
@@ -121,7 +121,7 @@ impl Fixture {
 
     /// The `steering_delivered` events on the task, as their notes.
     fn deliveries(&self) -> Vec<Value> {
-        task::get_task_history(&self.runtime, &self.task)
+        task::get_task_history(self.runtime.stored(), &self.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "steering_delivered")
@@ -145,7 +145,7 @@ impl Fixture {
             None,
         )
         .unwrap();
-        task::get_task_comments(&self.runtime, &self.task)
+        task::get_task_comments(self.runtime.stored(), &self.task)
             .unwrap()
             .last()
             .unwrap()
@@ -202,7 +202,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
     let run = fx.run(None);
     let state_before = serde_json::to_string(&fx.state(&run)).unwrap();
     let task_before =
-        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap();
+        serde_json::to_string(&task::get_task(fx.runtime.stored(), &fx.task).unwrap()).unwrap();
 
     let off = serde_json::to_string(&fx.prompt(&run, "implement")).unwrap();
     assert_eq!(
@@ -211,7 +211,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
         "with steering off, building a prompt writes nothing to the run's state"
     );
     assert_eq!(
-        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
+        serde_json::to_string(&task::get_task(fx.runtime.stored(), &fx.task).unwrap()).unwrap(),
         task_before,
         "nor to the task"
     );
@@ -224,7 +224,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
     );
     assert!(fx.state(&run).steering_watermarks.contains_key(&fx.task));
     assert_eq!(
-        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
+        serde_json::to_string(&task::get_task(fx.runtime.stored(), &fx.task).unwrap()).unwrap(),
         task_before,
         "the watermark lives on the run, not the task"
     );
@@ -320,7 +320,7 @@ fn a_prompt_whose_run_has_no_state_fails_instead_of_dropping_the_watermark() {
     );
     assert!(refused.is_err(), "{refused:?}");
     assert!(
-        task::get_task_history(&fx.runtime, &fx.task)
+        task::get_task_history(fx.runtime.stored(), &fx.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "steering_delivered"),

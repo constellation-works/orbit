@@ -24,6 +24,7 @@ use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// What one fulfilment tick did.
 #[derive(Debug, Default)]
@@ -131,7 +132,7 @@ pub fn run_review_evidence_fulfilment_tick(
     // In-progress evidence-only holds first, then a blocked review that
     // asked an owner question and still owes its Linux host tests.
     let mut tasks = task::list_tasks_filtered(
-        rt,
+        rt.stored(),
         Some(TaskStatus::InProgress),
         None,
         None,
@@ -140,7 +141,7 @@ pub fn run_review_evidence_fulfilment_tick(
         None,
     )?;
     tasks.extend(task::list_tasks_filtered(
-        rt,
+        rt.stored(),
         Some(TaskStatus::Blocked),
         None,
         None,
@@ -165,7 +166,7 @@ pub fn run_review_evidence_fulfilment_tick(
             }
         };
         let key = hold_key(&hold);
-        let Some(attempt) = next_fulfilment_attempt(rt, task.id.as_str(), &key)? else {
+        let Some(attempt) = next_fulfilment_attempt(rt.stored(), task.id.as_str(), &key)? else {
             continue;
         };
         let input = json!({
@@ -207,7 +208,7 @@ pub fn run_review_evidence_fulfilment_tick(
 /// every attempt. A run that ended without recording an outcome (its
 /// worker died or was interrupted) counts as an attempt, not a decision.
 fn next_fulfilment_attempt(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     key: &str,
 ) -> Result<Option<usize>, OrbitError> {
@@ -247,17 +248,17 @@ pub(super) fn fulfilable_hold(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Result<Option<ReviewEvidenceHold>, OrbitError> {
-    let Some(hold) = evidence_hold(runtime, &task.id)? else {
+    let Some(hold) = evidence_hold(runtime.stored(), &task.id)? else {
         return Ok(None);
     };
     if hold.requirements.is_empty()
         || !hold.requirements.iter().all(owner_fulfils)
-        || evidence_ready(runtime, &task.id, &hold)?
+        || evidence_ready(runtime.stored(), &task.id, &hold)?
     {
         return Ok(None);
     }
     let current = match task.status {
-        TaskStatus::InProgress => hold_is_current(runtime, task, &hold)?,
+        TaskStatus::InProgress => hold_is_current(runtime.stored(), task, &hold)?,
         // [ORB-29978] The review blocked on an owner question. The Linux
         // host tests are still owed and run while that decision is open.
         TaskStatus::Blocked => {

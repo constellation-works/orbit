@@ -19,7 +19,7 @@ fn system_writes_cannot_borrow_the_operator_for_history() {
         crate::ActorIdentity::human("human:daniel"),
     );
     let runtime = &gated.fixture.runtime;
-    let before = task::get_task_history(runtime, &gated.task_id).expect("history");
+    let before = task::get_task_history(runtime.stored(), &gated.task_id).expect("history");
     task::update_task_as_system(
         runtime,
         &gated.task_id,
@@ -30,7 +30,7 @@ fn system_writes_cannot_borrow_the_operator_for_history() {
         Some(gated.run_id),
     )
     .expect("system edit");
-    let history = task::get_task_history(runtime, &gated.task_id).expect("history");
+    let history = task::get_task_history(runtime.stored(), &gated.task_id).expect("history");
     assert_eq!(&history[..before.len()], before.as_slice());
     assert_eq!(history.len(), before.len() + 1);
     assert_eq!(history[before.len()].event, "renamed");

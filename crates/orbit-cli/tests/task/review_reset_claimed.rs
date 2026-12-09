@@ -526,7 +526,7 @@ fn seed_follower_run(
     let worktree = json!({"checkpoint": "worktree"});
     state.record_step(0, JobRunState::Success, Some(worktree.clone()), None);
     state.record_pipeline_output("worktree", worktree);
-    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), RUN_ID, &state).unwrap();
 }
 
 /// Move the failed leaf's pull admission to `phase`.

@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{ChildPipelineAdmission, ChildSubmission};
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::ALLOWED_CREWS_INPUT_KEY;
 
 /// The pull-drain run-input key marking the owner's own repair pull.
@@ -68,7 +69,7 @@ pub(crate) struct OwnerRepairDrain<'a> {
 /// Whether `request` is this owner's own repair pull: a local caller
 /// whose run is a pull drain this host's drain started for a repair.
 pub(crate) fn is_owner_repair_pull(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     identity: &AdmissionIdentity,
     request: &AdmissionRequest,
 ) -> Result<bool, OrbitError> {

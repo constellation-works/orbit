@@ -16,6 +16,7 @@ use crate::run::cost::{
     IMPLEMENT_INVOCATION_IDS, InvocationSpend, NormalizedTokenSummary, OrchestrationModelSummary,
     TaskTokenSpend, TaskTokenTotals,
 };
+use crate::stored::Stored;
 
 pub use crate::run::cost::{
     OrchestrationBucketKind as OrchestratorMetricsBucketKind,
@@ -344,80 +345,39 @@ impl RuntimeKernel {
             .tool_metrics(self.stores().jobs().workspace_id())
     }
 
-    /// Lists invocation records. A run id only names a run within one
-    /// workspace, so a `job_run_id` filter without a workspace is scoped to
-    /// this runtime's.
     pub fn invocation_records(
         &self,
-        mut filter: InvocationQuery,
+        filter: InvocationQuery,
     ) -> Result<Vec<InvocationRecord>, OrbitError> {
-        if filter.job_run_id.is_some() && filter.workspace_id.is_none() {
-            filter.workspace_id = Some(self.stores().jobs().workspace_id().to_string());
-        }
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list(&filter)
+        self.stored().invocation_records(filter)
     }
 
-    /// [`Self::invocation_records`] limited to the partition this runtime
-    /// records invocations under, whatever `filter.workspace_id` names: every
-    /// workspace on the host shares the invocation store.
     pub fn workspace_invocation_records(
         &self,
-        mut filter: InvocationQuery,
+        filter: InvocationQuery,
     ) -> Result<Vec<InvocationRecord>, OrbitError> {
-        filter.workspace_id = Some(self.stores().jobs().workspace_id().to_string());
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list(&filter)
+        self.stored().workspace_invocation_records(filter)
     }
 
-    /// Records an invocation under this runtime's workspace, whatever
-    /// workspace the caller-supplied params claim to come from.
     pub fn insert_invocation_trace_record(
         &self,
         params: &InvocationInsertParams,
     ) -> Result<(), OrbitError> {
-        let workspace_id = self.stores().jobs().workspace_id();
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.invocation().insert(workspace_id, params))
+        self.stored().insert_invocation_trace_record(params)
     }
 
-    /// [ORB-14695] Records a provider usage limit in this host's store,
-    /// unless a newer observation for its provider account, scope and window
-    /// stands. Returns whether it was stored.
     pub fn record_provider_limit(
         &self,
         observation: &ProviderLimitObservation,
     ) -> Result<bool, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.provider_limit().put(observation))
+        self.stored().record_provider_limit(observation)
     }
 
-    /// [ORB-25967] Records a provider's complete usage reading and retires
-    /// the event observations an older reading stored that it no longer
-    /// reports.
     pub fn record_provider_usage_reading(
         &self,
         observations: &[ProviderLimitObservation],
     ) -> Result<(), OrbitError> {
-        if observations.is_empty() {
-            return Ok(());
-        }
-        self.stored()
-            .stores()
-            .host
-            .write(|tx| tx.provider_limit().put_reading(observations))
+        self.stored().record_provider_usage_reading(observations)
     }
 
     /// [ORB-14695] The latest provider usage limit per provider account,
@@ -439,17 +399,11 @@ impl RuntimeKernel {
             .write(|tx| tx.provider_limit().put_outage(outage))
     }
 
-    /// [ORB-16379] This host's crew outages lasting past `now`.
     pub fn provider_crew_outages(
         &self,
         now: DateTime<Utc>,
     ) -> Result<Vec<ProviderCrewOutage>, OrbitError> {
-        self.stored()
-            .stores()
-            .host
-            .read()?
-            .provider_limit()
-            .list_outages(now)
+        self.stored().provider_crew_outages(now)
     }
 
     /// [ORB-14699] The provider account's invocations since `since`, oldest
@@ -470,75 +424,18 @@ impl RuntimeKernel {
             .list_provider_ledger_entries(provider_names, account, since)
     }
 
-    /// Normalized token spend per linked task over this workspace's managed
-    /// invocations recorded at or after `since` (all of them for `None`). An
-    /// invocation linked to several tasks counts in full toward each.
     pub fn task_token_totals(
         &self,
         since: Option<DateTime<Utc>>,
     ) -> Result<BTreeMap<String, TaskTokenTotals>, OrbitError> {
-        let facts = self
-            .stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_accounting_facts(&InvocationAccountingQuery {
-                workspace_id: Some(self.stores().jobs().workspace_id().to_string()),
-                since,
-                until: Utc::now(),
-            })?;
-        let mut totals = BTreeMap::<String, TaskTokenTotals>::new();
-        for fact in &facts {
-            let normalized = normalized_token_total(fact);
-            let implement = fact
-                .activity_id
-                .as_deref()
-                .is_some_and(|activity| IMPLEMENT_INVOCATION_IDS.contains(&activity));
-            for task_id in &fact.task_ids {
-                let task = totals.entry(task_id.clone()).or_default();
-                task.all.add(normalized);
-                if implement {
-                    task.implement.add(normalized);
-                    // Facts are oldest first, so the last write is the latest.
-                    task.implement_model.clone_from(&fact.model);
-                }
-            }
-        }
-        Ok(totals)
+        self.stored().task_token_totals(since)
     }
 
-    /// This workspace's managed invocations recorded at or after `since`
-    /// (all of them for `None`), oldest first, each with its provider cost,
-    /// table-derived cost and normalized token total.
     pub fn invocation_spend(
         &self,
         since: Option<DateTime<Utc>>,
     ) -> Result<Vec<InvocationSpend>, OrbitError> {
-        let facts = self
-            .stored()
-            .stores()
-            .host
-            .read()?
-            .invocation()
-            .list_accounting_facts(&InvocationAccountingQuery {
-                workspace_id: Some(self.stores().jobs().workspace_id().to_string()),
-                since,
-                until: Utc::now(),
-            })?;
-        Ok(facts
-            .iter()
-            .map(|fact| InvocationSpend {
-                job_run_id: fact.job_run_id.clone(),
-                activity_id: fact.activity_id.clone(),
-                ts: fact.ts,
-                task_ids: fact.task_ids.clone(),
-                provider_cost_usd: fact.provider_cost_usd.filter(|cost| valid_cost(*cost)),
-                derived_cost_usd: fact.derived_cost_usd.filter(|cost| valid_cost(*cost)),
-                normalized_tokens: normalized_token_total(fact),
-                duration_ms: fact.duration_ms,
-            })
-            .collect())
+        self.stored().invocation_spend(since)
     }
 
     /// Aggregates this workspace's managed invocation telemetry by canonical task orchestrator.
@@ -606,6 +503,152 @@ impl RuntimeKernel {
             buckets,
             normalized_tokens: normalized_tokens.finish(),
         })
+    }
+}
+
+impl Stored {
+    /// Lists invocation records. A run id only names a run within one
+    /// workspace, so a `job_run_id` filter without a workspace is scoped to
+    /// this runtime's.
+    pub fn invocation_records(
+        &self,
+        mut filter: InvocationQuery,
+    ) -> Result<Vec<InvocationRecord>, OrbitError> {
+        if filter.job_run_id.is_some() && filter.workspace_id.is_none() {
+            filter.workspace_id = Some(self.stores().jobs().workspace_id().to_string());
+        }
+        self.stores().host.read()?.invocation().list(&filter)
+    }
+
+    /// [`Self::invocation_records`] limited to the partition this runtime
+    /// records invocations under, whatever `filter.workspace_id` names: every
+    /// workspace on the host shares the invocation store.
+    pub fn workspace_invocation_records(
+        &self,
+        mut filter: InvocationQuery,
+    ) -> Result<Vec<InvocationRecord>, OrbitError> {
+        filter.workspace_id = Some(self.stores().jobs().workspace_id().to_string());
+        self.stores().host.read()?.invocation().list(&filter)
+    }
+
+    /// Records an invocation under this runtime's workspace, whatever
+    /// workspace the caller-supplied params claim to come from.
+    pub fn insert_invocation_trace_record(
+        &self,
+        params: &InvocationInsertParams,
+    ) -> Result<(), OrbitError> {
+        let workspace_id = self.stores().jobs().workspace_id();
+        self.stores()
+            .host
+            .write(|tx| tx.invocation().insert(workspace_id, params))
+    }
+
+    /// [ORB-14695] Records a provider usage limit in this host's store,
+    /// unless a newer observation for its provider account, scope and window
+    /// stands. Returns whether it was stored.
+    pub fn record_provider_limit(
+        &self,
+        observation: &ProviderLimitObservation,
+    ) -> Result<bool, OrbitError> {
+        self.stores()
+            .host
+            .write(|tx| tx.provider_limit().put(observation))
+    }
+
+    /// [ORB-25967] Records a provider's complete usage reading and retires
+    /// the event observations an older reading stored that it no longer
+    /// reports.
+    pub fn record_provider_usage_reading(
+        &self,
+        observations: &[ProviderLimitObservation],
+    ) -> Result<(), OrbitError> {
+        if observations.is_empty() {
+            return Ok(());
+        }
+        self.stores()
+            .host
+            .write(|tx| tx.provider_limit().put_reading(observations))
+    }
+
+    /// [ORB-16379] This host's crew outages lasting past `now`.
+    pub fn provider_crew_outages(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<ProviderCrewOutage>, OrbitError> {
+        self.stores()
+            .host
+            .read()?
+            .provider_limit()
+            .list_outages(now)
+    }
+
+    /// Normalized token spend per linked task over this workspace's managed
+    /// invocations recorded at or after `since` (all of them for `None`). An
+    /// invocation linked to several tasks counts in full toward each.
+    pub fn task_token_totals(
+        &self,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<BTreeMap<String, TaskTokenTotals>, OrbitError> {
+        let facts = self
+            .stores()
+            .host
+            .read()?
+            .invocation()
+            .list_accounting_facts(&InvocationAccountingQuery {
+                workspace_id: Some(self.stores().jobs().workspace_id().to_string()),
+                since,
+                until: Utc::now(),
+            })?;
+        let mut totals = BTreeMap::<String, TaskTokenTotals>::new();
+        for fact in &facts {
+            let normalized = normalized_token_total(fact);
+            let implement = fact
+                .activity_id
+                .as_deref()
+                .is_some_and(|activity| IMPLEMENT_INVOCATION_IDS.contains(&activity));
+            for task_id in &fact.task_ids {
+                let task = totals.entry(task_id.clone()).or_default();
+                task.all.add(normalized);
+                if implement {
+                    task.implement.add(normalized);
+                    // Facts are oldest first, so the last write is the latest.
+                    task.implement_model.clone_from(&fact.model);
+                }
+            }
+        }
+        Ok(totals)
+    }
+
+    /// This workspace's managed invocations recorded at or after `since`
+    /// (all of them for `None`), oldest first, each with its provider cost,
+    /// table-derived cost and normalized token total.
+    pub fn invocation_spend(
+        &self,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<InvocationSpend>, OrbitError> {
+        let facts = self
+            .stores()
+            .host
+            .read()?
+            .invocation()
+            .list_accounting_facts(&InvocationAccountingQuery {
+                workspace_id: Some(self.stores().jobs().workspace_id().to_string()),
+                since,
+                until: Utc::now(),
+            })?;
+        Ok(facts
+            .iter()
+            .map(|fact| InvocationSpend {
+                job_run_id: fact.job_run_id.clone(),
+                activity_id: fact.activity_id.clone(),
+                ts: fact.ts,
+                task_ids: fact.task_ids.clone(),
+                provider_cost_usd: fact.provider_cost_usd.filter(|cost| valid_cost(*cost)),
+                derived_cost_usd: fact.derived_cost_usd.filter(|cost| valid_cost(*cost)),
+                normalized_tokens: normalized_token_total(fact),
+                duration_ms: fact.duration_ms,
+            })
+            .collect())
     }
 }
 

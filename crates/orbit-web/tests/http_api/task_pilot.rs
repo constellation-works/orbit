@@ -99,7 +99,9 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
                 (&retired, TaskStatus::Archived),
             ] {
                 assert_eq!(
-                    task::get_task(&fixture.runtime, &task.id).unwrap().status,
+                    task::get_task(fixture.runtime.stored(), &task.id)
+                        .unwrap()
+                        .status,
                     status
                 );
             }

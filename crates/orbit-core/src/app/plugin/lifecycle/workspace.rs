@@ -12,6 +12,7 @@ use super::enable::{PluginEnableResult, apply_enabled_contributions};
 use super::record::{installed_plugin, verified_install_path};
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::plugin::host::projected_status;
 
 /// Switch a host-enabled plugin back on in this workspace only: seed this
@@ -27,7 +28,7 @@ pub fn enable_plugin_in_workspace(
     force: bool,
 ) -> Result<PluginEnableResult, OrbitError> {
     let workspace_config = workspace_config_path(runtime.base())?;
-    let installed = installed_plugin(runtime, name)?;
+    let installed = installed_plugin(runtime.stored(), name)?;
     if !installed.enabled {
         return Err(OrbitError::PluginDisabledOnHost {
             plugin: name.to_string(),
@@ -68,12 +69,17 @@ pub fn enable_plugin_in_workspace(
 /// (host-level provider discovery) and seeded files are untouched; the clock
 /// tick skips this workspace's seeded definitions while the toggle is off.
 pub fn disable_plugin_in_workspace(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     name: &str,
 ) -> Result<PluginSummary, OrbitError> {
     let workspace_config = workspace_config_path(runtime.base())?;
     let installed = installed_plugin(runtime, name)?;
-    write_workspace_toggle(&workspace_config, &runtime.global_root(), name, false)?;
+    write_workspace_toggle(
+        &workspace_config,
+        &runtime.base().global_root(),
+        name,
+        false,
+    )?;
     let plugin = verified_install_path(runtime.base(), &installed)
         .ok()
         .and_then(|path| load_plugin_dir(&path).ok());
@@ -81,10 +87,10 @@ pub fn disable_plugin_in_workspace(
         &installed,
         plugin.as_ref(),
         PluginStatus::Disabled,
-        &runtime.global_root(),
-        runtime.execution_env_policy().process_env(),
-        &runtime.paths().repo_root,
-        &runtime.shared_root(),
+        &runtime.base().global_root(),
+        runtime.base().execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        &runtime.base().shared_root(),
     );
     summary.workspace_toggle = Some(false);
     summary.disabled_by = Some(if installed.enabled {

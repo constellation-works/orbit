@@ -240,7 +240,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         "{error}"
     );
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().status,
+        task::get_task(runtime.stored(), &task.id).unwrap().status,
         TaskStatus::Done
     );
     assert!(forge.closed.lock().unwrap().is_empty());
@@ -272,7 +272,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     );
     let settled = format!("target={text_friction}");
     assert!(
-        task::get_task_history(&runtime, &task.id)
+        task::get_task_history(runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .any(|entry| {
@@ -294,7 +294,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     .expect("human reopens target");
     *forge.open.lock().unwrap() = open_prs.to_vec();
     rewrite_receipt_notes(&runtime, &task.id, false);
-    let history = task::get_task_history(&runtime, &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     let revision = task::desktop_task_snapshot(&runtime, &task.id, &operator)
         .unwrap()
         .revision;
@@ -303,7 +303,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     assert!(again.replayed);
     assert_eq!(again.snapshot.revision, revision);
     assert_eq!(
-        task::get_task_history(&runtime, &task.id).unwrap(),
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
         history,
         "successful effects are not repeated"
     );
@@ -318,14 +318,14 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         "a successful resolve must not override a later human reopening"
     );
     rewrite_receipt_notes(&runtime, &task.id, true);
-    let legacy_history = task::get_task_history(&runtime, &task.id).unwrap();
+    let legacy_history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     assert!(
         task::desktop_task_write(&runtime, request, None, None, &operator)
             .unwrap()
             .replayed
     );
     assert_eq!(
-        task::get_task_history(&runtime, &task.id).unwrap(),
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
         legacy_history
     );
     assert_eq!(

@@ -359,7 +359,7 @@ fn routine_status_does_not_wait_behind_a_queued_task_commit_writer() {
         let id = task.id.clone();
         std::thread::spawn(move || {
             about_to_read.send(()).unwrap();
-            task::get_task(&runtime, &id).map(|task| task.id)
+            task::get_task(runtime.stored(), &id).map(|task| task.id)
         })
     };
     reader_started.recv().unwrap();

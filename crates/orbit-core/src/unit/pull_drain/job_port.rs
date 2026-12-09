@@ -46,6 +46,6 @@ impl JobPullSettlementPort for JobPort<'_> {
         leaf: &JobRun,
         why: &str,
     ) -> Result<LocalPullAdmission, OrbitError> {
-        settle::record_forced_leaf_release(self.0, record, leaf, why)
+        settle::record_forced_leaf_release(self.0.stored(), record, leaf, why)
     }
 }

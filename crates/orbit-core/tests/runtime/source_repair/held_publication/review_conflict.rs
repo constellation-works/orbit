@@ -19,7 +19,7 @@ fn conflicting_review_fixture() -> (Fixture, ChecksForge) {
     let mut f =
         held_completion_fixture_with_policy(DeliveryRefusal::CompletionConflict, "before-pr");
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
     let forge = green_forge(&mut f);
@@ -43,14 +43,14 @@ fn advance_base_conflicting(f: &Fixture) -> String {
 }
 
 fn refused_without_writes(f: &Fixture, expected: &str) {
-    let task = task::get_task(&f.runtime, &f.task).unwrap();
-    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let (_, broker) = resident_recovery_cycle(f);
     let error = format!("{:?}", resident_resume_delivery(f, &broker).unwrap_err());
     assert!(error.contains(expected), "expected {expected:?}: {error}");
-    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
     assert_eq!(
-        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history
     );
 }
@@ -70,12 +70,12 @@ fn resident_resumes_conflicting_review_delivery_through_fresh_checks_and_review(
         "{admitted}"
     );
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().status,
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::InProgress
     );
     // The leaf is a fresh delivery: no auto-fix or completion authority
     // survives, and review admission is captured now under before-PR policy.
-    let input = orbit_core::app::run::show_job_run_observed(&f.runtime, id)
+    let input = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id)
         .unwrap()
         .input
         .unwrap();

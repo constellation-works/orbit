@@ -273,7 +273,7 @@ fn a_late_report_from_another_machine_is_refused() {
         ..ToolSessionContext::default()
     };
     let error = orbit_core::unit::distributed::serve_claim_effort(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         &wrong_session,
         &claim,
         &leaf,
@@ -508,7 +508,7 @@ fn a_late_report_for_a_claim_without_a_settlement_record_is_recorded() {
     };
     let before = owner_state(&pair);
     let error = orbit_core::unit::distributed::serve_claim_effort(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         &wrong_session,
         &claim,
         &leaf,

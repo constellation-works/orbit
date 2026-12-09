@@ -254,7 +254,7 @@ fn attach_mandate(
 }
 
 fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
-    let tasks = task::list_tasks_by_tags(runtime, &[RESIDENT_TAG.to_string()]).unwrap();
+    let tasks = task::list_tasks_by_tags(runtime.stored(), &[RESIDENT_TAG.to_string()]).unwrap();
     tasks.into_iter().map(|task| task.id).collect()
 }
 
@@ -265,7 +265,7 @@ fn sole_resident(runtime: &OrbitRuntime) -> String {
 }
 
 fn assignment_status(runtime: &OrbitRuntime, task_id: &str) -> String {
-    task::get_task(runtime, task_id)
+    task::get_task(runtime.stored(), task_id)
         .unwrap()
         .status
         .cli_name()
@@ -273,7 +273,7 @@ fn assignment_status(runtime: &OrbitRuntime, task_id: &str) -> String {
 }
 
 fn history_notes(runtime: &OrbitRuntime, task_id: &str) -> Vec<String> {
-    let history = task::get_task_history(runtime, task_id).unwrap();
+    let history = task::get_task_history(runtime.stored(), task_id).unwrap();
     history
         .into_iter()
         .filter(|entry| entry.event == "resident_control")
@@ -308,7 +308,7 @@ fn control_actions(notes: &[Value], action: &str) -> Vec<Value> {
 }
 
 fn granted_cycles(runtime: &OrbitRuntime, task_id: &str) -> usize {
-    let history = task::get_task_history(runtime, task_id).unwrap();
+    let history = task::get_task_history(runtime.stored(), task_id).unwrap();
     history
         .iter()
         .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)
@@ -646,7 +646,7 @@ fn narrow_deadline(runtime: &OrbitRuntime, task_id: &str) {
 }
 
 fn mandate_deadline(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
-    let artifact = task::get_task_artifact(runtime, task_id, RESIDENT_MANDATE_ARTIFACT)
+    let artifact = task::get_task_artifact(runtime.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)
         .unwrap()
         .expect("mandate artifact");
     let mandate: Value = serde_json::from_slice(&artifact.content).unwrap();
@@ -1192,7 +1192,7 @@ fn opening_audit_failure_is_retried_without_another_grant() {
         let narrowed = call(&runtime, "orbit.resident.grant", input).unwrap();
         assert_eq!(narrowed["outcome"], "narrowed");
         cfg(&runtime, "resident.seats", json!({"alpha": "sol@low"}));
-        let history = task::get_task_history(&runtime, task_id).unwrap();
+        let history = task::get_task_history(runtime.stored(), task_id).unwrap();
         std::fs::remove_file(witness_path(&runtime)).unwrap();
         let (_, id, _) = opened(
             shift_tick(&runtime),
@@ -1200,7 +1200,10 @@ fn opening_audit_failure_is_retried_without_another_grant() {
         );
         assert_eq!(&id, task_id);
         assert_eq!(resident_ids(&runtime), ids);
-        assert_eq!(task::get_task_history(&runtime, task_id).unwrap(), history);
+        assert_eq!(
+            task::get_task_history(runtime.stored(), task_id).unwrap(),
+            history
+        );
         let shown = show(&runtime, task_id);
         assert_eq!(shown["effective_authority"]["rights"], json!(["recover"]));
         assert_eq!(shown["authority"]["revision"], 2);
@@ -1911,7 +1914,7 @@ fn guarded_start_checks_the_seat_before_publishing_a_mandate() {
         error.contains("already has a live mandate") && error.contains(&occupant),
         "{error}"
     );
-    let unchanged = task::get_task(&runtime, &blocked).unwrap();
+    let unchanged = task::get_task(runtime.stored(), &blocked).unwrap();
     assert!(unchanged.tags.is_empty(), "{:?}", unchanged.tags);
     assert_eq!(unchanged.status.cli_name(), "proposed");
     assert!(unchanged.plan.is_empty());
@@ -1920,7 +1923,7 @@ fn guarded_start_checks_the_seat_before_publishing_a_mandate() {
     let deadline = Utc.with_ymd_and_hms(2030, 1, 2, 7, 30, 0).unwrap();
     resident::expire_resident_mandates_past_deadline(&runtime, deadline).unwrap();
     start(&blocked).expect("a free seat admits the guarded start");
-    let started = task::get_task(&runtime, &blocked).unwrap();
+    let started = task::get_task(runtime.stored(), &blocked).unwrap();
     assert_eq!(started.status.cli_name(), "in-progress");
     assert!(started.tags.iter().any(|tag| tag == RESIDENT_TAG));
     assert!(started.tags.iter().any(|tag| tag == "seat-start"));

@@ -111,7 +111,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
         )
         .unwrap();
     }
-    let history = task::get_task_history(owner, &delivered.task_id).unwrap();
+    let history = task::get_task_history(owner.stored(), &delivered.task_id).unwrap();
     assert!(
         history
             .iter()

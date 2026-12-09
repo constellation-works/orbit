@@ -34,7 +34,7 @@ pub(super) fn dispatch(
     match verb {
         AgentsVerb::CiFailures => {
             return ci_failure::ci_failure_records(
-                runtime,
+                runtime.stored(),
                 &CiFailureQuery::parse(
                     input.optional_string("window")?.as_deref(),
                     input.optional_string("until")?.as_deref(),

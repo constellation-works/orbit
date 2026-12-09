@@ -41,6 +41,7 @@ use super::{TaskAddParams, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Stored;
 
 /// External ref system that keys a repair task by its command and failures.
 const BASELINE_RED_REF_SYSTEM: &str = "baseline-red";
@@ -82,14 +83,14 @@ pub(super) fn link_baseline_red_repair(
     let repair_id = match index.0.get(&key) {
         Some(found) => found.clone(),
         None => {
-            let found = open_repair_task(rt, &key)?;
+            let found = open_repair_task(rt.stored(), &key)?;
             index.0.insert(key.clone(), found.clone());
             found
         }
     };
     match repair_id {
         Some(repair_id) if repair_id == held.id => Ok(RepairLink::Unchanged),
-        Some(repair_id) => Ok(if link_held_task(rt, &repair_id, held, hold)? {
+        Some(repair_id) => Ok(if link_held_task(rt.stored(), &repair_id, held, hold)? {
             RepairLink::Linked(repair_id)
         } else {
             RepairLink::Unchanged
@@ -109,7 +110,7 @@ pub(super) fn link_baseline_red_repair(
 }
 
 /// The open repair task keyed `key`, if any.
-fn open_repair_task(rt: &OrbitRuntime, key: &str) -> Result<Option<String>, OrbitError> {
+fn open_repair_task(rt: &Stored, key: &str) -> Result<Option<String>, OrbitError> {
     let reference = repair_ref(key)?;
     Ok(
         task::list_tasks_filtered(rt, None, None, None, None, Some(&reference), None)?
@@ -123,7 +124,7 @@ fn open_repair_task(rt: &OrbitRuntime, key: &str) -> Result<Option<String>, Orbi
 /// Relate `held` to the repair task and comment its hold, unless the
 /// repair task already relates it. `true` when it was linked here.
 fn link_held_task(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     repair_id: &str,
     held: &Task,
     hold: &BaselineRedHold,

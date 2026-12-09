@@ -66,6 +66,7 @@ use super::drain::{
 use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::run::{PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome};
+use crate::runtime::Stored;
 use crate::unit::distributed::{PendingPullSettlements, is_owner_transport_failure};
 
 /// Why a settle-only pass releases unlaunched work no live drain carries.
@@ -119,7 +120,7 @@ pub(super) fn record_claimed_leaf_settlement(
     });
     let settlement = attach_claimed_review(
         settlement,
-        crate::unit::distributed::claimed_review_carry(rt, run_id),
+        crate::unit::distributed::claimed_review_carry(rt.stored(), run_id),
     );
     let settlement = attach_leaf_attribution(settlement, Some(&run), diagnostic);
     match jobs.mutate_local_pull(
@@ -188,7 +189,7 @@ pub(super) fn retry_own_claimed_leaf_settlement(rt: &OrbitRuntime, run_id: &str)
             Ok(Some(record)) if record.phase == LocalPullPhase::Settling
                 && record.settlement_refusal.is_none()
         );
-        if !undelivered || drain_carries_leaf(rt, run_id) {
+        if !undelivered || drain_carries_leaf(rt.stored(), run_id) {
             return;
         }
         tracing::info!(
@@ -204,7 +205,7 @@ pub(super) fn retry_own_claimed_leaf_settlement(rt: &OrbitRuntime, run_id: &str)
 
 /// Whether a live drain will carry this leaf's admission: one pulls from
 /// its owner. Unreadable drains count as none, so the worker retries.
-fn drain_carries_leaf(rt: &OrbitRuntime, run_id: &str) -> bool {
+fn drain_carries_leaf(rt: &Stored, run_id: &str) -> bool {
     let Ok(Some(record)) = rt.stores().jobs().local_pull_for_run(run_id) else {
         return false;
     };
@@ -220,7 +221,7 @@ fn drain_carries_leaf(rt: &OrbitRuntime, run_id: &str) -> bool {
 /// [ORB-15314] The release keeps the candidate `leaf` committed so far,
 /// and names the ref its stop keeps a running reviewer's repair under.
 pub(super) fn record_forced_leaf_release(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     record: &LocalPullAdmission,
     leaf: &JobRun,
     why: &str,
@@ -391,7 +392,7 @@ pub fn settle_orphaned_pulls(rt: &OrbitRuntime) -> Vec<PullSettlementEntry> {
         return Vec::new();
     }
     // A live drain whose owner cannot be read could carry any admission.
-    let Some(live) = live_drain_destinations(rt) else {
+    let Some(live) = live_drain_destinations(rt.stored()) else {
         return Vec::new();
     };
     let orphaned = records
@@ -404,10 +405,10 @@ pub fn settle_orphaned_pulls(rt: &OrbitRuntime) -> Vec<PullSettlementEntry> {
             ) && record
                 .leaf_run_id
                 .as_deref()
-                .is_some_and(|leaf| drain_run_live(rt, leaf));
+                .is_some_and(|leaf| drain_run_live(rt.stored(), leaf));
             !leaf_running
                 && !live.contains(&record.destination)
-                && !drain_run_live(rt, &record.request.run_context.run_id)
+                && !drain_run_live(rt.stored(), &record.request.run_context.run_id)
         })
         .collect();
     carry_settlements_scoped(
@@ -425,7 +426,7 @@ pub fn settle_orphaned_pulls(rt: &OrbitRuntime) -> Vec<PullSettlementEntry> {
 /// Read-only: it reads through the same schema-free path as
 /// `settle_pending_pulls`, so a workspace that never pulled
 /// reports nothing and keeps no pull tables. It contacts no owner.
-pub fn pending_pull_settlements(rt: &OrbitRuntime) -> Result<PendingPullSettlements, OrbitError> {
+pub fn pending_pull_settlements(rt: &Stored) -> Result<PendingPullSettlements, OrbitError> {
     let jobs = rt.stores().jobs();
     let mut summary = PendingPullSettlements::default();
     for record in jobs.unsettled_local_pull_admissions()? {
@@ -513,7 +514,8 @@ fn carry_settlements_scoped(
     };
     let peer = rt.follower_pull_peer(transport);
     let launcher = rt.bound_leaf_launcher();
-    let claimed_review = |run_id: &str| crate::unit::distributed::claimed_review_carry(rt, run_id);
+    let claimed_review =
+        |run_id: &str| crate::unit::distributed::claimed_review_carry(rt.stored(), run_id);
     let drain = PullDrain {
         jobs: rt.stores().jobs(),
         peer: peer.as_ref(),
@@ -529,10 +531,10 @@ fn carry_settlements_scoped(
     // Read again per admission, and again before anything is abandoned:
     // delivery can block, and a drain may start meanwhile.
     let drain_live = |record: &LocalPullAdmission| {
-        live_drain_destinations(rt)
+        live_drain_destinations(rt.stored())
             .as_ref()
             .is_none_or(|live| live.contains(&record.destination))
-            || drain_run_live(rt, &record.request.run_context.run_id)
+            || drain_run_live(rt.stored(), &record.request.run_context.run_id)
     };
     let mut entries = Vec::with_capacity(records.len());
     for mut record in records {
@@ -700,7 +702,7 @@ pub(super) fn reclaim_settled_leaf_build_output(
 /// admission there is left to that drain rather than abandoned — a pass
 /// must never cancel a queued leaf a live drain is about to launch.
 /// `None` when the drains cannot be read: then nothing is abandoned.
-fn live_drain_destinations(rt: &OrbitRuntime) -> Option<Vec<PullDestination>> {
+fn live_drain_destinations(rt: &Stored) -> Option<Vec<PullDestination>> {
     let runs = rt
         .stores()
         .jobs()
@@ -727,7 +729,7 @@ fn live_drain_destinations(rt: &OrbitRuntime) -> Option<Vec<PullDestination>> {
 /// Whether the drain that admitted a claim can still carry it forward.
 /// A run that is gone or unreadable counts as not live: nothing else will
 /// ever carry its unlaunched admissions.
-fn drain_run_live(rt: &OrbitRuntime, run_id: &str) -> bool {
+fn drain_run_live(rt: &Stored, run_id: &str) -> bool {
     rt.stores()
         .jobs()
         .get_job_run(run_id)

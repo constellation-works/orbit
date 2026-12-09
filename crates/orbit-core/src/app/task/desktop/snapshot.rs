@@ -77,7 +77,7 @@ pub(crate) fn desktop_task_snapshot_page(
     let history_total = history.len();
     let artifacts_total = artifacts.len();
     let limit = limit.clamp(1, 100);
-    let view_run = action(desktop_run_allowed(rt, &task, session));
+    let view_run = action(desktop_run_allowed(rt.stored(), &task, session));
     let mut truncated_fields = Vec::new();
     truncate_task(&mut task, &mut truncated_fields);
     let content_truncated = !truncated_fields.is_empty();

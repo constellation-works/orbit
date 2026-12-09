@@ -82,16 +82,16 @@ dashboard_reads! {
         |rt| rt.first_implement_edits(since);
     /// One page of version-2 audit events.
     audit_events(filter: V2AuditEventFilter) -> Vec<V2AuditEventRow> = "audit-events",
-        |rt| crate::runtime::list_v2_audit_events(rt, filter);
+        |rt| crate::runtime::list_v2_audit_events(rt.stored(), filter);
     /// A run's audit steps, one per attempt.
     audit_step_attempts(run_id: &'a str) -> Vec<RunAuditStep> = "audit-step-attempts",
         |rt| rt.collect_run_audit_step_attempts(run_id);
     /// The change stamp of every run updated since `since`.
     state_stamps(since: DateTime<Utc>) -> Vec<RunStateStamp> = "state-stamps",
-        |rt| crate::unit::change_watch::run_state_stamps(rt, since);
+        |rt| crate::unit::change_watch::run_state_stamps(rt.stored(), since);
     /// One run's change stamp.
     state_stamp(run_id: &'a str) -> Option<RunStateStamp> = "state-stamp",
-        |rt| crate::unit::change_watch::run_state_stamp(rt, run_id);
+        |rt| crate::unit::change_watch::run_state_stamp(rt.stored(), run_id);
 }
 
 dashboard_reads! {
@@ -162,23 +162,23 @@ dashboard_reads! {
         |rt| Ok(crate::runtime::data_root(rt.base()).join("state").join("audit").join("blobs"));
     /// When each terminal task reached its terminal status.
     task_terminal_dates(since: Option<DateTime<Utc>>) -> TerminalTaskDates = "task-terminal-dates",
-        |rt| task::task_terminal_dates(rt, since);
+        |rt| task::task_terminal_dates(rt.stored(), since);
     /// Defect task filings since `since`.
     task_defect_filings(since: Option<DateTime<Utc>>) -> Vec<TaskDefectFiling>
         = "task-defect-filings",
-        |rt| task::task_defect_filings(rt, since);
+        |rt| task::task_defect_filings(rt.stored(), since);
     /// Every task's metadata.
     task_metadata() -> Vec<Task> = "task-metadata",
-        |rt| task::list_task_metadata(rt);
+        |rt| task::list_task_metadata(rt.stored());
     /// The metadata of the tasks in `ids`, from the settled snapshot.
     task_metadata_for_ids(ids: &'a BTreeSet<String>) -> Vec<Task> = "task-metadata-for-ids",
-        |rt| task::observe_task_metadata_for_ids(rt, ids);
+        |rt| task::observe_task_metadata_for_ids(rt.stored(), ids);
     /// One task's history.
     task_history(id: &'a str) -> Vec<TaskHistoryEntry> = "task-history",
-        |rt| task::get_task_history(rt, id);
+        |rt| task::get_task_history(rt.stored(), id);
     /// Each task's complexity.
     task_complexity_by_id() -> BTreeMap<String, String> = "task-complexity",
-        |rt| task::task_complexity_by_id(rt);
+        |rt| task::task_complexity_by_id(rt.stored());
     /// The stored record of one of this workspace's runs.
     stored_run(run_id: &'a str) -> Option<JobRun> = "stored-run",
         |rt| {
@@ -189,11 +189,11 @@ dashboard_reads! {
         };
     /// One task artifact.
     task_artifact(id: &'a str, path: &'a str) -> Option<TaskArtifact> = "task-artifact",
-        |rt| task::get_task_artifact(rt, id, path);
+        |rt| task::get_task_artifact(rt.stored(), id, path);
     /// The task candidates a filter observes.
     task_candidates(filter: &'a TaskListFilter, limit: usize) -> TaskCandidates
         = "task-candidates",
-        |rt| task::observe_task_candidates(rt, filter, limit);
+        |rt| task::observe_task_candidates(rt.stored(), filter, limit);
     /// Each workspace script's grant state.
     script_grant_overview() -> Vec<ScriptGrantOverview> = "script-grant-overview",
         |rt| super::script_grant_overview(rt);
@@ -240,7 +240,7 @@ dashboard_reads! {
         };
     /// The change stamp of each task.
     task_change_stamps() -> Arc<Vec<TaskChangeStamp>> = "task-change-stamps",
-        |rt| crate::unit::change_watch::task_change_stamps(rt);
+        |rt| crate::unit::change_watch::task_change_stamps(rt.stored());
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
         |rt| rt.active_task_reservation_keys();

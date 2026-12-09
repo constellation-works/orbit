@@ -53,7 +53,9 @@ fn one_unreadable_history_does_not_abort_the_baseline_hold_tick() {
         )
         .expect("record the hold");
         assert_eq!(
-            task::get_task(&runtime, &task.id).expect("task").status,
+            task::get_task(runtime.stored(), &task.id)
+                .expect("task")
+                .status,
             TaskStatus::Backlog
         );
         held.push(task.id);
@@ -61,7 +63,7 @@ fn one_unreadable_history_does_not_abort_the_baseline_hold_tick() {
     }
 
     let listed = task::list_tasks_filtered(
-        &runtime,
+        runtime.stored(),
         Some(TaskStatus::Backlog),
         None,
         None,
@@ -87,14 +89,14 @@ fn one_unreadable_history_does_not_abort_the_baseline_hold_tick() {
         "the unreadable task is skipped, not failed: {refresh:?}"
     );
 
-    let judged = task::get_task_history(&runtime, &readable).expect("readable history");
+    let judged = task::get_task_history(runtime.stored(), &readable).expect("readable history");
     assert!(
         judged
             .iter()
             .any(|entry| entry.event == BASELINE_RED_HOLD_VERDICT_EVENT),
         "the readable hold records a verdict: {judged:?}"
     );
-    let skipped = task::get_task_history(&runtime, &unreadable)
+    let skipped = task::get_task_history(runtime.stored(), &unreadable)
         .expect("the history is readable outside the seam");
     assert!(
         skipped

@@ -163,7 +163,7 @@ fn a_backed_off_before_landing_reviewer_holds_requests_until_it_lifts() {
         pulls,
         "the held drain requests nothing: {pass}"
     );
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .and_then(|state| state.pull_drain.drain_last_pass)
         .and_then(|last| last.admission_refusal);

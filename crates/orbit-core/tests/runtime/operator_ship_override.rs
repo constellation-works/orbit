@@ -127,7 +127,7 @@ fn ship_tool(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
 }
 
 fn overrides(runtime: &OrbitRuntime, task: &str) -> Vec<String> {
-    task::get_task_history(runtime, task)
+    task::get_task_history(runtime.stored(), task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "readiness_overridden")

@@ -227,13 +227,19 @@ impl RuntimeKernel {
         self.base().persistence_config_json()
     }
 
+    pub fn search_index_file_exists(&self) -> Result<bool, OrbitError> {
+        self.base().search_index_file_exists()
+    }
+}
+
+impl Base {
     /// Whether an entry exists at the configured lexical search index path.
     ///
     /// Inspect the entry without following a final symlink so a dangling or
     /// looping index symlink is not mistaken for an absent index. Inspection
     /// errors for parent components remain visible to the caller.
     pub fn search_index_file_exists(&self) -> Result<bool, OrbitError> {
-        let path = &self.base().persistence().semantic_db;
+        let path = &self.persistence().semantic_db;
         match std::fs::symlink_metadata(path) {
             Ok(_) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),

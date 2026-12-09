@@ -77,12 +77,13 @@ fn a_stopped_authorized_handoff_retries_once_through_the_public_operator_tool() 
     assert_eq!(response["run_id"], replay["run_id"]);
     assert_eq!(replay["submitted"], false);
     assert_eq!(
-        landing::landing_attempts(runtime).unwrap()[0].attempt,
+        landing::landing_attempts(runtime.stored()).unwrap()[0].attempt,
         stopped.attempt + 1
     );
-    let historical = landing::landing_attempt_record(runtime, &request.handoff_id, stopped.attempt)
-        .unwrap()
-        .unwrap();
+    let historical =
+        landing::landing_attempt_record(runtime.stored(), &request.handoff_id, stopped.attempt)
+            .unwrap()
+            .unwrap();
     assert_eq!(
         historical, stopped,
         "retry retains the original stop and run"
@@ -91,7 +92,8 @@ fn a_stopped_authorized_handoff_retries_once_through_the_public_operator_tool() 
     assert_eq!(landed["phase"], "landed");
     assert_eq!(owner.pair.owner_status(&task), "done");
     assert_eq!(
-        landing::landing_attempt_record(runtime, &request.handoff_id, stopped.attempt).unwrap(),
+        landing::landing_attempt_record(runtime.stored(), &request.handoff_id, stopped.attempt)
+            .unwrap(),
         Some(stopped),
         "completed same-handoff retry preserves the first failed-attempt diagnostic"
     );
@@ -137,9 +139,10 @@ fn terminal_owner_jobs_reconcile_dispatched_attempts_through_the_operator_tool()
         let mut changed = request.clone();
         changed.reason = "changed decision".into();
         assert!(retry_tool(runtime, &changed, McpCapability::Operator).is_err());
-        let history = landing::landing_attempt_record(runtime, &request.handoff_id, prior.attempt)
-            .unwrap()
-            .unwrap();
+        let history =
+            landing::landing_attempt_record(runtime.stored(), &request.handoff_id, prior.attempt)
+                .unwrap()
+                .unwrap();
         assert_eq!(history.state, LandingAttemptState::Stopped);
         assert_eq!(history.job_run_id, prior.job_run_id);
         assert_eq!(history.claim_id, prior.claim_id);
@@ -236,18 +239,20 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                     },
                 )
                 .unwrap();
-                prior = landing::landing_attempts(runtime).unwrap().remove(0);
+                prior = landing::landing_attempts(runtime.stored())
+                    .unwrap()
+                    .remove(0);
                 request.expected_latest_attempt = prior.attempt;
             }
             _ => unreachable!(),
         }
-        let before = landing::landing_attempts(runtime).unwrap();
+        let before = landing::landing_attempts(runtime.stored()).unwrap();
         assert!(
             retry_tool(runtime, &request, McpCapability::Operator).is_err(),
             "{case}"
         );
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap(),
+            landing::landing_attempts(runtime.stored()).unwrap(),
             before,
             "{case}"
         );
@@ -257,7 +262,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                 "the shared dispatch boundary also refuses {case} evidence"
             );
             assert_eq!(
-                landing::landing_attempts(runtime).unwrap(),
+                landing::landing_attempts(runtime.stored()).unwrap(),
                 before,
                 "{case}"
             );
@@ -301,7 +306,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
         publish_retry_intent(&owner, &prior);
         retry_tool(runtime, &request, McpCapability::Operator).unwrap();
         assert_eq!(
-            task::resolve_execution_claims(runtime)
+            task::resolve_execution_claims(runtime.stored())
                 .unwrap()
                 .into_iter()
                 .find(|c| c.claim.claim_id == prior.claim_id)
@@ -322,7 +327,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
             );
             assert!(owner.land(&task).is_err());
             assert_eq!(
-                task::resolve_execution_claims(runtime)
+                task::resolve_execution_claims(runtime.stored())
                     .unwrap()
                     .into_iter()
                     .find(|c| c.claim.claim_id == prior.claim_id)
@@ -346,7 +351,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
             request.expected_candidate_commit
         );
         assert!(
-            task::resolve_execution_claims(runtime)
+            task::resolve_execution_claims(runtime.stored())
                 .unwrap()
                 .into_iter()
                 .find(|c| c.claim.claim_id == prior.claim_id)
@@ -364,7 +369,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
 fn replica_and_managed_callers_cannot_recover_a_terminal_owner_job() {
     let (owner, _task, request, prior) = retry_fixture(false, Some(JobRunState::Cancelled));
     let runtime = &owner.pair.wire.owner;
-    let before = landing::landing_attempts(runtime).unwrap();
+    let before = landing::landing_attempts(runtime.stored()).unwrap();
     let replica = orbit_core::runtime::with_coordination_write_owner(
         runtime.clone(),
         Some("another-owner".into()),
@@ -392,7 +397,7 @@ fn replica_and_managed_callers_cannot_recover_a_terminal_owner_job() {
             "{error}"
         );
     }
-    assert_eq!(landing::landing_attempts(runtime).unwrap(), before);
+    assert_eq!(landing::landing_attempts(runtime.stored()).unwrap(), before);
 }
 
 fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
@@ -423,7 +428,9 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     sanitized_request.reason = "provider state refreshed under ~/provider".into();
     assert_eq!(receipt.request, sanitized_request);
     assert_eq!(receipt.attempt, stopped.attempt + 1);
-    let attempt = landing::landing_attempts(runtime).unwrap().remove(0);
+    let attempt = landing::landing_attempts(runtime.stored())
+        .unwrap()
+        .remove(0);
     let run_id = owner
         .pair
         .follower_jobs
@@ -442,7 +449,8 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     assert_eq!(response["redactions_applied"], true);
 
     let rows =
-        orbit_core::app::audit::list_audit_events(runtime, None, None, None, None, 100).unwrap();
+        orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 100)
+            .unwrap();
     let audit = rows
         .iter()
         .find(|row| {
@@ -462,14 +470,20 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     assert_eq!(replay["run_id"], response["run_id"]);
     assert_eq!(replay["attempt"], response["attempt"]);
     assert_eq!(replay["submitted"], false);
-    assert_eq!(landing::landing_attempts(runtime).unwrap(), vec![attempt]);
+    assert_eq!(
+        landing::landing_attempts(runtime.stored()).unwrap(),
+        vec![attempt]
+    );
     assert_eq!(owner.land(&task).unwrap()["phase"], "landed");
-    let settled = landing::landing_attempts(runtime).unwrap();
+    let settled = landing::landing_attempts(runtime.stored()).unwrap();
     let replay = retry_tool(runtime, &request, McpCapability::Operator).unwrap();
     assert_eq!(replay["run_id"], response["run_id"]);
     assert_eq!(replay["attempt"], response["attempt"]);
     assert_eq!(replay["submitted"], false);
-    assert_eq!(landing::landing_attempts(runtime).unwrap(), settled);
+    assert_eq!(
+        landing::landing_attempts(runtime.stored()).unwrap(),
+        settled
+    );
     assert_eq!(
         boundary
             .landing_retry_receipt(&request.handoff_id, &request.request_key)
@@ -477,7 +491,8 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
         Some(receipt)
     );
     assert_eq!(
-        landing::landing_attempt_record(runtime, &request.handoff_id, stopped.attempt).unwrap(),
+        landing::landing_attempt_record(runtime.stored(), &request.handoff_id, stopped.attempt)
+            .unwrap(),
         Some(stopped)
     );
 }
@@ -565,7 +580,9 @@ fn retry_fixture_with_evidence(
         )
         .unwrap();
     }
-    let stopped = landing::landing_attempts(runtime).unwrap().remove(0);
+    let stopped = landing::landing_attempts(runtime.stored())
+        .unwrap()
+        .remove(0);
     // Acquire the actual child before settling its run. Cancellation is public;
     // Failed is produced by the real observer after a running child exits.
     let run_id = stopped.job_run_id.as_deref().unwrap();
@@ -610,7 +627,9 @@ fn competing_operator_retries_reserve_one_attempt_and_refuse_stale_inputs() {
             "{field}"
         );
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap().remove(0),
+            landing::landing_attempts(runtime.stored())
+                .unwrap()
+                .remove(0),
             stopped,
             "refusal changes no attempt: {field}"
         );
@@ -629,7 +648,7 @@ fn competing_operator_retries_reserve_one_attempt_and_refuse_stale_inputs() {
         "{responses:?}"
     );
     assert_eq!(
-        landing::landing_attempts(runtime).unwrap()[0].attempt,
+        landing::landing_attempts(runtime.stored()).unwrap()[0].attempt,
         stopped.attempt + 1
     );
     let winner = if responses[0].is_ok() {
@@ -681,7 +700,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         )
         .unwrap();
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap()[0].job_run_id,
+            landing::landing_attempts(runtime.stored()).unwrap()[0].job_run_id,
             None
         );
         if crash == "revoked_before_submit" {
@@ -743,7 +762,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         assert_eq!(replay["run_id"], run_id);
         assert_eq!(replay["submitted"], false);
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap()[0]
+            landing::landing_attempts(runtime.stored()).unwrap()[0]
                 .job_run_id
                 .as_deref(),
             Some(run_id.as_str())
@@ -774,12 +793,12 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
             competing.request_key = "another-live-retry".into();
             competing.expected_latest_attempt = stopped.attempt + 1;
             competing.expected_latest_state = LandingAttemptState::Dispatched;
-            let before = landing::landing_attempts(runtime).unwrap();
+            let before = landing::landing_attempts(runtime.stored()).unwrap();
             assert!(
                 retry_tool(runtime, &competing, McpCapability::Operator).is_err(),
                 "a live owner job cannot get a second uncertain-intent attempt"
             );
-            assert_eq!(landing::landing_attempts(runtime).unwrap(), before);
+            assert_eq!(landing::landing_attempts(runtime.stored()).unwrap(), before);
         }
     }
 }
@@ -842,13 +861,13 @@ fn revoked_changed_and_repair_pending_handoffs_refuse_operator_retry() {
             }
             _ => unreachable!(),
         }
-        let before = landing::landing_attempts(runtime).unwrap();
+        let before = landing::landing_attempts(runtime.stored()).unwrap();
         assert!(
             retry_tool(runtime, &request, McpCapability::Operator).is_err(),
             "{case}"
         );
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap(),
+            landing::landing_attempts(runtime.stored()).unwrap(),
             before,
             "{case} preserves all attempts"
         );

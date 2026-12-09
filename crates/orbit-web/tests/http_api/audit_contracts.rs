@@ -346,7 +346,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                 let response = response.json::<Value>().unwrap();
                 assert_eq!(response["outcome"], "cancelled");
                 let task_after_cancel =
-                    task::get_task(&runtime, &task.id).expect("task after cancel");
+                    task::get_task(runtime.stored(), &task.id).expect("task after cancel");
                 assert_eq!(task_after_cancel.status, expected_status);
                 assert_eq!(
                     task_after_cancel.plan,
@@ -356,12 +356,13 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                     task_after_cancel.context_files,
                     vec!["file:src/candidate.rs".to_string()]
                 );
-                let policy = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
+                let policy = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
                     .expect("run state")
                     .and_then(|state| state.task_cancellation_policy)
                     .expect("durable cancellation policy");
                 assert_eq!(policy.block, block);
-                let history = task::get_task_history(&runtime, &task.id).expect("task history");
+                let history =
+                    task::get_task_history(runtime.stored(), &task.id).expect("task history");
                 let entry = history.last().expect("cancellation history");
                 assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
                 assert_eq!(entry.to_status, Some(expected_status));
@@ -497,7 +498,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     Utc::now(),
                 ));
             }
-            orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(runtime.stored(), &drain.run_id, &state).unwrap();
             let response = server.send(
                 "POST",
                 &format!(

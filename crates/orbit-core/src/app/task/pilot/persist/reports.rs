@@ -38,12 +38,12 @@ pub(in super::super) fn superseded_task(
     if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(None);
     }
-    let current = match task::get_task(runtime, task_id) {
+    let current = match task::get_task(runtime.stored(), task_id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let history = task::get_task_history(runtime, task_id)?;
+    let history = task::get_task_history(runtime.stored(), task_id)?;
     superseded_with_current(runtime, &current, &history, snapshot, policy, ci_sweep)
 }
 
@@ -92,7 +92,7 @@ pub(in super::super) fn superseded_with_current(
         )));
     }
     if matches!(current.status, TaskStatus::InProgress | TaskStatus::Review)
-        && task::inspect_task_execution_claims(runtime, task_id)?
+        && task::inspect_task_execution_claims(runtime.stored(), task_id)?
             .iter()
             .any(|inspection| inspection.claim.phase.protects_footprint())
     {

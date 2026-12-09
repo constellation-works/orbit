@@ -173,9 +173,9 @@ impl ConsensusLeader<'_> {
             return Ok(());
         };
         let rt = self.0;
-        crate::app::task::with_task_write_locked(rt, task_id, || {
-            let task = crate::app::task::get_task(rt, task_id)?;
-            let history = crate::app::task::get_task_history(rt, task_id)?;
+        crate::app::task::with_task_write_locked(rt.stored(), task_id, || {
+            let task = crate::app::task::get_task(rt.stored(), task_id)?;
+            let history = crate::app::task::get_task_history(rt.stored(), task_id)?;
             let view = super::read::resident_view(rt, task, &history)?;
             if view.state().0 != ResidentMandateState::Active {
                 return Ok(());
@@ -212,8 +212,8 @@ impl ConsensusLeader<'_> {
             .ordered();
             locks.hold(0, &mut || {
                 let now = Utc::now();
-                let task = crate::app::task::get_task(&rt, &live.task_id)?;
-                let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
+                let task = crate::app::task::get_task(rt.stored(), &live.task_id)?;
+                let history = crate::app::task::get_task_history(rt.stored(), &live.task_id)?;
                 let view = super::read::resident_view(&rt, task, &history)?;
                 let mandate = match &view.mandate {
                     Ok(mandate)
@@ -260,8 +260,8 @@ impl ConsensusLeader<'_> {
         {
             return Ok(());
         }
-        crate::app::task::with_task_write_locked(rt, task_id, || {
-            let history = crate::app::task::get_task_history(rt, task_id)?;
+        crate::app::task::with_task_write_locked(rt.stored(), task_id, || {
+            let history = crate::app::task::get_task_history(rt.stored(), task_id)?;
             if !super::cycle::live_cycle_from_history(&history)?
                 .is_some_and(|live| live.cycle == cycle)
             {
@@ -270,7 +270,7 @@ impl ConsensusLeader<'_> {
             let Ok(mandate) = super::resident_mandate_from_artifact(rt, task_id)? else {
                 return Ok(());
             };
-            let comments = crate::app::task::get_task_comments(rt, task_id)?;
+            let comments = crate::app::task::get_task_comments(rt.stored(), task_id)?;
             let checkpoints = super::due::checkpoints(task_id, &comments);
             let cycles = super::due::started_cycles(&history);
             let Some(started) = cycles.last().filter(|started| started.live.cycle == cycle) else {
@@ -458,7 +458,9 @@ impl TaskLocks<'_> {
         match self.0.get(from) {
             None => op(),
             Some((rt, task_id)) => {
-                crate::app::task::with_task_write_locked(rt, task_id, || self.hold(from + 1, op))
+                crate::app::task::with_task_write_locked(rt.stored(), task_id, || {
+                    self.hold(from + 1, op)
+                })
             }
         }
     }

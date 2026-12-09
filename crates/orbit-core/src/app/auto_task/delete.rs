@@ -30,6 +30,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -227,7 +228,7 @@ pub fn auto_task_delete_command(
                 name: name.to_string(),
             }));
         };
-        let open_tasks = open_auto_task_instances(rt, name)?;
+        let open_tasks = open_auto_task_instances(rt.stored(), name)?;
         if !open_tasks.is_empty() && !params.force {
             return Ok(LockedDelete::Refused(
                 AutoTaskDeleteRefusal::OpenMintedTasks {
@@ -267,7 +268,7 @@ pub fn auto_task_delete_command(
             orbit_types::workflow::AutoTaskSchedule::Condition { .. }
         ) {
             crate::app::automation::condition::forget_condition_state(
-                rt,
+                rt.stored(),
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,
             );
@@ -302,7 +303,7 @@ pub fn auto_task_delete_command(
         deleted_at: now.to_rfc3339(),
     };
     record_auto_task_audit(
-        rt,
+        rt.stored(),
         "delete",
         name,
         serde_json::to_value(&report).unwrap_or(Value::Null),
@@ -316,9 +317,9 @@ pub fn auto_task_delete_command(
 /// write and manifest update share the cursor lock with delete and sync.
 /// Settings and manifest updates precede the definition write, so their
 /// failure leaves the name available for retry.
-pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefinition, OrbitError> {
+pub fn auto_task_restore(rt: &Stored, name: &str) -> Result<AutoTaskDefinition, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let state_path = cursor_state_path(&rt.paths().state_dir);
+    let state_path = cursor_state_path(&rt.base().paths().state_dir);
     // Restore does not consume cursor state; take its sidecar without
     // loading the cursor, as sync and the other definition writers do.
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
@@ -332,8 +333,8 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
         })?;
         // Sync would retire it again on its next pass.
         if !orbit_config::load_workspace_seeding_policies(&orbit_config::ConfigRoots::new(
-            rt.global_root(),
-            rt.shared_root(),
+            rt.base().global_root(),
+            rt.base().shared_root(),
         ))?
         .auto_tasks
         .includes(name)
@@ -343,7 +344,7 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
                  that policy, then run `orbit workspace sync` to seed it"
             )));
         }
-        let path = definition_path(&rt.paths().local_dir, name);
+        let path = definition_path(&rt.base().paths().local_dir, name);
         let collection = super::crud::validated_auto_tasks(rt.base(), name)?;
         if path.exists()
             || collection
@@ -356,13 +357,13 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
             )));
         }
 
-        let rendered = render_default_auto_task(embedded, rt.workspace_base_branch());
+        let rendered = render_default_auto_task(embedded, rt.base().workspace_base_branch());
         let definition = parse_auto_task_yaml(&rendered)?;
-        let actor = rt.actor().resolve_write_label(None, None)?;
+        let actor = rt.base().actor().resolve_write_label(None, None)?;
         // Restore means the shipped definition, without earlier settings.
         super::setting::drop_auto_task_settings(rt.base(), name)?;
         restore_managed_asset(
-            &auto_tasks_dir(&rt.paths().local_dir),
+            &auto_tasks_dir(&rt.base().paths().local_dir),
             ASSET_KIND,
             ManagedAssetLayout::YamlStem,
             name,
@@ -392,7 +393,7 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
 
 /// Persist one definition-lifecycle audit event. The change it records is
 /// already on disk, so a failed audit write is logged, not returned.
-fn record_auto_task_audit(rt: &OrbitRuntime, subcommand: &str, name: &str, payload: Value) {
+fn record_auto_task_audit(rt: &Stored, subcommand: &str, name: &str, payload: Value) {
     let execution_id_prefix = format!("audit-auto-task-{subcommand}");
     let tool_name = format!("orbit.auto_task.{subcommand}");
     let event = SystemAuditEvent {

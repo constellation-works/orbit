@@ -102,9 +102,10 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     // child. Legacy cancellation of this pending parent is
                     // intentional and must keep working.
                     orbit_core::app::run::cancel_job_run(runtime, &fixture.parent).unwrap();
-                    let state = orbit_core::app::run::read_run_state(runtime, &fixture.parent)
-                        .unwrap()
-                        .unwrap();
+                    let state =
+                        orbit_core::app::run::read_run_state(runtime.stored(), &fixture.parent)
+                            .unwrap()
+                            .unwrap();
                     let dispatch = state
                         .child_dispatches
                         .iter()
@@ -178,7 +179,7 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
             "the substitute/bystander must never be signalled for {identity}"
         );
         let completions = orbit_core::app::audit::list_audit_events(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             None,
             None,
             None,
@@ -194,7 +195,7 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
             }),
             "cancellation evidence must reflect {identity}"
         );
-        let state = orbit_core::app::run::read_run_state(&fixture.runtime, &child)
+        let state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &child)
             .unwrap()
             .unwrap();
         assert!(state.failure_activity_checkpoint.is_none());

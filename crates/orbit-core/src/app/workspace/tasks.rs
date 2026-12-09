@@ -78,7 +78,7 @@ pub(super) fn aggregate(
         reads,
         Instant::now() + ROW_HYDRATION_BUDGET,
         move |(id, workspace_index)| match &runtimes[workspace_index] {
-            Some(runtime) => task::observe_listed_task_row(runtime, &id),
+            Some(runtime) => task::observe_listed_task_row(runtime.stored(), &id),
             None => Ok(None),
         },
     )
@@ -181,8 +181,8 @@ fn workspace_candidates(
         .map(|section| section_filter(section, workspace_index, resume_index))
         .collect();
     let pages = if batch_indexed {
-        let indexed =
-            task::observe_task_candidate_key_pages(core.runtime(), &filters).map_err(|error| {
+        let indexed = task::observe_task_candidate_key_pages(core.runtime().stored(), &filters)
+            .map_err(|error| {
                 tracing::warn!(
                     workspace = %workspace_id,
                     %error,
@@ -271,7 +271,7 @@ fn section_keys(
             total_without_cursor: page.total_without_cursor,
         });
     }
-    if let Some(keys) = task::observe_task_candidate_keys(runtime, filter, limit)? {
+    if let Some(keys) = task::observe_task_candidate_keys(runtime.stored(), filter, limit)? {
         return Ok(keys);
     }
     observed_keys(core, filter, limit)
@@ -282,7 +282,7 @@ fn observed_keys(
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<TaskCandidateKeys, OrbitError> {
-    let page = task::observe_task_candidates(core.runtime(), filter, limit)?;
+    let page = task::observe_task_candidates(core.runtime().stored(), filter, limit)?;
     Ok(TaskCandidateKeys {
         items: page
             .items

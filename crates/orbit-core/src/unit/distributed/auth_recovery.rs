@@ -62,7 +62,8 @@ pub(crate) fn pull_auth_incident(
     let Some(unavailable) = &evidence.provider_unavailable else {
         return Ok(None);
     };
-    if !super::settlement::leaf_reported_authentication(rt, record.leaf_run_id.as_deref()) {
+    if !super::settlement::leaf_reported_authentication(rt.stored(), record.leaf_run_id.as_deref())
+    {
         return Ok(None);
     }
     if let Some(recovery) = stored.get(&record.request.request_id) {
@@ -129,7 +130,7 @@ pub(crate) fn recover_pull_auth_exclusions(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<(), OrbitError> {
-    let stored = crate::app::run::read_run_state(rt, run_id)?
+    let stored = crate::app::run::read_run_state(rt.stored(), run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut incidents = BTreeMap::new();

@@ -144,7 +144,7 @@ pub(crate) fn search_with_profile(
                     .into(),
             ));
         }
-        let scope = options.resolve(rt, hub_granted)?;
+        let scope = options.resolve(rt.stored(), hub_granted)?;
         return super::runtime::workspace_search(rt, params, Some((&scope, offset)), true);
     }
     if params.workspaces.is_federated() {
@@ -156,7 +156,7 @@ pub(crate) fn search_with_profile(
             current.workspaces = WorkspaceScope::Current;
             return super::runtime::workspace_search(rt, current, None, true);
         }
-        return super::federated::federated_search(rt, params, hub_granted);
+        return super::federated::federated_search(rt.stored(), params, hub_granted);
     }
     super::runtime::global_search(rt, params)
 }

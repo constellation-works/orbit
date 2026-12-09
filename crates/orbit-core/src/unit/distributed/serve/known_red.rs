@@ -119,7 +119,7 @@ pub(super) fn observe_known_red(
         .validation
         .iter()
         .filter_map(|reference| {
-            let artifact = task::get_task_artifact(rt, &handoff.task_id, &reference.path)
+            let artifact = task::get_task_artifact(rt.stored(), &handoff.task_id, &reference.path)
                 .ok()
                 .flatten()
                 .filter(|artifact| sha256_hex(&artifact.content) == reference.sha256)?;
@@ -133,7 +133,7 @@ pub(super) fn observe_known_red(
     }
     // The owner's own base, as admission captured it: never the branch a
     // handoff or its pull request names.
-    let receipt = super::identity::claim_receipt(rt, &handoff.claim_id)?;
+    let receipt = super::identity::claim_receipt(rt.stored(), &handoff.claim_id)?;
     let follower_os = receipt.request.os;
     let owner_os = crate::runtime::host_os(rt.base());
     // Both sides known and different: the owner's run is another

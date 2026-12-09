@@ -216,12 +216,13 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
         Read::Row { id } => {
             // Display reads answer from the settled snapshot, outside the
             // task-commit boundary, so a held task writer never stalls them.
-            let row = task::observe_task_row(runtime, &id)?;
+            let row = task::observe_task_row(runtime.stored(), &id)?;
             // The coordination registry's global status index, not a
             // workspace-scoped list: a dependency on another registered
             // workspace's task labels with its real status. Archived
             // dependencies that reached `done` first label as `done`.
-            let dependency_statuses = task::observe_dependency_status_index(runtime, [&row.task]);
+            let dependency_statuses =
+                task::observe_dependency_status_index(runtime.stored(), [&row.task]);
             Ok(Outcome::Row(Box::new(RowRead {
                 row,
                 dependency_statuses,
@@ -263,7 +264,11 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                         .tasks()
                         .observe_task_status_index_for(&runtime.workspace_id()?, &targets)?
                 };
-            task::satisfy_completed_archived_dependencies(runtime, &mut dependency_statuses, tasks);
+            task::satisfy_completed_archived_dependencies(
+                runtime.stored(),
+                &mut dependency_statuses,
+                tasks,
+            );
             let TaskPageRunReads {
                 delivery_attention,
                 run_branches,
@@ -279,7 +284,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
         }
         Read::Locks => runtime.task_locks_snapshot().map(Outcome::Answer),
         Read::CompletionByComplexity => {
-            task::task_completion_by_complexity(runtime).map(Outcome::Completion)
+            task::task_completion_by_complexity(runtime.stored()).map(Outcome::Completion)
         }
     }
 }
@@ -308,8 +313,8 @@ fn pages(
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
-            let detail_statuses =
-                detail_row.map(|row| task::observe_dependency_status_index(runtime, [&row.task]));
+            let detail_statuses = detail_row
+                .map(|row| task::observe_dependency_status_index(runtime.stored(), [&row.task]));
             let projection = TaskListProjection::new(runtime)
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)

@@ -186,7 +186,7 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
             reason: format!("crew `sol-credits` env source {CREW_SOURCE}"),
         },
     );
-    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     for args in [

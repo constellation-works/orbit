@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::super::drains::drain_run_id;
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::{ForecastDecision, ForecastPoints};
 use crate::unit::admission::{AdmissionSelection, GapFit, GapFitMode, HeadWait, PassError};
 
@@ -32,7 +33,7 @@ pub(super) struct GapFitPass {
 /// the reservation TTL, and the deferral limit bounds how many such passes
 /// can stack them.
 pub(super) fn release_unadmitted_reservations(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     reserved: &[(String, String)],
     error: PassError,
 ) -> PassError {
@@ -45,7 +46,7 @@ pub(super) fn release_unadmitted_reservations(
 /// admitted its wave regardless, and the reservation the store could not drop
 /// is replaced by the task's next reservation or expires with its TTL.
 pub(super) fn release_refused_reservations(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     reserved: &[(String, String)],
     admitted: &[String],
 ) {
@@ -61,7 +62,7 @@ pub(super) fn release_refused_reservations(
     );
 }
 
-fn release_logged(runtime: &OrbitRuntime, reserved: &[(String, String)], cause: &str) {
+fn release_logged(runtime: &Stored, reserved: &[(String, String)], cause: &str) {
     if reserved.is_empty() {
         return;
     }
@@ -81,7 +82,7 @@ fn release_logged(runtime: &OrbitRuntime, reserved: &[(String, String)], cause: 
 }
 
 fn release_reservations(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     keys: &[(&str, &str)],
 ) -> Result<(), orbit_common::OrbitError> {
     #[cfg(feature = "test-support")]
@@ -115,7 +116,7 @@ pub(super) fn gap_fit_selection(
     select: &dyn Fn(Option<&mut GapFit<'_>>) -> AdmissionSelection,
 ) -> Result<GapFitPass, PassError> {
     let settings = runtime.auto_concurrency_settings();
-    let previous = previous_head(runtime, input);
+    let previous = previous_head(runtime.stored(), input);
     let (max_wait_minutes, stuck_passes) = runtime.auto_concurrency_head_guard();
     let head_wait = HeadWait {
         previous: previous.as_ref(),
@@ -193,7 +194,7 @@ pub(super) fn gap_fit_selection(
 }
 
 /// The starvation guard's head as the drain's previous pass recorded it.
-fn previous_head(runtime: &OrbitRuntime, input: &Value) -> Option<GapFitHead> {
+fn previous_head(runtime: &Stored, input: &Value) -> Option<GapFitHead> {
     let run_id = drain_run_id(input)?;
     crate::app::run::read_run_state(runtime, run_id)
         .ok()

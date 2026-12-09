@@ -7,10 +7,10 @@ use orbit_types::record::{
 };
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::notice::authority::NoticePoster;
 use crate::app::notice::{limit as limits, refuse};
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The shortest expiry a post may set.
 const MIN_EXPIRY_MINUTES: i64 = 5;
@@ -233,7 +233,7 @@ impl ValidatedPost {
 }
 
 pub(super) fn validate_notice_post(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     poster: &NoticePoster,
     request: NoticePostRequest,
 ) -> Result<ValidatedPost, OrbitError> {
@@ -384,7 +384,7 @@ pub(super) fn validate_notice_post(
                 workspace_id: task::registered_task_workspace(rt, &task.id.to_string())
                     .ok()
                     .flatten()
-                    .unwrap_or_else(|| rt.workspace_id().unwrap_or_default()),
+                    .unwrap_or_else(|| rt.base().workspace_id().unwrap_or_default()),
                 status: None,
             })
         }

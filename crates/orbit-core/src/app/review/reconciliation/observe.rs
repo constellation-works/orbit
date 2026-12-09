@@ -77,15 +77,15 @@ pub(super) fn binds(
 /// Observe `task_id`'s merged foreign delivery, refusing with the next step
 /// whenever it is not one a reconciliation can bind.
 pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observation, OrbitError> {
-    let task = task::get_task(runtime, task_id)?;
+    let task = task::get_task(runtime.stored(), task_id)?;
     if task.status != TaskStatus::Review {
         return Err(refused(format!(
             "task {task_id} is {}; only a task in review can reconcile its merged delivery",
             task.status
         )));
     }
-    let foreign =
-        crate::app::task::desktop_foreign_execution(runtime, &task)?.ok_or_else(|| {
+    let foreign = crate::app::task::desktop_foreign_execution(runtime.stored(), &task)?
+        .ok_or_else(|| {
             refused(
                 "the task's linked run was not executed on another machine; reconciliation applies \
              only to a recovered follower delivery; a local delivery uses its own run or an \
@@ -264,7 +264,7 @@ pub(super) fn contract(
             };
             let candidates = crate::app::review::crew::review_crew_candidates(runtime, members)
                 .map_err(unavailable)?;
-            let implementers = task::get_task(runtime, &accepted.handoff.task_id)
+            let implementers = task::get_task(runtime.stored(), &accepted.handoff.task_id)
                 .ok()
                 .and_then(|task| task.crew)
                 .into_iter()

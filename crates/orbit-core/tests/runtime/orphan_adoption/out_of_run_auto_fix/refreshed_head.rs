@@ -294,7 +294,9 @@ esac
     );
     assert_eq!(output["completed_task_ids"], json!([leaf.task]));
     assert_eq!(
-        task::get_task(&fx.runtime, &leaf.task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &leaf.task)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
     let request = std::fs::read_to_string(bin.join("merge-request")).unwrap();

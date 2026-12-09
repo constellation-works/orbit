@@ -414,7 +414,7 @@ fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
 
 /// The newest history entry `event` recorded on `task`, with its note.
 fn last_event(runtime: &OrbitRuntime, task: &str, event: &str) -> (String, Value) {
-    let entry = task::get_task_history(runtime, task)
+    let entry = task::get_task_history(runtime.stored(), task)
         .unwrap()
         .into_iter()
         .rev()
@@ -496,7 +496,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
         "{refused}"
     );
     assert!(
-        task::get_task(&runtime, &empty_task)
+        task::get_task(runtime.stored(), &empty_task)
             .unwrap()
             .tags
             .is_empty()
@@ -711,7 +711,7 @@ backend = "cli"
         [bare.clone(), editing.clone()],
         "{discovery:#}"
     );
-    let history = task::get_task_history(&runtime, &bare).unwrap();
+    let history = task::get_task_history(runtime.stored(), &bare).unwrap();
     assert_eq!(
         history
             .iter()
@@ -729,7 +729,12 @@ backend = "cli"
     );
     let (_, note) = last_event(&runtime, &editing, "admitted_unprepared");
     assert_eq!(note["waived"], json!(["unassessed_complexity"]));
-    assert!(task::get_task(&runtime, &bare).unwrap().tags.is_empty());
+    assert!(
+        task::get_task(runtime.stored(), &bare)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
     assert_eq!(reserve_locks(&runtime, &bare)["reserved_files"], json!([]));
 
     running_run(&runtime, "task_auto_pipeline", json!({"task_ids": [bare]}));

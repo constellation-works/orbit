@@ -47,7 +47,7 @@ where
     // task list is hydrated at most once per filing and each open task's
     // comments are read at most once, however many clusters the run has.
     let lookup = SnapshotDuplicateLookup::new(lookup);
-    let identities = CiTaskIdentities::new(runtime);
+    let identities = CiTaskIdentities::new(runtime.stored());
     // Each cluster otherwise pays a store query per failure and legacy
     // key for operator, exact and legacy coverage. Past this many keys
     // one hydrated listing is cheaper, and the snapshot then answers
@@ -146,7 +146,7 @@ where
             duplicate_match
                 .as_ref()
                 .map(|matched| {
-                    task::get_task(runtime, &matched.task_id).map_err(|error| {
+                    task::get_task(runtime.stored(), &matched.task_id).map_err(|error| {
                         retryable_pipeline_error(
                             "pilot_candidate_lookup",
                             audit,

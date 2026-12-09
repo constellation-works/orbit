@@ -23,8 +23,8 @@ use super::CI_FAILURE_KEY_TAG_PREFIX;
 use super::assess::ClusterOwners;
 use super::branch::retain_compiler_observations;
 use super::snapshot::FilingSnapshot;
-use crate::OrbitRuntime;
 use crate::app::task::{CiSweepFilingEvidence, TaskAddParams};
+use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
@@ -107,7 +107,7 @@ pub(super) fn dependency_fold(
 /// Covered descendant landings join `snapshot.pending_supersession`, and
 /// retained repair and compiler observations join `deferred_attribution`.
 pub(super) fn file_clusters<F>(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     clusters: &[FailureCluster],
     owners: ClusterOwners,
     fold: &DependencyFold,
@@ -250,7 +250,7 @@ where
 
         // The failing job's runner routes the repair to a host that can
         // reproduce it; Windows and unknown runners leave it untagged.
-        let runners = cluster.runner_os(&runtime.paths().repo_root);
+        let runners = cluster.runner_os(&runtime.base().paths().repo_root);
         let os_tags = runner_os::os_tags(&runners);
         let mut tags = vec![
             CI_FAILURE_TAG.to_string(),

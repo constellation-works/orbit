@@ -30,8 +30,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 const PRODUCER_RECORD: &str = "producer.json";
 
@@ -430,11 +430,12 @@ fn remove_tree(path: &Path) {
 /// record for it equals it, and every file still has its recorded size and
 /// digest.
 pub(crate) fn verify_script_output_set(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     consumer_run_id: &str,
     set: &ScriptOutputSet,
 ) -> Result<(), String> {
     let workspace_id = runtime
+        .base()
         .workspace_id()
         .map_err(|error| format!("cannot be checked: {error}"))?;
     if set.workspace_id != workspace_id {
@@ -460,7 +461,7 @@ pub(crate) fn verify_script_output_set(
 /// Whether `producer_run_id` is `consumer_run_id` or one of its
 /// `retry_source_run_id` ancestors.
 fn run_in_lineage(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     consumer_run_id: &str,
     producer_run_id: &str,
 ) -> Result<bool, String> {

@@ -64,7 +64,7 @@ pub(crate) fn stopped_native_settlement_proof(
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    let Some(source) = crate::app::run::get_job_run_backend(rt, run_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
         return Ok(None);
     };
     let backlog = task.status == TaskStatus::Backlog;
@@ -82,7 +82,7 @@ pub(crate) fn stopped_native_settlement_proof(
     {
         return Ok(None);
     }
-    let Some(state) = crate::app::run::read_run_state(rt, run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt.stored(), run_id)? else {
         return Ok(None);
     };
     if state.pipeline.get("pr_open").is_none_or(Value::is_null) {
@@ -116,7 +116,7 @@ pub(crate) fn stopped_native_settlement_proof(
                     .local_pull_for_run(&retry.run_id)?
                     .is_none() =>
             {
-                let retry_state = crate::app::run::read_run_state(rt, &retry.run_id)?
+                let retry_state = crate::app::run::read_run_state(rt.stored(), &retry.run_id)?
                     .ok_or_else(|| refuse("held completion retry checkpoints missing"))?;
                 if retry_state.run_id != retry.run_id || retry_state.job_id != retry.job_id {
                     return Err(refuse(
@@ -178,7 +178,7 @@ pub(crate) fn desktop_native_publication_proof(
     if rt.automation_machine_identity() != Some(machine.machine_id.as_str()) {
         return Err(refuse("native machine binding disagrees"));
     }
-    let source = crate::app::run::show_job_run_observed(rt, run_id)?;
+    let source = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
     if source.run_id != run_id
         || source.state != JobRunState::Success
         || source.finished_at.is_none()
@@ -203,7 +203,7 @@ pub(crate) fn desktop_native_publication_proof(
             "native publication requires the task's successful bound run",
         ));
     }
-    let state = crate::app::run::read_run_state(rt, run_id)?
+    let state = crate::app::run::read_run_state(rt.stored(), run_id)?
         .ok_or_else(|| refuse("native publication checkpoints missing"))?;
     if state.run_id != run_id || state.job_id != source.job_id {
         return Err(refuse("native publication checkpoint identity disagrees"));
@@ -340,7 +340,7 @@ pub(super) fn authenticate_publication_chain_with(
     let synced = field(sync, "head_sha")?;
     let base_sha = field(sync, "base_sha")?;
     let implementation = publication::ValidationEvidence {
-        runtime: rt,
+        runtime: rt.stored(),
         run_id: owner_id,
         task_id,
         base: base_sha,
@@ -374,7 +374,7 @@ pub(super) fn authenticate_publication_chain_with(
     let history = match history {
         Some(history) => history,
         None => {
-            loaded_history = task::get_task_history(rt, task_id)?;
+            loaded_history = task::get_task_history(rt.stored(), task_id)?;
             &loaded_history
         }
     };
@@ -454,10 +454,10 @@ pub(super) fn authenticate_publication_chain_with(
         .filter(|owner| **owner != source_id)
     {
         Some(owner_id) => {
-            let owner_state = crate::app::run::read_run_state(rt, owner_id)?
+            let owner_state = crate::app::run::read_run_state(rt.stored(), owner_id)?
                 .ok_or_else(|| refuse("checkpoint owner state is missing"))?;
             if republished_by_own_recovery(state, &owner_state, source_id, task_id) {
-                let owner = crate::app::run::get_job_run_backend(rt, owner_id)?
+                let owner = crate::app::run::get_job_run_backend(rt.stored(), owner_id)?
                     .ok_or_else(|| refuse("checkpoint owner is missing"))?;
                 let owner_job = source_repair_definition(rt, &owner)?;
                 let parent = authenticate_publication_chain_with(

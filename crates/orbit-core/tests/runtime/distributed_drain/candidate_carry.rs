@@ -151,7 +151,7 @@ fn committed_then_stopped(
              is missing",
         )
     };
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), &leaf)
         .unwrap()
         .unwrap();
     for (step, output) in steps.as_object().unwrap() {
@@ -175,7 +175,7 @@ fn committed_then_stopped(
         failed_step.into(),
         carry.clone(),
     );
-    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, error);
     pair.pass_over(&drain, json!({"window_expired": true}));
     (drain, leaf, head, carry)
@@ -335,7 +335,7 @@ fn an_uncarried_candidate_is_fresh_elsewhere_with_a_typed_reason() {
         claim_candidate(&second, &next).is_none(),
         "another host cannot fetch the candidate, so it implements fresh"
     );
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     let fresh = history
         .iter()
         .rev()
@@ -412,10 +412,10 @@ fn owner_run_named(pair: &Pair, run_id: &str, task: &str) {
             "task_id": task,
             "branch": "orbit/unrelated",
             "head_sha": UNRELATED,
-            "task_spec_digest": task::get_task(owner, task).unwrap().spec_digest(),
+            "task_spec_digest": task::get_task(owner.stored(), task).unwrap().spec_digest(),
         }),
     );
-    orbit_core::app::run::write_run_state(owner, run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(owner.stored(), run_id, &state).unwrap();
 }
 
 /// The owner's own `task_pr_pipeline` run through worktree setup, which stamps
@@ -555,7 +555,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
 
 /// The note of the owner's latest `candidate_resume` event for `task`.
 fn resume_note(pair: &Pair, task: &str) -> String {
-    task::get_task_history(&pair.wire.owner, task)
+    task::get_task_history(pair.wire.owner.stored(), task)
         .unwrap()
         .iter()
         .rev()
@@ -739,7 +739,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
     assert_eq!(handoff["head_sha"], head.as_str(), "{handoff}");
     assert_eq!(pair.owner_status(task), "backlog", "the task is held");
-    let history = task::get_task_history(owner, task).unwrap();
+    let history = task::get_task_history(owner.stored(), task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -755,7 +755,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
         Some(held.text()),
         "the note is unchanged beside the decision"
     );
-    let comments = task::get_task_comments(owner, task).unwrap();
+    let comments = task::get_task_comments(owner.stored(), task).unwrap();
     let comment = comments
         .iter()
         .find(|comment| {
@@ -901,7 +901,7 @@ fn a_red_base_hold_whose_push_is_refused_stays_host_local() {
         claim_candidate(&second, &next).is_none(),
         "another host cannot fetch the held candidate, so it implements fresh"
     );
-    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
     let fresh = history
         .iter()
         .rev()
@@ -972,7 +972,7 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
     );
     // [ORB-16770] The owner's task records the kept candidate, and the
     // owner's requeue reports that its next run continues it.
-    let recorded = task::get_task_history(&pair.wire.owner, &task)
+    let recorded = task::get_task_history(pair.wire.owner.stored(), &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)
@@ -1080,7 +1080,7 @@ fn landing_review_stopped(
     terminal: JobRunState,
 ) -> Value {
     let task = pair.claimed_task(leaf);
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), leaf)
         .unwrap()
         .unwrap();
     for (step, output) in steps.as_object().unwrap() {
@@ -1104,7 +1104,7 @@ fn landing_review_stopped(
         "landing_review_gate_settle".into(),
         carry.clone(),
     );
-    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), leaf, &state).unwrap();
     let now = Utc::now();
     pair.follower_jobs
         .complete_job_run_step(

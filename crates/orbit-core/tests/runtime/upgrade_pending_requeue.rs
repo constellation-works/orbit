@@ -51,7 +51,7 @@ fn an_upgrade_refused_run_returns_its_task_to_the_backlog() {
     fx.fail(&run, &blocker.step_failure_message());
 
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = history.last().expect("the requeue is recorded");
     assert_eq!(entry.event, UPGRADE_PENDING_REQUEUED_EVENT, "{entry:?}");
     assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");
@@ -134,7 +134,7 @@ fn settle(fx: &Fixture, switch: std::fs::File) {
 }
 
 fn events(fx: &Fixture, task: &str, event: &str) -> usize {
-    task::get_task_history(&fx.runtime, task)
+    task::get_task_history(fx.runtime.stored(), task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == event)
@@ -270,7 +270,7 @@ fn an_operator_reset_starts_a_new_episode_only_after_the_upgrade_settles() {
     )
     .unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let reset = history
         .iter()
         .find(|entry| entry.event == UPGRADE_READMISSION_RESET_EVENT)
@@ -400,7 +400,9 @@ fn unobservable_or_refusing_compatibility_keeps_a_refused_task_deferred() {
             Some("operator"),
         )
     };
-    let history_len = task::get_task_history(&fx.runtime, &task).unwrap().len();
+    let history_len = task::get_task_history(fx.runtime.stored(), &task)
+        .unwrap()
+        .len();
     let held = unreadable_pending(&fx);
     let refused = reset(&fx).unwrap_err();
     assert!(
@@ -413,7 +415,9 @@ fn unobservable_or_refusing_compatibility_keeps_a_refused_task_deferred() {
     assert!(refused.to_string().contains("still refuse"), "{refused}");
     assert_eq!(fx.status(&task), TaskStatus::Blocked, "nothing changed");
     assert_eq!(
-        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        task::get_task_history(fx.runtime.stored(), &task)
+            .unwrap()
+            .len(),
         history_len,
         "the history is untouched"
     );

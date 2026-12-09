@@ -71,6 +71,7 @@ use crate::app::task::{
     DeliveryCompletion, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
     TaskWorkspaceAutoPort,
 };
+use crate::runtime::Stored;
 
 /// History event recorded when the owner leaves a review task's pull request
 /// unmerged and names why and who acts next. The note is a
@@ -142,7 +143,7 @@ pub fn land_completion_authorized_tasks(rt: &OrbitRuntime) -> Result<Vec<AutoLan
     let carried = if tasks.is_empty() {
         Default::default()
     } else {
-        crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?
+        crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?
     };
     for task in tasks {
         let id = task.id.clone();
@@ -169,7 +170,7 @@ fn auto_land_one(
     carried: &std::collections::BTreeSet<String>,
 ) -> Result<Option<AutoLanding>, OrbitError> {
     let id = task.id.clone();
-    let history = task::get_task_history(rt, &id)?;
+    let history = task::get_task_history(rt.stored(), &id)?;
     if decision_requests_from_history(&task, &history, None, chrono::Utc::now())
         .iter()
         .any(|request| request.state == DecisionRequestState::Open)
@@ -180,7 +181,7 @@ fn auto_land_one(
         match crate::app::port::TaskJob(rt).delivery_completion(&id)? {
             DeliveryCompletion::Live => return Ok(None),
             DeliveryCompletion::NotAuthorized => {
-                record_unauthorized_follow_up(rt, &task, &history)?;
+                record_unauthorized_follow_up(rt.stored(), &task, &history)?;
                 return Ok(None);
             }
             // The run had completion authority and stopped; its own hold or
@@ -203,7 +204,7 @@ fn auto_land_one(
     // the one judged, or every open one for an ambiguity. A failed ask is
     // logged: the follow-up stays recorded and the next pass judges again.
     let stop = |follow_up: LandingFollowUp, pulls: &[u64]| -> Result<(), OrbitError> {
-        record_follow_up(rt, &task, &history, follow_up.clone())?;
+        record_follow_up(rt.stored(), &task, &history, follow_up.clone())?;
         if let Err(error) = ask_when_stood(rt, &task, &history, &follow_up, pulls, &delivery) {
             tracing::warn!(
                 target: "orbit.core.external_merge",
@@ -219,7 +220,7 @@ fn auto_land_one(
         return Ok(None);
     };
     if candidate.revoked.is_some()
-        || task::ensure_mutation_proposals_applied(rt, &candidate.task).is_err()
+        || task::ensure_mutation_proposals_applied(rt.stored(), &candidate.task).is_err()
     {
         return Ok(None);
     }
@@ -458,7 +459,7 @@ fn auto_land_one(
 /// delivery never carried completion authority, waits for an operator's
 /// merge. Say so on the task, once per head.
 fn record_unauthorized_follow_up(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> Result<(), OrbitError> {
@@ -500,7 +501,7 @@ fn record_unauthorized_follow_up(
 /// again only when its set of pull requests changes, so it is judged against
 /// the newest ambiguity alone.
 fn record_follow_up(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: &[TaskHistoryEntry],
     follow_up: LandingFollowUp,

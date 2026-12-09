@@ -187,7 +187,7 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
             ("inserted_before_apply", &Value::Null),
         ],
     );
-    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+    let state = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &run_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -294,7 +294,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
         "the failed attempt is exhausted, so the task is held for the operator: {members:?}"
     );
     assert!(
-        task::get_task_history(&workspace.runtime, &task.id)
+        task::get_task_history(workspace.runtime.stored(), &task.id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),

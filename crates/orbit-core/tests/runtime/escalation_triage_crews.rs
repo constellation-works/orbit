@@ -131,7 +131,7 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
                 auto_effort: None,
             },
         );
-        orbit_core::app::run::write_run_state(&fx.runtime, &run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state).unwrap();
         audit["pilot_run_id"] = json!(run.run_id);
     }
     // A comment is a pilot receipt only when the task pilot wrote it.
@@ -319,7 +319,7 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
             "task_ids": [already_triaging], "tasks": [], "partitions": [],
         }),
     );
-    orbit_core::app::run::write_run_state(&fx.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state).unwrap();
 
     let prepare_automatic = |max_tasks| {
         orbit_core::test_support::EngineHost::new(&fx.runtime)
@@ -393,7 +393,7 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
     )
     .unwrap();
 
-    let row = task::get_task_row(&fx.runtime, &task).unwrap();
+    let row = task::get_task_row(fx.runtime.stored(), &task).unwrap();
     let eligibility = orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &row)
         .unwrap()
         .expect("the detail readout stays up");
@@ -412,7 +412,7 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
     );
 
     let plain = proposed_task(&fx, "A proposed task with no pilot warning");
-    let plain_row = task::get_task_row(&fx.runtime, &plain).unwrap();
+    let plain_row = task::get_task_row(fx.runtime.stored(), &plain).unwrap();
     assert!(
         orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &plain_row)
             .unwrap()

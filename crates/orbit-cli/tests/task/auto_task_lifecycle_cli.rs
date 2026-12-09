@@ -545,7 +545,7 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
     let fixture = Fixture::new();
     let mut trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let original = store
         .read()
@@ -709,7 +709,7 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     );
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let original = store
         .read()
@@ -822,7 +822,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
-    let consumer = consumer_key(&runtime, "auto-task", name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     assert!(
         store
@@ -943,7 +943,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
-    let consumer = consumer_key(&runtime, "auto-task", name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", name).unwrap();
     let store = runtime.sqlite_store().unwrap();
 
     // Name a tool the registry does not hold. The definition write is refused
@@ -1321,7 +1321,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     let fixture = Fixture::new();
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let baseline = store
         .read()
@@ -1342,7 +1342,8 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     // The original consumer sorts after these 200 healthy states.
     for index in 0..200 {
         let mut healthy = baseline.clone();
-        healthy.consumer = consumer_key(&runtime, "auto-task", &format!("aaa-{index:03}")).unwrap();
+        healthy.consumer =
+            consumer_key(runtime.stored(), "auto-task", &format!("aaa-{index:03}")).unwrap();
         assert!(
             store
                 .write(
@@ -1351,7 +1352,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
                 .unwrap()
         );
     }
-    assert!(stalled_consumers(&runtime).unwrap().is_empty());
+    assert!(stalled_consumers(runtime.stored()).unwrap().is_empty());
     assert_eq!(doctor_row()["status"], "ok");
 
     let mut stalled = baseline.clone();
@@ -1371,7 +1372,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
             ))
             .unwrap()
     );
-    let listed = stalled_consumers(&runtime).unwrap();
+    let listed = stalled_consumers(runtime.stored()).unwrap();
     assert_eq!(
         listed.len(),
         1,
@@ -1393,7 +1394,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
         .unwrap(),
         1
     );
-    let error = stalled_consumers(&runtime).unwrap_err().to_string();
+    let error = stalled_consumers(runtime.stored()).unwrap_err().to_string();
     let row = doctor_row();
     assert_eq!(row["status"], "warning");
     assert!(row["message"].as_str().unwrap().contains(&error));
@@ -1412,7 +1413,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     let fixture = Fixture::new();
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":1});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
-    let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
+    let consumer = consumer_key(runtime.stored(), "auto-task", &definition.name).unwrap();
     let store = runtime.sqlite_store().unwrap();
     let baselined = store
         .read()

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::display_steps::{RunDisplayStep, RunDisplaySteps};
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::audit::run::{RunExecutionProgress, RunProviderProcess, RunRecoveryAttempts};
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::runtime::run_input::carried_task_ids;
@@ -136,7 +136,7 @@ pub struct JobRunProjectionEvidence<'a> {
 /// is returned, so each surface keeps its own policy for a listing
 /// without states.
 pub fn read_job_run_list_states(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     runs: &[JobRun],
 ) -> Result<JobRunListStates, OrbitError> {
     let mut run_ids = runs

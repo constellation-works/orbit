@@ -94,7 +94,8 @@ fn drain_and_pilot(workspace: &Workspace) -> (String, String) {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(&workspace.runtime, &drain.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(workspace.runtime.stored(), &drain.run_id, &state)
+        .unwrap();
     (drain.run_id, pilot)
 }
 
@@ -177,7 +178,7 @@ fn apply(workspace: &Workspace, task: &Task, utility_warnings: &[&str]) -> (Valu
         })
         .unwrap_or_else(|| panic!("no drain approval decision for {}: {applied}", task.id))
         .clone();
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     let audit = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     (audit, decision)
 }

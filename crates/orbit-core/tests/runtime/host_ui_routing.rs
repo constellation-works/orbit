@@ -175,7 +175,7 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
         )
         .expect("run");
     orbit_core::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -242,7 +242,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([topical.id]), "{wave}");
     // `orbit run show` and the dashboard Drain card read the drain's last pass.
-    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
+    let pass = orbit_core::app::run::read_run_state(linux.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

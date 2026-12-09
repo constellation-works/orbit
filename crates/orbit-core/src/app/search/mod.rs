@@ -126,7 +126,9 @@ impl App for SearchApp {
                     )
                 },
             )?),
-            Command::Reindex(_) => Outcome::Reindexed(runtime::search_reindex(core.runtime())?),
+            Command::Reindex(_) => {
+                Outcome::Reindexed(runtime::search_reindex(core.runtime().stored())?)
+            }
             Command::DashboardSearch(request) => Outcome::DashboardSearch(search_with_profile(
                 core.runtime(),
                 SearchRequestProfile::Http,

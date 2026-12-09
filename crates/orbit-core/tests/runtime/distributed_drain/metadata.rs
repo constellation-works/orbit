@@ -139,11 +139,11 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     let (leaf, wire, bound, ids) = metadata_fixture();
     let owner = &leaf.pair.wire.owner;
     // The legacy route cannot fit these modest bodies through the same wire.
-    assert!(task::list_tasks(&bound).is_err());
+    assert!(task::list_tasks(bound.stored()).is_err());
     wire.requests.lock().unwrap().clear();
-    let metadata =
-        task::list_task_metadata(&bound).expect("metadata must fit without forwarding bodies");
-    let expected = task::list_task_metadata(owner).unwrap();
+    let metadata = task::list_task_metadata(bound.stored())
+        .expect("metadata must fit without forwarding bodies");
+    let expected = task::list_task_metadata(owner.stored()).unwrap();
     assert_eq!(
         serde_json::to_value(&metadata).unwrap(),
         serde_json::to_value(expected).unwrap()
@@ -177,7 +177,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
         "TSO-99999".into(),
     ]);
     wire.requests.lock().unwrap().clear();
-    let targeted = task::list_task_metadata_for_ids(&bound, &selected).unwrap();
+    let targeted = task::list_task_metadata_for_ids(bound.stored(), &selected).unwrap();
     assert_eq!(targeted.len(), 2);
     assert!(targeted.iter().all(|task| selected.contains(&task.id)));
     assert!(
@@ -187,7 +187,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
             .iter()
             .all(|input| input["metadata_page"]["ids"].is_array())
     );
-    let expected_targeted = task::list_task_metadata_for_ids(owner, &selected).unwrap();
+    let expected_targeted = task::list_task_metadata_for_ids(owner.stored(), &selected).unwrap();
     assert_eq!(
         serde_json::to_value(
             targeted
@@ -206,13 +206,13 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
     wire.requests.lock().unwrap().clear();
     assert!(
-        task::list_task_metadata_for_ids(&bound, &BTreeSet::new())
+        task::list_task_metadata_for_ids(bound.stored(), &BTreeSet::new())
             .unwrap()
             .is_empty()
     );
     assert!(wire.requests.lock().unwrap().is_empty());
     assert!(
-        task::list_task_metadata_for_ids(&bound, &BTreeSet::from(["TSO-99999".into()]))
+        task::list_task_metadata_for_ids(bound.stored(), &BTreeSet::from(["TSO-99999".into()]))
             .unwrap()
             .is_empty()
     );
@@ -221,7 +221,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     many_ids.extend((10000..10260).map(|n| format!("TSO-{n}")));
     wire.requests.lock().unwrap().clear();
     assert_eq!(
-        task::list_task_metadata_for_ids(&bound, &many_ids)
+        task::list_task_metadata_for_ids(bound.stored(), &many_ids)
             .unwrap()
             .len(),
         ids.len()
@@ -238,7 +238,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     *wire.limits.lock().unwrap() = (128, 1800);
     wire.responses.lock().unwrap().clear();
     assert_eq!(
-        task::list_task_metadata(&bound).unwrap().len(),
+        task::list_task_metadata(bound.stored()).unwrap().len(),
         metadata.len()
     );
     assert!(
@@ -250,7 +250,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
 
     // Ordinary full-task reads retain their bodies on the unbounded fixture.
-    let full = task::get_task(&leaf.bound, ids.first().unwrap()).unwrap();
+    let full = task::get_task(leaf.bound.stored(), ids.first().unwrap()).unwrap();
     assert!(
         !full.description.is_empty()
             && !full.plan.is_empty()
@@ -292,7 +292,7 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         *wire.fault.lock().unwrap() = Some(fault);
         wire.requests.lock().unwrap().clear();
         assert!(
-            task::list_task_metadata(&bound).is_err(),
+            task::list_task_metadata(bound.stored()).is_err(),
             "{fault} cannot return partial metadata"
         );
         assert_eq!(
@@ -301,13 +301,13 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
             "{fault}: no fallback or replay"
         );
         assert!(
-            task::list_task_metadata_for_ids(&bound, &ids).is_err(),
+            task::list_task_metadata_for_ids(bound.stored(), &ids).is_err(),
             "{fault}: targeted metadata fails too"
         );
     }
     *wire.fault.lock().unwrap() = Some("scan-change");
     assert!(
-        task::list_task_metadata(&bound)
+        task::list_task_metadata(bound.stored())
             .unwrap_err()
             .to_string()
             .contains("scan identity changed")
@@ -323,11 +323,15 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         },
     )
     .unwrap();
-    let error = task::list_task_metadata(&bound).unwrap_err().to_string();
+    let error = task::list_task_metadata(bound.stored())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("one metadata row"), "{error}");
-    assert!(task::list_task_metadata_for_ids(&bound, &BTreeSet::from([oversized.id])).is_err());
+    assert!(
+        task::list_task_metadata_for_ids(bound.stored(), &BTreeSet::from([oversized.id])).is_err()
+    );
     assert_eq!(
-        task::list_task_metadata_for_ids(&bound, &ids)
+        task::list_task_metadata_for_ids(bound.stored(), &ids)
             .unwrap()
             .len(),
         ids.len(),
@@ -392,8 +396,8 @@ fn worker_metadata_carries_regression_classifications() {
         .unwrap();
     }
     assert_eq!(
-        serde_json::to_value(task::list_task_metadata(&bound).unwrap()).unwrap(),
-        serde_json::to_value(task::list_task_metadata(owner).unwrap()).unwrap(),
+        serde_json::to_value(task::list_task_metadata(bound.stored()).unwrap()).unwrap(),
+        serde_json::to_value(task::list_task_metadata(owner.stored()).unwrap()).unwrap(),
         "all envelope fields, including regression sites and attribution, survive the wire"
     );
 }

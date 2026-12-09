@@ -32,6 +32,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::app::task::{carries, record_light_delivery, review_skip_decisions};
+use crate::runtime::Stored;
 
 /// Certificates considered per landing; one candidate tree rarely has more.
 const CERTIFICATES_PER_LANDING: usize = 5;
@@ -80,7 +81,7 @@ pub(crate) fn exclusions(
         }
         for certificate in certificates {
             let facts = landing_facts(
-                runtime,
+                runtime.stored(),
                 source,
                 &store,
                 delivery,
@@ -126,7 +127,7 @@ fn light_delivery_exclusion(
     let mut tasks = Vec::with_capacity(delivery.task_ids.len());
     let mut digests = Vec::with_capacity(delivery.task_ids.len());
     for task_id in &delivery.task_ids {
-        let Ok(task) = task::get_task(runtime, task_id) else {
+        let Ok(task) = task::get_task(runtime.stored(), task_id) else {
             return Ok(None);
         };
         if requires_security_state_review(&task.tags) {
@@ -192,7 +193,7 @@ fn light_delivery_exclusion(
 }
 
 fn landing_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     source: &Source<'_>,
     store: &Store,
     delivery: &Delivery,
@@ -254,7 +255,7 @@ fn rebased_tree(
 /// Recompute every task's meaning; a missing task or a changed digest means
 /// the certificate no longer describes what was asked.
 fn task_meaning_current(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     certificate: &ReviewCertificate,
 ) -> Result<bool, AutomationError> {
     let mut digests = Vec::with_capacity(certificate.task_ids.len());

@@ -1307,7 +1307,8 @@ fn requeue_discard_candidate_shares_operator_admission() {
             "branch": format!("orbit/{id}-aaaa1111"),
             "head_sha": "abc",
         });
-        core_run::write_run_state(&runtime, &run.run_id, &pipeline).expect("write pipeline state");
+        core_run::write_run_state(runtime.stored(), &run.run_id, &pipeline)
+            .expect("write pipeline state");
         if let Some(pr) = pr_number {
             orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
@@ -1398,7 +1399,7 @@ esac
     let run_cli = |args: &[&str]| -> Output { run_cli_env(args, &[("ORBIT_OPERATOR", "1")]) };
 
     // A non-operator caller stays refused before changing history.
-    let review_history_before = core_task::get_task_history(&runtime, &review_id).unwrap();
+    let review_history_before = core_task::get_task_history(runtime.stored(), &review_id).unwrap();
     let unauth = run_cli_env(
         &[
             "task",
@@ -1417,7 +1418,7 @@ esac
         String::from_utf8_lossy(&unauth.stderr)
     );
     assert_eq!(
-        core_task::get_task_history(&runtime, &review_id)
+        core_task::get_task_history(runtime.stored(), &review_id)
             .unwrap()
             .len(),
         review_history_before.len()
@@ -1440,7 +1441,7 @@ esac
         String::from_utf8_lossy(&blank.stderr)
     );
     assert_eq!(
-        core_task::get_task_history(&runtime, &review_id)
+        core_task::get_task_history(runtime.stored(), &review_id)
             .unwrap()
             .len(),
         review_history_before.len()
@@ -1455,11 +1456,13 @@ esac
         String::from_utf8_lossy(&no_discard.stderr)
     );
     assert_eq!(
-        core_task::get_task(&runtime, &review_id).unwrap().status,
+        core_task::get_task(runtime.stored(), &review_id)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
     assert_eq!(
-        core_task::get_task_history(&runtime, &review_id)
+        core_task::get_task_history(runtime.stored(), &review_id)
             .unwrap()
             .len(),
         review_history_before.len()
@@ -1496,10 +1499,10 @@ esac
         "{body}"
     );
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
-    let task_after = core_task::get_task(&runtime, &review_id).unwrap();
+    let task_after = core_task::get_task(runtime.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
     assert!(!core_task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
-    let history_after = core_task::get_task_history(&runtime, &review_id).unwrap();
+    let history_after = core_task::get_task_history(runtime.stored(), &review_id).unwrap();
     assert!(
         history_after
             .iter()
@@ -1518,7 +1521,7 @@ esac
             .any(|e| e.event == "pull_request_closed")
     );
     assert!(
-        core_task::get_task_comments(&runtime, &review_id)
+        core_task::get_task_comments(runtime.stored(), &review_id)
             .unwrap()
             .iter()
             .any(|c| c.message.contains("discard stale review from CLI"))
@@ -1542,7 +1545,7 @@ esac
         ),
         (&review_id, TaskStatus::Backlog, "no candidate to discard"),
     ] {
-        let before_history = core_task::get_task_history(&runtime, id).unwrap();
+        let before_history = core_task::get_task_history(runtime.stored(), id).unwrap();
         let refused = run_cli(&[
             "task",
             "requeue",
@@ -1555,11 +1558,13 @@ esac
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(stderr.contains(expected_phrase), "{id}: {stderr}");
         assert_eq!(
-            core_task::get_task(&runtime, id).unwrap().status,
+            core_task::get_task(runtime.stored(), id).unwrap().status,
             expected_status
         );
         assert_eq!(
-            core_task::get_task_history(&runtime, id).unwrap().len(),
+            core_task::get_task_history(runtime.stored(), id)
+                .unwrap()
+                .len(),
             before_history.len()
         );
     }

@@ -104,7 +104,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
         )
         .expect("the committed landing survives the failed read");
     assert_eq!(
-        task::get_task(&runtime, &task.id).unwrap().status,
+        task::get_task(runtime.stored(), &task.id).unwrap().status,
         TaskStatus::Done
     );
     for target in targets {

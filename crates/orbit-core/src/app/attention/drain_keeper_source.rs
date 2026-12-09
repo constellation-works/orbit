@@ -41,7 +41,7 @@ pub(super) fn drain_keeper_items(
     if !settings.enabled || runtime.role().is_replica() {
         return Ok(Vec::new());
     }
-    let Some(intent) = crate::app::run::workspace_drain_intent(runtime)? else {
+    let Some(intent) = crate::app::run::workspace_drain_intent(runtime.stored())? else {
         return Ok(Vec::new());
     };
     let mut items = Vec::new();
@@ -49,7 +49,7 @@ pub(super) fn drain_keeper_items(
         DrainIntentState::Paused => {
             if want_paused
                 && now.signed_duration_since(intent.updated_at) > PAUSED_ATTENTION_AFTER
-                && crate::app::run::standing_drain_work_waiting(runtime)?
+                && crate::app::run::standing_drain_work_waiting(runtime.stored())?
             {
                 let reason = intent
                     .reason
@@ -81,7 +81,7 @@ pub(super) fn drain_keeper_items(
         DrainIntentState::On => {
             if want_breaker {
                 let breaker = crate::app::run::standing_drain_keeper_breaker(
-                    runtime,
+                    runtime.stored(),
                     &settings,
                     Some(&intent),
                     now,

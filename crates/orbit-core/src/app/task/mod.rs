@@ -1473,9 +1473,8 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => web::write(runtime, *write),
             },
             Command::Archive(archive) => surface::archive(runtime, archive),
-            Command::Contention => {
-                task_lock_contention(runtime, &[TaskStatus::Backlog]).map(Outcome::Contention)
-            }
+            Command::Contention => task_lock_contention(runtime.stored(), &[TaskStatus::Backlog])
+                .map(Outcome::Contention),
             Command::RecheckBlocked { confirm } => surface::recheck_blocked(runtime, confirm),
             Command::SettleMerged(settle) => surface::settle_merged(runtime, settle),
             Command::Export {

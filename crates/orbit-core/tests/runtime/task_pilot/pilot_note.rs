@@ -102,7 +102,7 @@ fn a_note_under_a_mapped_label_is_stored_and_read_without_a_comment() {
 
     workspace.pilot_with_notes(&task, Some(json!([note("review_focus", FOCUS)])));
 
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(comments.len(), 1, "only the pilot receipt: {comments:?}");
     assert!(!comments[0].message.contains(FOCUS), "{comments:?}");
     let (operation_id, audit) = workspace.latest_receipt(&task.id);
@@ -204,14 +204,14 @@ fn a_note_that_fails_a_check_is_dropped_and_the_assessment_applies() {
         // Neither a hold nor a correction round: the task is applied as a
         // task without notes would be.
         assert_eq!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .context_files,
             ["file:README.md"],
             "{name}"
         );
         assert_eq!(
-            task::get_task_comments(&workspace.runtime, &task.id)
+            task::get_task_comments(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .len(),
             1
@@ -375,7 +375,7 @@ fn an_unreadable_assessment_shows_no_notes_and_leaves_other_tasks_readable() {
     let sound = workspace.notes_task("sound");
     workspace.pilot_with_notes(&broken, Some(json!([note("risk", "lost")])));
     workspace.pilot_with_notes(&sound, Some(json!([note("risk", "kept")])));
-    let comments = task::get_task_comments(&workspace.runtime, &broken.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &broken.id).unwrap();
     let body: Value = serde_json::from_str(comments[0].receipt().unwrap().body).unwrap();
     crate::artifact_tools::drop_artifact_manifest_entry(
         &workspace.runtime.global_root(),

@@ -121,7 +121,7 @@ pub(crate) fn task_permalink_url(rt: &Base, task_id: &str) -> Option<String> {
 /// `&workspace=` when known) using `run.executed_on.machine_id` or local
 /// machine identity when `machine.web.public_url` is configured.
 pub(crate) fn run_permalink_url(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<String> {
     run_permalink_for_location(rt, &run.run_id, run.executed_on.as_ref(), None)
@@ -130,7 +130,7 @@ pub(crate) fn run_permalink_url(
 /// Build the exact run permalink for `run_id` using an optional execution
 /// location and optional workspace override.
 pub(crate) fn run_permalink_for_location(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     executed_on: Option<&orbit_types::task::ExecutionLocation>,
     workspace_override: Option<&str>,
@@ -138,7 +138,7 @@ pub(crate) fn run_permalink_for_location(
     let machine_id = resolve_run_machine_id(rt, executed_on);
     let workspace_id = resolve_run_workspace_id(rt.base(), workspace_override);
     permalink::build_run_permalink(
-        &rt.global_root(),
+        &rt.base().global_root(),
         run_id,
         machine_id.as_deref(),
         workspace_id.as_deref(),
@@ -146,7 +146,7 @@ pub(crate) fn run_permalink_for_location(
 }
 
 fn resolve_run_machine_id(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     executed_on: Option<&orbit_types::task::ExecutionLocation>,
 ) -> Option<String> {
     executed_on
@@ -160,7 +160,7 @@ fn resolve_run_machine_id(
                 .map(str::to_owned)
         })
         .or_else(|| {
-            orbit_registry::inspect_machine_identity(&rt.global_root())
+            orbit_registry::inspect_machine_identity(&rt.base().global_root())
                 .ok()
                 .and_then(|identity| {
                     identity

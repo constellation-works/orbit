@@ -51,6 +51,7 @@ use serde::Serialize;
 use super::ownership;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Stored;
 
 /// What deleting a delivery definition did to its consumer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -74,7 +75,8 @@ pub fn reset_auto_task(
     request: &ResetRequest,
     now: DateTime<Utc>,
 ) -> Result<ResetPreview, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
 
     // The baseline is read from the configured branch, not the executor's
     // HEAD. Preserve remote-first resolution, but let operator reset and
@@ -101,7 +103,7 @@ pub fn reset_auto_task(
         }
     };
 
-    let consumer = super::consumer_key(runtime, "auto-task", &definition.name)?;
+    let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
     let by = runtime.actor().resolve_write_label(None, None)?;
     let store = runtime.sqlite_store()?;
     let inspected_state = store
@@ -172,7 +174,7 @@ pub(crate) fn consumer_teardown_refusals(
     force: bool,
     now: DateTime<Utc>,
 ) -> Result<Vec<String>, OrbitError> {
-    let Some(consumer) = delivery_consumer(runtime, definition)? else {
+    let Some(consumer) = delivery_consumer(runtime.stored(), definition)? else {
         return Ok(vec![]);
     };
     if runtime
@@ -202,7 +204,7 @@ pub(crate) fn tear_down_auto_task_consumer(
     force: bool,
     now: DateTime<Utc>,
 ) -> Result<Option<ConsumerTeardown>, OrbitError> {
-    let Some(consumer) = delivery_consumer(runtime, definition)? else {
+    let Some(consumer) = delivery_consumer(runtime.stored(), definition)? else {
         return Ok(None);
     };
     let source = Source::new(
@@ -253,7 +255,7 @@ pub(crate) fn tear_down_auto_task_consumer(
 /// The consumer key of a delivery definition. A host without a registered
 /// machine identity can never have evaluated one, so it has none.
 fn delivery_consumer(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {
     if !matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. })

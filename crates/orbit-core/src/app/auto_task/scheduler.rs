@@ -19,6 +19,7 @@ use crate::app::plugin::InactivePlugin;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskListFilter};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 pub use orbit_automation::auto_tasks::scheduler::{
     AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions,
@@ -88,7 +89,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         &self,
         definition: &AutoTaskDefinition,
     ) -> Result<Option<String>, OrbitError> {
-        open_auto_task_instance(self.runtime, definition)
+        open_auto_task_instance(self.runtime.stored(), definition)
     }
 
     fn mint_task(&self, definition: &AutoTaskDefinition) -> Result<String, OrbitError> {
@@ -114,7 +115,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         _definition: &AutoTaskDefinition,
         precondition: &SkipIfUnchanged,
     ) -> Result<ChangeProbe, OrbitError> {
-        super::change_probe::probe_change_since_last_sweep(self.runtime, precondition)
+        super::change_probe::probe_change_since_last_sweep(self.runtime.stored(), precondition)
     }
 
     fn probe_blocked_candidates(
@@ -122,7 +123,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         _definition: &AutoTaskDefinition,
         now: DateTime<Utc>,
     ) -> Result<BlockedCandidateProbe, OrbitError> {
-        let views = task::blocked_triage_view(self.runtime, now)?;
+        let views = task::blocked_triage_view(self.runtime.stored(), now)?;
         let task_ids = views
             .iter()
             .filter(|view| {
@@ -237,7 +238,7 @@ fn auto_task_inspection_dir(rt: &Base, definition: &AutoTaskDefinition) -> PathB
 /// system [ORB-12158]. Both scheduler dedupe (`skip_if_open`) and the dashboard
 /// (`open_duplicate`, `may_create_open_duplicate`) consume the same listed-set rule.
 pub fn open_auto_task_instance(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {
     Ok(open_auto_task_instances(runtime, &definition.name)?
@@ -248,14 +249,14 @@ pub fn open_auto_task_instance(
 /// Every still-open instance of the named definition's mints, in task-list
 /// order. Delete refuses while any remain.
 pub(crate) fn open_auto_task_instances(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     name: &str,
 ) -> Result<Vec<String>, OrbitError> {
     let tag = auto_task_tag(name);
     // The generated index answers status and tag together, so a definition's
     // closed mints, which accumulate with every batch, cost no read. A worker
     // reads through its owner, and an index that cannot serve lists instead.
-    if !runtime.stored().task().held_by_owner()
+    if !runtime.task().held_by_owner()
         && let Some(open) = task::task_candidate_keys(
             runtime,
             &TaskListFilter {

@@ -272,7 +272,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 // refusal. Otherwise let its broker check the live grant.
                 run_id
                     .as_deref()
-                    .and_then(|run_id| resident::live_cycle_home_grant(rt, run_id))
+                    .and_then(|run_id| resident::live_cycle_home_grant(rt.stored(), run_id))
                     .map(|(_, grant)| {
                         !grant.observe_only
                             && grant
@@ -284,7 +284,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 rt.env_names_resident_cycle(env)
                     || (resident_workspace_right.is_some()
                         && run_id.is_some_and(|run_id| {
-                            resident::is_live_resident_cycle_run(rt, &run_id)
+                            resident::is_live_resident_cycle_run(rt.stored(), &run_id)
                         }))
             }
         };
@@ -639,7 +639,7 @@ where
                 // cycle.
                 let live = crate::runtime::run_input::managed_run_context_run_id_from_env(env)
                     .is_some_and(|run_id| {
-                        crate::app::resident::is_live_resident_cycle_run(rt, &run_id)
+                        crate::app::resident::is_live_resident_cycle_run(rt.stored(), &run_id)
                     });
                 stamp_registered_tool_denial_liveness_if_absent(live);
             }

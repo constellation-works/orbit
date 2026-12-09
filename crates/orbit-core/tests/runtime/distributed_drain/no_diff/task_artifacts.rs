@@ -40,7 +40,7 @@ fn assert_owner_artifact(fixture: &CleanLeaf, path: &str, content: &[u8], media:
         assert_eq!(decoded, content);
     }
 
-    let stored = task::get_task_artifact(owner, &fixture.task, path)
+    let stored = task::get_task_artifact(owner.stored(), &fixture.task, path)
         .unwrap()
         .unwrap();
     assert_eq!(stored.content, content);
@@ -67,9 +67,11 @@ fn claimed_no_diff_transfers_report_two_logs_and_ledger() {
     task_artifact(&mut fixture, "doc-duties-ledger.json", ledger);
     let handoff = fixture.run_clean_pipeline("task_claimed_pr_pipeline");
     fixture.settle(&handoff).unwrap();
-    let accepted =
-        orbit_core::app::review::accepted_task_handoff(&fixture.pair.wire.owner, &handoff.claim_id)
-            .unwrap();
+    let accepted = orbit_core::app::review::accepted_task_handoff(
+        fixture.pair.wire.owner.stored(),
+        &handoff.claim_id,
+    )
+    .unwrap();
     engine_action(
         &fixture.pair.wire.owner,
         "handoff_land",
@@ -264,7 +266,7 @@ fn claimed_artifact_refusals_name_path_and_attach_nothing() {
         };
         assert!(refused.contains(reason), "{case}: {refused}");
         assert!(
-            task::get_task_artifact_manifest(&fixture.pair.wire.owner, &fixture.task)
+            task::get_task_artifact_manifest(fixture.pair.wire.owner.stored(), &fixture.task)
                 .unwrap()
                 .is_empty(),
             "{case}: validate the whole batch before attachment"

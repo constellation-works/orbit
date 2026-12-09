@@ -1075,12 +1075,16 @@ pub fn sweep_lease_lifetimes(
     runtime: &crate::RuntimeKernel,
     deadline: std::time::Instant,
 ) -> Result<(), OrbitError> {
-    crate::stored::locks::lease::sweep_lease_lifetimes(runtime, deadline, &|repo, binding| {
-        runtime
-            .task_pr_forge()
-            .lease_pull_request(repo, binding)
-            .map(|pull| pull.map(|pull| (pull.merged, pull.base_branch, pull.number)))
-    })
+    crate::stored::locks::lease::sweep_lease_lifetimes(
+        runtime.stored(),
+        deadline,
+        &|repo, binding| {
+            runtime
+                .task_pr_forge()
+                .lease_pull_request(repo, binding)
+                .map(|pull| pull.map(|pull| (pull.merged, pull.base_branch, pull.number)))
+        },
+    )
 }
 
 #[cfg(test)]

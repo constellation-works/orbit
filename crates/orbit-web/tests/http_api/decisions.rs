@@ -45,7 +45,7 @@ fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
                 Some("codex".into()),
             )
             .unwrap();
-            let file = task::get_task_artifact_manifest(runtime, &task.id)
+            let file = task::get_task_artifact_manifest(runtime.stored(), &task.id)
                 .unwrap()
                 .remove(0);
             let registry = TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap();
@@ -91,7 +91,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 },
             )
             .unwrap();
-            let history = task::get_task_history(runtime, &task.id).unwrap();
+            let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
             let blocked_at = history
                 .iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -142,7 +142,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 "answer_not_allowed",
             );
             assert_eq!(
-                task::get_task(runtime, &task.id).unwrap().status,
+                task::get_task(runtime.stored(), &task.id).unwrap().status,
                 TaskStatus::Blocked
             );
         },
@@ -171,7 +171,7 @@ fn raise_block_triage(
     runtime: &orbit_core::runtime::OrbitRuntime,
     task_id: &str,
 ) -> DecisionRequest {
-    let blocked_at = task::get_task_history(runtime, task_id)
+    let blocked_at = task::get_task_history(runtime.stored(), task_id)
         .unwrap()
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -354,7 +354,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             assert_eq!(task_closed["items"][0], closed["items"][0]);
 
             // Damage to a bundle read clean before still warns.
-            let file = task::get_task_artifact_manifest(runtime, &evidence.id)
+            let file = task::get_task_artifact_manifest(runtime.stored(), &evidence.id)
                 .unwrap()
                 .remove(0);
             std::fs::remove_file(bundle(&evidence.id).join("artifacts").join(file.blob)).unwrap();

@@ -11,13 +11,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::run::resume::source_repair::{field, observation, refuse};
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Owner binding for the validation repair proof.
 pub(in crate::app::run::resume::source_repair) struct ValidationEvidence<'a> {
-    pub(in crate::app::run::resume::source_repair) runtime: &'a OrbitRuntime,
+    pub(in crate::app::run::resume::source_repair) runtime: &'a Stored,
     pub(in crate::app::run::resume::source_repair) run_id: &'a str,
     pub(in crate::app::run::resume::source_repair) task_id: &'a str,
     pub(in crate::app::run::resume::source_repair) base: &'a str,
@@ -44,7 +44,7 @@ impl ValidationEvidence<'_> {
         if implementation == synced {
             return Ok(synced);
         }
-        let repo = &self.runtime.paths().repo_root;
+        let repo = &self.runtime.base().paths().repo_root;
         if !observation::is_exact_sha(implementation)
             || !repair_commit_matches(repo, implementation, synced, self.run_id, self.task_id)?
         {

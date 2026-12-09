@@ -13,6 +13,7 @@ use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::schedule_hold_in;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
@@ -164,10 +165,7 @@ pub(crate) fn human_crew_exclusion(
 /// Shared by automatic selection and the explicit ship override, like
 /// [`host_os_exclusion`]. A hold that cannot be read is not one: the
 /// workflow-entry check at dispatch reads it again.
-pub(super) fn scheduled_exclusion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<BacklogTaskExclusion> {
+pub(super) fn scheduled_exclusion(runtime: &Stored, task: &Task) -> Option<BacklogTaskExclusion> {
     match task::schedule_hold(runtime, task) {
         Ok(hold) => hold.map(|hold| scheduled_hold_exclusion(task, hold.detail())),
         Err(error) => {
@@ -287,13 +285,13 @@ pub(super) fn pilot_finding_exclusion(
 ) -> Result<Option<BacklogTaskExclusion>, PassError> {
     let hold = crate::app::task::pilot::pilot_admission_hold(runtime, &task.id)
         .map_err(|error| PassError::store(action, "read pilot findings", error))?;
-    Ok(pilot_hold_exclusion(runtime, task, hold))
+    Ok(pilot_hold_exclusion(runtime.stored(), task, hold))
 }
 
 /// The exclusion `hold` reports for `task`. `None` admits it. `task` is the
 /// snapshot's task: native-host waits read its tags.
 pub(super) fn pilot_hold_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     hold: Option<PilotAdmissionHold>,
 ) -> Option<BacklogTaskExclusion> {

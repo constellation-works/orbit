@@ -24,6 +24,7 @@ use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::PullRequestBlockers;
 
 /// The held-leaf facts of a leaf, read once from its stored steps. The flags
@@ -78,7 +79,7 @@ struct ObservedPull {
 /// when the task ledger cannot be read. A pull request with nothing to
 /// repair (`no_blocker`, `checked_recently`) is reported as it is.
 pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     observation: &RepairObservation,
     reason: &str,
@@ -107,7 +108,15 @@ pub(in crate::app::run::pr_repair) fn repair_verdict(
     observation: &mut RepairObservation,
     hold: Option<(&'static str, &str)>,
 ) -> Verdict {
-    let leaf = match admit_local_leaf(rt, run, task_id, authority, reads, observation, hold) {
+    let leaf = match admit_local_leaf(
+        rt.stored(),
+        run,
+        task_id,
+        authority,
+        reads,
+        observation,
+        hold,
+    ) {
         Ok(leaf) => leaf,
         Err(verdict) => return verdict,
     };
@@ -123,7 +132,7 @@ pub(in crate::app::run::pr_repair) fn repair_verdict(
 /// pass hold). Returns the verdict that ends the candidate, or the
 /// validated leaf.
 fn admit_local_leaf(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     task_id: &str,
     authority: &RepairAuthority<'_>,
@@ -335,7 +344,7 @@ fn admit_local_leaf(
 /// stop is an interruption recorded as a hold and is handed back the same
 /// way. Every other hold keeps its own next step.
 fn read_held_leaf(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     task_id: &str,
     observation: &mut RepairObservation,
@@ -409,53 +418,53 @@ fn observe_pull_request(
     reads: &mut PassReads,
 ) -> Result<ObservedPull, Verdict> {
     let pr_number = leaf.pr_number.as_str();
-    let (number, head, base, published_sha) = match crate::app::run::read_run_state(rt, &run.run_id)
-    {
-        Ok(Some(state)) => {
-            let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
-            match (
-                opened.get("pr_number").and_then(Value::as_str),
-                opened.get("head").and_then(Value::as_str),
-            ) {
-                (Some(number), Some(head)) => (
-                    number.to_string(),
-                    head.to_string(),
-                    opened["base"].as_str().map(str::to_string),
-                    pipeline_published_sha(&state),
-                ),
-                _ => {
-                    if state.failure_handoff_published_pr(task_id, pr_number) {
-                        return Err(skip(
-                            "failure_handoff",
-                            "the run published its pull request through its failure handoff \
+    let (number, head, base, published_sha) =
+        match crate::app::run::read_run_state(rt.stored(), &run.run_id) {
+            Ok(Some(state)) => {
+                let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
+                match (
+                    opened.get("pr_number").and_then(Value::as_str),
+                    opened.get("head").and_then(Value::as_str),
+                ) {
+                    (Some(number), Some(head)) => (
+                        number.to_string(),
+                        head.to_string(),
+                        opened["base"].as_str().map(str::to_string),
+                        pipeline_published_sha(&state),
+                    ),
+                    _ => {
+                        if state.failure_handoff_published_pr(task_id, pr_number) {
+                            return Err(skip(
+                                "failure_handoff",
+                                "the run published its pull request through its failure handoff \
                                  instead of pr_open, so the drain cannot resume it; when the \
                                  published candidate is sound, run `orbit task requeue <task-id> \
                                  --reason '<why this candidate can continue>'` (the requeue can \
                                  refuse when the task specification changed or no handoff receipt \
                                  binds the candidate)"
-                                .to_string(),
+                                    .to_string(),
+                            ));
+                        }
+                        return Err(skip(
+                            "no_pull_request",
+                            "the run did not open a pull request".to_string(),
                         ));
                     }
-                    return Err(skip(
-                        "no_pull_request",
-                        "the run did not open a pull request".to_string(),
-                    ));
                 }
             }
-        }
-        Ok(None) => {
-            return Err(skip(
-                "no_pull_request",
-                "the run kept no checkpoints".to_string(),
-            ));
-        }
-        Err(error) => {
-            return Err(skip(
-                "store_unreadable",
-                format!("read the run's checkpoints: {error}"),
-            ));
-        }
-    };
+            Ok(None) => {
+                return Err(skip(
+                    "no_pull_request",
+                    "the run kept no checkpoints".to_string(),
+                ));
+            }
+            Err(error) => {
+                return Err(skip(
+                    "store_unreadable",
+                    format!("read the run's checkpoints: {error}"),
+                ));
+            }
+        };
     if number != pr_number {
         return Err(skip(
             "pull_request_not_recorded",
@@ -611,7 +620,7 @@ fn repair_or_hand_back(
         || check_runs_absent_hold
         || held.stale_check_hold;
     let published_sha = if identity_guarded {
-        match resolve_held_published_sha(rt, run, &history, &number, published_sha) {
+        match resolve_held_published_sha(rt.stored(), run, &history, &number, published_sha) {
             Ok(sha) => sha,
             Err(error) => {
                 return skip(
@@ -626,7 +635,7 @@ fn repair_or_hand_back(
     if identity_guarded && published_sha.as_deref() != Some(blockers.head_sha.as_str()) {
         let audit = match (base.as_deref(), published_sha.as_deref()) {
             (Some(base), Some(published)) => crate::app::task::audited_delivery_refreshes(
-                rt,
+                rt.stored(),
                 task_id,
                 &number,
                 &head,
@@ -783,7 +792,7 @@ fn pipeline_published_sha(state: &PipelineState) -> Option<String> {
 /// Advance `published_sha` through contiguous `pr_auto_fix_pushed` records
 /// written by `system` within `run`'s retry ancestry.
 fn resolve_held_published_sha(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     history: &[TaskHistoryEntry],
     pr_number: &str,

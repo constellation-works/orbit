@@ -554,8 +554,8 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = task::get_task(runtime, id).unwrap();
-    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let task = task::get_task(runtime.stored(), id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
         runtime,
         &FinalRecoveryRequest {

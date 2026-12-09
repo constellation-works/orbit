@@ -35,7 +35,7 @@ pub(crate) fn owner_light_delivery(
     if candidate.candidate.commit == candidate.base.commit {
         return Ok(Vec::new());
     }
-    let tasks = [task::get_task(rt, task_id)?];
+    let tasks = [task::get_task(rt.stored(), task_id)?];
     let mut decisions = Vec::new();
     for tag in LIGHT_DELIVERY_TAGS {
         decisions.extend(light_delivery_decision(
@@ -154,7 +154,10 @@ pub(crate) fn record_light_delivery(
         return Ok(());
     }
     for task_id in task_ids {
-        if records_light_delivery(&task::get_task_history(runtime, task_id)?, decision) {
+        if records_light_delivery(
+            &task::get_task_history(runtime.stored(), task_id)?,
+            decision,
+        ) {
             continue;
         }
         runtime.engine_host().apply_task_automation_update(

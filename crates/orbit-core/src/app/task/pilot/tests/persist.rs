@@ -261,7 +261,7 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
         "the second application rediscovers the graph the first one grew"
     );
     let dependencies = |id: &String| {
-        task::get_task(&workspace.runtime, id)
+        task::get_task(workspace.runtime.stored(), id)
             .expect("task")
             .dependencies()
     };
@@ -339,7 +339,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
         .expect("apply pilot widening");
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let updated = task::get_task(&workspace.runtime, &task.id).expect("task");
+    let updated = task::get_task(workspace.runtime.stored(), &task.id).expect("task");
     let mut selectors = updated.context_files.clone();
     selectors.sort();
     assert_eq!(
@@ -459,24 +459,26 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
         let applied = apply_finding_invalid(&workspace.runtime, &prepared);
         lock_hook::set(None);
         let rejection = &applied["tasks"][0]["finding_rejection"];
-        let current = task::get_task(&workspace.runtime, &task.id).expect("task");
+        let current = task::get_task(workspace.runtime.stored(), &task.id).expect("task");
         let verdict =
-            task::finding_verification(&workspace.runtime, &task.id).expect("read verdict");
+            task::finding_verification(workspace.runtime.stored(), &task.id).expect("read verdict");
         match change {
             Change::Untouched => {
                 assert_eq!(rejection["recorded"], true, "{applied}");
                 assert_eq!(current.status, TaskStatus::Rejected);
                 assert!(verdict.is_some());
                 // Replaying the same application records nothing twice.
-                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+                let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
                 let replay = apply_finding_invalid(&workspace.runtime, &prepared);
                 assert_eq!(
-                    task::get_task_history(&workspace.runtime, &task.id).unwrap(),
+                    task::get_task_history(workspace.runtime.stored(), &task.id).unwrap(),
                     history,
                     "{replay}"
                 );
                 assert_eq!(
-                    task::get_task(&workspace.runtime, &task.id).unwrap().status,
+                    task::get_task(workspace.runtime.stored(), &task.id)
+                        .unwrap()
+                        .status,
                     TaskStatus::Rejected
                 );
             }
@@ -507,8 +509,9 @@ fn a_task_deleted_before_graph_discovery_is_stale() {
     lock_hook::set(Some(Box::new(move |point| {
         if point == Point::BeforeDiscovery {
             task::delete_task(
-                &crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
-                    .expect("runtime"),
+                crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
+                    .expect("runtime")
+                    .stored(),
                 &id,
             )
             .expect("delete the task");

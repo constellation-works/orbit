@@ -181,7 +181,7 @@ fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
 fn record(fixture: &Fixture, at: chrono::DateTime<Utc>, version: u32, tasks: Vec<Value>) {
     assert!(
         record_backlog_forecast(
-            &fixture.runtime,
+            fixture.runtime.stored(),
             StoredBacklogForecast {
                 workspace_id: String::new(),
                 forecast_at: at,

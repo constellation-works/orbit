@@ -16,6 +16,7 @@ use crate::OrbitRuntime;
 use crate::app::auto_task::ScheduleDisplayState;
 use crate::app::automation::delivery_ownership_refusal;
 use crate::app::plugin::is_listed;
+use crate::runtime::Stored;
 
 /// Why a listed definition never fires on this host. The file stays exactly
 /// where it is either way.
@@ -133,7 +134,13 @@ fn listing_from(
                 .ok()
                 .and_then(|state| state.definitions.get(&listed.definition.name))
                 .cloned();
-            listing_row(rt, listed, cursor, cursor_state_error.is_some(), now)
+            listing_row(
+                rt.stored(),
+                listed,
+                cursor,
+                cursor_state_error.is_some(),
+                now,
+            )
         })
         .collect();
     AutoTaskListing {
@@ -145,7 +152,7 @@ fn listing_from(
 }
 
 fn listing_row(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     listed: ListedAutoTask,
     cursor: Option<AutoTaskCursor>,
     cursor_state_unavailable: bool,

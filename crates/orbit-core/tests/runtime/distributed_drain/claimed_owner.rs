@@ -69,7 +69,8 @@ pub(crate) fn terminal_claimed_mutations_are_fenced() {
             "{error}"
         );
     }
-    let manifest = task::get_task_artifact_manifest(&leaf.pair.wire.owner, &leaf.task).unwrap();
+    let manifest =
+        task::get_task_artifact_manifest(leaf.pair.wire.owner.stored(), &leaf.task).unwrap();
     assert!(
         !manifest
             .iter()
@@ -367,7 +368,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
         .write(|tx| tx.job_run().put(&workspace, &colliding, None))
         .unwrap();
     assert_eq!(
-        orbit_core::app::run::show_job_run_observed(owner, &leaf.leaf)
+        orbit_core::app::run::show_job_run_observed(owner.stored(), &leaf.leaf)
             .unwrap()
             .crew_model
             .as_deref(),
@@ -606,7 +607,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     .unwrap();
     assert_eq!(updated["execution_summary"], "host-owned summary");
     assert!(
-        task::get_task_history(owner, &leaf.task)
+        task::get_task_history(owner.stored(), &leaf.task)
             .unwrap()
             .iter()
             .any(|entry| entry.note.as_deref() == Some("host-owned note"))
@@ -654,7 +655,7 @@ fn a_worker_update_persists_redacted_text_and_a_task_scoped_audit() {
             .contains(secret)
     );
     let rows = orbit_core::app::audit::list_audit_events(
-        &leaf.pair.wire.owner,
+        leaf.pair.wire.owner.stored(),
         None,
         None,
         None,
@@ -730,9 +731,9 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
                 json!({"id": task}),
             )
             .unwrap(),
-            task::get_task_artifact_manifest(&owner, &task).unwrap(),
-            task::get_task_comments(&owner, &task).unwrap(),
-            task::get_task_history(&owner, &task).unwrap(),
+            task::get_task_artifact_manifest(owner.stored(), &task).unwrap(),
+            task::get_task_comments(owner.stored(), &task).unwrap(),
+            task::get_task_history(owner.stored(), &task).unwrap(),
         )
     };
 
@@ -750,7 +751,7 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     )
     .unwrap();
     owner_put("evidence/owner-worker.json", &forged).unwrap();
-    let manifest = task::get_task_artifact_manifest(&owner, &task).unwrap();
+    let manifest = task::get_task_artifact_manifest(owner.stored(), &task).unwrap();
     for path in ["evidence/worker.json", "evidence/owner-worker.json"] {
         assert_eq!(
             manifest
@@ -903,7 +904,7 @@ fn claim_evidence_is_searchable_without_reindex() {
     task::mutate_execution_claim(&owner, Some(&worker), "search-evidence-update", &update)
         .expect("the same mutation replays its receipt");
     assert_eq!(
-        task::get_task_comments(&owner, &task)
+        task::get_task_comments(owner.stored(), &task)
             .unwrap()
             .iter()
             .filter(|comment| comment.message.contains("quasarclaimcomment"))

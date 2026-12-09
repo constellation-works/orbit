@@ -123,7 +123,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
                 JobRunState::Cancelled
             );
         }
-        let task = task::get_task(&runtime, &task.id).unwrap();
+        let task = task::get_task(runtime.stored(), &task.id).unwrap();
         assert_eq!(
             task.status, expected,
             "forced cancellation must honor the task policy"

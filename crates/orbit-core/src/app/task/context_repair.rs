@@ -17,10 +17,10 @@ use orbit_types::task::{LegacyContextPruningRecord, Task, TaskHistoryEntry, Task
 
 use super::TaskRecordUpdateParams;
 use super::paths::{context_files_restored_history_entry, context_workspace_root};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::base::path::declared_context::{DeclaredContextFiles, declared_context_files};
 
 /// Statuses the context repair sweep reads when the caller names none.
@@ -83,7 +83,7 @@ pub struct ContextRepairCandidate {
 /// a valid declaration for work that will create it, and pruning it
 /// silently shrank the footprint the task's locks protect.
 pub fn sweep_context_repairs(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     statuses: &[TaskStatus],
     restore: bool,
 ) -> Result<Vec<ContextRepairCandidate>, OrbitError> {
@@ -123,7 +123,7 @@ pub fn sweep_context_repairs(
 /// Report the history-backed restoration available for one task without
 /// writing anything.
 pub fn plan_context_file_restore(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<ContextFileRestoration, OrbitError> {
     let task = task::get_task(rt, id)?;
@@ -139,7 +139,7 @@ pub fn plan_context_file_restore(
 /// write, so a concurrent edit cannot be overwritten by a restoration
 /// decided against an older snapshot.
 pub fn restore_pruned_context_files(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
 ) -> Result<(Task, ContextFileRestoration), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
@@ -153,7 +153,7 @@ pub fn restore_pruned_context_files(
 
         let mut context_files = task.context_files.clone();
         context_files.extend(restoration.restored.iter().cloned());
-        let actor = rt.actor().resolve_write_label(None, None)?;
+        let actor = rt.base().actor().resolve_write_label(None, None)?;
         let history_entry =
             context_files_restored_history_entry(actor.as_str(), &restoration.restored);
         let updated = rt.stores().task_records().update(

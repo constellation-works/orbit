@@ -201,7 +201,7 @@ fn qualify(
     task: &Task,
 ) -> Result<Result<(Value, Option<String>), &'static str>, OrbitError> {
     Ok(match subject {
-        Subject::PilotWarning => match pilot_warning_candidacy_of(runtime, task)? {
+        Subject::PilotWarning => match pilot_warning_candidacy_of(runtime.stored(), task)? {
             PilotWarningCandidacy::Qualifies(warnings) => {
                 let author = assessment_author(runtime, &warnings)?;
                 Ok((

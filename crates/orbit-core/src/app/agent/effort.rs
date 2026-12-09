@@ -161,7 +161,7 @@ impl EffortSource {
 /// the follower then omits. Attribution only; never derived from crew
 /// configuration or the leaf's crew label.
 pub(crate) fn leaf_reported_effort(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<RecordedEffort> {
     leaf_reported_identity(rt, run).map(|(effort, _)| effort)
@@ -172,7 +172,7 @@ pub(crate) fn leaf_reported_effort(
 /// record names one [ORB-24150]. Never derived from a crew name or
 /// configuration.
 pub(super) fn leaf_reported_identity(
-    rt: &crate::OrbitRuntime,
+    rt: &crate::runtime::Stored,
     run: &orbit_types::workflow::JobRun,
 ) -> Option<(RecordedEffort, Option<String>)> {
     let store = rt.sqlite_store().ok()?;

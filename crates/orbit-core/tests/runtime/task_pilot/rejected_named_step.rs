@@ -140,7 +140,7 @@ fn consumer(workspace: &Workspace, description: &str, criterion: &str) -> Task {
 
 fn assess(workspace: &Workspace, task: &Task) -> Value {
     let prepared = workspace.prepare(&[&task.id]);
-    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let current = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert_eq!(current.status, TaskStatus::Proposed);
     let assessment = json!({
         "task_id": task.id,
@@ -176,11 +176,13 @@ fn assess(workspace: &Workspace, task: &Task) -> Value {
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id).unwrap().status,
+        task::get_task(workspace.runtime.stored(), &task.id)
+            .unwrap()
+            .status,
         TaskStatus::Proposed,
         "apply records the hold and leaves the task proposed"
     );
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
     super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap())
 }
 
@@ -240,10 +242,13 @@ fn public_warnings(
     workspace: &Workspace,
     task: &Task,
 ) -> Vec<orbit_types::workflow::DrainHoldFinding> {
-    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
-    orbit_core::app::task::task_pilot_warning_findings(&workspace.runtime, task, &comments, &|_| {
-        false
-    })
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
+    orbit_core::app::task::task_pilot_warning_findings(
+        workspace.runtime.stored(),
+        task,
+        &comments,
+        &|_| false,
+    )
 }
 
 crate::scenario_table!(

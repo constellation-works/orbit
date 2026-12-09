@@ -201,7 +201,7 @@ projections_test!(
                         .insert(0, json!({"proceed": true, "recovery": {"task_id": id}}));
                 }
             }
-            orbit_core::app::run::write_run_state(rt, &run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(rt.stored(), &run_id, &state).unwrap();
             let expected =
                 json!([{"run_id": run_id, "crew": if index == 0 {"triager"} else {"recoverer"}}]);
             assert_visible(&expected);
@@ -212,7 +212,7 @@ projections_test!(
                         step_id: "implement_bundle".into(),
                         rationale: "Repair handed back".into(),
                     });
-                orbit_core::app::run::write_run_state(rt, &run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(rt.stored(), &run_id, &state).unwrap();
                 assert_visible(&Value::Null);
             }
             run.state = JobRunState::Success;
@@ -251,7 +251,7 @@ projections_test!(
         run.input = Some(json!({"task_id": id, "task_ids": [id]}));
         fixture.save_run(&run);
         let state = PipelineState::new(run_id.into(), job.into(), run.input.clone().unwrap());
-        orbit_core::app::run::write_run_state(rt, run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(rt.stored(), run_id, &state).unwrap();
         let workspace = rt.workspace_id().unwrap();
         rt.sqlite_store()
             .unwrap()
@@ -310,7 +310,8 @@ projections_test!(
         run.input = Some(json!({}));
         fixture.save_run(&run);
         let state = PipelineState::new(unread_run.into(), job.into(), json!({}));
-        orbit_core::app::run::write_run_state(&fixture.runtime, unread_run, &state).unwrap();
+        orbit_core::app::run::write_run_state(fixture.runtime.stored(), unread_run, &state)
+            .unwrap();
         let workspace = fixture.runtime.workspace_id().unwrap();
         fixture
             .runtime
@@ -1280,7 +1281,7 @@ projections_test!(
         assert_contains(&refused_delete, "error", "hm_fixture_remote");
         check_eq!(fs::read(&definition_path).unwrap() => definition_before; "replica mutations wrote definition");
         check!(
-            task::list_tasks_by_tags(&fixture.runtime, &["auto-task:qa-sweep".into()])
+            task::list_tasks_by_tags(fixture.runtime.stored(), &["auto-task:qa-sweep".into()])
                 .unwrap()
                 .is_empty();
             "replica mint created a task"
@@ -1296,7 +1297,8 @@ projections_test!(
         use policy_denials_fixture::{RAW_DENIED_COUNT, SQL_POLICY_COUNT, V2_POLICY_COUNT};
         policy_denials_fixture::seed(&fixture.runtime);
         let stats =
-            orbit_core::app::audit::audit_policy_denial_stats(&fixture.runtime, None).unwrap();
+            orbit_core::app::audit::audit_policy_denial_stats(fixture.runtime.stored(), None)
+                .unwrap();
         check_eq!(stats.sql_denied => SQL_POLICY_COUNT; "SQL denial count");
         check_eq!(stats.v2_denied => V2_POLICY_COUNT; "V2 denial count");
         let counts: std::collections::BTreeMap<_, _> = stats.by_operation.into_iter().collect();
@@ -1551,8 +1553,8 @@ fn block_with_final_recovery(
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(id, update)
         .unwrap();
-    let task = task::get_task(runtime, id).unwrap();
-    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let task = task::get_task(runtime.stored(), id).unwrap();
+    let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: id.to_string(),
         run_id: run_id.to_string(),
@@ -1704,7 +1706,7 @@ projections_test!(
             drain.input.clone().unwrap(),
         );
         let rt = &fixture.runtime;
-        orbit_core::app::run::write_run_state(rt, &drain.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(rt.stored(), &drain.run_id, &state).unwrap();
         let readiness =
             orbit_core::unit::workspace_auto::workspace_auto_readiness(rt, &[], None, 500, &[])
                 .unwrap();

@@ -93,7 +93,7 @@ fn holder_ids(conflicts: &Value) -> Vec<(String, String)> {
 
 fn lease_audit_commands(runtime: &OrbitRuntime) -> Vec<String> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        runtime,
+        runtime.stored(),
         None,
         None,
         Some("lease".into()),
@@ -161,13 +161,14 @@ fn notices_survive_restart_and_capture_lease_and_task_transitions() {
         json!({"files":["file:src/other.rs"], "model":"codex"}),
     )
     .unwrap();
-    lease::release(&runtime, json!({"lease_id":id}), None, None).unwrap();
-    lease::release(&runtime, json!({"lease_id":id}), None, None).unwrap();
+    lease::release(runtime.stored(), json!({"lease_id":id}), None, None).unwrap();
+    lease::release(runtime.stored(), json!({"lease_id":id}), None, None).unwrap();
     backdate(&runtime, other_id);
-    lease::show(&runtime, json!({"lease_id":other_id})).unwrap();
-    lease::show(&runtime, json!({"lease_id":other_id})).unwrap();
-    let read =
-        |runtime: &OrbitRuntime| lease::notices(runtime, json!({"after":0, "limit":500})).unwrap();
+    lease::show(runtime.stored(), json!({"lease_id":other_id})).unwrap();
+    lease::show(runtime.stored(), json!({"lease_id":other_id})).unwrap();
+    let read = |runtime: &OrbitRuntime| {
+        lease::notices(runtime.stored(), json!({"after":0, "limit":500})).unwrap()
+    };
     let page = read(&runtime);
     let notices = page["notices"].as_array().unwrap();
     assert!(
@@ -200,7 +201,7 @@ fn notices_survive_restart_and_capture_lease_and_task_transitions() {
         && n["lease_id"] == id
         && n["payload"]["mode"] == "advisory"));
     assert!(
-        lease::notices(&runtime, json!({"after": page["cursor"]})).unwrap()["notices"]
+        lease::notices(runtime.stored(), json!({"after": page["cursor"]})).unwrap()["notices"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -311,7 +312,7 @@ fn landed_facts_notify_only_matching_bases_once() {
         )
         .unwrap();
     }
-    let page = lease::notices(&runtime, json!({})).unwrap();
+    let page = lease::notices(runtime.stored(), json!({})).unwrap();
     let landings: Vec<_> = page["notices"]
         .as_array()
         .unwrap()
@@ -474,7 +475,7 @@ fn hard_surface_drops_unlocked_context_paths() {
         "{granted}"
     );
     let lease_id = granted["lease"]["lease_id"].as_str().unwrap();
-    let shown = lease::show(&runtime, json!({"lease_id": lease_id})).expect("show lease");
+    let shown = lease::show(runtime.stored(), json!({"lease_id": lease_id})).expect("show lease");
     assert_eq!(
         shown["lease"]["selectors"],
         json!(["file:src/lib.rs"]),
@@ -576,21 +577,24 @@ fn renew_release_and_expiry_end_leases_and_are_audited() {
         json!({"principal": "alice", "selectors": ["file:src/lib.rs"], "mode": "hard", "ttl_seconds": 60}),
     );
     let lease_id = granted["lease"]["lease_id"].as_str().unwrap().to_string();
-    let renewed = lease::renew(&runtime, json!({"lease_id": lease_id, "ttl_seconds": 3600}))
-        .expect("renew lease");
+    let renewed = lease::renew(
+        runtime.stored(),
+        json!({"lease_id": lease_id, "ttl_seconds": 3600}),
+    )
+    .expect("renew lease");
     assert_eq!(renewed["renewed"], true, "{renewed}");
     assert!(
         expires(&renewed["lease"]) > expires(&granted["lease"]),
         "renew moves expires_at forward: {granted} -> {renewed}"
     );
     let message = invalid_input_message(lease::renew(
-        &runtime,
+        runtime.stored(),
         json!({"lease_id": lease_id, "ttl_seconds": 86401}),
     ));
     assert!(message.contains("ttl_seconds"), "{message}");
 
     let released = lease::release(
-        &runtime,
+        runtime.stored(),
         json!({"lease_id": lease_id}),
         None,
         Some("codex".into()),
@@ -599,14 +603,17 @@ fn renew_release_and_expiry_end_leases_and_are_audited() {
     assert_eq!(released["released"], true, "{released}");
     assert_eq!(released["lease"]["state"], "released", "{released}");
     let again = lease::release(
-        &runtime,
+        runtime.stored(),
         json!({"lease_id": lease_id}),
         None,
         Some("codex".into()),
     )
     .expect("release twice");
     assert_eq!(again["released"], false, "{again}");
-    let message = invalid_input_message(lease::renew(&runtime, json!({"lease_id": lease_id})));
+    let message = invalid_input_message(lease::renew(
+        runtime.stored(),
+        json!({"lease_id": lease_id}),
+    ));
     assert!(message.contains("not active"), "{message}");
 
     let unrenewed = request(
@@ -619,9 +626,10 @@ fn renew_release_and_expiry_end_leases_and_are_audited() {
     );
     let unrenewed_id = unrenewed["lease"]["lease_id"].as_str().unwrap().to_string();
     backdate(&runtime, &unrenewed_id);
-    let listed = lease::list(&runtime).expect("list leases");
+    let listed = lease::list(runtime.stored()).expect("list leases");
     assert_eq!(listed["leases"], json!([]), "{listed}");
-    let shown = lease::show(&runtime, json!({"lease_id": unrenewed_id})).expect("show lease");
+    let shown =
+        lease::show(runtime.stored(), json!({"lease_id": unrenewed_id})).expect("show lease");
     assert_eq!(shown["lease"]["state"], "expired", "{shown}");
     assert_eq!(shown["lease"]["release_reason"], "ttl_expired", "{shown}");
 
@@ -669,7 +677,7 @@ fn check_reports_coverage_and_other_holders_without_changing_state() {
     let audit_before = lease_audit_commands(&runtime);
 
     let checked = lease::check(
-        &runtime,
+        runtime.stored(),
         json!({
             "lease_id": mine_id,
             "paths": ["file:src/other.rs", "file:src/lib.rs", "file:docs/guide.md"],
@@ -702,7 +710,7 @@ fn check_reports_coverage_and_other_holders_without_changing_state() {
     assert_eq!(guide["unlocked"], true, "{checked}");
 
     let narrow = lease::check(
-        &runtime,
+        runtime.stored(),
         json!({"lease_id": theirs_id, "paths": ["dir:src"]}),
     )
     .expect("check directory");
@@ -746,11 +754,11 @@ fn disabled_leases_refuse_every_operation() {
         let selectors = json!({"principal": "alice", "selectors": ["file:src/lib.rs"]});
         let results = [
             orbit_core::app::run::request_lease(&runtime, selectors, None, None),
-            lease::renew(&runtime, lease_id.clone()),
-            lease::release(&runtime, lease_id.clone(), None, None),
-            lease::show(&runtime, lease_id),
-            lease::list(&runtime),
-            lease::check(&runtime, json!({"paths": ["file:src/lib.rs"]})),
+            lease::renew(runtime.stored(), lease_id.clone()),
+            lease::release(runtime.stored(), lease_id.clone(), None, None),
+            lease::show(runtime.stored(), lease_id),
+            lease::list(runtime.stored()),
+            lease::check(runtime.stored(), json!({"paths": ["file:src/lib.rs"]})),
         ];
         for result in results {
             let message = invalid_input_message(result);
@@ -768,7 +776,7 @@ fn lease_id(answer: &Value) -> String {
 
 fn lease_notices(runtime: &OrbitRuntime, lease_id: &str) -> Vec<Value> {
     lease::notices(
-        runtime,
+        runtime.stored(),
         json!({"after": 0, "limit": 500, "lease_id": lease_id}),
     )
     .expect("read lease notices")["notices"]
@@ -872,7 +880,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
         reserved["reserved"], true,
         "a queued lease on dir:src holds nothing, so a reservation inside it is granted: {reserved}"
     );
-    let listed = lease::list(&runtime).unwrap();
+    let listed = lease::list(runtime.stored()).unwrap();
     let states = listed["leases"]
         .as_array()
         .unwrap()
@@ -896,8 +904,8 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
     )
     .unwrap();
     age_queue_entry(&runtime, &normal_id, 31);
-    lease::release(&runtime, json!({"lease_id": holder_id}), None, None).unwrap();
-    let aged = lease::show(&runtime, json!({"lease_id": normal_id})).unwrap();
+    lease::release(runtime.stored(), json!({"lease_id": holder_id}), None, None).unwrap();
+    let aged = lease::show(runtime.stored(), json!({"lease_id": normal_id})).unwrap();
     assert_eq!(
         aged["lease"]["state"], "granted",
         "past the aging minutes the older request moves up to high and, older, goes first: {aged}"
@@ -908,7 +916,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
             .iter()
             .any(|n| n["kind"] == "granted" && n["payload"]["from_queue"] == true)
     );
-    let waiting = lease::show(&runtime, json!({"lease_id": high_id})).unwrap();
+    let waiting = lease::show(runtime.stored(), json!({"lease_id": high_id})).unwrap();
     assert_eq!(waiting["lease"]["state"], "queued", "{waiting}");
     assert!(
         !lease_notices(&runtime, &high_id)
@@ -936,7 +944,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
     assert_eq!(
-        lease::show(&runtime, json!({"lease_id": behind_id})).unwrap()["lease"]["state"],
+        lease::show(runtime.stored(), json!({"lease_id": behind_id})).unwrap()["lease"]["state"],
         "queued",
         "a lease never preempts an in-progress task"
     );
@@ -950,7 +958,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
     )
     .expect("settle the task");
     orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
-    let settled = lease::show(&runtime, json!({"lease_id": behind_id})).unwrap();
+    let settled = lease::show(runtime.stored(), json!({"lease_id": behind_id})).unwrap();
     assert_eq!(
         settled["lease"]["state"], "granted",
         "the clock grants the lease once the task settles: {settled}"
@@ -1027,14 +1035,15 @@ fn expand_adds_free_paths_queues_blocked_ones_and_refuses_a_deadlock() {
             .iter()
             .any(|n| n["kind"] == "deadlock")
     );
+    let first = lease::show(runtime.stored(), json!({"lease_id": first_id})).unwrap();
     assert_eq!(
-        lease::show(&runtime, json!({"lease_id": first_id})).unwrap()["lease"]["queued_selectors"],
+        first["lease"]["queued_selectors"],
         json!(["file:src/other.rs"]),
         "the older expansion keeps waiting"
     );
 
-    lease::release(&runtime, json!({"lease_id": second_id}), None, None).unwrap();
-    let granted = lease::show(&runtime, json!({"lease_id": first_id})).unwrap();
+    lease::release(runtime.stored(), json!({"lease_id": second_id}), None, None).unwrap();
+    let granted = lease::show(runtime.stored(), json!({"lease_id": first_id})).unwrap();
     assert_eq!(
         granted["lease"]["selectors"],
         json!(["file:lib/core.rs", "file:src/lib.rs", "file:src/other.rs"]),
@@ -1134,7 +1143,7 @@ fn grant_that_closes_a_lease_cycle_refuses_the_ranked_last_expansion() {
     // The grant gives the task's path to the lease ranked ahead, which still
     // waits on the other lease's path. That closes a cycle, so the expansion
     // ranked last (the normal-priority lease) is refused.
-    let ahead_shown = lease::show(&runtime, json!({"lease_id": ahead_id})).unwrap();
+    let ahead_shown = lease::show(runtime.stored(), json!({"lease_id": ahead_id})).unwrap();
     assert_eq!(
         ahead_shown["lease"]["selectors"],
         json!(["file:lib/core.rs", "file:src/other.rs"]),
@@ -1151,7 +1160,7 @@ fn grant_that_closes_a_lease_cycle_refuses_the_ranked_last_expansion() {
             .any(|n| n["kind"] == "deadlock"),
         "the ranked-ahead expansion is not refused"
     );
-    let behind_shown = lease::show(&runtime, json!({"lease_id": first_id})).unwrap();
+    let behind_shown = lease::show(runtime.stored(), json!({"lease_id": first_id})).unwrap();
     assert_eq!(
         behind_shown["lease"]["selectors"],
         json!(["file:src/lib.rs"]),

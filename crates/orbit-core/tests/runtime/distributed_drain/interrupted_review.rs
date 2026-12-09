@@ -38,23 +38,23 @@ fn reviewing(pair: &Pair, leaf: &str, repo: &Path, branch: &str, head: &str, bas
         "prepare_branch": {"head": branch, "head_sha": head, "base": "main", "base_sha": base},
         "sync_base": {"head": branch, "head_sha": head, "base": "main", "base_sha": base},
     });
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), leaf)
         .unwrap()
         .unwrap();
     for (step, output) in steps.as_object().unwrap() {
         state.pipeline[step] = output.clone();
     }
-    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), leaf, &state).unwrap();
     steps
 }
 
 /// Record step `step`'s output on `leaf`'s run state.
 fn record_step(pair: &Pair, leaf: &str, step: &str, output: &Value) {
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+    let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), leaf)
         .unwrap()
         .unwrap();
     state.pipeline[step] = output.clone();
-    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(pair.follower.stored(), leaf, &state).unwrap();
 }
 
 /// The reviewer's work so far, left uncommitted in `repo`.

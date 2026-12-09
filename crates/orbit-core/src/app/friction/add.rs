@@ -8,19 +8,20 @@ use orbit_store::contract::FrictionAddParams;
 use serde_json::Value;
 
 use super::record::record_to_json_with_tag_normalizations;
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::unit::friction::identify;
 
 pub(super) fn add(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     input: &OperationInput,
     model: Option<String>,
 ) -> Result<Value, OrbitError> {
     // Ordinary MCP sessions (including federated destinations) have no
     // execution model. Match task writes by using the receiving process's
     // resolved actor instead of requiring a caller to supply provenance.
-    runtime.ensure_registered_record_workspace()?;
-    let actor = crate::app::task::record_actor::write_provenance(runtime.actor_label()).actor;
+    runtime.base().ensure_registered_record_workspace()?;
+    let actor =
+        crate::app::task::record_actor::write_provenance(runtime.base().actor_label()).actor;
     let model = model.or_else(|| {
         actor
             .as_ref()
@@ -38,7 +39,7 @@ pub(super) fn add(
 }
 
 pub(crate) fn submitted_record_json(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     frictions: &crate::runtime::stored::friction::WorkspaceFrictions,
     stored: orbit_store::contract::StoredFrictionRecord,
     substitutions: Vec<(String, String)>,
@@ -113,7 +114,7 @@ pub(super) fn normalize_tags(tags: Vec<String>) -> (Vec<String>, Vec<(String, St
 }
 
 pub(crate) fn resolve_applicability(
-    runtime: &crate::runtime::RuntimeKernel,
+    runtime: &crate::runtime::Stored,
     params: &mut FrictionAddParams,
     taxonomy: &[String],
 ) -> Result<(), OrbitError> {

@@ -5,6 +5,7 @@ use super::system::human_bytes;
 use super::*;
 use crate::app::gc;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal
@@ -318,7 +319,7 @@ pub(super) fn doctor_check_disk_space(runtime: &Base) -> WorkspaceDoctorResult {
 }
 
 /// Compare lexical index coverage with the workspace's local search corpus.
-pub(super) fn doctor_check_search_index(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_search_index(runtime: &Stored) -> WorkspaceDoctorResult {
     match crate::app::search::search_index_coverage(runtime) {
         Err(error) => check(
             "search-index",
@@ -384,7 +385,7 @@ pub(super) fn doctor_check_stale_locks(runtime: &Base) -> WorkspaceDoctorResult 
 /// Active task reservations are diagnosed separately from filesystem lock
 /// files. The runtime classifier deliberately ignores fresh/live/ambiguous
 /// reservations and reports only owner/task states that prove inactivity.
-pub(super) fn doctor_check_task_reservations(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_task_reservations(runtime: &Stored) -> WorkspaceDoctorResult {
     let stale = match crate::app::run::list_stale_task_reservations(runtime) {
         Ok(stale) => stale,
         Err(error) => {
@@ -434,7 +435,7 @@ pub(super) fn doctor_check_task_reservations(runtime: &OrbitRuntime) -> Workspac
 }
 
 /// Report host-wide store accounting separately from workspace retention.
-pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn doctor_check_store_retention(runtime: &Stored) -> WorkspaceDoctorResult {
     const CHECK: &str = "store-retention";
     let overview = match gc::store_retention_overview(runtime) {
         Ok(overview) => overview,

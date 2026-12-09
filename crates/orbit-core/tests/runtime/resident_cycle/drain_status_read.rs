@@ -298,7 +298,7 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
         }
     });
     assert!(
-        orbit_core::app::run::workspace_drain_intent(&fx.runtime)
+        orbit_core::app::run::workspace_drain_intent(fx.runtime.stored())
             .unwrap()
             .is_none(),
         "refused drain controls must write no drain intent"
@@ -740,7 +740,7 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
     });
 
     let rows = orbit_core::app::audit::list_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         Some("orbit.workflow.auto".to_string()),
         Some(orbit_types::telemetry::AuditEventStatus::Denied),
@@ -825,7 +825,7 @@ fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
     );
 
     let rows = orbit_core::app::audit::list_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         Some("orbit.workflow.auto".to_string()),
         Some(orbit_types::telemetry::AuditEventStatus::Denied),
@@ -864,7 +864,7 @@ fn denied_workflow_auto_mode_does_not_disclose_secrets_in_audit_or_export() {
         assert!(error.contains("capability denied:"), "{error}");
     }
     let rows = orbit_core::app::audit::list_audit_events(
-        &fx.runtime,
+        fx.runtime.stored(),
         None,
         Some("orbit.workflow.auto".to_string()),
         Some(orbit_types::telemetry::AuditEventStatus::Denied),

@@ -160,8 +160,9 @@ mod unix {
             });
             loop {
                 if let Some(observer) = &observer {
-                    let shown = orbit_core::app::run::show_job_run_observed(observer, run_id)
-                        .expect("observed run");
+                    let shown =
+                        orbit_core::app::run::show_job_run_observed(observer.stored(), run_id)
+                            .expect("observed run");
                     if shown.state.to_string() == state {
                         let shown = self.json(&["run", "show", run_id, "--json"]);
                         assert_eq!(shown["run"]["state"], state);

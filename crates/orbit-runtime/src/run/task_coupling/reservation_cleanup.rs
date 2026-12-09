@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::RuntimeKernel;
+use crate::stored::Stored;
 use crate::stored::locks::{
     emit_expired_reservation_events, emit_task_lock_release_event, workspace_orbit_dir,
     workspace_task_reservation_id,
@@ -39,6 +40,74 @@ pub struct StaleTaskReservation {
 }
 
 impl RuntimeKernel {
+    pub fn list_stale_task_reservations_among(
+        &self,
+        reservations: Vec<ActiveTaskReservation>,
+        orphaned_run_ids: BTreeSet<String>,
+    ) -> Result<Vec<StaleTaskReservation>, OrbitError> {
+        self.stored()
+            .list_stale_task_reservations_among(reservations, orphaned_run_ids)
+    }
+
+    pub fn release_task_reservations_still_stale(
+        &self,
+        candidate_ids: Vec<String>,
+        orphaned_run_ids: BTreeSet<String>,
+    ) -> Result<usize, OrbitError> {
+        self.stored()
+            .release_task_reservations_still_stale(candidate_ids, orphaned_run_ids)
+    }
+
+    pub fn inspect_active_reservations(&self) -> Result<Vec<ActiveTaskReservation>, OrbitError> {
+        self.stored().inspect_active_reservations()
+    }
+
+    pub fn release_task_reservations_for_owner_run_id(
+        &self,
+        owner_run_id: &str,
+        release_reason: TaskReservationReleaseReason,
+    ) -> Result<Vec<ReleasedTaskReservation>, OrbitError> {
+        let result = self
+            .stores()
+            .task_reservations()
+            .release_task_reservations_by_owner_run_id(TaskReservationReleaseByOwnerParams {
+                workspace_orbit_dir: workspace_orbit_dir(self.base()),
+                workspace_id: workspace_task_reservation_id(self.base())?,
+                owner_run_id: owner_run_id.to_string(),
+                release_reason,
+                release_metadata_json: Some(
+                    json!({
+                        "owner_run_id": owner_run_id,
+                        "release_reason": release_reason.as_str(),
+                    })
+                    .to_string(),
+                ),
+            })?;
+        emit_expired_reservation_events(self.stored(), &result.expired_reservations)?;
+        for reservation in &result.released_reservations {
+            emit_task_lock_release_event(self.stored(), reservation, release_reason)?;
+        }
+        Ok(result.released_reservations)
+    }
+
+    pub fn best_effort_release_task_reservations_for_owner_run_id(
+        &self,
+        owner_run_id: &str,
+        release_reason: TaskReservationReleaseReason,
+    ) {
+        if let Err(error) =
+            self.release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
+        {
+            tracing::warn!(
+                owner_run_id = owner_run_id,
+                release_reason = release_reason.as_str(),
+                "failed to release task reservations for terminal job run: {error}"
+            );
+        }
+    }
+}
+
+impl Stored {
     /// Read-only classification used by `orbit doctor`.
     ///
     /// A reservation is conclusive only when its owner run is absent,
@@ -148,7 +217,7 @@ impl RuntimeKernel {
         &self,
         orphaned_run_ids: BTreeSet<String>,
     ) -> Result<StaleReservationContext, OrbitError> {
-        let task_statuses = self.stored().task().status_index()?;
+        let task_statuses = self.task().status_index()?;
         Ok(StaleReservationContext {
             orphaned_run_ids,
             task_statuses,
@@ -210,50 +279,6 @@ impl RuntimeKernel {
             )))
         } else {
             Ok(None)
-        }
-    }
-
-    pub fn release_task_reservations_for_owner_run_id(
-        &self,
-        owner_run_id: &str,
-        release_reason: TaskReservationReleaseReason,
-    ) -> Result<Vec<ReleasedTaskReservation>, OrbitError> {
-        let result = self
-            .stores()
-            .task_reservations()
-            .release_task_reservations_by_owner_run_id(TaskReservationReleaseByOwnerParams {
-                workspace_orbit_dir: workspace_orbit_dir(self.base()),
-                workspace_id: workspace_task_reservation_id(self.base())?,
-                owner_run_id: owner_run_id.to_string(),
-                release_reason,
-                release_metadata_json: Some(
-                    json!({
-                        "owner_run_id": owner_run_id,
-                        "release_reason": release_reason.as_str(),
-                    })
-                    .to_string(),
-                ),
-            })?;
-        emit_expired_reservation_events(self, &result.expired_reservations)?;
-        for reservation in &result.released_reservations {
-            emit_task_lock_release_event(self, reservation, release_reason)?;
-        }
-        Ok(result.released_reservations)
-    }
-
-    pub fn best_effort_release_task_reservations_for_owner_run_id(
-        &self,
-        owner_run_id: &str,
-        release_reason: TaskReservationReleaseReason,
-    ) {
-        if let Err(error) =
-            self.release_task_reservations_for_owner_run_id(owner_run_id, release_reason)
-        {
-            tracing::warn!(
-                owner_run_id = owner_run_id,
-                release_reason = release_reason.as_str(),
-                "failed to release task reservations for terminal job run: {error}"
-            );
         }
     }
 }

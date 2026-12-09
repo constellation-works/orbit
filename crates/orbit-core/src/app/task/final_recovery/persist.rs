@@ -90,7 +90,7 @@ pub(super) fn write_plan(
         let blocked_at = if transition {
             Some(comment.at)
         } else {
-            task::get_task_history(rt, &task.id)?
+            task::get_task_history(rt.stored(), &task.id)?
                 .into_iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
                 .map(|entry| entry.at)
@@ -146,8 +146,8 @@ pub(super) fn prepare_decision_request(
     let mut answers = raise.answers.clone();
     if handoff_receipt(rt, task)?.is_none()
         && !run_published_through_pipeline(rt, task)?
-        && held_candidate_requeue(rt, task)?.is_none()
-        && kept_claim_requeue(rt, task).is_ok_and(|kept| kept.is_none())
+        && held_candidate_requeue(rt.stored(), task)?.is_none()
+        && kept_claim_requeue(rt.stored(), task).is_ok_and(|kept| kept.is_none())
         && let Err(error) = guard_uncommitted_requeue(rt, task)
     {
         for answer in &mut answers {

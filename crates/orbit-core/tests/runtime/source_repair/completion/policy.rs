@@ -64,11 +64,12 @@ pub(crate) fn equivalent_policy_drift_retries_observation() {
             capture_legacy_no_gate(&mut f, &checkout);
         }
         if case == "legacy" {
-            let mut validation = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
-                .unwrap()
-                .unwrap()
-                .pipeline["validate"]
-                .clone();
+            let mut validation =
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
+                    .unwrap()
+                    .unwrap()
+                    .pipeline["validate"]
+                    .clone();
             let policy: Value =
                 serde_json::from_str(validation["completion_policy"].as_str().unwrap()).unwrap();
             validation["completion_policy"] = policy["strict"].clone();
@@ -86,16 +87,16 @@ pub(crate) fn equivalent_policy_drift_retries_observation() {
             let script = std::fs::read_to_string(&gh).unwrap();
             std::fs::write(gh, script.replace("TLS handshake timeout", "gh: HTTP 503")).unwrap();
         }
-        let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let before = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         let (outcome, _) = run_tail(&f);
         assert!(outcome.as_ref().is_ok_and(|o| o.success), "{outcome:?}");
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Done
         );
-        let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         assert!(matches!(&after.final_recovery.as_ref().unwrap().decision,
@@ -155,17 +156,17 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
         assert!(!outcome.as_ref().is_ok_and(|o| o.success), "{outcome:?}");
         assert_eq!(started, ["complete_pr"]);
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Backlog
         );
-        let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         assert!(matches!(&after.final_recovery.as_ref().unwrap().decision,
             Some(orbit_types::workflow::FinalRecoveryDecision::Requeue { reason, .. })
             if reason.contains("policy-changed") && reason.contains(match change { "budget" => "review budget", "baseline" => "baseline commands", _ => "timing" })));
         assert!(
-            task::get_task_history(&f.runtime, &f.task)
+            task::get_task_history(f.runtime.stored(), &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "published_owner_requeued"),
@@ -199,11 +200,12 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
         let (mut f, checkout) = fixture();
         if case == "review" {
             configure_review(&mut f, &checkout);
-            let mut settle = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
-                .unwrap()
-                .unwrap()
-                .pipeline["review_gate_settle"]
-                .clone();
+            let mut settle =
+                orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
+                    .unwrap()
+                    .unwrap()
+                    .pipeline["review_gate_settle"]
+                    .clone();
             settle["reviewed_head_sha"] = json!(f.base);
             published_owner::checkpoint(&f, &f.source.run_id, 5, "review_gate_settle", settle);
             // A real policy change still cannot bypass the stale certificate
@@ -243,7 +245,7 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
             "{case}: {outcome:?}"
         );
         assert_eq!(started, ["complete_pr"]);
-        let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        let after = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .unwrap();
         assert!(

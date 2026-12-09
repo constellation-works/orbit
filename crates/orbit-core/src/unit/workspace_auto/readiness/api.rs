@@ -7,6 +7,7 @@ use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail
 use super::{drain_progress, hosts};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::unit::workspace_auto::drains::workspace_drains;
 
 /// Host-wide facts one fleet read fetches once and hands to every workspace's
@@ -100,11 +101,10 @@ pub(crate) fn workspace_auto_readiness_with_detail(
 
 /// The registry-global facts one fleet read shares across its workspaces.
 #[must_use]
-pub fn fleet_readiness_facts(rt: &OrbitRuntime) -> FleetReadinessFacts {
+pub fn fleet_readiness_facts(rt: &Stored) -> FleetReadinessFacts {
     // A replica's own reads hide task statuses, and that says nothing
     // about the other workspaces this fact would serve.
     let status_index = rt
-        .stored()
         .task()
         .reads_visible()
         .then(|| task::task_status_index(rt).ok())
@@ -136,7 +136,7 @@ pub fn workspace_fleet_readiness(
 /// `winding_down` or `idle`), without the rest of the readiness snapshot.
 pub(crate) fn workspace_drain_phase(rt: &OrbitRuntime) -> Result<&'static str, OrbitError> {
     let (active_drain, _) = workspace_drains(rt)?;
-    Ok(drain_progress::drain_progress(rt, active_drain.as_ref())?.phase)
+    Ok(drain_progress::drain_progress(rt.stored(), active_drain.as_ref())?.phase)
 }
 
 /// Observation keys for changes to follower capabilities, drain identity,
@@ -167,7 +167,7 @@ fn attach_readiness_runtime_fields(runtime: &OrbitRuntime, payload: &mut Value) 
     payload["validation_env_warning"] = json!(runtime.readiness_validation_env_warning());
     // [ORB-25965] The recorded drain intent, with who paused it and when. An
     // unreadable row is reported as such, never as `off`.
-    payload["drain_intent"] = match crate::app::run::workspace_drain_intent(runtime) {
+    payload["drain_intent"] = match crate::app::run::workspace_drain_intent(runtime.stored()) {
         Ok(record) => crate::app::run::drain_intent_json(record.as_ref()),
         Err(error) => json!({ "intent": "unknown", "error": error.to_string() }),
     };

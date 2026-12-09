@@ -12,7 +12,7 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::{JobRunState, PipelineState, RunStateUpdate};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 // One-shot, thread-local seam at the write boundary: deterministic tests
 // can commit worker progress before the update transaction, or between
@@ -43,7 +43,7 @@ pub(super) enum RunStateCreation {
 /// A missing run is a not-found error either way. On success the
 /// result is [`RunStateUpdate::Updated`].
 pub(super) fn update_or_create_run_state(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     job_id: &str,
     input: Option<&Value>,

@@ -46,7 +46,7 @@ fn labelled_claims_go_only_to_a_follower_that_carries_every_label() {
         pulls.iter().all(|pull| pull.get("labels").is_none()),
         "{pulls:?}"
     );
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -115,7 +115,7 @@ fn a_follower_carrying_one_of_two_required_labels_is_not_handed_the_task() {
         json!(["gpu"]),
         "the partial carrier declares only the label it has"
     );
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -208,7 +208,10 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
             assert!(reason.contains(tool), "{reason}");
         }
         assert_eq!(pair.owner_status(task), "backlog");
-        assert_eq!(task::get_task(owner, task).unwrap().granted_tools, *granted);
+        assert_eq!(
+            task::get_task(owner.stored(), task).unwrap().granted_tools,
+            *granted
+        );
     }
     task::update_task_as_human(
         owner,
@@ -320,8 +323,8 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
         orbit_core::runtime::with_machine_labels(owner.clone(), vec!["gpu".to_string()]);
     assert!(
         orbit_core::unit::host_label::task_placement_wait(
-            &matching_owner,
-            &task::get_task(owner, &task).unwrap()
+            matching_owner.stored(),
+            &task::get_task(owner.stored(), &task).unwrap()
         )
         .is_none()
     );
@@ -342,7 +345,9 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     );
     assert_eq!(pair.owner_status(&task), "backlog");
     assert_eq!(
-        task::get_task(owner, &task).unwrap().requires_labels,
+        task::get_task(owner.stored(), &task)
+            .unwrap()
+            .requires_labels,
         vec!["gpu"]
     );
 }
@@ -423,7 +428,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
         "a browser cannot run the fixture: {idle}"
     );
     assert!(!pair.owner_has_claim_for_task(&ui));
-    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+    let recorded = orbit_core::app::run::read_run_state(pair.follower.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain

@@ -23,7 +23,7 @@ fn readiness_shows_stale_readings_and_clears_a_host_auth_failure_after_success()
             let fixture = claude_fixture();
             let now = Utc::now();
             orbit_core::runtime::record_provider_limit(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &reading(
                     "codex",
                     "seven_day",
@@ -34,7 +34,7 @@ fn readiness_shows_stale_readings_and_clears_a_host_auth_failure_after_success()
             )
             .unwrap();
             orbit_core::runtime::record_provider_limit(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &reading("claude", "five_hour", 40.0, now, now + Duration::hours(5)),
             )
             .unwrap();
@@ -152,7 +152,7 @@ fn host_resources_carry_the_hosts_provider_readings_for_the_top_bar() {
 
             let now = Utc::now();
             orbit_core::runtime::record_provider_limit(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &reading(
                     "codex",
                     "seven_day",
@@ -163,7 +163,7 @@ fn host_resources_carry_the_hosts_provider_readings_for_the_top_bar() {
             )
             .unwrap();
             orbit_core::runtime::record_provider_limit(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &reading("claude", "five_hour", 40.0, now, now + Duration::hours(5)),
             )
             .unwrap();

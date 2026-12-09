@@ -1487,7 +1487,7 @@ fn routine_show_includes_automation_admitted_runs_and_cron_retries() {
             .expect("insert automation job run");
         let mut pipeline = PipelineState::new(run_id.to_string(), job_id.to_string(), json!({}));
         pipeline.trigger = Some(trigger);
-        orbit_core::app::run::write_run_state(&runtime, run_id, &pipeline)
+        orbit_core::app::run::write_run_state(runtime.stored(), run_id, &pipeline)
             .expect("write automation run trigger");
     };
 

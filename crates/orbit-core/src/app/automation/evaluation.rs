@@ -87,7 +87,7 @@ impl DeliveryHost for Host<'_> {
             .read()
             .and_then(|snapshot| snapshot.automation().receipt_count(&state.consumer))?;
         let (mut page, record) = self.source.replay_history(branch, state, receipts)?;
-        provider::attribute(self.runtime, &mut page.deliveries)?;
+        provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
 
         Ok(delivery::recovery::HistoryReplayInput { page, record })
     }
@@ -145,7 +145,7 @@ impl DeliveryHost for Host<'_> {
             state,
             &mut page,
         )?;
-        provider::attribute(self.runtime, &mut page.deliveries)?;
+        provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
         // [ORB-11333] Accepted before-PR certificates become exclusions only
         // after the shared rule proves the landed trees; the evaluator then
         // applies them for review consumers alone.
@@ -206,7 +206,7 @@ impl DeliveryHost for Host<'_> {
             return Ok(Some(id.clone()));
         }
         match self.action {
-            Action::Task(_) => task::action_id(self.runtime, attempt).map_err(Into::into),
+            Action::Task(_) => task::action_id(self.runtime.stored(), attempt).map_err(Into::into),
             Action::Job(_) => self
                 .runtime
                 .stores()
@@ -233,7 +233,8 @@ pub(crate) fn evaluate_auto_task_with_cache(
     now: DateTime<Utc>,
     cache: Option<&SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
-    let (ownership, trigger, epoch) = ownership::resolve_delivery_auto_task(runtime, definition)?;
+    let (ownership, trigger, epoch) =
+        ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
 
     evaluate(
         runtime,
@@ -241,7 +242,7 @@ pub(crate) fn evaluate_auto_task_with_cache(
         ownership,
         cache,
         delivery::Evaluation {
-            consumer: &consumer_key(runtime, "auto-task", &definition.name)?,
+            consumer: &consumer_key(runtime.stored(), "auto-task", &definition.name)?,
             epoch: &epoch,
             trigger: &trigger,
             enabled: super::auto_task_enabled(runtime.base(), definition),
@@ -273,7 +274,7 @@ pub(crate) fn evaluate_routine_with_cache(
     }
 
     let (ownership, effective_trigger, epoch) =
-        ownership::resolve_delivery_routine(runtime, definition)?;
+        ownership::resolve_delivery_routine(runtime.stored(), definition)?;
 
     evaluate(
         runtime,
@@ -281,7 +282,7 @@ pub(crate) fn evaluate_routine_with_cache(
         ownership,
         cache,
         delivery::Evaluation {
-            consumer: &consumer_key(runtime, "routine", &definition.name)?,
+            consumer: &consumer_key(runtime.stored(), "routine", &definition.name)?,
             epoch: &epoch,
             trigger: &effective_trigger,
             enabled: definition.enabled,

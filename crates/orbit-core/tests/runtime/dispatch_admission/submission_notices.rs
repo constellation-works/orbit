@@ -201,7 +201,7 @@ fn an_mcp_stop_returns_the_shared_projection() {
         false,
         Utc::now(),
     ));
-    orbit_core::app::run::write_run_state(&runtime, &drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
     let workspace = runtime.workspace_id().unwrap();
 
     let stopped = as_operator(

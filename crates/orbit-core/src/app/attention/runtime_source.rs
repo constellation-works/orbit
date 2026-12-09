@@ -669,7 +669,7 @@ pub(super) fn read_runtime_attention(
     let sources = (|| {
         let tasks = if owner {
             open_tasks
-                .get(runtime)?
+                .get(runtime.stored())?
                 .iter()
                 .map(|task| (task.id.clone(), task.clone()))
                 .collect()
@@ -677,7 +677,7 @@ pub(super) fn read_runtime_attention(
             BTreeMap::new()
         };
         let claims = if owner {
-            task::inspect_execution_claims(runtime)?
+            task::inspect_execution_claims(runtime.stored())?
         } else {
             Vec::new()
         };
@@ -783,7 +783,7 @@ pub(super) fn read_runtime_attention(
             .filter(|id| !sources.tasks.contains_key(id))
             .collect::<BTreeSet<_>>();
         if !missing.is_empty()
-            && let Ok(index) = task::task_status_index_for(runtime, &missing)
+            && let Ok(index) = task::task_status_index_for(runtime.stored(), &missing)
         {
             sources.terminal_tasks = index
                 .into_iter()

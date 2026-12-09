@@ -171,7 +171,7 @@ impl App for CodebaseApp {
                 Outcome::RegressionLayers(runtime.regression_layers().to_vec())
             }
             Command::LandedDiffStats(since) => {
-                Outcome::LandedDiffStats(landed_diff_stats(runtime, since)?)
+                Outcome::LandedDiffStats(landed_diff_stats(runtime.stored(), since)?)
             }
             Command::TaskRiskinessModel => {
                 Outcome::TaskRiskinessModel(task_riskiness_model(runtime)?)

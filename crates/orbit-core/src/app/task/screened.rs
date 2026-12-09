@@ -25,6 +25,7 @@ use crate::app::task::{
     human_task_format_warnings,
 };
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::run_input::managed_run_context_run_id_from_env;
 
 /// How a surface's task write screens its `context_files`, and the managed
@@ -158,11 +159,11 @@ pub(crate) fn add_task_screened_guarded(
     let parent_warning = params
         .parent_id
         .as_deref()
-        .filter(|parent_id| task::get_task(rt, parent_id).is_err())
+        .filter(|parent_id| task::get_task(rt.stored(), parent_id).is_err())
         .map(|parent_id| {
             format!("parent task '{parent_id}' was not found; creating subtask anyway")
         });
-    let dependency_warnings = unreadable_dependency_warnings(rt, &params.dependencies);
+    let dependency_warnings = unreadable_dependency_warnings(rt.stored(), &params.dependencies);
     let requested_context_files = params.context_files.clone();
 
     let (task, mut warnings) = super::add::add_task_with_options(
@@ -316,7 +317,7 @@ pub fn approve_task_screened(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
-    let warnings = approval_blocker_warnings(rt, id)?;
+    let warnings = approval_blocker_warnings(rt.stored(), id)?;
     let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, agent, model)?;
     Ok(approval_write(rt, task, warnings))
 }
@@ -330,7 +331,7 @@ pub fn approve_task_dashboard_screened(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
-    let warnings = approval_blocker_warnings(rt, id)?;
+    let warnings = approval_blocker_warnings(rt.stored(), id)?;
     let task = task::approve_task_for_dashboard(rt, id, note, comment, agent, model)?;
     Ok(approval_write(rt, task, warnings))
 }
@@ -345,7 +346,7 @@ pub(crate) fn transition_task_to_backlog_screened(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
-    let warnings = approval_blocker_warnings(rt, id)?;
+    let warnings = approval_blocker_warnings(rt.stored(), id)?;
     let task = task::transition_task_to_backlog_with_identity(rt, id, note, comment, agent, model)?;
     Ok(approval_write(rt, task, warnings))
 }
@@ -383,7 +384,7 @@ fn write_screened_update(
         || writes_coverage
         || mandate_crew.is_some();
     let stored = if needs_prior_task {
-        Some(task::get_task(rt, id)?)
+        Some(task::get_task(rt.stored(), id)?)
     } else {
         None
     };
@@ -433,7 +434,7 @@ fn write_screened_update(
             task::authorize_missing_context(rt.base(), candidates)?
         } else {
             let (unverified, authorization) = task::ensure_context_selectors_exist_for_task_write(
-                rt,
+                rt.stored(),
                 id,
                 screen.owner_run_id(),
                 candidates,
@@ -445,7 +446,7 @@ fn write_screened_update(
     let mut warnings = params
         .dependencies
         .as_deref()
-        .map(|dependencies| unreadable_dependency_warnings(rt, dependencies))
+        .map(|dependencies| unreadable_dependency_warnings(rt.stored(), dependencies))
         .unwrap_or_default();
 
     warnings.extend(automatic_creation_warnings(
@@ -566,7 +567,7 @@ fn admit_regression_sites(
 /// A dependency may legitimately be recorded before its target exists
 /// here (another workspace or host owns it), so an unreadable one is
 /// stored and only warned about, which still surfaces a typo.
-fn unreadable_dependency_warnings(rt: &OrbitRuntime, dependencies: &[String]) -> Vec<String> {
+fn unreadable_dependency_warnings(rt: &Stored, dependencies: &[String]) -> Vec<String> {
     dependencies
         .iter()
         .filter(|id| task::dependency_task_is_readable(rt, id).is_ok_and(|readable| !readable))
@@ -574,7 +575,7 @@ fn unreadable_dependency_warnings(rt: &OrbitRuntime, dependencies: &[String]) ->
         .collect()
 }
 
-fn approval_blocker_warnings(rt: &OrbitRuntime, id: &str) -> Result<Vec<String>, OrbitError> {
+fn approval_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
     Ok(
         crate::app::task::pilot::task_pilot_blocker_warnings(rt, id)?
             .into_iter()

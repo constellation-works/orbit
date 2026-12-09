@@ -8,12 +8,13 @@ use orbit_types::task::{
 };
 use std::collections::BTreeMap;
 
-use super::super::regression::{PendingLink, RegressionLink};
 use super::block_cause::failed_claim_settlements;
 use super::lock_denial::{lock_denial, requester_identities};
 use super::types::{Anchor, Block};
 use crate::OrbitRuntime;
+use crate::app::codebase::regression::{PendingLink, RegressionLink};
 use crate::app::task;
+use crate::runtime::Stored;
 
 #[derive(Debug, Clone)]
 pub(in crate::app::codebase) struct TaskFacts {
@@ -149,13 +150,14 @@ pub(in crate::app::codebase) fn scan(
     // scan's reads or something older, as stamps taken here would.
     let (tasks, stamps) = match listed {
         Some((tasks, stamps)) => (tasks, Some(stamps)),
-        None => (task::list_task_metadata(runtime)?, None),
+        None => (task::list_task_metadata(runtime.stored())?, None),
     };
     let pending_links = pending_links(&tasks);
 
-    let settlements = failed_claim_settlements(runtime);
+    let settlements = failed_claim_settlements(runtime.stored());
     let task_ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
-    let mut stored = super::super::stored::StoredFacts::load(runtime, &task_ids, stamps);
+    let mut stored =
+        crate::app::codebase::stored::StoredFacts::load(runtime.stored(), &task_ids, stamps);
     let mut facts = Vec::with_capacity(tasks.len());
     let mut landed_scan =
         include_landed.then(|| crate::app::codebase::landed::Scanner::new(runtime.base()));
@@ -176,7 +178,7 @@ pub(in crate::app::codebase) fn scan(
     for task in tasks {
         let id = task.id.to_string();
         let task_settlements = settlements.get(&id).map(Vec::as_slice).unwrap_or_default();
-        let mut entry = stored.entry(runtime, &id, task_settlements);
+        let mut entry = stored.entry(runtime.stored(), &id, task_settlements);
         let done_at = (task.status == TaskStatus::Done)
             .then(|| entry.facts.entered_done.unwrap_or(task.updated_at));
         let rejected_at = (task.status == TaskStatus::Rejected)
@@ -211,7 +213,7 @@ pub(in crate::app::codebase) fn scan(
                     entry.facts.landed_paths = scanner.changed_paths(&commit);
                     entry.dirty |= entry.facts.landed_paths.is_some();
                 }
-                Some(super::super::landed::Landed {
+                Some(crate::app::codebase::landed::Landed {
                     at,
                     commit,
                     paths: entry.facts.landed_paths.clone()?,
@@ -251,7 +253,9 @@ pub(in crate::app::codebase) fn scan(
                 if entry.facts.receipt.is_some() {
                     entry.facts.pilot.clone()
                 } else {
-                    super::super::pilot::inputs(runtime, &id).ok().flatten()
+                    crate::app::codebase::pilot::inputs(runtime.stored(), &id)
+                        .ok()
+                        .flatten()
                 }
             })
             .flatten();
@@ -280,7 +284,7 @@ pub(in crate::app::codebase) fn scan(
             left_backlog: history.left_backlog,
         });
     }
-    stored.save(runtime, facts.iter().map(|task| task.id.as_str()));
+    stored.save(runtime.stored(), facts.iter().map(|task| task.id.as_str()));
     let regression_layers = runtime.regression_layers().to_vec();
     attach_regressions(&mut facts, pending_links, &regression_layers);
 
@@ -344,7 +348,7 @@ pub(in crate::app::codebase) fn scan(
 /// since `since`. A task updated before then became done before then too, so
 /// its update time stands in.
 pub(in crate::app::codebase) fn scan_regressions(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     since: DateTime<Utc>,
 ) -> Result<CodebaseFacts, OrbitError> {
     let computed_at = Utc::now();
@@ -370,10 +374,10 @@ pub(in crate::app::codebase) fn scan_regressions(
         };
         facts.push(TaskFacts::from_envelope(task, done_at));
     }
-    let regression_layers = runtime.regression_layers().to_vec();
+    let regression_layers = runtime.base().regression_layers().to_vec();
     attach_regressions(&mut facts, pending_links, &regression_layers);
     Ok(CodebaseFacts {
-        repo_root: runtime.paths().repo_root.clone(),
+        repo_root: runtime.base().paths().repo_root.clone(),
         computed_at,
         tasks: facts,
         reservations: Vec::new(),

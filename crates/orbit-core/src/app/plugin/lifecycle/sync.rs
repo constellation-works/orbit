@@ -135,7 +135,7 @@ pub fn sync_plugins(
                     } else if dry_run {
                         "would switch off in this workspace".to_string()
                     } else {
-                        match disable_plugin_in_workspace(runtime, &pin.name) {
+                        match disable_plugin_in_workspace(runtime.stored(), &pin.name) {
                             Ok(_) => "switched off in this workspace by the pin".to_string(),
                             Err(error) => format!(
                                 "cannot switch off in this workspace to match the pin: {error}"
@@ -196,7 +196,7 @@ pub fn sync_plugins(
                             ),
                         )
                     } else {
-                        match disable_plugin_in_workspace(runtime, &pin.name) {
+                        match disable_plugin_in_workspace(runtime.stored(), &pin.name) {
                             Ok(_) => (
                                 PluginStatus::Disabled,
                                 "switched off in this workspace by the pin".to_string(),
@@ -403,7 +403,8 @@ pub fn sync_plugins(
                         // Installed disabled on the host; the pin's `false`
                         // is also recorded as this workspace's toggle, so a
                         // later host enable does not switch it on here.
-                        let message = match disable_plugin_in_workspace(runtime, &pin.name) {
+                        let message = match disable_plugin_in_workspace(runtime.stored(), &pin.name)
+                        {
                             Ok(_) => format!(
                                 "installed v{} from {source} (switched off in this workspace by \
                                  the pin)",

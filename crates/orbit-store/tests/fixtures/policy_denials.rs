@@ -83,7 +83,7 @@ pub fn seed(runtime: &OrbitRuntime) {
             None
         };
         orbit_core::app::audit::record_audit_event(
-            runtime,
+            runtime.stored(),
             &AuditEventInsertParams {
                 execution_id: id.to_string(),
                 command: command.to_string(),

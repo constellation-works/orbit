@@ -295,10 +295,12 @@ fn a_leaf_held_on_a_red_base_still_holds_its_task_in_the_backlog() {
 
     assert_eq!(run.state, JobRunState::Held, "{:?}", run.steps);
     assert_eq!(
-        task::get_task(&fixture.runtime, &task).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &task)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
-    let history = task::get_task_history(&fixture.runtime, &task).unwrap();
+    let history = task::get_task_history(fixture.runtime.stored(), &task).unwrap();
     assert!(
         history
             .iter()
@@ -628,7 +630,9 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task(&fixture.runtime, &task).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &task)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 
@@ -711,10 +715,12 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
     .unwrap();
 
     assert_eq!(
-        task::get_task(&fixture.runtime, &held_task).unwrap().status,
+        task::get_task(fixture.runtime.stored(), &held_task)
+            .unwrap()
+            .status,
         TaskStatus::Blocked
     );
-    let note = task::get_task_history(&fixture.runtime, &held_task)
+    let note = task::get_task_history(fixture.runtime.stored(), &held_task)
         .unwrap()
         .into_iter()
         .rev()
@@ -737,7 +743,7 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
         )
         .unwrap();
 
-    let views = task::blocked_recovery_view(&fixture.runtime, Utc::now()).unwrap();
+    let views = task::blocked_recovery_view(fixture.runtime.stored(), Utc::now()).unwrap();
     assert!(
         views.iter().all(|view| view.episode.task_id != held_task),
         "an owner sign-off hold is not a recovery episode: {views:?}"

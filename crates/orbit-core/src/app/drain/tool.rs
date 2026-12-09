@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::OrbitRuntime;
 use crate::app::exec::Operation;
 use crate::app::run::Command;
+use crate::runtime::Stored;
 use crate::unit::distributed::DeclaredCallerContract;
 
 /// The run command for one drain operation of the owner surface.
@@ -43,12 +44,12 @@ fn dispatch(
     let input = verb.spec().parse_input(input)?;
     match verb {
         DrainVerb::Probe => probe(runtime, session, &input),
-        DrainVerb::ReceiptLookup => receipt_lookup(runtime, session, &input),
+        DrainVerb::ReceiptLookup => receipt_lookup(runtime.stored(), session, &input),
         DrainVerb::Pull => pull(runtime, session, &input),
         DrainVerb::ClaimBind => claim_bind(runtime, session, &input),
         DrainVerb::ClaimSettle => claim_settle(runtime, session, &input),
-        DrainVerb::Claims => claims(runtime),
-        DrainVerb::ClaimEffort => claim_effort(runtime, session, &input),
+        DrainVerb::Claims => claims(runtime.stored()),
+        DrainVerb::ClaimEffort => claim_effort(runtime.stored(), session, &input),
     }
 }
 
@@ -103,7 +104,7 @@ fn probe(
 }
 
 fn receipt_lookup(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -190,7 +191,7 @@ fn claim_settle(
 /// `orbit.drain.claim.effort`: a follower's late report of a settled leaf's
 /// effort [ORB-24115] and model [ORB-24150].
 fn claim_effort(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     session: &ToolSessionContext,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
@@ -238,7 +239,7 @@ fn parse_fields<T: serde::de::DeserializeOwned>(
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
-fn claims(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
+fn claims(runtime: &Stored) -> Result<Value, OrbitError> {
     Ok(Value::Array(
         crate::unit::distributed::inspect_distributed_claims(runtime)?,
     ))

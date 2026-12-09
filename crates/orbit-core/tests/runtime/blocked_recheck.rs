@@ -88,7 +88,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     assert_eq!(fx.status(&task), "done");
 
     // The settlement records why in history, once.
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let rechecked = history
         .iter()
         .filter(|entry| entry.event == "blocked_task_rechecked")
@@ -242,7 +242,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
         fx.record_pull_request(&task, 17);
         run_blocks(&fx, &task, Some(HEAD), storage);
 
-        let before = task::get_task_history(&fx.runtime, &task).unwrap();
+        let before = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         let held = before
             .iter()
             .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
@@ -256,7 +256,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
         assert_eq!(settled.len(), 1, "{settled:?}");
         assert_eq!(settled[0].kind, RecheckKind::ChecksGreen);
         assert_eq!(fx.status(&task), "backlog");
-        let history = task::get_task_history(&fx.runtime, &task).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
         let retained = history
             .iter()
             .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)

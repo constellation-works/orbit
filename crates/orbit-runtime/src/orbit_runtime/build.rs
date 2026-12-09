@@ -232,8 +232,6 @@ impl RuntimeKernel {
             #[cfg(any(test, feature = "test-support"))]
             orphan_reconcile_hook: Arc::new(Mutex::new(None)),
             #[cfg(any(test, feature = "test-support"))]
-            transition_read_hook: Arc::new(Mutex::new(None)),
-            #[cfg(any(test, feature = "test-support"))]
             transition_run_hook: Arc::new(Mutex::new(None)),
         }
     }
@@ -332,19 +330,12 @@ impl RuntimeKernel {
         id: Option<&str>,
         status: Option<orbit_types::task::TaskStatus>,
     ) {
-        *self
-            .transition_read_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            id.zip(status).map(|(id, status)| (id.to_string(), status));
+        self.stored().set_transition_read_hook_status(id, status);
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn transition_read_hook_status(&self) -> Option<(String, orbit_types::task::TaskStatus)> {
-        self.transition_read_hook
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.stored().transition_read_hook_status()
     }
 
     /// Arm the dashboard-archive race seam for `id` (`None` disarms it).

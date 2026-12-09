@@ -72,7 +72,7 @@ fn expired_instruction_experiment(
     ];
     arms.extend(extra_arms);
     let experiment = experiment::create_experiment(
-        &runtime,
+        runtime.stored(),
         "treatment-delivery",
         ExperimentDefinitionInput {
             arms: Some(Value::Array(arms)),
@@ -177,7 +177,7 @@ fn expired_instruction_experiment(
             },
         );
     }
-    experiment::experiment_readout(&runtime, &experiment.id, None).unwrap()
+    experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap()
 }
 
 /// The exp-2b6d910d shape: the treatment arm's overlaid implement step

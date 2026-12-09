@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::stored::locks::{
     TaskLockOverlap, active_task_lock_holders, lock_holder_index, task_lock_overlaps,
 };
@@ -96,7 +97,7 @@ pub fn query_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<TaskP
         .runs_on
         .map(|_| super::TaskOsReadout::new(rt))
         .transpose()?;
-    query_task_store(rt, query, os_readout.as_ref())
+    query_task_store(rt.stored(), query, os_readout.as_ref())
 }
 
 /// [`query_task_rows`] for several pages of one request, such as
@@ -120,7 +121,7 @@ pub fn query_task_row_pages(
         .map(|_| super::TaskOsReadout::new(rt))
         .transpose()?;
     with_task_residual(
-        rt,
+        rt.stored(),
         query,
         os_readout.as_ref(),
         false,
@@ -144,7 +145,7 @@ pub fn observe_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<Tas
         .map(|_| super::TaskOsReadout::new(rt))
         .transpose()?;
     let observed = with_task_residual(
-        rt,
+        rt.stored(),
         query,
         os_readout.as_ref(),
         true,
@@ -156,7 +157,7 @@ pub fn observe_task_rows(rt: &OrbitRuntime, query: &TaskListQuery) -> Result<Tas
         Ok(page) => Ok(page),
         Err(error) => {
             tracing::debug!(%error, "observed task page unavailable; reading it coordinated");
-            query_task_store(rt, query, os_readout.as_ref())
+            query_task_store(rt.stored(), query, os_readout.as_ref())
         }
     }
 }
@@ -180,7 +181,7 @@ pub fn observe_task_row_pages(
         .map(|_| super::TaskOsReadout::new(rt))
         .transpose()?;
     let observed = with_task_residual(
-        rt,
+        rt.stored(),
         query,
         os_readout.as_ref(),
         true,
@@ -227,11 +228,11 @@ pub fn query_task_rows_status_aware(
 }
 
 pub fn task_candidates(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<TaskCandidates, OrbitError> {
-    rt.stored().task().candidates(filter, limit)
+    rt.task().candidates(filter, limit)
 }
 
 /// [`task_candidates`] as an informational snapshot: no
@@ -239,11 +240,11 @@ pub fn task_candidates(
 /// freshness proofs, so an observational poll never queues behind a
 /// drain's task commits. Never an admission decision.
 pub fn observe_task_candidates(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<TaskCandidates, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(TaskCandidates::default());
     }
     rt.stores().tasks().observe_task_candidates(filter, limit)
@@ -255,7 +256,7 @@ pub fn observe_task_candidates(
 /// repair or persisted freshness proofs. An observational caller (such
 /// as attention) must use this route so a pending task commit is left
 /// for an ordinary operational read to settle.
-pub fn observe_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub fn observe_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
     Ok(
         observe_task_candidates(rt, &TaskListFilter::default(), usize::MAX)?
             .items
@@ -269,7 +270,7 @@ pub fn observe_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError>
 /// non-terminal statuses: one observational freshness pass that reads
 /// only the open envelopes, in the same newest-first order, instead of
 /// reading every envelope and filtering terminal tasks in Rust.
-pub fn observe_open_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub fn observe_open_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
     let open = TaskListFilter {
         statuses: Some(
             TaskStatus::ALL
@@ -290,11 +291,11 @@ pub fn observe_open_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitE
 /// filter it fully covers: the selected ids, statuses and creation times, with no
 /// envelope read. `None` sends the caller to [`task_candidates`].
 pub fn task_candidate_keys(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<Option<TaskCandidateKeys>, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(Some(Default::default()));
     }
     rt.stores().tasks().task_candidate_keys(filter, limit)
@@ -303,12 +304,12 @@ pub fn task_candidate_keys(
 /// [`task_candidate_keys`] under the observational terms of
 /// [`observe_task_candidates`].
 pub fn observe_task_candidate_keys(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<Option<TaskCandidateKeys>, OrbitError> {
     super::candidate_checkpoint::notify_candidate_selection()?;
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(Some(Default::default()));
     }
     rt.stores()
@@ -321,11 +322,11 @@ pub fn observe_task_candidate_keys(
 /// selection. Query errors are scoped to their page; a freshness error
 /// applies to the workspace.
 pub fn observe_task_candidate_key_pages(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     pages: &[(TaskListFilter, usize)],
 ) -> Result<Option<Vec<Result<TaskCandidateKeys, OrbitError>>>, OrbitError> {
     super::candidate_checkpoint::notify_candidate_selection()?;
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(Some(
             pages
                 .iter()
@@ -340,19 +341,19 @@ pub fn observe_task_candidate_key_pages(
 /// task's dependency and relation targets. The registry resolves target
 /// ids across workspace partitions without hydrating their bundles.
 pub fn task_status_index_for(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     targets: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(BTreeMap::new());
     }
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     rt.stores()
         .tasks()
         .task_status_index_for(&workspace_id, targets)
 }
 
-pub fn get_task_row(rt: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError> {
+pub fn get_task_row(rt: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
     rt.stores()
         .tasks()
         .get_task_row(id, false)?
@@ -363,7 +364,7 @@ pub fn get_task_row(rt: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError> 
 /// read, with no commit-boundary section or recovery. A task the
 /// snapshot cannot serve (in flight, or awaiting replay of an
 /// interrupted commit) takes the coordinated read, which settles it.
-pub fn observe_task_row(rt: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError> {
+pub fn observe_task_row(rt: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
     match rt.stores().tasks().observe_task_row(id) {
         Ok(Some(row)) => Ok(row),
         Ok(None) => Err(OrbitError::not_found(NotFoundKind::Task, id.to_string())),
@@ -378,8 +379,8 @@ pub fn observe_task_row(rt: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitErr
     }
 }
 
-pub fn get_listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<Option<TaskRow>, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+pub fn get_listed_task_row(rt: &Stored, id: &str) -> Result<Option<TaskRow>, OrbitError> {
+    if !rt.task().reads_visible() {
         return Ok(None);
     }
     rt.stores().tasks().get_task_row(id, true)
@@ -388,8 +389,8 @@ pub fn get_listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<Option<TaskRow
 /// [`get_listed_task_row`] from the settled snapshot: no
 /// commit-boundary section or recovery. A selected bundle can still wait
 /// on its own writer. Never an admission or mutation precondition.
-pub fn observe_listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<Option<TaskRow>, OrbitError> {
-    if !rt.stored().task().reads_visible() {
+pub fn observe_listed_task_row(rt: &Stored, id: &str) -> Result<Option<TaskRow>, OrbitError> {
+    if !rt.task().reads_visible() {
         return Ok(None);
     }
     rt.stores().tasks().observe_listed_task_row(id)
@@ -397,8 +398,8 @@ pub fn observe_listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<Option<Tas
 
 /// [`get_listed_task_row`] through this process's task access: a
 /// claimed worker asks its owner, which may not serve the projection.
-pub(crate) fn listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<ListedRow, OrbitError> {
-    rt.stored().task().listed_row(id)
+pub(crate) fn listed_task_row(rt: &Stored, id: &str) -> Result<ListedRow, OrbitError> {
+    rt.task().listed_row(id)
 }
 
 /// Split candidate tasks by lock conflict with in-flight work.
@@ -410,7 +411,7 @@ pub(crate) fn listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<ListedRow, 
 /// roll-ups, crew — and candidates are not checked against one another.
 /// Nothing is reserved or written.
 pub(crate) fn task_eligibility(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     query: &TaskEligibilityQuery,
 ) -> Result<TaskEligibility, OrbitError> {
     if let Some(status) = query
@@ -422,7 +423,7 @@ pub(crate) fn task_eligibility(
             "eligibility candidates are `backlog` or `proposed` tasks; `{status}` is not a candidate status"
         )));
     }
-    if !rt.stored().task().reads_visible() {
+    if !rt.task().reads_visible() {
         return Ok(TaskEligibility::default());
     }
     let statuses: &[TaskStatus] = if query.statuses.is_empty() {
@@ -431,9 +432,9 @@ pub(crate) fn task_eligibility(
         &query.statuses
     };
     let tasks = list_task_metadata_in(rt.stores().tasks())?;
-    let workspace_root = rt.paths().repo_root.as_path();
-    let unlocked = rt.unlocked_context_paths();
-    let lock_modes = rt.footprint_lock_modes();
+    let workspace_root = rt.base().paths().repo_root.as_path();
+    let unlocked = rt.base().unlocked_context_paths();
+    let lock_modes = rt.base().footprint_lock_modes();
     let lock_holders = active_task_lock_holders(&tasks, workspace_root, unlocked);
     let holder_index = lock_holder_index(&lock_holders);
     let mut candidates: Vec<&Task> = tasks
@@ -489,7 +490,7 @@ pub(crate) fn task_bundle_scan_result<T>(
 /// are decided from envelope metadata, so the store applies them to every
 /// candidate before the limit and hydrates only the rows that fill the page.
 fn query_task_store(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     query: &TaskListQuery,
     os_readout: Option<&super::TaskOsReadout>,
 ) -> Result<TaskPage, OrbitError> {
@@ -508,7 +509,7 @@ fn query_task_store(
 /// The pilot-warning membership and the reference index are built once, so
 /// every page `select` reads shares them.
 fn with_task_residual<T>(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     query: &TaskListQuery,
     os_readout: Option<&super::TaskOsReadout>,
     observational: bool,

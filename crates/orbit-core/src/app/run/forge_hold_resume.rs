@@ -60,7 +60,7 @@ pub(crate) fn auto_resume_forge_held_runs(
         ..JobRunQuery::default()
     })?;
     for run in held {
-        let Some(state) = crate::app::run::read_run_state(rt, &run.run_id)? else {
+        let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
             continue;
         };
         if state.pull_drain.forge_hold_expired_at.is_some() {
@@ -84,7 +84,7 @@ pub(crate) fn auto_resume_forge_held_runs(
         // released the claim naming its head [ORB-14634]; the next
         // claim continues that candidate. An unreadable claim defers only
         // this run, so the other held runs of this pass still resume.
-        match crate::app::run::is_claimed_execution(rt, &run.run_id) {
+        match crate::app::run::is_claimed_execution(rt.stored(), &run.run_id) {
             Ok(false) => {}
             Ok(true) => continue,
             Err(error) => {
@@ -176,7 +176,7 @@ fn expire_forge_hold(
         rt.stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
-                let current = task::get_task(rt, &task_id)?;
+                let current = task::get_task(rt.stored(), &task_id)?;
                 if current.status != TaskStatus::InProgress
                     || current.job_run_machine.as_ref().is_some_and(|bound| {
                         run.executed_on
@@ -186,7 +186,7 @@ fn expire_forge_hold(
                 {
                     return Ok(());
                 }
-                let history = task::get_task_history(rt, &task_id)?;
+                let history = task::get_task_history(rt.stored(), &task_id)?;
                 let coupled_run = current
                     .job_run_id
                     .as_deref()

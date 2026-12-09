@@ -19,9 +19,9 @@ pub fn serve_claim_bind(
     ship: orbit_store::contract::AdmissionShipContract,
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.bind")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
+    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
     let machine = super::identity::session_caller_machine(rt.base(), session)?;
-    let claim = super::identity::current_claim(rt, claim_id)?;
+    let claim = super::identity::current_claim(rt.stored(), claim_id)?;
     let run_id = run_id.trim();
     if run_id.is_empty() {
         return Err(OrbitError::InvalidInput("`run_id` is required".into()));

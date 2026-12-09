@@ -20,14 +20,14 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use super::REVIEW_AUDIT;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Record the landing of a reviewed candidate. Missing evidence records an
 /// uncovered landing rather than failing the completion that already
 /// happened.
 pub(crate) fn record_review_landing(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     request: &ReviewLandingRequest,
 ) -> Result<(), OrbitError> {
     let Some(certificate) = certificate_for_head(runtime, request)? else {
@@ -53,9 +53,13 @@ pub(crate) fn record_review_landing(
             },
             ReviewInvalidation::ExternalLandingRace,
         ),
-        Some(landed_commit) => {
-            classify(runtime.env(), request, &certificate, landed_commit, &branch)
-        }
+        Some(landed_commit) => classify(
+            runtime.base().env(),
+            request,
+            &certificate,
+            landed_commit,
+            &branch,
+        ),
         None => uncovered(
             &certificate,
             request,
@@ -92,7 +96,7 @@ pub(crate) fn record_review_landing(
 
 /// The passed certificate whose final candidate is the reviewed head.
 fn certificate_for_head(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     request: &ReviewLandingRequest,
 ) -> Result<Option<ReviewCertificate>, OrbitError> {
     for task_id in &request.task_ids {

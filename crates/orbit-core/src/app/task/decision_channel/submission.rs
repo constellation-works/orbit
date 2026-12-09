@@ -15,6 +15,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 
 /// Submit a human's answer through a registered channel, applying it
 /// in core as the registered human when — and only when — every
@@ -155,7 +156,7 @@ pub fn submit_decision_via_channel_with_resolver(
             )
             && token::token_matches(&token, key, epoch, &request)?
         {
-            consume_decision_token(rt, &request, &fingerprint, "key_rotated")?;
+            consume_decision_token(rt.stored(), &request, &fingerprint, "key_rotated")?;
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::TokenConsumed,
                 format!(
@@ -172,7 +173,7 @@ pub fn submit_decision_via_channel_with_resolver(
             ),
         ));
     }
-    if decision_token_consumed(rt, &request, &fingerprint)? {
+    if decision_token_consumed(rt.stored(), &request, &fingerprint)? {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::TokenConsumed,
             format!(
@@ -205,7 +206,7 @@ pub fn submit_decision_via_channel_with_resolver(
     match request.state {
         DecisionRequestState::Open => {}
         DecisionRequestState::Expired => {
-            consume_decision_token(rt, &request, &fingerprint, "request_expired")?;
+            consume_decision_token(rt.stored(), &request, &fingerprint, "request_expired")?;
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestExpired,
                 format!(
@@ -216,7 +217,7 @@ pub fn submit_decision_via_channel_with_resolver(
             ));
         }
         DecisionRequestState::Answered | DecisionRequestState::Superseded => {
-            consume_decision_token(rt, &request, &fingerprint, "request_superseded")?;
+            consume_decision_token(rt.stored(), &request, &fingerprint, "request_superseded")?;
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestSuperseded,
                 format!(
@@ -245,7 +246,7 @@ pub fn submit_decision_via_channel_with_resolver(
 /// the applied answer's provenance carries it, or a post-authentication
 /// refusal consumed it.
 fn decision_token_consumed(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     fingerprint: &str,
 ) -> Result<bool, OrbitError> {
@@ -260,7 +261,7 @@ fn decision_token_consumed(
 }
 
 fn consume_decision_token(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     request: &DecisionRequest,
     fingerprint: &str,
     reason: &str,

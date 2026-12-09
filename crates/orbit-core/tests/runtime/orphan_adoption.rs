@@ -432,7 +432,7 @@ fn a_dead_leafs_open_pull_request_is_adopted_once_by_a_drain_holding_its_authori
     );
     assert_eq!(entries[0]["resumed_run_id"], resumed.run_id, "{adopted}");
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Review,
         "the task waits on the resumed run"
     );
@@ -465,13 +465,13 @@ fn base_chase_holds_resume_on_the_next_authorized_drain_pass() {
     let adopted = fx.pass(&drain, "done", true);
     assert_eq!(adopted["adopted"].as_array().unwrap().len(), 1, "{adopted}");
     let resumed = fx.retries(&run).pop().unwrap();
-    let state = orbit_core::app::run::read_run_state(&fx.runtime, &resumed.run_id)
+    let state = orbit_core::app::run::read_run_state(fx.runtime.stored(), &resumed.run_id)
         .unwrap()
         .unwrap();
     assert_eq!(state.next_step_index, 2, "resume starts at completion");
     assert_eq!(state.pipeline["pr_open"]["head"], head);
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
@@ -576,7 +576,7 @@ fn store_and_task_errors_skip_one_run_and_never_fail_the_pass() {
     // A rejected task can be deleted while its dead leaf is still listed.
     let (deleted_task, deleted, deleted_head) = fx.dead_leaf(Some(41));
     fx.forge.open(41, &deleted_head);
-    task::delete_task(&fx.runtime, &deleted_task).unwrap();
+    task::delete_task(fx.runtime.stored(), &deleted_task).unwrap();
     // A run whose checkpoints no longer decode.
     let (_, unreadable, unreadable_head) = fx.dead_leaf(Some(42));
     fx.forge.open(42, &unreadable_head);

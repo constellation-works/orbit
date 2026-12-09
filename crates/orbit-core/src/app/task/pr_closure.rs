@@ -66,6 +66,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 use crate::runtime::task_pr_forge::TaskPrForge;
 
@@ -148,7 +149,7 @@ pub(crate) fn close_task_prs_after_requeue(
     {
         return true;
     }
-    if live_task_delivery(rt, task).is_some() {
+    if live_task_delivery(rt.stored(), task).is_some() {
         // A new run may have been admitted after the requeue write. Do
         // not close its PR; report that the requested discard closure
         // remains incomplete.
@@ -156,10 +157,10 @@ pub(crate) fn close_task_prs_after_requeue(
     }
     let mut keep = BTreeSet::new();
     if !discarded {
-        if shelved_candidate_resumes(rt, task) {
+        if shelved_candidate_resumes(rt.stored(), task) {
             return true;
         }
-        match kept_claim_pull_request(rt, &task.id) {
+        match kept_claim_pull_request(rt.stored(), &task.id) {
             Ok(Some(kept)) => {
                 keep.insert(kept);
             }
@@ -180,7 +181,7 @@ pub(crate) fn close_task_prs_after_requeue(
 }
 
 pub(crate) fn live_task_delivery_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     observational: bool,
 ) -> Option<String> {
@@ -194,7 +195,7 @@ pub(crate) fn live_task_delivery_with(
 
 /// Why a run of `task` may still be delivering one of its pull requests,
 /// or `None` when none is live. The task's claims are not consulted.
-pub(crate) fn live_task_run(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+pub(crate) fn live_task_run(rt: &Stored, task: &Task) -> Option<String> {
     if rt.task_run_is_local(task)
         && let Some(run_id) = task.job_run_id.as_deref()
     {
@@ -264,11 +265,11 @@ pub(crate) fn accepted_handoff_pull_requests_with_claims(
 /// The task's unsettled execution claim, if it has one, or why its claims
 /// cannot be read.
 pub(super) fn unsettled_task_claim_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     observational: bool,
 ) -> Result<Option<ClaimInspection>, String> {
-    let claims = if observational && !rt.stored().task().held_by_owner() {
+    let claims = if observational && !rt.task().held_by_owner() {
         rt.stores().tasks().observe_task_execution_claims(&task.id)
     } else {
         rt.stores().tasks().inspect_task_execution_claims(&task.id)
@@ -293,7 +294,7 @@ fn close_open_task_prs(
     // Orbit records every PR it opens on the task, and every follower PR it
     // accepts on the claim. A task with neither never had an Orbit PR, so it
     // costs no forge call (local delivery, proposals, manual tasks).
-    let follower_prs = accepted_handoff_pull_requests(rt, &task.id);
+    let follower_prs = accepted_handoff_pull_requests(rt.stored(), &task.id);
     let recorded = task
         .external_refs
         .iter()
@@ -316,7 +317,7 @@ fn close_open_task_prs(
     // published after this read cannot be among these candidates. Do not
     // hold the task write lock across forge calls.
     if task.status == TaskStatus::Rejected {
-        match task::get_task(rt, &task.id) {
+        match task::get_task(rt.stored(), &task.id) {
             Ok(current)
                 if current.status == task.status && current.updated_at == task.updated_at => {}
             Ok(_) => return true,
@@ -369,7 +370,7 @@ fn close_open_task_prs(
                     "{closed_message}"
                 );
                 if let Err(error) = task::append_system_history(
-                    rt,
+                    rt.stored(),
                     &task.id,
                     vec![
                         TaskHistoryEntry::new(
@@ -436,7 +437,7 @@ pub(crate) fn delivery_authors(
 /// the source input onto a new `task_pr_pipeline` run and restamp
 /// `job_run_id` only onto the checkpoint batch id, which already matches
 /// the terminal source, so the retry stays invisible to that binding.
-pub(crate) fn live_task_delivery(rt: &OrbitRuntime, task: &Task) -> Option<String> {
+pub(crate) fn live_task_delivery(rt: &Stored, task: &Task) -> Option<String> {
     live_task_delivery_with(rt, task, false)
 }
 
@@ -449,7 +450,7 @@ pub(crate) fn live_task_delivery(rt: &OrbitRuntime, task: &Task) -> Option<Strin
 /// preserved its publication (an operator or cleared-infra requeue),
 /// whichever status event carried it. An unreadable history keeps
 /// everything.
-fn shelved_candidate_resumes(rt: &OrbitRuntime, task: &Task) -> bool {
+fn shelved_candidate_resumes(rt: &Stored, task: &Task) -> bool {
     let Ok(history) = task::get_task_history(rt, &task.id) else {
         return true;
     };
@@ -474,7 +475,7 @@ fn shelved_candidate_resumes(rt: &OrbitRuntime, task: &Task) -> bool {
 /// The pull request of the candidate the owner kept from `task_id`'s last
 /// claim, when the next claim would continue it. `Err` when the kept
 /// candidate cannot be read.
-fn kept_claim_pull_request(rt: &OrbitRuntime, task_id: &str) -> Result<Option<u64>, ()> {
+fn kept_claim_pull_request(rt: &Stored, task_id: &str) -> Result<Option<u64>, ()> {
     let kept = rt
         .stores()
         .tasks()
@@ -499,10 +500,7 @@ fn kept_claim_pull_request(rt: &OrbitRuntime, task_id: &str) -> Result<Option<u6
 /// the task, each with the branch its handoff lands on. A backend without
 /// claims, or a failed read, contributes none: those PRs then stay open
 /// rather than being guessed at.
-pub(super) fn accepted_handoff_pull_requests(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> BTreeMap<u64, String> {
+pub(super) fn accepted_handoff_pull_requests(rt: &Stored, task_id: &str) -> BTreeMap<u64, String> {
     let tasks = rt.stores().tasks();
     match tasks.inspect_task_execution_claims(task_id) {
         Ok(claims) => accepted_handoff_pull_requests_with_claims(tasks, task_id, Some(&claims)),

@@ -113,7 +113,7 @@ impl Drains {
     }
 
     fn state(&self, run_id: &str) -> PipelineState {
-        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+        orbit_core::app::run::read_run_state(self.runtime.stored(), run_id)
             .unwrap()
             .unwrap()
     }
@@ -126,7 +126,7 @@ impl Drains {
     /// Audit arguments for `tool_name` recorded against `run_id`, newest first.
     fn audits(&self, run_id: &str, tool_name: &str, status: AuditEventStatus) -> Vec<Value> {
         orbit_core::app::audit::list_audit_events_filtered(
-            &self.runtime,
+            self.runtime.stored(),
             &AuditEventFilter {
                 tool_name: Some(tool_name.to_string()),
                 status: Some(status),

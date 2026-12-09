@@ -55,16 +55,16 @@ pub fn get_task_decision_requests(
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
     // Owner-routed reads retain their authority and transport contract.
     if rt.stored().task().held_by_owner() {
-        let task = task::get_task(rt, id)?;
-        let history = task::get_task_history(rt, id)?;
-        let comments = task::get_task_comments(rt, id)?;
+        let task = task::get_task(rt.stored(), id)?;
+        let history = task::get_task_history(rt.stored(), id)?;
+        let comments = task::get_task_comments(rt.stored(), id)?;
         return task_decision_requests_in(rt, &task, &history, &comments, chrono::Utc::now());
     }
-    let stamps = task::task_bundle_stamps(rt, &[id.to_string()]);
+    let stamps = task::task_bundle_stamps(rt.stored(), &[id.to_string()]);
     let (requests, observed_at) = get_task_decision_requests_for_scan(rt, id, true)?;
     if !requests.is_empty() || stamps.contains_key(id) {
         super::listing::record_decision_snapshots(
-            rt,
+            rt.stored(),
             &[orbit_store::contract::TaskDecisionSnapshot {
                 task_id: id.to_string(),
                 // An unstampable observation can still index the owner;
@@ -105,7 +105,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
     // Bypass the listed-row cache: decision scans reuse cross-process
     // proofs and assert exact bundle reads, while readiness shares the
     // in-process cache across requests.
-    task::in_task_read_section(rt, || {
+    task::in_task_read_section(rt.stored(), || {
         let row = rt
             .stores()
             .tasks()
@@ -170,7 +170,7 @@ pub(crate) fn task_decision_requests_in(
             manifest: None,
             derive: true,
         },
-        &|receipt| crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt),
+        &|receipt| crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt),
     )
 }
 
@@ -183,10 +183,10 @@ pub(crate) fn local_task_decision_requests(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<LocalDecisions, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
-    let history = task::get_task_history(rt, task_id)?;
-    let comments = task::get_task_comments(rt, task_id)?;
-    let artifacts = task::get_task_artifact_manifest(rt, task_id)?;
+    let task = task::get_task(rt.stored(), task_id)?;
+    let history = task::get_task_history(rt.stored(), task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
+    let artifacts = task::get_task_artifact_manifest(rt.stored(), task_id)?;
     let requests = task_decision_requests_with_audit(
         rt,
         &task,
@@ -197,7 +197,7 @@ pub(crate) fn local_task_decision_requests(
             manifest: None,
             derive: false,
         },
-        &|receipt| crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt),
+        &|receipt| crate::app::task::pilot::task_pilot_audit(rt.stored(), &task.id, receipt),
     )?;
     Ok(LocalDecisions {
         requests,
@@ -225,7 +225,9 @@ pub(crate) fn observe_local_task_decision_requests_in(
             manifest: Some(artifacts),
             derive: false,
         },
-        &|receipt| crate::app::task::pilot::observe_task_pilot_audit(rt, &task.id, receipt),
+        &|receipt| {
+            crate::app::task::pilot::observe_task_pilot_audit(rt.stored(), &task.id, receipt)
+        },
     )
 }
 
@@ -255,7 +257,7 @@ fn task_decision_requests_with_audit(
     };
     let mut requests =
         orbit_types::task::decision_requests_from_history(task, history, pilot_operation, now);
-    super::raise::refresh_plugin_decision_states(rt, &mut requests)?;
+    super::raise::refresh_plugin_decision_states(rt.stored(), &mut requests)?;
     crate::app::port::TaskResident(rt).refresh_consensus_call_states(&mut requests)?;
     if !derive {
         super::handoff_landing::strip_stored_landing_answers(&mut requests);

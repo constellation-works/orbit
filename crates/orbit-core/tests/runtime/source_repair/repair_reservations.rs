@@ -202,7 +202,9 @@ fn published_repair_drop(use_pull: bool) {
         );
     }
     assert_eq!(
-        task::get_task(&f.runtime, &f.task).unwrap().context_files,
+        task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .context_files,
         ["file:source.txt"]
     );
     orbit_core::test_support::EngineHost::new(&f.runtime)
@@ -286,7 +288,9 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
             "a refused repair absent from both candidate and publication must release"
         );
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().context_files,
+            task::get_task(f.runtime.stored(), &f.task)
+                .unwrap()
+                .context_files,
             ["file:source.txt"]
         );
     }

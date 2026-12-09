@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, PUT, artifact_put_input, put_content, require_claimed_task};
 use crate::OrbitRuntime;
+use crate::runtime::Stored;
 
 pub(super) use orbit_types::workflow::is_reserved_review_artifact as is_review_artifact;
 
@@ -53,7 +54,7 @@ impl<'a> ClaimedReviewScope<'a> {
     /// `binding`, is its reviewer with exactly one admitted attempt whose
     /// reviewer is running in it now.
     fn derive(
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
         run: &orbit_engine::PluginBrokerRun,
         binding: &'a WorkerInvocation,
     ) -> Result<Self, OrbitError> {
@@ -73,7 +74,7 @@ impl<'a> ClaimedReviewScope<'a> {
         for ledger in runtime.sqlite_store()?.read().and_then(|snapshot| {
             snapshot
                 .review()
-                .ledgers_held_by(&runtime.workspace_id()?, job_run_id)
+                .ledgers_held_by(&runtime.base().workspace_id()?, job_run_id)
         })? {
             if !ledger.task_ids.contains(&binding.task_id) {
                 continue;
@@ -256,7 +257,7 @@ pub(super) fn execute_brokered(
     // boundary safe if another caller ever forwards a raw spelling. Artifact
     // storage trims and collapses these spellings before lookup.
     let path = canonical_review_path(path)?;
-    let scope = ClaimedReviewScope::derive(runtime, run, binding)?;
+    let scope = ClaimedReviewScope::derive(runtime.stored(), run, binding)?;
     if tool == PUT {
         owner::accept_task_fields(object, &["id", "path", "content_base64", "model"])?;
     } else {

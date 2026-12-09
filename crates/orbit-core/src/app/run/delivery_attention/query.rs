@@ -13,6 +13,7 @@ use crate::OrbitRuntime;
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
 use crate::app::task::TaskRow;
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::task_pr_forge::ReviewDelivery;
 
@@ -105,7 +106,7 @@ pub fn delivery_attention_map<'a>(
         // multi-task repair, as repairing within this task's window.
         let repairing = runs.iter().any(is_live);
         let failed = newest.filter(|run| history::run_failed(run));
-        let step = failed.and_then(|run| failed_step_id(rt, run));
+        let step = failed.and_then(|run| failed_step_id(rt.stored(), run));
         if let Some(value) = value::delivery_attention_value(
             &row.task,
             &row.history,
@@ -127,7 +128,7 @@ pub fn delivery_attention_map<'a>(
 /// keeps the owner pipeline, which is read first. This does not change
 /// which runs [`delivery_attention_map`] treats as delivery attention.
 pub fn newest_single_task_delivery_run(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<JobRun>, OrbitError> {
     let ids = [task_id.to_string()];
@@ -177,7 +178,7 @@ pub(crate) fn stalled_review_deliveries<'a>(
     if candidates.is_empty() || !has_forge_remote(repo) {
         return Ok(read);
     }
-    let active = active_review_deliveries(rt)?;
+    let active = active_review_deliveries(rt.stored())?;
     let forge = rt.task_pr_forge();
     let deadline = Instant::now() + REVIEW_READ_BUDGET;
     for (row, number) in candidates {
@@ -215,7 +216,7 @@ pub(crate) fn stalled_review_deliveries<'a>(
     Ok(read)
 }
 
-fn active_review_deliveries(rt: &OrbitRuntime) -> Result<BTreeSet<String>, OrbitError> {
+fn active_review_deliveries(rt: &Stored) -> Result<BTreeSet<String>, OrbitError> {
     let claims = task::inspect_live_execution_claims(rt)?;
     let mut active = claims
         .into_iter()
@@ -252,7 +253,7 @@ fn active_review_deliveries(rt: &OrbitRuntime) -> Result<BTreeSet<String>, Orbit
     Ok(active)
 }
 
-pub(super) fn failed_step_id(runtime: &OrbitRuntime, run: &JobRun) -> Option<String> {
+pub(super) fn failed_step_id(runtime: &Stored, run: &JobRun) -> Option<String> {
     if let Ok(Some(state)) = crate::app::run::read_run_state(runtime, &run.run_id)
         && let Some(checkpoint) = &state.failure_activity_checkpoint
     {

@@ -95,6 +95,18 @@ impl RuntimeKernel {
         self.base().opened_registered_workspace()
     }
 
+    pub fn ensure_registered_record_workspace(&self) -> Result<(), orbit_common::OrbitError> {
+        self.base().ensure_registered_record_workspace()
+    }
+
+    /// The forwarding warning when this runtime was opened from a retired
+    /// workspace name, if any.
+    pub fn workspace_forward_warning(&self) -> Option<&str> {
+        self.base().workspace_forward_warning.as_deref()
+    }
+}
+
+impl Base {
     /// Ensure a record write in a registry-aware process uses a bound workspace.
     pub fn ensure_registered_record_workspace(&self) -> Result<(), orbit_common::OrbitError> {
         if self.workspace_runtime_binding().is_some()
@@ -103,18 +115,12 @@ impl RuntimeKernel {
             return Ok(());
         }
 
-        let route = self.base().unregistered_write_owner.as_deref().unwrap_or(
+        let route = self.unregistered_write_owner.as_deref().unwrap_or(
             "select its registered owner with --workspace, or run orbit workspace init in the owning checkout",
         );
         Err(orbit_common::OrbitError::WorkspaceError(format!(
             "record writes require a registered workspace; {} is unregistered; {route}",
             self.paths().repo_root.display()
         )))
-    }
-
-    /// The forwarding warning when this runtime was opened from a retired
-    /// workspace name, if any.
-    pub fn workspace_forward_warning(&self) -> Option<&str> {
-        self.base().workspace_forward_warning.as_deref()
     }
 }

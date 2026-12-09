@@ -119,7 +119,9 @@ pub(crate) fn classify_workspace_auto_tasks(
     let runtime = &snapshot;
     match admission_pass(runtime, action, input) {
         Ok(output) => Ok(output),
-        Err(error) if error.is_lock_busy() => defer_lock_busy_pass(runtime, action, input, error),
+        Err(error) if error.is_lock_busy() => {
+            defer_lock_busy_pass(runtime.stored(), action, input, error)
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -128,7 +130,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // Before any other work, so a later pass error still leaves a finished
     // leaf's dispatch recorded. The next iteration retries a write that lost.
     if let Some(run_id) = super::super::drains::drain_run_id(input) {
-        super::leaf_settlement::settle_terminal_leaf_dispatches(runtime, run_id);
+        super::leaf_settlement::settle_terminal_leaf_dispatches(runtime.stored(), run_id);
     }
     let mode = super::super::mode::effective_mode(runtime, input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
@@ -146,7 +148,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // [ORB-11253] The submitted ceiling is a snapshot; the run's own control is
     // the live one. Reading it here, per iteration, is what makes an adjustment
     // take effect on the next admission without replacing the coordinator.
-    let worker_limit = live_worker_limit(runtime, input);
+    let worker_limit = live_worker_limit(runtime.stored(), input);
     let max_active_leaf_runs = worker_limit
         .as_ref()
         .map_or(submitted_max_active_leaf_runs, |limit| {
@@ -182,7 +184,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         .iter()
         .flat_map(|run| run.task_ids.iter().cloned())
         .collect();
-    let admissions_stop = live_admissions_stop(runtime, input);
+    let admissions_stop = live_admissions_stop(runtime.stored(), input);
     let admissions_stopped = admissions_stop.is_some();
     // [ORB-12968] A host shutdown inside the hold horizon would kill anything
     // started now, so the wave admits nothing while one is that close. A
@@ -236,7 +238,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     let allowlist = allowlist_from_input(runtime, action, input)?;
     // The same snapshot readiness reads, so the two cannot disagree about the
     // eligible population before they even reach the selection rule.
-    let review = crate::app::review::input_run_review_admission(runtime, input)
+    let review = crate::app::review::input_run_review_admission(runtime.stored(), input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // [ORB-17304] The owner declares its census row on each pass of its
     // local drain, before the snapshot orders against it.
@@ -254,7 +256,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // A live leaf may carry a task that has since closed; its claim and its
     // light slot still count.
     snapshot
-        .include_tasks(runtime, &claimed, false)
+        .include_tasks(runtime.stored(), &claimed, false)
         .map_err(|error| PassError::store(action, "read claimed tasks", error))?;
     // [ORB-22892] A leaf of this drain that failed at job load (no activity
     // step started, which the audit trail records) holds its task for the
@@ -263,7 +265,8 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // failure again. The hold lifts when the task changes after the failure;
     // a new drain starts fresh, and a leaf whose audit shows a started step
     // is not held (see `load_failure`).
-    let mut leaf_load_holds = leaf_load_failure_holds(runtime, action, drain_run_id(input))?;
+    let mut leaf_load_holds =
+        leaf_load_failure_holds(runtime.stored(), action, drain_run_id(input))?;
     retain_leaf_load_failure_holds(
         &mut leaf_load_holds,
         &snapshot.admissible_leaves,
@@ -354,21 +357,25 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // deferred on a busy lock is retried, and every retry would otherwise
     // stack another copy of the same reservations onto the host's forecast.
     if let Err(error) = admit_through_section(
-        runtime,
+        runtime.stored(),
         action,
         drain_run_id(input),
         &mut selection,
         &snapshot,
     ) {
-        return Err(release_unadmitted_reservations(runtime, &reserved, error));
+        return Err(release_unadmitted_reservations(
+            runtime.stored(),
+            &reserved,
+            error,
+        ));
     }
     // A candidate the section then refused starts no run, and gap fit would
     // reserve it again on the next pass: give back every reservation of the
     // wave that the section did not admit.
-    release_refused_reservations(runtime, &reserved, &selection.selected);
+    release_refused_reservations(runtime.stored(), &reserved, &selection.selected);
     if let (Some(forecast), Some(record)) = (forecast, admission_forecast.as_ref()) {
         record_admission_forecast(
-            runtime,
+            runtime.stored(),
             input,
             forecast,
             record,
@@ -396,7 +403,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         })
         .unwrap_or_default();
     // [ORB-15514] A lock wait whose blocker a follower's claim holds says so.
-    let claim_holders = ClaimHolders::read(runtime);
+    let claim_holders = ClaimHolders::read(runtime.stored());
     let candidate_pool_truncated = wave.candidate_pool_truncated(selection.selected.len());
     let admitted = &selection.selected;
     let loose_task_dispatches: Vec<Value> = admitted
@@ -459,7 +466,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         consecutive_idle_passes: 0,
         resource_throttle: resource.throttle.clone(),
         task_pilot_warning: crate::app::automation::task_pilot_warning(
-            runtime,
+            runtime.stored(),
             &snapshot.footprint_pilots,
         ),
         admission_refusal: None,
@@ -501,7 +508,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // Persist the stall's identity before its external friction effect. At
     // threshold one, a first protected pass or a progress reset creates the
     // identity now; losing it after filing would give a retry a different key.
-    let pass_recorded = record_last_pass(runtime, input, pass.clone(), Some(observation));
+    let pass_recorded = record_last_pass(runtime.stored(), input, pass.clone(), Some(observation));
     if pass_recorded && let Some(run_id) = drain_run_id(input) {
         crate::unit::pull_drain::record_pool_crew_health(
             runtime,
@@ -541,7 +548,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     if friction_recorded {
         // Best effort: even if this id write fails, the durable stall start
         // makes the next pass reuse the friction that was just filed.
-        record_last_pass(runtime, input, pass.clone(), None);
+        record_last_pass(runtime.stored(), input, pass.clone(), None);
     }
 
     Ok(json!({

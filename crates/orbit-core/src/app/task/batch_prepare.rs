@@ -201,7 +201,7 @@ where
                     format!("explicit task_ids contains duplicate {task_id}"),
                 ));
             }
-            let task = task::get_task(runtime, task_id).map_err(|error| {
+            let task = task::get_task(runtime.stored(), task_id).map_err(|error| {
                 if matches!(error, OrbitError::NotFound { .. }) {
                     DispatchError::action_failed(
                         action,
@@ -222,9 +222,10 @@ where
             )?;
         }
     } else {
-        let mut envelopes = task::task_candidates(runtime, &spec.automatic_filter, usize::MAX)
-            .map_err(&failed)?
-            .items;
+        let mut envelopes =
+            task::task_candidates(runtime.stored(), &spec.automatic_filter, usize::MAX)
+                .map_err(&failed)?
+                .items;
         // Oldest first, so a capped pass makes progress through them.
         // Full bodies stop once `max_tasks` are selected: the tail is never
         // hydrated or qualified, so it may include non-candidates.
@@ -241,7 +242,7 @@ where
                     .or_default() += 1;
                 continue;
             }
-            let task = task::get_task(runtime, &envelope.id).map_err(&failed)?;
+            let task = task::get_task(runtime.stored(), &envelope.id).map_err(&failed)?;
             if keep_automatic(&task) {
                 admit_loaded_candidate(
                     task,

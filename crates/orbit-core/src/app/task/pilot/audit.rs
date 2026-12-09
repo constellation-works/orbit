@@ -12,12 +12,13 @@ use serde_json::{Value, json};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Resolve an audit sealed by a pilot comment. Older receipts contain the
 /// audit itself; new ones bind an artifact's exact bytes, so replacing an
 /// ordinary task artifact cannot change a pilot's admission evidence.
 pub(crate) fn task_pilot_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
@@ -29,7 +30,7 @@ pub(crate) fn task_pilot_audit(
 /// Resolve a pilot receipt for an observational caller, using the
 /// settled artifact read for any referenced audit.
 pub(crate) fn observe_task_pilot_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
@@ -80,7 +81,7 @@ pub(crate) fn task_pilot_audit_with_reader(
 /// sha256, then the receipt's `assessment_sha256`, without hashing the
 /// rest of the bundle.
 pub(crate) fn task_pilot_audit_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
     manifest: Option<&[ArtifactManifestFileV2]>,
@@ -93,7 +94,7 @@ pub(crate) fn task_pilot_audit_with(
 /// Resolve pilot audits for readers that also consume ordinary comments.
 /// Raw task/comment projections continue returning the compact messages.
 pub(crate) fn resolve_task_pilot_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
 ) -> Result<Vec<TaskComment>, OrbitError> {
@@ -101,7 +102,7 @@ pub(crate) fn resolve_task_pilot_comments(
 }
 
 pub(crate) fn observe_task_pilot_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
 ) -> Result<Vec<TaskComment>, OrbitError> {
@@ -111,7 +112,7 @@ pub(crate) fn observe_task_pilot_comments(
 }
 
 pub(crate) fn get_task_pilot_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Vec<TaskComment>, OrbitError> {
     resolve_task_pilot_comments(rt, task_id, &task::get_task_comments(rt, task_id)?)
@@ -124,7 +125,7 @@ pub(crate) fn get_task_pilot_comments(
 /// read yields no notes, as the pilot readout degrades beside it
 /// (`pilot_assessment_unavailable`), and never fails the task's read.
 pub(crate) fn pilot_notes_readout(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
     observational: bool,
@@ -205,7 +206,7 @@ pub(super) fn persist_pilot_audit(
 }
 
 fn receipt_artifact(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     path: &str,
     manifest: Option<&[ArtifactManifestFileV2]>,

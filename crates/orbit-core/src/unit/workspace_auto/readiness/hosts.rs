@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Read once per readiness response. Historical claims and host reachability
 /// cannot establish the capability of a currently pulling drain.
@@ -83,7 +84,7 @@ impl FollowerEvidence {
                             Some(row.machine_id.as_str()) != runtime.automation_machine_identity()
                         })
                         .map(|row| {
-                            let state = follower_report_state(runtime, &row, now);
+                            let state = follower_report_state(runtime.stored(), &row, now);
                             (row, state)
                         })
                         .collect()
@@ -197,7 +198,7 @@ pub(super) fn acknowledged_hosts(runtime: &Base) -> Vec<AcknowledgedHost> {
 }
 
 fn follower_report_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     row: &ExecutorCensusEntry,
     now: DateTime<Utc>,
 ) -> FollowerReportState {

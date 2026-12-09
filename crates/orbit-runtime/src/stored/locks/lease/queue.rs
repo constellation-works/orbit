@@ -34,7 +34,7 @@ use super::admission::{
 use super::holder::{PathHolders, selector_covers};
 use super::input::{LEASE_ID_PREFIX, parse_selectors, required_lease_id};
 use super::response::{PLACEHOLDER_TIMESTAMP, ResponseBudget, lease_active, lease_json};
-use crate::RuntimeKernel;
+use crate::stored::Stored;
 
 const EXPAND_TOOL: &str = "orbit.lease.expand";
 
@@ -51,12 +51,12 @@ const EXPAND_TOOL: &str = "orbit.lease.expand";
 /// The expansion is prepared here and changes nothing until the caller grants
 /// it.
 pub fn prepare_expand<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+    runtime.base().lease_policy().ensure_enabled()?;
     let actor = reservation_actor_label(runtime.base(), agent.as_deref(), model.as_deref())?;
     expand_as(runtime, input, actor, None)
 }
@@ -66,23 +66,23 @@ pub fn prepare_expand<'a>(
 /// when the lease would hold and wait for more than the token selector limit
 /// together, or when its answer could not fit the token transport.
 pub fn prepare_expand_with_token<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     grant: &'a LeaseTokenGrant,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
-    runtime.lease_policy().ensure_enabled()?;
+    runtime.base().lease_policy().ensure_enabled()?;
     ensure_token_covers_lease(runtime, &input, grant)?;
     expand_as(runtime, input, LEASE_INTAKE_ACTOR.to_string(), Some(grant))
 }
 
 fn expand_as<'a>(
-    runtime: &'a RuntimeKernel,
+    runtime: &'a Stored,
     input: Value,
     actor: String,
     token: Option<&'a LeaseTokenGrant>,
 ) -> Result<PreparedGrant<'a, Value>, OrbitError> {
     let lease_id = required_lease_id(&input)?;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let selectors = parse_selectors(&input, &["selectors", "files"], "selectors", repo_root)?;
     let orbit_dir = workspace_orbit_dir(runtime.base());
     let workspace_id = workspace_task_reservation_id(runtime.base())?;
@@ -101,6 +101,7 @@ fn expand_as<'a>(
     let (surface, unlocked_selectors) = match current.mode {
         LeaseMode::Hard => {
             let surface = runtime
+                .base()
                 .unlocked_context_paths()
                 .lock_surface(selectors.clone());
             let unlocked = selectors
@@ -185,7 +186,7 @@ fn expand_as<'a>(
             lease_id: lease_id.clone(),
             selectors: surface,
             task_conflicts,
-            aging_minutes: runtime.lease_policy().aging_minutes,
+            aging_minutes: runtime.base().lease_policy().aging_minutes,
             holder_list_bytes: budget.holder_list_bytes(),
             max_selectors: token.map(|_| TOKEN_MAX_LEASE_SELECTORS as u32),
             deadlock_budget_bytes,
@@ -268,7 +269,7 @@ fn lease_not_active(lease_id: &str) -> OrbitError {
 /// Grant every waiting request and expansion whose paths are now free, in
 /// queue order, and audit each grant. Returns what was granted.
 pub(super) fn grant_queued(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     tool: &str,
 ) -> Result<Vec<LeaseQueueGrant>, OrbitError> {
     let orbit_dir = workspace_orbit_dir(runtime.base());
@@ -283,7 +284,7 @@ pub(super) fn grant_queued(
         return Ok(Vec::new());
     }
     let index = TaskLockIndex::load(runtime, &[])?;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let task_conflicts = waiting
         .iter()
         .map(|lease| {
@@ -297,7 +298,7 @@ pub(super) fn grant_queued(
         workspace_orbit_dir: orbit_dir,
         workspace_id,
         task_conflicts,
-        aging_minutes: runtime.lease_policy().aging_minutes,
+        aging_minutes: runtime.base().lease_policy().aging_minutes,
     })?;
     emit_expired_lease_events(runtime, tool, &result.expired_leases)?;
     for grant in &result.granted {

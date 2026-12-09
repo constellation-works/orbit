@@ -101,6 +101,7 @@ use serde::Serialize;
 
 use super::JobDefinitionReads;
 use crate::runtime::OrbitRuntime;
+use crate::runtime::Stored;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 use rule::{FailureEchoes, RunOutcome, aggregate_job_runs, aggregate_recovery};
 
@@ -183,7 +184,7 @@ pub fn pipeline_reliability_sharing_reads(
         MAX_JOB_RUN_FACTS,
     )?;
     let facts_us = phase.lap();
-    let echoes = failure_echoes(rt, &facts.facts)?;
+    let echoes = failure_echoes(rt.stored(), &facts.facts)?;
     let echoes_us = phase.lap();
     let job_runs = aggregate_job_runs(&facts.facts, window, facts.truncated, &echoes);
 
@@ -230,10 +231,7 @@ pub fn pipeline_reliability_sharing_reads(
 /// One batch read of the failed ids only. Runs that failed on their own,
 /// and runs whose stored state is missing or unreadable, are absent: they
 /// stay their own leaf.
-fn failure_echoes(
-    rt: &OrbitRuntime,
-    facts: &[JobRunOutcomeFact],
-) -> Result<FailureEchoes, OrbitError> {
+fn failure_echoes(rt: &Stored, facts: &[JobRunOutcomeFact]) -> Result<FailureEchoes, OrbitError> {
     let failed_ids = facts
         .iter()
         .filter(|fact| RunOutcome::classify(&fact.state) == RunOutcome::Failed)

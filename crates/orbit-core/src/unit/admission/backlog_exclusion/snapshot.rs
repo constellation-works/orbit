@@ -36,6 +36,7 @@ use crate::app::run::PublishedResume;
 use crate::app::task;
 use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_holder_index, task_lock_overlaps,
@@ -139,9 +140,9 @@ pub(super) fn backlog_snapshot_in_mode(
     // One host outage query for every provider-hold check in this snapshot,
     // including the crew redraw. One lightweight row per backlog task feeds
     // the pilot, baseline and provider holds.
-    let footprint_pilots = crate::app::automation::FootprintPilots::load(runtime);
+    let footprint_pilots = crate::app::automation::FootprintPilots::load(runtime.stored());
     let pilot = footprint_pilots.state();
-    let _provider_pass = AdmissionProviderPass::enter(runtime);
+    let _provider_pass = AdmissionProviderPass::enter(runtime.stored());
     let _model_access_pass = AdmissionModelAccessPass::enter();
     let prepared_rows = match &mut read_mode {
         BacklogReadMode::Admission { prepared_rows } => prepared_rows.take(),
@@ -174,21 +175,22 @@ pub(super) fn backlog_snapshot_in_mode(
         } if runtime.stored().task().reads_visible() => {
             let mut status_by_id = shared.clone();
             task::satisfy_completed_archived_dependencies(
-                runtime,
+                runtime.stored(),
                 &mut status_by_id,
                 backlog_tasks,
             );
             status_by_id
         }
         BacklogReadMode::Observation { .. } => {
-            task::observe_dependency_status_index(runtime, backlog_tasks).map_err(|error| {
+            task::observe_dependency_status_index(runtime.stored(), backlog_tasks).map_err(
+                |error| PassError::store(action, "load global task status projection", error),
+            )?
+        }
+        BacklogReadMode::Admission { .. } => {
+            task::dependency_status_index(runtime.stored(), backlog_tasks).map_err(|error| {
                 PassError::store(action, "load global task status projection", error)
             })?
         }
-        BacklogReadMode::Admission { .. } => task::dependency_status_index(runtime, backlog_tasks)
-            .map_err(|error| {
-                PassError::store(action, "load global task status projection", error)
-            })?,
     };
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
     let workspace_root = runtime.paths().repo_root.as_path();
@@ -204,8 +206,8 @@ pub(super) fn backlog_snapshot_in_mode(
     // claim-based conflicts unannotated. Admission must still fail closed
     // when it cannot establish the surfaces held by live claims.
     let claims = match read_mode {
-        BacklogReadMode::Observation { .. } => ClaimHolders::read(runtime),
-        BacklogReadMode::Admission { .. } => ClaimHolders::read_for_admission(runtime)
+        BacklogReadMode::Observation { .. } => ClaimHolders::read(runtime.stored()),
+        BacklogReadMode::Admission { .. } => ClaimHolders::read_for_admission(runtime.stored())
             .map_err(|error| PassError::store(action, "read execution claims", error))?,
     };
     claims.extend_lock_holders(&mut lock_holders, &task_lookup);
@@ -222,7 +224,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // [ORB-14624] A frozen batch about to pass its deadline would lose its
     // retry budget waiting in the queue. Ordering only: a store that cannot
     // be read leaves the ordinary order, never a failed pass.
-    let expiring_batches = expiring_backlog_batches(runtime, &backlog);
+    let expiring_batches = expiring_backlog_batches(runtime.stored(), &backlog);
     let executor_host_os = runtime
         .executor_host_os_limits()
         .map_err(|error| PassError::store(action, "read executor host operating systems", error))?;
@@ -263,7 +265,7 @@ pub(super) fn backlog_snapshot_in_mode(
             .get(&task.id)
             .and_then(Option::as_ref)
             .map(|row| scheduled_exclusion_from_history(task, &row.history))
-            .unwrap_or_else(|| scheduled_exclusion(runtime, task))
+            .unwrap_or_else(|| scheduled_exclusion(runtime.stored(), task))
         else {
             return true;
         };
@@ -312,7 +314,7 @@ pub(super) fn backlog_snapshot_in_mode(
         let exclusion = if let Some(row) = pass_rows.get(&task.id).and_then(Option::as_ref) {
             let hold = crate::app::task::pilot::pilot_admission_hold_from_row(runtime, row)
                 .map_err(|error| PassError::store(action, "read pilot findings", error))?;
-            pilot_hold_exclusion(runtime, task, hold)
+            pilot_hold_exclusion(runtime.stored(), task, hold)
         } else {
             pilot_finding_exclusion(runtime, action, task)?
         };
@@ -410,7 +412,7 @@ pub(super) fn backlog_snapshot_in_mode(
             .get(&task.id)
             .and_then(Option::as_ref)
             .map(|row| Ok(standing_baseline_hold_from_history(task, &row.history)))
-            .unwrap_or_else(|| task::standing_baseline_hold(runtime, task))
+            .unwrap_or_else(|| task::standing_baseline_hold(runtime.stored(), task))
         {
             Ok(None) => true,
             Ok(Some(why)) => {
@@ -435,7 +437,7 @@ pub(super) fn backlog_snapshot_in_mode(
     backlog.retain(|task| {
         let history = match pass_rows.get(&task.id).and_then(Option::as_ref) {
             Some(row) => Ok(row.history.clone()),
-            None => task::get_task_history(runtime, &task.id),
+            None => task::get_task_history(runtime.stored(), &task.id),
         };
         match history {
             Ok(history) => {
@@ -611,7 +613,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // another task can hold or redraw it. The pass caches that workspace scan;
     // with no live refusal, fresh rows skip the per-row crew resolution.
     let live_muse_refusals = LazyCell::new(|| {
-        crew_pool::pass_workspace_muse_model_refusals(runtime)
+        crew_pool::pass_workspace_muse_model_refusals(runtime.stored())
             .is_ok_and(|refusals| !refusals.is_empty())
     });
     backlog.retain(|task| {
@@ -860,7 +862,7 @@ pub(super) fn backlog_snapshot_in_mode(
     );
     excluded.sort_by(|a, b| a.id.cmp(&b.id));
     let footprint_waits = footprint_waits(
-        runtime,
+        runtime.stored(),
         action,
         backlog.iter().copied(),
         Utc::now(),
@@ -890,7 +892,7 @@ pub(super) fn backlog_snapshot_in_mode(
 
 /// The backlog tasks whose frozen batch nears its deadline [ORB-14624].
 pub(in crate::unit::admission) fn expiring_backlog_batches(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     backlog: &[&Task],
 ) -> BTreeMap<String, DateTime<Utc>> {
     match crate::app::automation::expiring_frozen_batch_tasks(runtime, Utc::now()) {

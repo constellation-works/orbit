@@ -20,6 +20,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::AutomationBoardPort;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The board-independent inputs: the definition's own minted tasks, which
 /// `board` leaves out, and its `self` history.
@@ -143,7 +144,7 @@ pub(crate) fn gather(
     now: DateTime<Utc>,
     inputs: &FactInputs,
 ) -> Result<GatheredFacts, OrbitError> {
-    let tasks = task::list_task_metadata(runtime)?
+    let tasks = task::list_task_metadata(runtime.stored())?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect::<BTreeMap<_, _>>();
@@ -154,7 +155,7 @@ pub(crate) fn gather(
     let mut cross_reads = BTreeMap::new();
     for id in &reads.task_ids {
         if let Some(task) = tasks.get(id) {
-            cross_reads.insert(id.clone(), task_facts(runtime, task, reads)?.0);
+            cross_reads.insert(id.clone(), task_facts(runtime.stored(), task, reads)?.0);
         }
     }
     Ok(GatheredFacts {
@@ -215,10 +216,7 @@ pub(crate) fn origin_of(history: &[TaskHistoryEntry]) -> Option<ConditionOrigin>
         .find_map(|entry| entry.note.as_deref().and_then(ConditionOrigin::from_note))
 }
 
-pub(crate) fn history_facts(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<HistoryFacts, OrbitError> {
+pub(crate) fn history_facts(runtime: &Stored, task: &Task) -> Result<HistoryFacts, OrbitError> {
     let history = task::get_task_history(runtime, &task.id)?;
     let status_since = history
         .iter()
@@ -235,7 +233,7 @@ pub(crate) fn history_facts(
 /// One task's readable fields, reading its history only when the expression
 /// reads `status_since` or `origin`; the history facts come back when read.
 pub(crate) fn task_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task: &Task,
     reads: &ConditionReads,
 ) -> Result<(TaskFacts, Option<HistoryFacts>), OrbitError> {

@@ -319,7 +319,7 @@ pub(super) fn assemble_forecast_simulation(
                 });
         }
     }
-    let status_by_id = task::dependency_status_index(runtime, queued.iter().copied())?;
+    let status_by_id = task::dependency_status_index(runtime.stored(), queued.iter().copied())?;
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
     // Held work and blocked tasks without supported return evidence have no
     // drain start.

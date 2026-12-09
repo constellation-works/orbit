@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::stored::Stored;
 use crate::stored::audit::coordination::{CoordinationAuditEvent, record_coordination_audit_event};
 use crate::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
@@ -52,6 +53,17 @@ const MAX_CLAIM_TTL_SECONDS: u32 = 43_200;
 const CLAIM_TARGET_TYPE: &str = "workspace_claim";
 
 impl RuntimeKernel {
+    pub fn require_workspace_claim(
+        &self,
+        operation: &str,
+        claim_token: Option<&str>,
+    ) -> Result<(), OrbitError> {
+        self.stored()
+            .require_workspace_claim(operation, claim_token)
+    }
+}
+
+impl Stored {
     /// Refuse `operation` unless the caller may dispatch in this workspace.
     ///
     /// Three outcomes, and only the middle one refuses:
@@ -72,7 +84,7 @@ impl RuntimeKernel {
     ) -> Result<(), OrbitError> {
         let presented = claim_token
             .map(str::to_string)
-            .or_else(|| claim_token_from_env(self.env()))
+            .or_else(|| claim_token_from_env(self.base().env()))
             .map(|token| token.trim().to_string())
             .filter(|token| !token.is_empty());
         let result =
@@ -119,7 +131,7 @@ impl RuntimeKernel {
 }
 
 pub fn acquire(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -195,7 +207,7 @@ pub fn acquire(
 }
 
 pub fn release(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -278,7 +290,7 @@ pub fn release(
     }))
 }
 
-pub fn show(runtime: &RuntimeKernel) -> Result<Value, OrbitError> {
+pub fn show(runtime: &Stored) -> Result<Value, OrbitError> {
     let result = runtime.stores().task_reservations().show_workspace_claim(
         &workspace_orbit_dir(runtime.base()),
         workspace_task_reservation_id(runtime.base())?.as_deref(),
@@ -318,7 +330,7 @@ fn claim_actor_label(
 }
 
 fn record_expired_claims(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     expired: &[orbit_store::contract::ExpiredTaskReservation],
 ) -> Result<(), OrbitError> {
     for claim in expired {
@@ -338,7 +350,7 @@ fn record_expired_claims(
 }
 
 fn record_claim_audit(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     command: &str,
     tool_name: &str,
     claim_id: Option<&str>,

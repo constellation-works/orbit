@@ -297,7 +297,7 @@ fn missing_failed_jobs_are_held_then_escalated_or_filed_when_available() {
         assert!(open_sweep_tasks(&workspace.runtime).is_empty());
     }
     let incidents = orbit_core::app::audit::audit_failure_incidents(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
     )
     .unwrap();
@@ -441,7 +441,7 @@ fn unbindable_log() -> String {
 }
 
 pub(crate) fn open_sweep_tasks(runtime: &OrbitRuntime) -> Vec<orbit_types::task::Task> {
-    task::list_tasks(runtime)
+    task::list_tasks(runtime.stored())
         .unwrap()
         .into_iter()
         .filter(|task| task.tags.iter().any(|tag| tag == "ci-failure-sweep"))
@@ -584,7 +584,7 @@ fn ci_agent_main_red_for_three_sweeps_always_has_an_open_task() {
         assert!(open_sweep_tasks(&workspace.runtime).is_empty());
     }
     let incidents = orbit_core::app::audit::audit_failure_incidents(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
     )
     .unwrap();
@@ -697,7 +697,7 @@ fn ci_missing_checkout_sha_defers_then_escalates_on_landing_branch() {
         );
     }
     let incidents = orbit_core::app::audit::audit_failure_incidents(
-        &workspace.runtime,
+        workspace.runtime.stored(),
         &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
     )
     .unwrap();

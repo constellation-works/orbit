@@ -14,10 +14,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::metrics::{failed_check_heads, landing, regressions};
-use crate::OrbitRuntime;
 use crate::app::agent::{self as agents, ExecutionMode, task_execution_modes};
 use crate::app::codebase;
 use crate::app::task;
+use crate::runtime::Stored;
 
 pub(super) use super::model::{CostSource, Observed, Outcome, ReviewableDenominator, TaskOutcome};
 
@@ -91,7 +91,7 @@ struct RunAudit {
 /// in the run input or in its pipeline state (a claimed leaf).
 /// `None` when no run records that evidence for the task.
 pub(super) fn admitted_crew_pool(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     crew: &str,
 ) -> Result<Option<(BTreeSet<String>, String)>, OrbitError> {
@@ -183,7 +183,7 @@ pub(super) fn admitted_crew_pool(
 /// Read every outcome of `enrolled` (unforced, assigned rows) of the
 /// experiment `experiment_id`, created at `created_at`.
 pub(super) fn experiment_outcomes(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     experiment_id: &str,
     created_at: DateTime<Utc>,
     enrolled: &[&ExperimentAssignment],
@@ -438,7 +438,7 @@ pub(super) fn experiment_outcomes(
 /// Any unpriced invocation makes the task's cost unmeasured. An invocation
 /// linked to several tasks counts in full toward each, as tokens do.
 fn task_spend(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
     since: DateTime<Utc>,
 ) -> Result<BTreeMap<String, Spend>, OrbitError> {
@@ -486,7 +486,7 @@ fn task_spend(
 /// however many and however new, cannot evict an enrolled task's
 /// recorded call the way one workspace-wide scan could [ORB-20573].
 fn explorer_observations(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
     assigned_at: &BTreeMap<String, DateTime<Utc>>,
     since: DateTime<Utc>,
@@ -535,7 +535,7 @@ fn explorer_observations(
 /// left out of per-line metrics rather than filled in from a shared range.
 /// A task with no row is absent. Several measured rows add.
 pub(crate) fn landed_task_reviewable_lines(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     ids: &BTreeSet<String>,
     since: DateTime<Utc>,
 ) -> Result<BTreeMap<String, Option<u64>>, OrbitError> {
@@ -561,7 +561,7 @@ pub(crate) fn landed_task_reviewable_lines(
 /// overlay digests each arm's dispatches received, and the roles in which
 /// each task's arm overlay reached a step that then succeeded.
 fn run_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     experiment_id: &str,
     ids: &BTreeSet<String>,
     since: DateTime<Utc>,
@@ -696,7 +696,7 @@ fn run_audit(
 }
 
 /// Each step's last `step_finished` outcome in `run`'s audit trail.
-fn step_outcomes(rt: &OrbitRuntime, run: &str) -> Result<BTreeMap<String, String>, OrbitError> {
+fn step_outcomes(rt: &Stored, run: &str) -> Result<BTreeMap<String, String>, OrbitError> {
     let mut outcomes = BTreeMap::new();
     let mut offset = 0;
     loop {

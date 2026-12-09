@@ -95,7 +95,8 @@ pub(crate) fn resident_mandate_from_artifact(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Result<ResidentMandate, String>, OrbitError> {
-    let Some(artifact) = task::get_task_artifact(runtime, task_id, RESIDENT_MANDATE_ARTIFACT)?
+    let Some(artifact) =
+        task::get_task_artifact(runtime.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)?
     else {
         return Ok(Err(format!(
             "the task has no {RESIDENT_MANDATE_ARTIFACT} artifact"

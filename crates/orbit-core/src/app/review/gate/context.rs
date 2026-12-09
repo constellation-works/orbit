@@ -17,6 +17,7 @@ use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Shared inputs of both gate steps.
 pub(super) struct GateContext {
@@ -47,7 +48,7 @@ impl GateContext {
     /// implementer output is checkpointed locally by the compound step.
     pub(super) fn implementer_summaries(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Stored,
     ) -> Result<BTreeMap<String, String>, OrbitError> {
         let mut summaries = self
             .tasks
@@ -114,7 +115,9 @@ impl GateContext {
             .map(str::trim)
             .filter(|owner| !owner.is_empty() && *owner != run_id);
         let resumed_owner = match checkpoint_owner {
-            Some(owner) if claim_id.is_none() && resumes_owner(runtime, &run_id, owner)? => {
+            Some(owner)
+                if claim_id.is_none() && resumes_owner(runtime.stored(), &run_id, owner)? =>
+            {
                 Some(owner)
             }
             _ => None,
@@ -123,7 +126,7 @@ impl GateContext {
         for task_id in &task_ids {
             // A claimed leaf reads the owner's task through its binding; the
             // claim, checked above, is what ties that task to this run.
-            let task = task::get_task(runtime, task_id)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
             if claim_id.is_none()
                 && (!runtime.task_run_is_local(&task)
                     || (task.job_run_id.as_deref() != Some(run_id.as_str())
@@ -146,7 +149,7 @@ impl GateContext {
             None => reconcile_claimed_review_admission(
                 claimed_leaf.as_ref(),
                 &run_id,
-                run_review_admission(runtime, &run_id)?,
+                run_review_admission(runtime.stored(), &run_id)?,
             )?,
         };
         if let Some(admission) = &mut admission
@@ -338,8 +341,10 @@ fn lineage_root(runtime: &OrbitRuntime, run_id: &str) -> Result<String, OrbitErr
         let adopted = crate::app::run::read_owner_publication_binding(runtime, &root, false)?;
         let source = adopted
             .map(|binding| binding.source_run_id)
-            .or(crate::app::run::get_job_run_backend(runtime, &root)?
-                .and_then(|run| run.retry_source_run_id))
+            .or(
+                crate::app::run::get_job_run_backend(runtime.stored(), &root)?
+                    .and_then(|run| run.retry_source_run_id),
+            )
             .filter(|source| !source.trim().is_empty() && *source != root);
         match source {
             Some(source) => root = source,

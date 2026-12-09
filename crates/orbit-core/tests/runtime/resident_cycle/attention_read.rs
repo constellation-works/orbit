@@ -199,8 +199,8 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
     resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
     failed_run(&fx, &watched);
     let workspace = fx.runtime.workspace_id().unwrap();
-    let tasks_before = task::observe_task_metadata(&fx.runtime).unwrap();
-    let claims_before = task::inspect_execution_claims(&fx.runtime).unwrap();
+    let tasks_before = task::observe_task_metadata(fx.runtime.stored()).unwrap();
+    let claims_before = task::inspect_execution_claims(fx.runtime.stored()).unwrap();
     let connection = rusqlite::Connection::open(fx.global.join("orbit.db")).unwrap();
     // A dead committer's prepared row must await an ordinary operational
     // read. Insert it only after the live cycle and its grant are recorded.
@@ -258,11 +258,11 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
             "resident attention must not settle the pending commit: {response}"
         );
         assert_eq!(
-            task::observe_task_metadata(&fx.runtime).unwrap(),
+            task::observe_task_metadata(fx.runtime.stored()).unwrap(),
             tasks_before
         );
         assert_eq!(coordination_rows(), coordination_before);
-        assert!(task::inspect_execution_claims(&fx.runtime).is_err());
+        assert!(task::inspect_execution_claims(fx.runtime.stored()).is_err());
         assert!(
             response["items"].as_array().unwrap().is_empty(),
             "{response}"
@@ -289,10 +289,10 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
 
     // Ordinary reads still recover; the live cycle can then read the same
     // runtime sources without capability degradation.
-    task::get_task_history(&fx.runtime, &mandate).unwrap();
+    task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     assert_eq!(journal_state(), "aborted");
     assert_eq!(
-        task::inspect_execution_claims(&fx.runtime).unwrap(),
+        task::inspect_execution_claims(fx.runtime.stored()).unwrap(),
         claims_before
     );
     let response = fx.as_cycle_agent(&run, || attention(&fx, json!({"kind": RUNTIME_KINDS})));

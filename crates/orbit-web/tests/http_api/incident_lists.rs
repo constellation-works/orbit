@@ -35,12 +35,13 @@ fn incident_message_recovers_a_complete_copy_outside_the_evidence_preview() {
                     } else {
                         cut.clone()
                     });
-                    orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                    orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                        .unwrap();
                 }
                 cases.push((run, cut, complete));
             }
             let report = orbit_core::app::audit::audit_failure_incidents(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &FailureIncidentQuery::default(),
             )
             .unwrap();
@@ -119,11 +120,12 @@ fn incident_list_bounds_repeated_evidence_and_keeps_exact_raw_drilldown() {
                     } else {
                         message.clone()
                     });
-                    orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                    orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                        .unwrap();
                 }
             }
             let report = orbit_core::app::audit::audit_failure_incidents(
-                &fixture.runtime,
+                fixture.runtime.stored(),
                 &FailureIncidentQuery::default(),
             )
             .unwrap();
@@ -225,7 +227,8 @@ fn plugin_failure_quoting_a_pilot_refusal_code_stays_unexpected() {
                 let mut event = audit::row(run, Some(tool), AuditEventStatus::Failure);
                 event.job_run_id = Some(run.into());
                 event.error_message = Some(message.into());
-                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                orbit_core::app::audit::record_audit_event(fixture.runtime.stored(), &event)
+                    .unwrap();
             }
             let server = fixture.server(false);
             let payload =

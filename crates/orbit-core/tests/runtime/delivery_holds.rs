@@ -337,7 +337,7 @@ fn completion_outcome(
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
@@ -463,7 +463,7 @@ fn completion_outcome(
         );
     }
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         task_status,
         "{case}: refusal preserves the task state"
     );
@@ -578,7 +578,7 @@ fn completion_outcome(
         let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);
         assert_eq!(
-            task::get_task(&fx.runtime, &task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &task).unwrap().status,
             TaskStatus::Done
         );
         let calls = std::fs::read_to_string(&calls).unwrap();

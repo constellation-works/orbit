@@ -10,6 +10,7 @@ use super::{Command, Operation};
 use crate::app::run::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
 use crate::app::run::{JobCatalogEntry, JobCatalogFilter};
 use crate::app::run::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
+use crate::runtime::Stored;
 use crate::{JobRun, OrbitError, OrbitRuntime, PipelineInvokeResult};
 
 pub struct JobRunsPage {
@@ -75,12 +76,16 @@ impl<'a> Command<'a, JobRunsPage> {
         Self::new(Operation::command("job", "job-page"), move |core| {
             let rt = core.runtime();
             let runs = crate::app::run::list_job_runs(rt, params.clone())?;
-            let total = crate::app::run::count_job_runs_observed(rt, params)?;
-            let items = run_list_rows(rt, &runs, &task_titles(rt, &runs)?);
+            let total = crate::app::run::count_job_runs_observed(rt.stored(), params)?;
+            let items = run_list_rows(rt.stored(), &runs, &task_titles(rt.stored(), &runs)?);
             let running = running
                 .map(|params| -> Result<_, OrbitError> {
                     let runs = crate::app::run::list_job_runs_observed(rt, params)?;
-                    Ok(run_list_rows(rt, &runs, &task_titles(rt, &runs)?))
+                    Ok(run_list_rows(
+                        rt.stored(),
+                        &runs,
+                        &task_titles(rt.stored(), &runs)?,
+                    ))
                 })
                 .transpose()?;
             Ok(JobRunsPage {
@@ -100,7 +105,7 @@ pub struct FleetProjection {
 
 impl FleetProjection {
     pub fn rows(&self, runs: &[JobRun]) -> Vec<Value> {
-        run_list_rows(&self.runtime, runs, &self.titles)
+        run_list_rows(self.runtime.stored(), runs, &self.titles)
     }
 }
 
@@ -119,13 +124,13 @@ impl<'a> Command<'a, Vec<Result<FleetCandidates, OrbitError>>> {
                 Ok(super::fleet::read(first, others, |rt| {
                     let runs = crate::app::run::list_job_runs_observed(rt, params.clone())?;
                     let total = crate::app::run::count_job_runs_observed(
-                        rt,
+                        rt.stored(),
                         JobRunListParams {
                             limit: None,
                             ..params.clone()
                         },
                     )?;
-                    let titles = task_titles(rt, &runs)?;
+                    let titles = task_titles(rt.stored(), &runs)?;
                     Ok(FleetCandidates {
                         runs,
                         total,
@@ -197,7 +202,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
 /// When the states cannot be read, the rows keep their stateless shape
 /// without `parent_run_id`, so History falls back to one group per task.
 fn run_list_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     runs: &[JobRun],
     titles: &BTreeMap<String, String>,
 ) -> Vec<Value> {

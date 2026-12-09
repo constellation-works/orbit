@@ -1547,7 +1547,7 @@ fn sandbox_fixture() {
         let _gate = OwnerRuntimeLock::acquire(&base);
         let owner_runtime = owner.runtime();
         let attached_over_mcp =
-            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+            task::get_task_artifact(owner_runtime.stored(), &task, REVIEW_REPORT_ARTIFACT)
                 .expect("owner artifact")
                 .map(|artifact| artifact.content);
         (owner_runtime, attached_over_mcp)
@@ -1679,11 +1679,11 @@ fn sandbox_fixture() {
 
     // The owner holds the report's exact bytes once, and no certificate.
     let _gate = OwnerRuntimeLock::acquire(&base);
-    let attached = task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+    let attached = task::get_task_artifact(owner_runtime.stored(), &task, REVIEW_REPORT_ARTIFACT)
         .expect("owner artifact")
         .expect("report attached");
     assert_eq!(attached.content, report, "the owner stores the exact bytes");
-    let paths = task::get_task_artifacts(&owner_runtime, &task)
+    let paths = task::get_task_artifacts(owner_runtime.stored(), &task)
         .expect("owner artifacts")
         .into_iter()
         .map(|artifact| artifact.path)
@@ -1701,7 +1701,7 @@ fn sandbox_fixture() {
     // Each bridged call is one brokered row naming the reviewer's task and
     // activity on the follower, and one claim-scoped row on the owner.
     let follower_rows = orbit_core::app::audit::list_audit_events(
-        &runner,
+        runner.stored(),
         None,
         Some("orbit.task.artifact.put".to_string()),
         None,
@@ -1731,7 +1731,7 @@ fn sandbox_fixture() {
         "a put refused before the broker is audited where it was refused: {follower_rows:?}"
     );
     let owner_rows = orbit_core::app::audit::list_audit_events(
-        &owner_runtime,
+        owner_runtime.stored(),
         None,
         Some("orbit.task.artifact.put".to_string()),
         None,
@@ -1829,7 +1829,7 @@ fn sandbox_fixture() {
         "could not reach this run's coordinator",
     );
     let unavailable_rows = orbit_core::app::audit::list_audit_events(
-        &runner,
+        runner.stored(),
         None,
         Some("orbit.task.artifact.get".to_string()),
         None,
@@ -1854,7 +1854,7 @@ fn sandbox_fixture() {
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
         assert_eq!(
-            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+            task::get_task_artifact(owner_runtime.stored(), &task, REVIEW_REPORT_ARTIFACT)
                 .expect("owner artifact")
                 .expect("report attached")
                 .content,
@@ -1933,7 +1933,7 @@ fn sandbox_fixture() {
     }
     let owner_evidence = || {
         let _gate = OwnerRuntimeLock::acquire(&base);
-        let artifacts = task::get_task_artifacts(&owner_runtime, &task)
+        let artifacts = task::get_task_artifacts(owner_runtime.stored(), &task)
             .expect("owner artifacts")
             .into_iter()
             .map(|artifact| (artifact.path, artifact.content))

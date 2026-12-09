@@ -36,7 +36,7 @@ impl Host<'_> {
             let active_preparations = self.cached_preparations("task_pilot", || {
                 preparation::active_task_pilot_preparations(self.runtime)
             })?;
-            let execution_claims = pilot::live_execution_claim_tasks(self.runtime)?;
+            let execution_claims = pilot::live_execution_claim_tasks(self.runtime.stored())?;
             for id in &member.task_ids {
                 let task = match self.cached_task(id) {
                     Ok(task) => task,
@@ -63,8 +63,11 @@ impl Host<'_> {
                 // Pending members can be off the observation page when an
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
-                if crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime, id)?
-                    .is_some()
+                if crate::app::task::pilot::task_pilot_preparation_assessment(
+                    self.runtime.stored(),
+                    id,
+                )?
+                .is_some()
                 {
                     return Ok(MemberAdmission::Retire("assessment_fresh".into()));
                 }

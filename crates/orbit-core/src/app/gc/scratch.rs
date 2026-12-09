@@ -206,13 +206,14 @@ use orbit_common::fs::path::orbit_scratch_dir;
 use orbit_engine::ScratchGcReport;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::OrbitError;
 use crate::app::gc::tmp;
-use crate::{OrbitError, OrbitRuntime};
+use crate::runtime::Stored;
 
 /// Prune top-level `.orbit/tmp` entries whose newest mtime is more than
 /// `retention_hours` old. A missing directory is an empty sweep.
 pub(crate) fn gc_scratch_by_age(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     retention_hours: u64,
 ) -> Result<ScratchGcReport, OrbitError> {
     let too_large = || OrbitError::InvalidInput("scratch_older_than_hours is too large".into());
@@ -224,11 +225,11 @@ pub(crate) fn gc_scratch_by_age(
 }
 
 fn gc_scratch_before(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     cutoff: SystemTime,
     retention_hours: u64,
 ) -> Result<ScratchGcReport, OrbitError> {
-    let checkout = rt.paths().repo_root.canonicalize()?;
+    let checkout = rt.base().paths().repo_root.canonicalize()?;
     let mut report = ScratchGcReport {
         path: orbit_scratch_dir(&checkout),
         retention_hours,
@@ -265,7 +266,7 @@ fn gc_scratch_before(
 /// Every pending, running or retrying run's record and pipeline state, as JSON, so
 /// a path an active run was handed is found wherever it appears. Observed
 /// without reconciling: a stale owner still counts as active.
-fn active_run_documents(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
+fn active_run_documents(rt: &Stored) -> Result<Vec<String>, OrbitError> {
     let runs = tmp::active_scratch_runs(rt.stores().jobs())?;
     let mut documents = Vec::with_capacity(runs.len() * 2);
     for run in runs {

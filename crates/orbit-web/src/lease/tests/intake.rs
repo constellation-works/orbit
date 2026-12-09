@@ -227,17 +227,17 @@ fn oversized_read_responses_are_bounded_errors_and_other_connections_still_work(
         (
             LeaseIntakeOperation::List,
             json!({}),
-            lease::list(&fixture.runtime).unwrap(),
+            lease::list(fixture.runtime.stored()).unwrap(),
         ),
         (
             LeaseIntakeOperation::Show,
             json!({"lease_id": lease_id}),
-            lease::show(&fixture.runtime, json!({"lease_id": lease_id})).unwrap(),
+            lease::show(fixture.runtime.stored(), json!({"lease_id": lease_id})).unwrap(),
         ),
         (
             LeaseIntakeOperation::Check,
             json!({"paths": paths}),
-            lease::check(&fixture.runtime, json!({"paths": paths})).unwrap(),
+            lease::check(fixture.runtime.stored(), json!({"paths": paths})).unwrap(),
         ),
     ] {
         assert!(
@@ -271,14 +271,15 @@ fn oversized_read_responses_are_bounded_errors_and_other_connections_still_work(
 
 /// Every notice in the workspace, oldest first.
 fn all_notices(runtime: &FixtureRuntime) -> Vec<Value> {
-    let page = lease::notices(runtime, json!({"after": 0, "limit": 500})).expect("notices");
+    let page =
+        lease::notices(runtime.stored(), json!({"after": 0, "limit": 500})).expect("notices");
     let notices = page["notices"].as_array().expect("notices").clone();
     assert!(notices.len() < 500, "the fixture must read every notice");
     notices
 }
 
 fn active_lease_ids(runtime: &FixtureRuntime) -> Vec<String> {
-    lease::list(runtime).expect("list")["leases"]
+    lease::list(runtime.stored()).expect("list")["leases"]
         .as_array()
         .expect("leases")
         .iter()
@@ -352,7 +353,7 @@ fn oversized_token_request_is_refused_before_any_grant_or_notice() {
         json!({"lease_id": lease_id, "selectors": oversized_response_paths()}),
     ));
     assert_eq!(error.code, "invalid_input", "{error:?}");
-    let shown = lease::show(&fixture.runtime, json!({"lease_id": lease_id})).unwrap();
+    let shown = lease::show(fixture.runtime.stored(), json!({"lease_id": lease_id})).unwrap();
     assert_eq!(shown["lease"]["selectors"], json!(["file:src/one.rs"]));
     assert_eq!(all_notices(&fixture.runtime), notices_before);
 }
@@ -475,7 +476,8 @@ fn token_queued_selector_expansion_retries_do_not_double_count() {
     ));
     assert_eq!(too_many.code, "invalid_input", "{too_many:?}");
     let bob_after_refusal =
-        lease::show(&fixture.runtime, json!({"lease_id": bob_lease_id})).expect("show Bob lease");
+        lease::show(fixture.runtime.stored(), json!({"lease_id": bob_lease_id}))
+            .expect("show Bob lease");
     assert_eq!(bob_after_refusal["lease"], before_new_selector);
     assert_eq!(all_notices(&fixture.runtime), notices_before_new_selector);
 
@@ -706,7 +708,8 @@ fn token_hard_holder_lists_are_bounded_while_every_holder_still_blocks() {
         notices[0].clone()
     };
     let state = |lease_id: &str| {
-        lease::show(&fixture.runtime, json!({"lease_id": lease_id})).expect("show lease")["lease"]
+        lease::show(fixture.runtime.stored(), json!({"lease_id": lease_id})).expect("show lease")
+            ["lease"]
             .clone()
     };
     let mut client = fixture.connect();
@@ -780,8 +783,13 @@ fn token_hard_holder_lists_are_bounded_while_every_holder_still_blocks() {
     // grants nothing.
     let (last, rest) = held.split_last().unwrap();
     for lease_id in rest {
-        let released = lease::release(&fixture.runtime, json!({"lease_id": lease_id}), None, None)
-            .expect("release a holder");
+        let released = lease::release(
+            fixture.runtime.stored(),
+            json!({"lease_id": lease_id}),
+            None,
+            None,
+        )
+        .expect("release a holder");
         assert_eq!(released["released"], true, "{released}");
     }
     assert_eq!(state(&carol_id)["queued_selectors"], json!(["dir:src"]));
@@ -789,8 +797,13 @@ fn token_hard_holder_lists_are_bounded_while_every_holder_still_blocks() {
 
     // Once the last goes, the queue grants in order: Carol's expansion, which
     // then holds the paths Bob waits for.
-    lease::release(&fixture.runtime, json!({"lease_id": last}), None, None)
-        .expect("release the last holder");
+    lease::release(
+        fixture.runtime.stored(),
+        json!({"lease_id": last}),
+        None,
+        None,
+    )
+    .expect("release the last holder");
     let carol = state(&carol_id);
     assert_eq!(
         carol["selectors"],
@@ -953,7 +966,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
         "{request_notice}"
     );
     lease::release(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         json!({"lease_id": request_id}),
         None,
         None,
@@ -991,7 +1004,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
         "{expansion_tag_len}"
     );
     lease::release(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         json!({"lease_id": expansion_probe_id}),
         None,
         None,
@@ -1044,7 +1057,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
         expansion_notice["payload"]["truncated"], true,
         "{expansion_notice}"
     );
-    let queued_lease = lease::show(&fixture.runtime, json!({"lease_id": expandable_id}))
+    let queued_lease = lease::show(fixture.runtime.stored(), json!({"lease_id": expandable_id}))
         .expect("show expanded lease");
     assert_eq!(queued_lease["lease"]["queued_selectors"], json!([BLOCKED]));
 }
@@ -1232,7 +1245,11 @@ fn token_renewal_obeys_current_scope_and_workspace_policy() {
         json!({"lease_id": id, "ttl_seconds": 14400}),
     ));
     assert_eq!(denied.code, "invalid_input");
-    let operator = lease::renew(&restricted, json!({"lease_id": id, "ttl_seconds": 600})).unwrap();
+    let operator = lease::renew(
+        restricted.stored(),
+        json!({"lease_id": id, "ttl_seconds": 600}),
+    )
+    .unwrap();
     assert_eq!(operator["renewed"], true);
     let compliant = ok(call_scoped(
         &mut restricted_client,
@@ -1587,7 +1604,7 @@ fn notice_pages_over_the_frame_limit_are_shortened_without_skipping_a_notice() {
         )
         .expect("seed a lease with a large granted notice");
     }
-    let expected = lease::notices(&fixture.runtime, json!({"after": 0})).unwrap();
+    let expected = lease::notices(fixture.runtime.stored(), json!({"after": 0})).unwrap();
     let expected = expected["notices"].as_array().unwrap().clone();
     assert!(
         serde_json::to_vec(&expected).unwrap().len() > LEASE_INTAKE_MAX_FRAME_BYTES as usize,
@@ -1673,7 +1690,8 @@ fn a_listener_of_another_protocol_version_is_refused_naming_both_versions() {
 }
 
 fn lease_record(runtime: &FixtureRuntime, lease_id: &str) -> Value {
-    lease::show(runtime, json!({"lease_id": lease_id})).expect("show lease")["lease"].clone()
+    lease::show(runtime.stored(), json!({"lease_id": lease_id})).expect("show lease")["lease"]
+        .clone()
 }
 
 fn preflight_needed_bytes(message: &str) -> usize {

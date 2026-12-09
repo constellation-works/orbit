@@ -68,6 +68,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::AgentDecisionRaise;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 
 /// History event on the repair task recording one proven shared-base wait
@@ -365,7 +366,7 @@ pub(super) fn annotate_shared_base_repair_waits(
         {
             continue;
         }
-        let repair_history = match task::get_task_history(runtime, &repair.id) {
+        let repair_history = match task::get_task_history(runtime.stored(), &repair.id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(task_id = %repair.id, "could not read repair history: {error}");
@@ -391,7 +392,7 @@ pub(super) fn annotate_shared_base_repair_waits(
             let history = holder_histories
                 .entry(holder_id.to_string())
                 .or_insert_with(|| {
-                    task::get_task_history(runtime, holder_id)
+                    task::get_task_history(runtime.stored(), holder_id)
                         .inspect_err(|error| {
                             tracing::warn!(
                                 task_id = holder_id,
@@ -414,7 +415,7 @@ pub(super) fn annotate_shared_base_repair_waits(
         };
         wait.decision = match recorded_decision(&repair_history, &wait.key()) {
             Some(decision) => Some(decision),
-            None => match filed_decision(runtime, &wait.key()) {
+            None => match filed_decision(runtime.stored(), &wait.key()) {
                 Ok(filed) => filed,
                 Err(error) => {
                     tracing::warn!(
@@ -655,12 +656,12 @@ fn raise_decision_once(
         &lock_target,
         "shared base repair decision",
         || -> Result<(), OrbitError> {
-            let history = task::get_task_history(runtime, &wait.repair_task_id)?;
+            let history = task::get_task_history(runtime.stored(), &wait.repair_task_id)?;
             if let Some(decision) = recorded_decision(&history, &key) {
                 outcome = Some(decision);
                 return Ok(());
             }
-            let task_id = match filed_decision(runtime, &key)? {
+            let task_id = match filed_decision(runtime.stored(), &key)? {
                 Some(filed) => filed.task_id,
                 None => task::add_task(runtime, wait.decision_task(&crew))?.id,
             };
@@ -679,7 +680,7 @@ fn raise_decision_once(
                         task_id,
                         request_id: Some(raised.request.id.clone()),
                     };
-                    record_wait(runtime, wait, &key, &raised_decision)?;
+                    record_wait(runtime.stored(), wait, &key, &raised_decision)?;
                     raised_decision
                 }
                 Err(error) => {
@@ -703,10 +704,7 @@ fn raise_decision_once(
 
 /// The open decision task already filed for the wait `key`, found by its
 /// identity line. A closed task holds no answer, so it does not count.
-fn filed_decision(
-    runtime: &OrbitRuntime,
-    key: &str,
-) -> Result<Option<SharedBaseDecision>, OrbitError> {
+fn filed_decision(runtime: &Stored, key: &str) -> Result<Option<SharedBaseDecision>, OrbitError> {
     let identity = wait_identity_line(key);
     Ok(task::list_tasks(runtime)?
         .into_iter()
@@ -728,7 +726,7 @@ fn filed_decision(
 
 /// Append the wait's `decision` to the repair's history, keyed by the wait.
 fn record_wait(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     wait: &SharedBaseRepairWait,
     key: &str,
     decision: &SharedBaseDecision,

@@ -88,7 +88,7 @@ pub(super) fn purpose_pool_candidates_on(
         return Ok(Some((candidates, key.to_string())));
     }
     let (capable, unable) = partition_inspecting(
-        rt,
+        rt.stored(),
         candidates
             .into_iter()
             .filter(|candidate| candidate.weight > 0)
@@ -125,7 +125,7 @@ pub(crate) fn purpose_assignment_candidates(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-    let Some(purpose) = task_crew_source(rt, task)?
+    let Some(purpose) = task_crew_source(rt.stored(), task)?
         .as_ref()
         .and_then(|source| source.purpose())
         .and_then(CrewPurpose::parse)

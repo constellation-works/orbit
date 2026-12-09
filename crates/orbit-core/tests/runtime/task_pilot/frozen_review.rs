@@ -42,7 +42,7 @@ fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinitio
 }
 
 fn state(workspace: &Workspace) -> AutomationState {
-    let consumer = consumer_key(&workspace.runtime, "auto-task", NAME).unwrap();
+    let consumer = consumer_key(workspace.runtime.stored(), "auto-task", NAME).unwrap();
     workspace
         .runtime
         .sqlite_store()
@@ -236,10 +236,10 @@ fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState)
         TaskReservationReleaseReason::RunTerminal,
     )
     .unwrap();
-    let blocked = task::get_task(&workspace.runtime, &review.review).unwrap();
+    let blocked = task::get_task(workspace.runtime.stored(), &review.review).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked, "{blocked:?}");
     assert!(
-        task::get_task_history(&workspace.runtime, &review.review)
+        task::get_task_history(workspace.runtime.stored(), &review.review)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "workflow_run_failed"),
@@ -282,7 +282,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     // The executor's run fails: the task blocks through the real
     // run-terminalization path.
     end_run(&workspace, &incomplete, JobRunState::Failed);
-    let review = task::get_task(&workspace.runtime, &incomplete.review).unwrap();
+    let review = task::get_task(workspace.runtime.stored(), &incomplete.review).unwrap();
 
     // Settlement claims attempt 2 over the same frozen batch.
     let settled = evaluate_auto_task(
@@ -411,7 +411,7 @@ fn an_operator_block_after_a_failed_frozen_review_is_not_that_failures_stop() {
             )
             .unwrap();
     }
-    let history = task::get_task_history(&workspace.runtime, &review.review).unwrap();
+    let history = task::get_task_history(workspace.runtime.stored(), &review.review).unwrap();
     assert_eq!(
         history
             .iter()

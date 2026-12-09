@@ -154,12 +154,12 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
         assert!(error.contains("resident_scope_refused"), "{error}");
         assert_eq!(pilot_runs(&fx), 0, "a refused re-pilot submits nothing");
         assert_eq!(
-            task::get_task(&fx.runtime, &held).unwrap().status,
+            task::get_task(fx.runtime.stored(), &held).unwrap().status,
             TaskStatus::Blocked
         );
 
-        let task_before = task::get_task(&fx.runtime, &held).unwrap();
-        let history_before = task::get_task_history(&fx.runtime, &held).unwrap();
+        let task_before = task::get_task(fx.runtime.stored(), &held).unwrap();
+        let history_before = task::get_task_history(fx.runtime.stored(), &held).unwrap();
         let error = requeue_discarding_candidate(&fx, &held, &workspace)
             .expect_err("resident requeues cannot discard a candidate");
         assert!(
@@ -167,12 +167,12 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             "the typed refusal names the rejected parameter: {error}"
         );
         assert_eq!(
-            task::get_task(&fx.runtime, &held).unwrap(),
+            task::get_task(fx.runtime.stored(), &held).unwrap(),
             task_before,
             "a refused discard does not change the task"
         );
         assert_eq!(
-            task::get_task_history(&fx.runtime, &held).unwrap(),
+            task::get_task_history(fx.runtime.stored(), &held).unwrap(),
             history_before,
             "a refused discard leaves no requeue history"
         );
@@ -214,9 +214,11 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             json!({"task_id": review_id, "task_ids": [review_id]}),
         );
         pipeline.pipeline["push"] = json!({"branch": "orbit/resident-review", "head_sha": "abc"});
-        orbit_core::app::run::write_run_state(&fx.runtime, &stopped_run.run_id, &pipeline).unwrap();
-        let review_before = task::get_task(&fx.runtime, &review_id).unwrap();
-        let review_history_before = task::get_task_history(&fx.runtime, &review_id).unwrap();
+        orbit_core::app::run::write_run_state(fx.runtime.stored(), &stopped_run.run_id, &pipeline)
+            .unwrap();
+        let review_before = task::get_task(fx.runtime.stored(), &review_id).unwrap();
+        let review_history_before =
+            task::get_task_history(fx.runtime.stored(), &review_id).unwrap();
         let error = requeue_discarding_candidate(&fx, &review_id, &workspace)
             .expect_err("resident discard stays refused on review tasks with candidates");
         assert!(
@@ -230,11 +232,11 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             "{error}"
         );
         assert_eq!(
-            task::get_task(&fx.runtime, &review_id).unwrap(),
+            task::get_task(fx.runtime.stored(), &review_id).unwrap(),
             review_before
         );
         assert_eq!(
-            task::get_task_history(&fx.runtime, &review_id).unwrap(),
+            task::get_task_history(fx.runtime.stored(), &review_id).unwrap(),
             review_history_before
         );
 
@@ -245,7 +247,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
         let requeued = requeue(&fx, &held, &workspace).expect("dispatch requeues");
         assert_ledgered(&requeued, &mandate);
         assert_eq!(
-            task::get_task(&fx.runtime, &held).unwrap().status,
+            task::get_task(fx.runtime.stored(), &held).unwrap().status,
             TaskStatus::Backlog,
             "{requeued}"
         );
@@ -257,13 +259,13 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             process_actor, "codex",
             "the host's actor is a separate identity"
         );
-        let history = task::get_task_history(&fx.runtime, &held).unwrap();
+        let history = task::get_task_history(fx.runtime.stored(), &held).unwrap();
         let entry = history
             .iter()
             .find(|entry| entry.event == "operator_requeued")
             .expect("requeue history entry");
         assert_eq!(entry.by, "codex", "{history:?}");
-        let comments = task::get_task_comments(&fx.runtime, &held).unwrap();
+        let comments = task::get_task_comments(fx.runtime.stored(), &held).unwrap();
         let comment = comments
             .iter()
             .find(|comment| comment.message.starts_with("resident requeue"))
@@ -351,7 +353,7 @@ fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
     both("requires the `operator` capability");
 
     assert_eq!(
-        task::get_task(&fx.runtime, &held).unwrap().status,
+        task::get_task(fx.runtime.stored(), &held).unwrap().status,
         TaskStatus::Blocked
     );
     assert_eq!(pilot_runs(&fx), 0, "no refused re-pilot submitted a pilot");
@@ -370,7 +372,7 @@ fn environment_only_cycle_cannot_exercise_operator_rights() {
     fx.grant(&mandate, &["dispatch", "merge"]);
     let run = fx.cycle_run(&mandate, "resident-scope-only");
     fx.begin_cycle(&run, Utc::now());
-    let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &mandate).unwrap();
     fx.as_cycle_agent(&run, || {
         // No target is needed. Authorization must refuse before validating the
         // operation's input, submitting work, or opening a ledger entry.
@@ -385,7 +387,7 @@ fn environment_only_cycle_cannot_exercise_operator_rights() {
         }
     });
     assert_eq!(
-        task::get_task_history(&fx.runtime, &mandate).unwrap(),
+        task::get_task_history(fx.runtime.stored(), &mandate).unwrap(),
         history
     );
 }
@@ -428,7 +430,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     fx.grant(&mandate, &["recover"]);
     let run = fx.cycle_run(&mandate, "authorized-recovery");
     fx.begin_cycle(&run, Utc::now());
-    let episode = task::get_task_history(&fx.runtime, &task)
+    let episode = task::get_task_history(fx.runtime.stored(), &task)
         .unwrap()
         .into_iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -491,7 +493,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     assert_eq!(still_open.state, DecisionRequestState::Open);
     assert!(still_open.resolution.is_none());
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -569,7 +571,7 @@ fn delivery_recovery_refuses_reversible_archive_but_allows_other_options() {
             },
         );
         fx.begin_cycle(&run, Utc::now());
-        let episode = task::get_task_history(&fx.runtime, &task)
+        let episode = task::get_task_history(fx.runtime.stored(), &task)
             .unwrap()
             .into_iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))

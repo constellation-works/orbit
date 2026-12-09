@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
@@ -25,6 +26,32 @@ pub use reference::{
 pub use workspace::WorkspaceFrictions;
 
 impl RuntimeKernel {
+    pub fn ensure_local_friction_resolution_permitted(&self, id: &str) -> Result<(), OrbitError> {
+        self.stored().ensure_local_friction_resolution_permitted(id)
+    }
+
+    /// Workspace tag names and descriptions used to advertise friction inputs.
+    pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
+        store_for(self.stored())?.tag_taxonomy()
+    }
+
+    pub fn ensure_friction_task_exists(&self, task_id: &str) -> Result<(), OrbitError> {
+        self.stored().ensure_friction_task_exists(task_id)
+    }
+
+    pub fn rehome_friction(
+        &self,
+        id: &str,
+        to_workspace: &str,
+        edits: Option<FrictionUpdateParams>,
+        applicability: Option<Vec<String>>,
+    ) -> Result<FrictionRehomeOutcome, OrbitError> {
+        self.stored()
+            .rehome_friction(id, to_workspace, edits, applicability)
+    }
+}
+
+impl Stored {
     /// Permit resolution of a replica's existing host-local friction corpus.
     ///
     /// Friction reads use this host's workspace partition, which can retain
@@ -33,18 +60,13 @@ impl RuntimeKernel {
     /// existing record, never add, reopen, or move one through this exception.
     /// Claimed workers still have to use their owner route.
     pub fn ensure_local_friction_resolution_permitted(&self, id: &str) -> Result<(), OrbitError> {
-        if !self.role().is_replica() {
+        if !self.base().role().is_replica() {
             return self.ensure_coordination_task_write_permitted();
         }
         store_for(self)?
             .show(id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Friction, id))?;
         Ok(())
-    }
-
-    /// Workspace tag names and descriptions used to advertise friction inputs.
-    pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
-        store_for(self)?.tag_taxonomy()
     }
 
     /// Refuse a `during_task` that names no task, so a typo cannot record
@@ -133,9 +155,9 @@ impl RuntimeKernel {
             })?;
         let owner = catalog.open(&target)?;
         owner.ensure_coordination_task_write_permitted()?;
-        let source_label = match self.workspace_runtime_binding() {
+        let source_label = match self.base().workspace_runtime_binding() {
             Some(binding) => binding.logical_workspace_id.clone(),
-            None => self.workspace_id()?,
+            None => self.base().workspace_id()?,
         };
         Ok(FrictionRehomeParams {
             target_workspace_id: owner.workspace_id()?,
@@ -148,14 +170,14 @@ impl RuntimeKernel {
 }
 
 /// Friction operations scoped to this runtime's workspace identity.
-pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitError> {
+pub fn store_for(runtime: &Stored) -> Result<WorkspaceFrictions, OrbitError> {
     let _span = tracing::trace_span!(
         target: "orbit.core.friction_store_open",
         "friction_store_open"
     )
     .entered();
     let store = runtime.sqlite_store()?;
-    let workspace_id = runtime.workspace_id()?;
+    let workspace_id = runtime.base().workspace_id()?;
     let files_root = files_root(runtime.base());
     prepare_workspace_frictions(&store, &workspace_id, &files_root)?;
     WorkspaceFrictions::open(store, workspace_id, files_root)
@@ -167,7 +189,7 @@ pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitErr
 /// `false` when legacy reports remain unimported, such as on a read-only
 /// store.
 pub fn prepare_partition(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     workspace_id: &str,
     files_root: &Path,
 ) -> Result<bool, OrbitError> {

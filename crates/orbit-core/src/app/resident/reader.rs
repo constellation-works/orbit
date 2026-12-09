@@ -451,14 +451,14 @@ impl ConsensusReader<'_> {
             // Order both task locks globally. The caller must still be live
             // when the answer commits in the requesting workspace.
             if mandate_id == task_id {
-                task::with_task_write_locked(rt, mandate_id, write)
+                task::with_task_write_locked(rt.stored(), mandate_id, write)
             } else if mandate_id < task_id.as_str() {
-                task::with_task_write_locked(rt, mandate_id, || {
-                    task::with_task_write_locked(&owner, &task_id, write)
+                task::with_task_write_locked(rt.stored(), mandate_id, || {
+                    task::with_task_write_locked(owner.stored(), &task_id, write)
                 })
             } else {
-                task::with_task_write_locked(&owner, &task_id, || {
-                    task::with_task_write_locked(rt, mandate_id, write)
+                task::with_task_write_locked(owner.stored(), &task_id, || {
+                    task::with_task_write_locked(rt.stored(), mandate_id, write)
                 })
             }
         };
@@ -480,14 +480,14 @@ impl ConsensusReader<'_> {
         cycle: &str,
     ) -> Result<(String, String), OrbitError> {
         let rt = self.0;
-        let task = task::get_task(rt, mandate_id)?;
-        let history = task::get_task_history(rt, mandate_id)?;
+        let task = task::get_task(rt.stored(), mandate_id)?;
+        let history = task::get_task_history(rt.stored(), mandate_id)?;
         let view = super::read::resident_view(rt, task, &history)?;
         let grant = super::due::cycle_grant(&history, cycle)
             .filter(|grant| !grant.observe_only)
             .ok_or_else(bad_cycle)?;
         if view.state().0 != ResidentMandateState::Active
-            || !super::guard::live_cycle_home_grant_local(rt, &grant.run_id)
+            || !super::guard::live_cycle_home_grant_local(rt.stored(), &grant.run_id)
                 .is_some_and(|(_, live)| live.cycle == cycle)
         {
             return Err(bad_cycle());
@@ -506,7 +506,7 @@ impl ConsensusReader<'_> {
     }
 
     pub(super) fn model_family(&self, run_id: &str) -> Option<String> {
-        let run = crate::app::run::show_job_run_observed(self.0, run_id).ok()?;
+        let run = crate::app::run::show_job_run_observed(self.0.stored(), run_id).ok()?;
         orbit_types::identity::infer_agent_family_from_model(run.crew_model.as_deref()?)
     }
 

@@ -9,8 +9,8 @@ use serde_json::Value;
 
 use super::super::audit::record_lease_audit_event;
 use super::operation::show;
-use crate::RuntimeKernel;
 use crate::base::config::lease_policy::{lower_priority, parse_priority, priority_rank};
+use crate::stored::Stored;
 
 /// Active (granted or queued) leases one lease-token principal may have in a
 /// workspace. Counted from the owner's lease rows by principal, so a new
@@ -57,7 +57,7 @@ pub struct LeaseTokenGrant {
 /// refused or failed, with the principal, token id, client address and
 /// outcome in `payload`; the operation's own rows are written as usual.
 pub fn record_lease_intake_audit(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     operation: &str,
     lease_id: Option<&str>,
     status: AuditEventStatus,
@@ -88,13 +88,13 @@ pub(super) fn ensure_token_selector_count(count: usize) -> Result<(), OrbitError
 /// Refuse a renewal or expansion of a lease whose mode or priority exceeds
 /// the calling token or its class policy, leaving the lease unchanged.
 pub(super) fn ensure_token_covers_lease(
-    runtime: &RuntimeKernel,
+    runtime: &Stored,
     input: &Value,
     grant: &LeaseTokenGrant,
 ) -> Result<(), OrbitError> {
     let found = show(runtime, input.clone())?;
     let lease = &found["lease"];
-    let policy = runtime.lease_policy();
+    let policy = runtime.base().lease_policy();
     let ceiling = lower_priority(
         policy.max_priority(grant.principal_class),
         grant.max_priority,

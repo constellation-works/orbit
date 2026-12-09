@@ -47,6 +47,7 @@ use crate::OrbitRuntime;
 use crate::app::run::AutoDrainRequest;
 use crate::app::run::CompletionPolicy;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The keeper's identity: the routine name its drains' trigger records and
 /// the actor its submissions and audit events carry.
@@ -166,9 +167,16 @@ pub(crate) fn run_standing_drain_keeper_tick(
             reason: "not_owner",
         }));
     }
-    let intent = crate::app::run::workspace_drain_intent(rt)?;
-    if let Some(reason) = standing_drain_keeper_skip(rt, &settings, intent.as_ref(), now)? {
-        record_keeper_skip(rt, reason, &settings, AuditEventStatus::Success, None);
+    let intent = crate::app::run::workspace_drain_intent(rt.stored())?;
+    if let Some(reason) = standing_drain_keeper_skip(rt.stored(), &settings, intent.as_ref(), now)?
+    {
+        record_keeper_skip(
+            rt.stored(),
+            reason,
+            &settings,
+            AuditEventStatus::Success,
+            None,
+        );
         return Ok(Some(KeeperDecision::Skipped { reason }));
     }
     let completion = if settings.complete {
@@ -194,7 +202,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
             let mut arguments = keeper_flags_json(&settings);
             arguments["run_id"] = json!(invoke.run_id);
             record_keeper_audit(
-                rt,
+                rt.stored(),
                 KEEPER_SUBMIT_AUDIT,
                 Some(&invoke.run_id),
                 AuditEventStatus::Success,
@@ -207,7 +215,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
         }
         Err(error) => {
             record_keeper_skip(
-                rt,
+                rt.stored(),
                 "submit_refused",
                 &settings,
                 AuditEventStatus::Failure,
@@ -220,7 +228,7 @@ pub(crate) fn run_standing_drain_keeper_tick(
 
 /// Why the keeper would not submit now, or `None` when it would.
 fn standing_drain_keeper_skip(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     settings: &StandingDrainSettings,
     intent: Option<&DrainIntentRecord>,
     now: DateTime<Utc>,
@@ -271,7 +279,7 @@ fn standing_drain_keeper_skip(
 }
 
 /// Whether a `backlog` or `proposed` task is waiting.
-pub(crate) fn standing_drain_work_waiting(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
+pub(crate) fn standing_drain_work_waiting(rt: &Stored) -> Result<bool, OrbitError> {
     Ok(task::list_task_metadata(rt)?
         .iter()
         .any(|task| matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed)))
@@ -287,7 +295,7 @@ pub(crate) fn standing_drain_work_waiting(rt: &OrbitRuntime) -> Result<bool, Orb
 /// the last hand start is not visible, so only the last hour is read and
 /// failures from before a pause cannot reopen a breaker a start closed.
 pub(crate) fn standing_drain_keeper_breaker(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     settings: &StandingDrainSettings,
     intent: Option<&DrainIntentRecord>,
     now: DateTime<Utc>,
@@ -364,24 +372,24 @@ pub fn standing_drain_keeper_view(
             last_decision: None,
         });
     }
-    let intent = crate::app::run::workspace_drain_intent(rt)?;
+    let intent = crate::app::run::workspace_drain_intent(rt.stored())?;
     Ok(StandingDrainKeeperView {
         settings,
         breaker: Some(standing_drain_keeper_breaker(
-            rt,
+            rt.stored(),
             &settings,
             intent.as_ref(),
             Utc::now(),
         )?),
-        last_decision: standing_drain_keeper_last_decision(rt)?,
+        last_decision: standing_drain_keeper_last_decision(rt.stored())?,
     })
 }
 
 /// The newer of the keeper's last submission and last skip.
 fn standing_drain_keeper_last_decision(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<Option<KeeperLastDecision>, OrbitError> {
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let snapshot = rt.stores().host_store().read()?;
     let audit = snapshot.audit_event();
     let latest = |tool: &str| {
@@ -418,7 +426,7 @@ fn standing_drain_keeper_last_decision(
 /// same reason (a refused submission included), so an unchanged reason
 /// writes one row rather than one per tick.
 fn record_keeper_skip(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     reason: &'static str,
     settings: &StandingDrainSettings,
     status: AuditEventStatus,
@@ -439,7 +447,7 @@ fn record_keeper_skip(
 }
 
 fn record_keeper_audit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     tool: &str,
     run_id: Option<&str>,
     status: AuditEventStatus,

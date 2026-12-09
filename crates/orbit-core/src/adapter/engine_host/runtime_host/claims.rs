@@ -6,6 +6,7 @@ use orbit_types::task::{ContextWideningStep, Task, TaskStatus};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 pub(super) fn admit_task_for_workflow(
     runtime: &OrbitRuntime,
@@ -19,7 +20,7 @@ pub(super) fn admit_task_for_workflow(
                  requested '{task_id}'"
             )));
         }
-        let task: Task = task::get_task(runtime, task_id)?;
+        let task: Task = task::get_task(runtime.stored(), task_id)?;
         if task.status != TaskStatus::InProgress {
             return Err(OrbitError::PolicyDenied(format!(
                 "claimed task '{task_id}' is '{}' on the owner; only an admitted \
@@ -39,8 +40,8 @@ pub(super) fn update_task_from_activity(
 ) -> Result<Task, OrbitError> {
     if let Some(owner) = runtime.run().claim_owner() {
         if update.status == TaskStatus::Done {
-            let task = task::get_task(runtime, task_id)?;
-            crate::app::task::ensure_post_deploy_criteria_met(runtime, &task)?;
+            let task = task::get_task(runtime.stored(), task_id)?;
+            crate::app::task::ensure_post_deploy_criteria_met(runtime.stored(), &task)?;
             crate::app::task::ensure_completion_run_stopped(
                 runtime,
                 &task,
@@ -57,7 +58,7 @@ pub(super) fn update_task_from_activity(
                 ..Default::default()
             }
         }))?;
-        return task::get_task(runtime, task_id);
+        return task::get_task(runtime.stored(), task_id);
     }
     task::update_task_from_activity(runtime, task_id, update)
 }
@@ -118,7 +119,7 @@ pub(super) fn record_claim_handoff(
 }
 
 pub(super) fn kept_claim_candidate(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
 ) -> Result<Option<orbit_store::contract::KeptClaimCandidate>, OrbitError> {
     // Without an identity this host is no machine a candidate lives on,
@@ -130,7 +131,7 @@ pub(super) fn kept_claim_candidate(
 }
 
 pub(super) fn widen_task_context_files(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     task_id: &str,
     run_id: &str,
     step: ContextWideningStep,
@@ -139,7 +140,7 @@ pub(super) fn widen_task_context_files(
 ) -> Result<Vec<String>, OrbitError> {
     // A claimed leaf cannot write the owner's task; the owner widens the
     // declaration when it accepts the handoff.
-    if runtime.stored().task().held_by_owner() {
+    if runtime.task().held_by_owner() {
         return Ok(Vec::new());
     }
     task::widen_context_files_for_paths(runtime, task_id, run_id, step, activity, paths)
@@ -163,7 +164,7 @@ pub(super) fn insert_job_run(
 }
 
 pub(super) fn mark_job_run_running(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     started_at: chrono::DateTime<chrono::Utc>,
     pid: u32,
@@ -175,7 +176,7 @@ pub(super) fn mark_job_run_running(
 }
 
 pub(super) fn complete_job_run_step(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     params: &orbit_store::contract::JobRunStepParams,
 ) -> Result<bool, OrbitError> {
@@ -217,14 +218,14 @@ pub(super) fn get_job_run(
 }
 
 pub(super) fn read_run_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
     runtime.stores().jobs().read_run_state(run_id)
 }
 
 pub(super) fn write_run_state(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     run_id: &str,
     state: &orbit_types::workflow::PipelineState,
 ) -> Result<(), OrbitError> {

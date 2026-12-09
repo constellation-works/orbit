@@ -24,6 +24,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::unsettled_claim_reason;
 use crate::app::task::{TaskPublicationPort, TaskReviewPort};
+use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
 /// A task that may settle, with the PRs that may have delivered it.
@@ -138,7 +139,7 @@ pub(super) type SettlementClaimsCache = Option<Option<Vec<ClaimInspection>>>;
 
 /// The branch the task's own delivery targets: the base its linked run
 /// was submitted against, else the workspace base branch.
-pub(crate) fn delivery_target_branch(rt: &OrbitRuntime, task: &Task) -> String {
+pub(crate) fn delivery_target_branch(rt: &Stored, task: &Task) -> String {
     task.job_run_id
         .as_deref()
         .filter(|_| rt.task_run_is_local(task))
@@ -151,13 +152,13 @@ pub(crate) fn delivery_target_branch(rt: &OrbitRuntime, task: &Task) -> String {
                 .filter(|branch| !branch.is_empty())
                 .map(str::to_string)
         })
-        .unwrap_or_else(|| rt.workspace_base_branch().to_string())
+        .unwrap_or_else(|| rt.base().workspace_base_branch().to_string())
 }
 
 /// The pass-shared ledger, reading it on first use. `None` when the
 /// ledger cannot be read; callers keep their own failure semantics.
 fn settlement_claims<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     cache: &'a mut SettlementClaimsCache,
 ) -> Option<&'a [ClaimInspection]> {
     if cache.is_none() {
@@ -179,7 +180,7 @@ pub(super) fn settlement_candidate(
 /// `task` as a refresh candidate (held/blocked or review delivery PR with
 /// no live run or active claim owning it), or why it cannot be refreshed.
 pub(super) fn refresh_candidate(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: Task,
     carried: &BTreeSet<String>,
 ) -> Result<Candidate, String> {
@@ -276,7 +277,7 @@ fn load_unsettled_handoff_state(
 /// unapproved handoff with no live landing job owning it; `None` when it
 /// has no unsettled claim; or why a live claim refuses refresh.
 fn refresh_handoff_with_claims(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     claims: Option<&[ClaimInspection]>,
 ) -> Result<Option<RevokedHandoff>, String> {
@@ -353,7 +354,7 @@ pub(super) fn settlement_candidate_with_claims(
     } else {
         None
     };
-    if let Some(live) = task::live_task_run(rt, &task) {
+    if let Some(live) = task::live_task_run(rt.stored(), &task) {
         return Err(format!("{live}; that run lands or fails the task itself"));
     }
     if carried.contains(&task.id) {
@@ -362,13 +363,13 @@ pub(super) fn settlement_candidate_with_claims(
                 .to_string(),
         );
     }
-    let claims = settlement_claims(rt, claims_cache);
+    let claims = settlement_claims(rt.stored(), claims_cache);
     if matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_)))
         && let Some(claim) = task::unsettled_task_claim_with_claims(&task, claims)?
     {
         return Err(unsettled_claim_reason(&claim));
     }
-    let revoked = revoked_handoff_with_claims(rt, &task, claims)?;
+    let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
     if let Some(owed) = settlement_hold(rt, &task.id, task.status, revoked.as_ref()) {
         return Err(owed);
     }
@@ -378,7 +379,7 @@ pub(super) fn settlement_candidate_with_claims(
 /// The task's unsettled claim as a stopped or revoked handoff that may
 /// settle, `None` when it has no unsettled claim, or why its claim refuses.
 fn revoked_handoff_with_claims(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     claims: Option<&[ClaimInspection]>,
 ) -> Result<Option<RevokedHandoff>, String> {
@@ -537,7 +538,7 @@ pub(super) fn settlement_authors(rt: &OrbitRuntime, repo_root: &std::path::Path)
 
 /// Every PR Orbit recorded for `task`, whether or not it may settle: those
 /// on the task and those its accepted handoffs and kept claims delivered.
-pub(super) fn recorded_pull_requests(rt: &OrbitRuntime, task: &Task) -> BTreeSet<u64> {
+pub(super) fn recorded_pull_requests(rt: &Stored, task: &Task) -> BTreeSet<u64> {
     let claims = rt
         .stores()
         .tasks()
@@ -558,7 +559,7 @@ pub(super) fn recorded_pull_requests(rt: &OrbitRuntime, task: &Task) -> BTreeSet
 
 /// Whether a PR of `author` into `base` may deliver the candidate.
 pub(super) fn delivers_candidate(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     candidate: &Candidate,
     number: u64,
     author: &str,
@@ -602,7 +603,7 @@ pub(super) fn delivery_merge(
         candidate.backlog_delivery,
         Some(BacklogDelivery::OwnerPublication(_))
     ) {
-        let task = task::get_task(rt, &task.id)?;
+        let task = task::get_task(rt.stored(), &task.id)?;
         let Some(owner_revision) = owner_publication_revision(rt, &task)? else {
             return Ok(None);
         };
@@ -700,7 +701,7 @@ pub(super) fn delivery_merge(
                 authors.get_or_init(|| settlement_authors(rt, &rt.paths().repo_root))
             };
             delivers_candidate(
-                rt,
+                rt.stored(),
                 candidate,
                 merged.pull.number,
                 &merged.pull.author,
@@ -786,11 +787,11 @@ pub(super) fn settlement_hold(
     status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
 ) -> Option<String> {
-    let task = match task::get_task(rt, task_id) {
+    let task = match task::get_task(rt.stored(), task_id) {
         Ok(task) => task,
         Err(error) => return Some(error.to_string()),
     };
-    if let Err(error) = crate::app::task::ensure_post_deploy_criteria_met(rt, &task) {
+    if let Err(error) = crate::app::task::ensure_post_deploy_criteria_met(rt.stored(), &task) {
         return Some(error.to_string());
     }
     let blocked_recovery =
@@ -800,7 +801,7 @@ pub(super) fn settlement_hold(
                 || task::handoff_receipt(rt, &task).ok().flatten().is_some(),
             local_backlog_refusal: task::requeue::backlog_return_refused_locally(rt, &task),
         });
-    match task::get_task_history(rt, task_id) {
+    match task::get_task_history(rt.stored(), task_id) {
         Ok(history) => unmet_criteria_hold(
             &history,
             &task.id,

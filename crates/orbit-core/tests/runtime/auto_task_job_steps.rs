@@ -112,7 +112,7 @@ fn add_auto_task(runtime: &OrbitRuntime, name: &str) {
 fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
     let runtime = runtime_with_job("release-readiness", READINESS);
     add_auto_task(&runtime, "full-qa-sweep");
-    let tasks_before = task::list_tasks(&runtime).unwrap().len();
+    let tasks_before = task::list_tasks(runtime.stored()).unwrap().len();
 
     let entry =
         orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness").unwrap();
@@ -170,7 +170,7 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
         "a refused submission must record no run"
     );
     assert_eq!(
-        task::list_tasks(&runtime).unwrap().len(),
+        task::list_tasks(runtime.stored()).unwrap().len(),
         tasks_before,
         "explain and a refused submission mint no task"
     );
@@ -446,7 +446,7 @@ fn receipts_respect_step_expiry_after_downtime() {
             None,
         )
         .unwrap();
-        let result = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
+        let result = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
             .unwrap()
             .auto_task
@@ -709,7 +709,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         // Implementation mints now await approval. Keep the continuation
         // admission checks below focused on an approved child.
         assert_eq!(
-            task::get_task(&runtime, &task_id).unwrap().status,
+            task::get_task(runtime.stored(), &task_id).unwrap().status,
             TaskStatus::Proposed
         );
         task::update_task_as_human(
@@ -722,8 +722,8 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             "fixture-operator".into(),
         )
         .expect("approve the minted child before resume admission");
-        let history = task::get_task_history(&runtime, &task_id).unwrap();
-        let original = orbit_core::app::run::read_run_state(&runtime, &source.run_id)
+        let history = task::get_task_history(runtime.stored(), &task_id).unwrap();
+        let original = orbit_core::app::run::read_run_state(runtime.stored(), &source.run_id)
             .unwrap()
             .unwrap()
             .auto_task
@@ -779,7 +779,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         jobs.mark_job_run_running(&resumed.run_id, Utc::now(), pid)
             .unwrap();
         owned_workers.push((runtime.clone(), resumed.run_id.clone(), socket, pid));
-        let seeded = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
+        let seeded = orbit_core::app::run::read_run_state(runtime.stored(), &resumed.run_id)
             .unwrap()
             .unwrap()
             .auto_task
@@ -788,7 +788,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             seeded, original,
             "resume preserves the binding and both wait clocks"
         );
-        assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
+        assert_eq!(task::list_tasks(runtime.stored()).unwrap().len(), 1);
         let AutoTaskAdmission::Bound {
             task_id: rebound,
             minted: true,
@@ -803,7 +803,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         };
         assert_eq!(rebound, task_id);
         // A retry link alone cannot authorize a reset obligation.
-        let saved = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
+        let saved = orbit_core::app::run::read_run_state(runtime.stored(), &resumed.run_id)
             .unwrap()
             .unwrap();
         let mut changed = saved.clone();
@@ -852,8 +852,8 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             }
             _ => assert_eq!(pull("after-resume").receipt.claim.unwrap().task_id, task_id),
         }
-        assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
-        let after = task::get_task_history(&runtime, &task_id).unwrap();
+        assert_eq!(task::list_tasks(runtime.stored()).unwrap().len(), 1);
+        let after = task::get_task_history(runtime.stored(), &task_id).unwrap();
         assert_eq!(after[0], history[0], "creation provenance stays immutable");
         jobs.finalize_job_run(&resumed.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();

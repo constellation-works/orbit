@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// The page size of a listing that includes a closed state when the caller
 /// names none.
@@ -451,7 +452,7 @@ pub(crate) fn decision_projection_key(rt: &OrbitRuntime) -> String {
     )
 }
 
-pub(crate) fn record_decision_snapshots(rt: &OrbitRuntime, records: &[TaskDecisionSnapshot]) {
+pub(crate) fn record_decision_snapshots(rt: &Stored, records: &[TaskDecisionSnapshot]) {
     if !records.is_empty()
         && let Err(error) = rt.stores().tasks().record_task_decision_snapshots(records)
     {
@@ -516,13 +517,13 @@ fn scan_decision_projections(
     } = scan;
     let ids: Vec<String> = match task_id {
         Some(task_id) => vec![task_id.to_string()],
-        None => decision_scan_task_ids(rt)?,
+        None => decision_scan_task_ids(rt.stored())?,
     };
     // Proofs are per partition and cover the whole bundle, including
     // terminal tasks. Only clean, closed projections can skip a read.
     let use_cache = task_id.is_none() && !rt.stored().task().held_by_owner();
     let stamps = if use_cache {
-        task::task_bundle_stamps(rt, &ids)
+        task::task_bundle_stamps(rt.stored(), &ids)
     } else {
         Default::default()
     };
@@ -606,7 +607,7 @@ fn scan_decision_projections(
             listing.requests.push(ScannedDecision { request, history });
         }
     }
-    record_decision_snapshots(rt, &observed);
+    record_decision_snapshots(rt.stored(), &observed);
     listing.requests.sort_by(|a, b| {
         (a.request.raised_at, &a.request.id).cmp(&(b.request.raised_at, &b.request.id))
     });
@@ -619,9 +620,9 @@ fn scan_decision_projections(
 /// scan's whole-bundle proofs and reads supply freshness and validation,
 /// without a second envelope-index freshness pass. Other backends fall
 /// back to metadata, as do workers whose reads must route through the owner.
-fn decision_scan_task_ids(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    if !rt.stored().task().held_by_owner() {
-        if !rt.stored().task().reads_visible() {
+fn decision_scan_task_ids(rt: &Stored) -> Result<Vec<String>, OrbitError> {
+    if !rt.task().held_by_owner() {
+        if !rt.task().reads_visible() {
             return Ok(Vec::new());
         }
         if let Some(ids) = rt.stores().tasks().registered_task_bundle_ids()? {

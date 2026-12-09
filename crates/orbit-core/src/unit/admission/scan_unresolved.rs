@@ -10,9 +10,9 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
+use crate::runtime::Stored;
 
 const WAKE_TASK_STATUSES: [TaskStatus; 3] = [
     TaskStatus::Proposed,
@@ -23,7 +23,7 @@ const WAKE_TASK_STATUSES: [TaskStatus; 3] = [
 const WAKE_RUN_STATES: [JobRunState; 2] = [JobRunState::Failed, JobRunState::Timeout];
 
 pub(crate) fn scan_unresolved_work(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -69,21 +69,20 @@ pub(crate) fn scan_unresolved_work(
     }
     run_ids.sort();
 
-    let mut check_later_ids: Vec<String> =
-        orbit_store::FileStore::workspace_session_log_store(runtime.paths().orbit_dir.clone())
-            .read()
-            .session_log()
-            .list(SessionLogFilter {
-                kind: Some(SessionLogKind::CheckLater),
-                unresolved_only: true,
-                ..SessionLogFilter::default()
-            })
-            .map_err(|err| {
-                DispatchError::action_failed(action, format!("list session log: {err}"))
-            })?
-            .into_iter()
-            .map(|entry| entry.id)
-            .collect();
+    let mut check_later_ids: Vec<String> = orbit_store::FileStore::workspace_session_log_store(
+        runtime.base().paths().orbit_dir.clone(),
+    )
+    .read()
+    .session_log()
+    .list(SessionLogFilter {
+        kind: Some(SessionLogKind::CheckLater),
+        unresolved_only: true,
+        ..SessionLogFilter::default()
+    })
+    .map_err(|err| DispatchError::action_failed(action, format!("list session log: {err}")))?
+    .into_iter()
+    .map(|entry| entry.id)
+    .collect();
     check_later_ids.sort();
 
     let empty = task_ids.is_empty() && run_ids.is_empty() && check_later_ids.is_empty();

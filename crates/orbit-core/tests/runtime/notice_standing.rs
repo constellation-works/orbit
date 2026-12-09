@@ -98,7 +98,7 @@ impl Fixture {
 
     fn routine_state(&self) -> orbit_types::workflow::automation::AutomationState {
         let consumer = consumer_key(
-            &self.automation_runtime(),
+            self.automation_runtime().stored(),
             "routine",
             "notice-standing-fixture",
         )

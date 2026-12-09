@@ -20,6 +20,7 @@ use crate::app::port::ResidentRoutineStatus;
 use crate::app::task;
 use crate::app::task::decision_request_json;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// Judge mandate bytes the way every mandate read does: the
 /// `resident.mandate/v1` field rules, a configured crew, and for a seated
@@ -62,7 +63,7 @@ pub(crate) fn resident_cycle_routine_disabled(rt: &OrbitRuntime) -> Option<Strin
 /// recently, because no cycle will ever fire for it until the routine
 /// is enabled or the mandate is stopped.
 pub(crate) fn resident_stall_of(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     view: &ResidentView,
     now: chrono::DateTime<chrono::Utc>,
     cycle_routine_disabled: Option<&str>,
@@ -172,7 +173,7 @@ pub(crate) fn resident_stall_in(
 /// of its notice, when it was last posted, when it lapses, and `stale`
 /// once it has lapsed or been closed. `null` before the first line, or
 /// when the notices cannot be read.
-fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
+fn resident_status_line_json(rt: &Stored, task_id: &str) -> Value {
     match crate::app::notice::resident_status_line(rt, task_id) {
         Ok(Some(notice)) => status_line_notice_json(&notice),
         Ok(None) => Value::Null,
@@ -191,7 +192,7 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
     super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let target = task_id.trim();
     let now = chrono::Utc::now();
-    let row = match task::get_task_row(rt, target) {
+    let row = match task::get_task_row(rt.stored(), target) {
         Ok(row) => row,
         Err(error @ (OrbitError::NotFound { .. } | OrbitError::InvalidInput(_))) => {
             if let Some((seat_rt, seat, settings)) =
@@ -216,7 +217,7 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
         now,
         cycle_routine_disabled.as_deref(),
     );
-    let status_line = resident_status_line_json(rt, &view.task.id);
+    let status_line = resident_status_line_json(rt.stored(), &view.task.id);
     let mut shown = resident_show_json(
         &view,
         &row.comments,
@@ -263,7 +264,7 @@ pub fn list_resident_mandate_cards(
     let now = chrono::Utc::now();
     let cycle_routine_disabled = ResidentRoutineStatus(rt).disabled_resident_cycle_for_cards();
     let mut tasks: Vec<Task> = Vec::new();
-    for task in list_resident_task_metadata(rt)? {
+    for task in list_resident_task_metadata(rt.stored())? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
             continue;
         }
@@ -274,7 +275,7 @@ pub fn list_resident_mandate_cards(
     }
     let ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
     let status_lines =
-        crate::app::notice::resident_status_lines(rt, &ids).unwrap_or_else(|error| {
+        crate::app::notice::resident_status_lines(rt.stored(), &ids).unwrap_or_else(|error| {
             tracing::warn!(%error, "resident cards could not read status lines");
             Default::default()
         });
@@ -289,7 +290,7 @@ pub fn list_resident_mandate_cards(
         BTreeMap::new();
     for task in tasks {
         let task_id = task.id.clone();
-        let row = match task::get_task_row(rt, &task_id) {
+        let row = match task::get_task_row(rt.stored(), &task_id) {
             Ok(row) => row,
             Err(error) => {
                 tracing::warn!(%error, %task_id, "resident card skipped an unreadable mandate");
@@ -387,7 +388,7 @@ pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
         return;
     };
     let open_decisions = card_open_decisions(rt, &task_id, shown);
-    let cycle_authority = card_cycle_authority(rt, &task_id, shown);
+    let cycle_authority = card_cycle_authority(rt.stored(), &task_id, shown);
     shown["open_decisions"] = open_decisions;
     shown["cycle_authority"] = cycle_authority;
 }
@@ -424,7 +425,7 @@ fn card_open_decisions(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value
 
 /// The single card's `cycle_authority`. The history is read only when the
 /// card names a cycle; a failed read is `null`.
-fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value {
+fn card_cycle_authority(rt: &Stored, task_id: &str, shown: &Value) -> Value {
     if card_cycle_target(shown).is_none() {
         return Value::Null;
     }
@@ -441,7 +442,7 @@ fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Valu
 /// index by tag. On a large workspace the full metadata listing was
 /// most of a resident list read (ORB-26324), and only the mandates are
 /// needed. Callers still keep only the exact tag.
-pub(super) fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub(super) fn list_resident_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
     task::list_task_metadata_with_any_tag(rt, &BTreeSet::from([RESIDENT_TAG.to_string()]))
 }
 
@@ -453,14 +454,14 @@ pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<
     let now = chrono::Utc::now();
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut rows = Vec::new();
-    for task in list_resident_task_metadata(rt)? {
+    for task in list_resident_task_metadata(rt.stored())? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
             continue;
         }
         if !include_ended && resident_mandate_ended(task.status) {
             continue;
         }
-        let row = task::get_task_row(rt, &task.id)?;
+        let row = task::get_task_row(rt.stored(), &task.id)?;
         let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
         if view.mandate.is_err() {
             continue;

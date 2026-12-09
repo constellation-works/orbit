@@ -28,7 +28,7 @@ pub(super) fn publish_certificate(
         // [ORB-15130] A before-landing comment states the PR and the status
         // the store holds when it is written, not the before-PR template.
         let delivery = if landing {
-            let current = crate::app::task::get_task(runtime, &task.id)?;
+            let current = crate::app::task::get_task(runtime.stored(), &task.id)?;
             let merged = super::external_merge::merged_outside_orbit(runtime, context, &current);
             Delivery::before_landing(&current, merged)
         } else {
@@ -43,7 +43,8 @@ pub(super) fn publish_certificate(
                 ReviewSettlementGate::BeforePr
             },
         );
-        let current = crate::app::task::get_task_artifact(runtime, &task.id, REVIEW_GATE_ARTIFACT)?;
+        let current =
+            crate::app::task::get_task_artifact(runtime.stored(), &task.id, REVIEW_GATE_ARTIFACT)?;
         let current_matches = current
             .as_ref()
             .is_some_and(|artifact| artifact.content == certificate_bytes);
@@ -70,8 +71,8 @@ pub(super) fn publish_certificate(
         // The status line may differ on a replay, so a comment already
         // posted for this attempt and verdict counts as disclosed.
         let disclosed = task::recorded_review_settlements(
-            &crate::app::task::get_task_history(runtime, &task.id)?,
-            &crate::app::task::get_task_comments(runtime, &task.id)?,
+            &crate::app::task::get_task_history(runtime.stored(), &task.id)?,
+            &crate::app::task::get_task_comments(runtime.stored(), &task.id)?,
         )
         .iter()
         .any(|(_, held)| held.same_publication(&settlement));

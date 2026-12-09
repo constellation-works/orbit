@@ -104,7 +104,7 @@ fn a_newer_full_review_chore_never_shadows_an_older_minted_sweep() {
     // Control: without the provenance tag the newest full-review chore wins.
     let unmarked = precondition(&["code-review", "no-diff-expected"], &[]);
     assert_eq!(
-        newest_completed_sweep(&runtime, &unmarked)
+        newest_completed_sweep(runtime.stored(), &unmarked)
             .expect("selection")
             .map(|task| task.id.to_string()),
         Some(full_code_review),
@@ -112,7 +112,7 @@ fn a_newer_full_review_chore_never_shadows_an_older_minted_sweep() {
     );
 
     assert_eq!(
-        newest_completed_sweep(&runtime, &shipped)
+        newest_completed_sweep(runtime.stored(), &shipped)
             .expect("selection")
             .map(|task| task.id.to_string()),
         Some(sweep)

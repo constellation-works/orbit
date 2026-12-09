@@ -10,6 +10,7 @@ use orbit_types::tool::WorkerInvocation;
 use std::path::PathBuf;
 
 use super::{Base, OrbitRuntime};
+use crate::runtime::Stored;
 
 // These kernel methods share a name with a method of a trait this crate
 // implements for `OrbitRuntime` (`RuntimeHost`, `PipelineRunHost`). Method
@@ -24,10 +25,10 @@ pub fn host_os(rt: &Base) -> Option<HostOs> {
 }
 
 pub fn invocation_records(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: InvocationQuery,
 ) -> Result<Vec<InvocationRecord>, OrbitError> {
-    rt.kernel.invocation_records(filter)
+    rt.invocation_records(filter)
 }
 
 pub fn pr_config(rt: &Base) -> &orbit_engine::PrConfig {
@@ -39,10 +40,10 @@ pub fn record_event(rt: &Base, event: OrbitEvent) -> Result<(), OrbitError> {
 }
 
 pub fn record_provider_limit(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     observation: &ProviderLimitObservation,
 ) -> Result<bool, OrbitError> {
-    rt.kernel.record_provider_limit(observation)
+    rt.record_provider_limit(observation)
 }
 
 pub fn review_baseline_commands(rt: &Base) -> &[String] {
@@ -57,8 +58,8 @@ pub fn worker_invocation(rt: &OrbitRuntime) -> Option<&WorkerInvocation> {
 }
 
 pub fn list_v2_audit_events(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     filter: orbit_store::V2AuditEventFilter,
 ) -> Result<Vec<orbit_store::V2AuditEventRow>, OrbitError> {
-    rt.kernel.list_v2_audit_events(filter)
+    rt.list_v2_audit_events(filter)
 }

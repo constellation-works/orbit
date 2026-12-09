@@ -40,7 +40,7 @@ impl JobAdmissionPort for JobPort<'_> {
         &self,
         task_ids: &BTreeSet<String>,
     ) -> (Vec<Value>, Option<String>) {
-        let claim_holders = ClaimHolders::read(self.0);
+        let claim_holders = ClaimHolders::read(self.0.stored());
         (
             claim_holders.json_for(task_ids.iter().map(String::as_str)),
             claim_holders.detail_for(task_ids.iter().map(String::as_str)),
@@ -52,7 +52,7 @@ impl JobAdmissionPort for JobPort<'_> {
     }
 
     fn lock_conflict_gate(&self, conflicts: &[TaskLockConflict]) -> String {
-        backlog_exclusion::lock_conflict_gate(self.0, conflicts)
+        backlog_exclusion::lock_conflict_gate(self.0.stored(), conflicts)
     }
 
     fn record_readiness_override(
@@ -61,6 +61,6 @@ impl JobAdmissionPort for JobPort<'_> {
         gates: &[String],
         actor: &str,
     ) -> Result<(), OrbitError> {
-        backlog_exclusion::record_readiness_override(self.0, task_id, gates, actor)
+        backlog_exclusion::record_readiness_override(self.0.stored(), task_id, gates, actor)
     }
 }

@@ -244,7 +244,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
         let writer = scope.spawn(|| {
             started_tx.send(()).expect("writer admission rendezvous");
             let outcome = if restoring {
-                orbit_core::app::auto_task::auto_task_restore(&runtime, name)
+                orbit_core::app::auto_task::auto_task_restore(runtime.stored(), name)
                     .map(|definition| assert!(!definition.enabled))
             } else {
                 orbit_core::app::auto_task::auto_task_delete(&runtime, delete_params())

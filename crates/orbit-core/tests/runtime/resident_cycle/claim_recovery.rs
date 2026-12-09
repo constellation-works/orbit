@@ -32,7 +32,7 @@ fn recover_claim(fx: &Fixture, workspace: &str, status: &str) -> Result<Value, S
 
 #[cfg(unix)]
 fn recover_claim_rows(fx: &Fixture, mandate: &str) -> Vec<ResidentActionRow> {
-    task::get_task_history(&fx.runtime, mandate)
+    task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -255,13 +255,15 @@ fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
         assert!(error.contains("mutation_mismatch"), "{error}");
     });
     assert_eq!(
-        task::get_task(&fx.runtime, &abandoned).unwrap().status,
+        task::get_task(fx.runtime.stored(), &abandoned)
+            .unwrap()
+            .status,
         orbit_types::task::TaskStatus::Blocked
     );
 
     // The recovery reason names the mandate and cycle on the task itself.
     let scope = format!("resident:{mandate}:rcy-{run}");
-    let named = task::get_task_history(&fx.runtime, &abandoned)
+    let named = task::get_task_history(fx.runtime.stored(), &abandoned)
         .unwrap()
         .iter()
         .any(|entry| {

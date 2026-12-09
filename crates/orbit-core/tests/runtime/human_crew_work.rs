@@ -180,14 +180,14 @@ fn an_agent_cannot_close_a_human_crew_task_and_an_operator_can() {
         "{refusal}"
     );
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Review
     );
 
     fx.update(json!({ "id": task, "status": "done" }))
         .expect("the operator closes it");
     assert_eq!(
-        task::get_task(&fx.runtime, &task).unwrap().status,
+        task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -230,7 +230,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
         let refusal = attempt.expect_err("the tool surface keeps the lifecycle");
         assert!(refusal.to_string().contains(expected), "{refusal}");
         assert_eq!(
-            task::get_task(&fx.runtime, &task).unwrap().status,
+            task::get_task(fx.runtime.stored(), &task).unwrap().status,
             TaskStatus::Proposed
         );
     }
@@ -239,7 +239,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
         .operator_status(&task, TaskStatus::Done)
         .expect("the operator closes a proposed human-crew task directly");
     assert_eq!(done.status, TaskStatus::Done);
-    let history = task::get_task_history(&fx.runtime, &task).unwrap();
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -301,7 +301,7 @@ fn the_task_pilot_never_assesses_a_human_crew_task() {
     assert_eq!(refusal.code(), "task_pilot_human_crew");
     // Nothing was recorded on the task: no assessment, warning or hold.
     assert!(
-        task::get_task_comments(&fx.runtime, &human)
+        task::get_task_comments(fx.runtime.stored(), &human)
             .unwrap()
             .is_empty()
     );
@@ -328,7 +328,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         )
         .unwrap();
     orbit_core::app::run::write_run_state(
-        &fx.runtime,
+        fx.runtime.stored(),
         &drain.run_id,
         &PipelineState::new(
             drain.run_id.clone(),
@@ -362,7 +362,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         .expect("the human task is reported as excluded");
     assert_eq!(held["reason"], "human_crew", "{held}");
     assert!(
-        task::get_task_history(&fx.runtime, &human)
+        task::get_task_history(fx.runtime.stored(), &human)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_unresolved"),
@@ -481,7 +481,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         "the agent task is still selected: {prepared:#}"
     );
     assert!(
-        task::get_task_comments(&fx.runtime, &human)
+        task::get_task_comments(fx.runtime.stored(), &human)
             .unwrap()
             .is_empty(),
         "pilot records nothing on the human-crew task"
@@ -549,7 +549,7 @@ fn an_experiment_arm_cannot_draw_a_human_crew() {
     };
     let overlay = json!({ "crew": { "pool": [{ "crew": "sol", "weight": 1 }, { "crew": "dk", "weight": 1 }] } });
     let experiment = experiment::create_experiment(
-        &fx.runtime,
+        fx.runtime.stored(),
         "human-arm",
         ExperimentDefinitionInput {
             arms: Some(json!([

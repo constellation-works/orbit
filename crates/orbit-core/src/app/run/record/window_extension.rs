@@ -38,6 +38,7 @@ use super::worker_limit::{
 use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{MAX_DRAIN_WINDOW_SECONDS, validate_drain_window};
+use crate::runtime::Stored;
 
 const EXTEND_REQUEST_AUDIT: &str = "pipeline.run.window_extend.requested";
 
@@ -127,7 +128,7 @@ pub fn extend_drain_window(
     let outcome = apply_drain_window_extension(rt, request, &request_id, requested_at);
     match &outcome {
         Ok(change) => super::audit_record::record_drain_control_completion(
-            rt,
+            rt.stored(),
             EXTEND_COMPLETION_AUDIT,
             Some(request.run_id),
             &request_id,
@@ -142,7 +143,7 @@ pub fn extend_drain_window(
             None,
         )?,
         Err(error) => super::audit_record::record_drain_control_completion(
-            rt,
+            rt.stored(),
             EXTEND_COMPLETION_AUDIT,
             Some(request.run_id),
             &request_id,
@@ -154,7 +155,7 @@ pub fn extend_drain_window(
     let change = outcome?;
     if let Some(limit) = &change.worker_limit {
         super::worker_limit::record_combined_drain_worker_limit_audit(
-            rt,
+            rt.stored(),
             limit,
             &request_id,
             request.actor,
@@ -173,7 +174,7 @@ fn apply_drain_window_extension(
     requested_at: DateTime<Utc>,
 ) -> Result<DrainWindowExtensionChange, OrbitError> {
     let run_id = request.run_id;
-    let run = super::query::get_job_run_backend(rt, run_id)?
+    let run = super::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if run.job_id != WORKSPACE_AUTO_PIPELINE_JOB && run.job_id != PULL_DRAIN_JOB {
         return Err(OrbitError::InvalidInput(format!(
@@ -203,7 +204,7 @@ fn apply_drain_window_extension(
         )?),
         None => None,
     };
-    record_extension_request(rt, &run, request_id, requested_at, request)?;
+    record_extension_request(rt.stored(), &run, request_id, requested_at, request)?;
 
     let pull_drain = run.job_id == PULL_DRAIN_JOB;
     let mut decided: Option<(bool, DateTime<Utc>, DateTime<Utc>, u32)> = None;
@@ -334,7 +335,7 @@ fn apply_drain_window_extension(
 /// whose state holds no stamped window; no extension can reach that
 /// drain, so its close is not recorded.
 pub(crate) fn close_pull_window(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
     forwarded_expired: bool,
 ) -> Result<bool, OrbitError> {
@@ -366,7 +367,7 @@ pub(crate) fn close_pull_window(
 }
 
 fn record_extension_request(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     request_id: &str,
     requested_at: DateTime<Utc>,

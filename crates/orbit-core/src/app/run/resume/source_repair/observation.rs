@@ -6,6 +6,7 @@ use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
 use super::proof::PublicationReads;
 use super::*;
 use crate::app::task;
+use crate::runtime::Stored;
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
 
@@ -30,7 +31,7 @@ impl crate::app::run::TaskPort<'_> {
             ..Default::default()
         })?;
         match newest.first().filter(|run| run.state == JobRunState::Held) {
-            Some(listed) => crate::app::run::get_job_run_backend(rt, &listed.run_id),
+            Some(listed) => crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id),
             None => Ok(None),
         }
     }
@@ -51,7 +52,7 @@ impl crate::app::run::TaskPort<'_> {
             return Ok(None);
         };
         Ok(
-            held_completion_retry_lineage(self.0, &held, task, Some(bound_id))
+            held_completion_retry_lineage(self.0.stored(), &held, task, Some(bound_id))
                 .ok()
                 .flatten()
                 .map(|lineage| (held, lineage)),
@@ -171,7 +172,7 @@ fn failure_handoff_keeps_pipeline_publication(
 /// owner's pull request from the owner's worktree through its own
 /// final-recovery resume.
 pub(super) fn held_completion_retry_lineage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     task: &Task,
     owner_id: Option<&str>,
@@ -396,7 +397,7 @@ fn observe_publication_checkpoints_with(
     } = reads;
     let source_id = source.run_id.as_str();
     let task_id = task.id.as_str();
-    let state = crate::app::run::read_run_state(rt, source_id)?
+    let state = crate::app::run::read_run_state(rt.stored(), source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     if state.run_id != source_id || state.job_id != source.job_id {
         return Err(refuse("source checkpoint identity or claim mismatch"));
@@ -428,7 +429,7 @@ fn observe_publication_checkpoints_with(
         && !inline
         && source.state == JobRunState::Failed
         && matches!(
-            task::recorded_final_recovery_with(rt, task_id, source_id, history)?,
+            task::recorded_final_recovery_with(rt.stored(), task_id, source_id, history)?,
             Some(crate::app::task::FinalRecoveryOutcome::Escalated { .. })
         )
         && source

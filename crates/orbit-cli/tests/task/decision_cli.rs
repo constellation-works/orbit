@@ -60,7 +60,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
             Some("codex".into()),
         )
         .unwrap();
-        let file = task::get_task_artifact_manifest(&runtime, &task.id)
+        let file = task::get_task_artifact_manifest(runtime.stored(), &task.id)
             .unwrap()
             .remove(0);
         let bundle = fixture
@@ -261,7 +261,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             },
         )
         .unwrap();
-        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let blocked_at = history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -569,7 +569,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             },
         )
         .unwrap();
-        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let blocked_at = history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -649,7 +649,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             },
         )
         .unwrap();
-        let fresh_history = task::get_task_history(&runtime, &fresh_task.id).unwrap();
+        let fresh_history = task::get_task_history(runtime.stored(), &fresh_task.id).unwrap();
         let fresh_blocked_at = fresh_history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))

@@ -204,7 +204,7 @@ fn write_gate_not_applicable(runtime: &OrbitRuntime, run_id: &str, admitted: &Re
         "landing_review_gate_admit",
         serde_json::to_value(output).expect("gate output"),
     );
-    orbit_core::app::run::write_run_state(runtime, run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), run_id, &state).unwrap();
 }
 
 /// Plant checkpoint bytes in this fixture's own store. The preserved
@@ -340,7 +340,8 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     );
     // The stored tasks keep the same exact window the live forecast serves.
     let stored: Value =
-        serde_json::from_str(&backlog_forecasts(&runtime, 1).unwrap()[0].tasks_json).unwrap();
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
     let stored_row = stored
         .as_array()
         .unwrap()
@@ -358,7 +359,7 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     );
     // The task API reads the same estimator shape: identical fields and a
     // window from the same scan, within clock skew between the two scans.
-    let task = task::get_task(&runtime, &pending_id).unwrap();
+    let task = task::get_task(runtime.stored(), &pending_id).unwrap();
     let estimated = orbit_core::app::codebase::task_riskiness_model(&runtime)
         .unwrap()
         .estimate(&task);
@@ -593,7 +594,8 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
     let canonical = backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     assert_eq!(canonical["stored"]["recorded"], true);
     let stored: Value =
-        serde_json::from_str(&backlog_forecasts(&runtime, 1).unwrap()[0].tasks_json).unwrap();
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
     assert_eq!(stored[0]["review_mode"], "none");
     assert_eq!(stored[0]["review_mode_source"], "captured:workspace");
 }
@@ -675,7 +677,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
     // A mature snapshot can finish its drain while held work remains open.
     // Exercise the public scoring API with the same held population.
     let mature_at = Utc::now() - Duration::days(90);
-    record_backlog_forecast(&runtime, orbit_store::contract::StoredBacklogForecast {
+    record_backlog_forecast(runtime.stored(), orbit_store::contract::StoredBacklogForecast {
         workspace_id: String::new(),
         forecast_at: mature_at,
         model_version: result["model_version"].as_u64().unwrap() as u32,
@@ -702,7 +704,8 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
     // Canonical persistence must retain the drain population for later scoring.
     backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     let stored: Value =
-        serde_json::from_str(&backlog_forecasts(&runtime, 1).unwrap()[0].tasks_json).unwrap();
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
     let stored_rows = stored.as_array().unwrap();
     for id in [&scheduled, &excluded] {
         let row = stored_rows.iter().find(|row| row["id"] == *id).unwrap();
@@ -821,7 +824,7 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
     let result = serve_backlog_forecast(&runtime, Default::default(), Some(1), None, false)
         .expect("an unreadable historical checkpoint must not abort the forecast");
     assert!(
-        backlog_forecasts(&runtime, 1).unwrap().is_empty(),
+        backlog_forecasts(runtime.stored(), 1).unwrap().is_empty(),
         "a noncanonical forecast must not write the hourly snapshot"
     );
     let mut viewed = result;
@@ -914,24 +917,24 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
         );
     }
     assert!(
-        orbit_core::app::run::read_run_state(&runtime, &quiet_runs[0])
+        orbit_core::app::run::read_run_state(runtime.stored(), &quiet_runs[0])
             .unwrap()
             .is_none()
     );
     assert!(
-        orbit_core::app::run::read_run_state(&runtime, &skipped_run)
+        orbit_core::app::run::read_run_state(runtime.stored(), &skipped_run)
             .unwrap()
             .is_some()
     );
     for run_id in [&empty_run, &malformed_run, &running_run] {
-        let error = orbit_core::app::run::read_run_state(&runtime, run_id).unwrap_err();
+        let error = orbit_core::app::run::read_run_state(runtime.stored(), run_id).unwrap_err();
         assert!(
             error.to_string().contains("invalid pipeline_state_json"),
             "{error}"
         );
     }
     let exact = orbit_core::app::run::read_run_states_exact(
-        &runtime,
+        runtime.stored(),
         &[empty_run.clone(), malformed_run.clone()],
     )
     .unwrap_err();

@@ -140,11 +140,11 @@ fn notice_in_scope(_rt: &Base, notice: &Notice, workspaces: &BTreeSet<String>) -
 /// filter, so retained notices of unrelated workspaces would otherwise
 /// displace the mandate's own. The scope and retention window bound it.
 pub(super) fn resident_notices(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
 ) -> Result<Vec<Notice>, OrbitError> {
     let mut workspaces: BTreeSet<String> = mandate.workspaces.iter().cloned().collect();
-    workspaces.insert(rt.workspace_id()?);
+    workspaces.insert(rt.base().workspace_id()?);
     let listing = crate::app::notice::list_notices(
         rt,
         &NoticeListFilter {
@@ -163,7 +163,7 @@ pub(super) fn resident_notices(
 
 /// The tasks whose changes wake the mandate, capped.
 pub(super) fn resident_watched_tasks(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
     last: Option<&ResidentCheckpoint>,
 ) -> Result<Vec<Task>, OrbitError> {
@@ -171,7 +171,7 @@ pub(super) fn resident_watched_tasks(
     if let Some(last) = last {
         ids.extend(last.actions.iter().map(|action| action.subject.clone()));
     }
-    let mut tasks = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    let mut tasks = resident_watch_tag_tasks(rt, &mandate.watch.tags)?;
     for task in &tasks {
         ids.remove(task.id.as_str());
     }
@@ -192,14 +192,14 @@ pub(super) fn resident_watched_tasks(
 /// first, then the last checkpoint's subjects, then the still-open tasks
 /// `baseline` carried from earlier cycles; capped.
 pub(super) fn resident_wake_tasks(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     mandate: &ResidentMandate,
     last: Option<&ResidentCheckpoint>,
     baseline: Option<&ResidentWakeObservation>,
     inherited: &[&str],
 ) -> Result<Vec<(Task, bool)>, OrbitError> {
     let mut ids: BTreeSet<String> = mandate.watch.tasks.iter().cloned().collect();
-    let mut explicit = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    let mut explicit = resident_watch_tag_tasks(rt, &mandate.watch.tags)?;
     for task in &explicit {
         ids.remove(task.id.as_str());
     }
@@ -312,7 +312,7 @@ pub(crate) fn record_resident_wake_settled(
     task_id: &str,
     cycle: &str,
 ) -> Result<(), OrbitError> {
-    let comments = task::get_task_comments(rt, task_id)?;
+    let comments = task::get_task_comments(rt.stored(), task_id)?;
     let Some(checkpoint) = checkpoints(task_id, &comments)
         .into_iter()
         .rev()
@@ -330,7 +330,7 @@ pub(crate) fn record_resident_wake_settled(
         .collect();
     let mut observation = ResidentWakeObservation::default();
     for id in subjects {
-        let Ok(task) = task::get_task(rt, id) else {
+        let Ok(task) = task::get_task(rt.stored(), id) else {
             continue;
         };
         // A task `watch` names is part of the `watch` hash, which keeps
@@ -350,7 +350,7 @@ pub(crate) fn record_resident_wake_settled(
         items: observation.to_legacy(),
     })
     .map_err(|error| OrbitError::Execution(format!("serialize wake items: {error}")))?;
-    super::step::append_resident_history(rt, task_id, RESIDENT_WAKE_SETTLED_EVENT, note)
+    super::step::append_resident_history(rt.stored(), task_id, RESIDENT_WAKE_SETTLED_EVENT, note)
 }
 
 /// Whether the live cycle's run can no longer act: its lease expired, or
@@ -385,7 +385,7 @@ pub(crate) fn resident_due(
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Result<ResidentDue, OrbitError> {
-    let comments = task::get_task_comments(rt, &task.id)?;
+    let comments = task::get_task_comments(rt.stored(), &task.id)?;
     let checkpoints = checkpoints(&task.id, &comments);
     let last = checkpoints.last();
     let cycles = started_cycles(history);
@@ -399,8 +399,8 @@ pub(crate) fn resident_due(
         .map(|shift| shift.acted_on())
         .unwrap_or_default();
     let baseline = last.and_then(|last| resident_wake_baseline(history, &last.cycle));
-    let watched = resident_wake_tasks(rt, &mandate, last, baseline.as_ref(), &inherited)?;
-    let (notices, notice_error) = match resident_notices(rt, &mandate) {
+    let watched = resident_wake_tasks(rt.stored(), &mandate, last, baseline.as_ref(), &inherited)?;
+    let (notices, notice_error) = match resident_notices(rt.stored(), &mandate) {
         Ok(notices) => (notices, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
     };

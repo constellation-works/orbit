@@ -123,7 +123,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 },
             )
             .expect("record PR");
-        let task = task::get_task(&runtime, &task.id).expect("task with PR");
+        let task = task::get_task(runtime.stored(), &task.id).expect("task with PR");
         *forge.open.lock().unwrap() = Some(ForgePullRequest {
             number: 17,
             head_branch: format!("orbit/{}-0123abcd", task.id),
@@ -164,7 +164,8 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 FrictionStatus::Open
             }
         );
-        let history = task::get_task_history(&runtime, &task.id).expect("history after recovery");
+        let history =
+            task::get_task_history(runtime.stored(), &task.id).expect("history after recovery");
         if expected_status == TaskStatus::Done {
             crate::adapter::tool_execution::run_tool(
                 &runtime,
@@ -176,7 +177,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         assert_eq!(apply(&runtime, &request, output), outcome);
         assert_eq!(decision_comment(&runtime, &task.id), comment);
         assert_eq!(
-            task::get_task_history(&runtime, &task.id).unwrap(),
+            task::get_task_history(runtime.stored(), &task.id).unwrap(),
             history,
             "successful effects are not repeated"
         );
@@ -267,9 +268,12 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
         );
         bodies.push(resolved.body);
     }
-    let history = task::get_task_history(&runtime, &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
     assert_eq!(apply(&runtime, &request, output), outcome);
-    assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
+    assert_eq!(
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
+        history
+    );
     for (target, body) in targets.iter().zip(bodies) {
         assert_eq!(
             frictions.show(&target.id).unwrap().unwrap().record.body,
@@ -341,7 +345,7 @@ fn request(
     FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: RUN_ID.to_string(),
-        observed: final_recovery_revision(runtime, task).expect("observe task"),
+        observed: final_recovery_revision(runtime.stored(), task).expect("observe task"),
         repo_root: repo.to_path_buf(),
         base_ref: "main".to_string(),
         completion,
@@ -359,7 +363,7 @@ fn apply(
 
 /// The one comment the applier wrote for this run's decision.
 fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = task::get_task_comments(runtime, task_id)
+    let comments = task::get_task_comments(runtime.stored(), task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -369,5 +373,7 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
 }
 
 fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    task::get_task(runtime, task_id).expect("read task").status
+    task::get_task(runtime.stored(), task_id)
+        .expect("read task")
+        .status
 }

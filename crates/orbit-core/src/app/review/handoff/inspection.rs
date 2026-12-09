@@ -14,8 +14,8 @@ use orbit_store::contract::{ClaimInspection, ExecutionClaimPhase};
 use orbit_types::task::ExecutionLocation;
 
 use super::console::DistributedClaimState;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Which existing rendering an owner claim read serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,7 @@ pub(super) struct ReservationFacts<'a> {
 /// reads; every other selection reads all claims. Read-only: no claim, no
 /// receipt and no repair of an interrupted coordination commit.
 pub(crate) fn inspect_owner_claims(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     profile: ClaimInspectionProfile<'_>,
 ) -> Result<OwnerClaimRead, OrbitError> {
     if let Err(error) = rt.ensure_coordination_task_write_permitted() {

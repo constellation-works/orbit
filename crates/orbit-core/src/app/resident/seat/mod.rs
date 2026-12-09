@@ -441,7 +441,7 @@ impl ResidentSeats<'_> {
         task_id: &str,
     ) -> Result<(), OrbitError> {
         let Ok(Some(artifact)) =
-            task::get_task_artifact(self.0, task_id, RESIDENT_MANDATE_ARTIFACT)
+            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)
         else {
             return Ok(());
         };
@@ -930,7 +930,7 @@ impl ResidentSeats<'_> {
         exclude_task_id: Option<&str>,
     ) -> Result<SeatMandateScan, OrbitError> {
         let tasks = task::list_task_metadata_with_any_tag(
-            self.0,
+            self.0.stored(),
             &BTreeSet::from([RESIDENT_TAG.to_string()]),
         )?;
         let mut live: Option<SeatMandateEntry> = None;
@@ -943,7 +943,7 @@ impl ResidentSeats<'_> {
                 continue;
             }
             let Ok(Some(artifact)) =
-                task::get_task_artifact(self.0, &metadata.id, RESIDENT_MANDATE_ARTIFACT)
+                task::get_task_artifact(self.0.stored(), &metadata.id, RESIDENT_MANDATE_ARTIFACT)
             else {
                 continue;
             };
@@ -954,7 +954,7 @@ impl ResidentSeats<'_> {
                 continue;
             }
             let keeper_opened = self.keeper_opened(&metadata.id, &artifact);
-            let history = task::get_task_history(self.0, &metadata.id)?;
+            let history = task::get_task_history(self.0.stored(), &metadata.id)?;
             let view = super::read::resident_view(self.0, metadata, &history)?;
             let state = view.state().0;
             let human_stop = view.control.as_ref().ok().and_then(|control| {
@@ -1097,7 +1097,11 @@ impl ResidentSeats<'_> {
         };
         by_keeper(mandate)
             || matches!(
-                task::get_task_artifact(self.0, task_id, keeper::RESIDENT_KEEPER_OPENING_ARTIFACT),
+                task::get_task_artifact(
+                    self.0.stored(),
+                    task_id,
+                    keeper::RESIDENT_KEEPER_OPENING_ARTIFACT,
+                ),
                 Ok(Some(opening)) if by_keeper(&opening)
             )
     }

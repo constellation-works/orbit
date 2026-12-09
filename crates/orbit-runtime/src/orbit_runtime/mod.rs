@@ -36,16 +36,10 @@ pub struct RuntimeKernel {
     /// in production. Instance-scoped so concurrent tests cannot collide.
     #[cfg(any(test, feature = "test-support"))]
     orphan_reconcile_hook: OrphanReconcileHook,
-    /// Test-only seam for approve/start/reject: after the locked `get_task`,
-    /// mutate the named task so compare-and-set can observe a lost race.
-    /// Instance-scoped so concurrent `cargo test` threads cannot collide on
-    /// the deterministic first task ID.
-    #[cfg(any(test, feature = "test-support"))]
-    transition_read_hook: Arc<Mutex<Option<(String, orbit_types::task::TaskStatus)>>>,
     /// Test-only seam for the dashboard archive race: when set to a task id,
     /// the archive path inserts a non-terminal local run owning that task
     /// after the outer ownership pre-check, so the under-lock recheck can
-    /// observe the lost race. Instance-scoped like the read hook above.
+    /// observe the lost race. Instance-scoped like the orphan hook above.
     #[cfg(any(test, feature = "test-support"))]
     transition_run_hook: Arc<Mutex<Option<String>>>,
 }

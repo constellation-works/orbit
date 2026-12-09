@@ -23,6 +23,7 @@ use orbit_types::workflow::{
 use crate::OrbitRuntime;
 use crate::app::run::JobExperimentPort;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 
 /// One claimed leaf's admission, already checked against the trusted binding.
 pub(crate) struct ClaimedLeaf {
@@ -122,7 +123,7 @@ pub(crate) fn claim_validation_gates(
 
 /// The durable admission for a leaf run, if that run is a claimed leaf.
 pub(crate) fn claimed_leaf_admission(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run_id: &str,
 ) -> Result<Option<LocalPullAdmission>, OrbitError> {
     rt.stores().jobs().local_pull_for_run(run_id)
@@ -206,7 +207,7 @@ pub(crate) fn current_claimed_leaf(rt: &OrbitRuntime) -> Result<ClaimedLeaf, Orb
         refused("claimed execution requires a trusted worker binding; none resolved")
     })?;
     let run_id = binding.bound_run_id.clone();
-    let admission = claimed_leaf_admission(rt, &run_id)?.ok_or_else(|| {
+    let admission = claimed_leaf_admission(rt.stored(), &run_id)?.ok_or_else(|| {
         refused(format!(
             "no durable pull admission binds run '{run_id}'; this process is not executing a \
                  claimed leaf"
@@ -266,7 +267,7 @@ pub(crate) fn claimed_leaf_in_final_recovery(
         .jobs()
         .get_job_run(run_id)?
         .is_some_and(|run| run.state == JobRunState::Running);
-    let deciding = crate::app::run::read_run_state(rt, run_id)?.is_some_and(|state| {
+    let deciding = crate::app::run::read_run_state(rt.stored(), run_id)?.is_some_and(|state| {
         state.final_recovery.is_some_and(|checkpoint| {
             checkpoint.key.run_id == run_id
                 && checkpoint.task_id == leaf.claim.task_id

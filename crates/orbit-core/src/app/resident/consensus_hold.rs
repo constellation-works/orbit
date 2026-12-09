@@ -71,8 +71,8 @@ impl ConsensusHold<'_> {
         let digest = input_digest(tool, input);
         let mut outcome: Option<ResidentCallAdmission> = None;
         rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            let task = task::get_task(rt, task_id)?;
-            let history = task::get_task_history(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
+            let history = task::get_task_history(rt.stored(), task_id)?;
             let now = Utc::now();
             let mut requests = decision_requests_from_history(&task, &history, None, now);
             self.refresh_setting_bindings(&mut requests)?;
@@ -142,7 +142,7 @@ impl ConsensusHold<'_> {
                             reference: None,
                             consensus: Some(authorized),
                         };
-                        append_resident_action_row(rt, task_id, &row)?;
+                        append_resident_action_row(rt.stored(), task_id, &row)?;
                         outcome = Some(ResidentCallAdmission::Ledgered(ResidentActionTicket::new(
                             cross_workspace.then(|| Box::new(rt.clone())),
                             task_id.to_string(),
@@ -384,13 +384,13 @@ impl ConsensusHold<'_> {
             )));
         };
         let task_id = request.task_id.as_str();
-        let task = task::get_task(rt, task_id)?;
+        let task = task::get_task(rt.stored(), task_id)?;
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
             return Err(not_applicable(format!(
                 "task {task_id} is no longer tagged `{RESIDENT_TAG}`"
             )));
         }
-        let history = task::get_task_history(rt, task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)?;
         if resident_mandate_ended(task.status) || resident_control_ended(&history) {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestSuperseded,

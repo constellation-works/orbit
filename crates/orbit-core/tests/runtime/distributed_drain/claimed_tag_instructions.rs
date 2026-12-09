@@ -357,7 +357,7 @@ fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
         reason: None,
     };
     let created = experiment::create_experiment(
-        &pair.wire.owner,
+        pair.wire.owner.stored(),
         "claimed-suppress-default",
         ExperimentDefinitionInput {
             mode: Some("live".into()),

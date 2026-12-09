@@ -88,7 +88,7 @@ fn validate(fixture: &Fixture) -> Value {
 
 /// The `(event, note)` of each light-delivery history entry naming `tag`.
 fn decisions(fixture: &Fixture, tag: &str) -> Vec<(String, String)> {
-    task::get_task_history(&fixture.runtime, &fixture.task_id)
+    task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| {
@@ -157,13 +157,13 @@ fn a_path_outside_the_allow_list_ignores_both_tags() {
 /// Snapshot every task and its history, plus the consumer's durable state and
 /// audit records, through the public runtime/store APIs.
 fn delivery_state(fixture: &Fixture, consumer: &str) -> Value {
-    let tasks = task::list_tasks(&fixture.runtime).unwrap();
+    let tasks = task::list_tasks(fixture.runtime.stored()).unwrap();
     let histories = tasks
         .iter()
         .map(|task| {
             (
                 task.id.to_string(),
-                task::get_task_history(&fixture.runtime, &task.id).unwrap(),
+                task::get_task_history(fixture.runtime.stored(), &task.id).unwrap(),
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();

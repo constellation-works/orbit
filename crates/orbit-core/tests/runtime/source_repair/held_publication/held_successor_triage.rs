@@ -158,7 +158,9 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
     s_state.record_pipeline_output("complete_pr", complete_output.clone());
     s_state.record_step(7, JobRunState::Success, Some(complete_output), None);
 
-    let spec_digest = task::get_task(&f.runtime, &f.task).unwrap().spec_digest();
+    let spec_digest = task::get_task(f.runtime.stored(), &f.task)
+        .unwrap()
+        .spec_digest();
     s_state.record_failure_activity(
         "pr_failure_handoff".into(),
         "re_review_gate_settle".into(),
@@ -175,12 +177,12 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
             "task_status": "review",
         }),
     );
-    orbit_core::app::run::write_run_state(&f.runtime, &successor.run_id, &s_state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &successor.run_id, &s_state).unwrap();
 
     // Final recovery on S escalates with verdict `decide` (while S is running,
     // before finalization parks S as Held with `review_decision_pending`).
-    let task_before = task::get_task(&f.runtime, &f.task).unwrap();
-    let observed = task::final_recovery_revision(&f.runtime, &task_before).unwrap();
+    let task_before = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let observed = task::final_recovery_revision(f.runtime.stored(), &task_before).unwrap();
     task::apply_final_recovery(
         &f.runtime,
         &FinalRecoveryRequest {
@@ -226,14 +228,14 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
             .unwrap()
     );
     let successor =
-        orbit_core::app::run::show_job_run_observed(&f.runtime, &successor.run_id).unwrap();
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &successor.run_id).unwrap();
 
     let forge = green_forge(&mut f);
     if red_checks {
         forge.set(&published_head, &["Test"], &[], &["Check"]);
     }
 
-    let task_after = task::get_task(&f.runtime, &f.task).unwrap();
+    let task_after = task::get_task(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(task_after.status, TaskStatus::Blocked);
     assert_eq!(
         task_after.job_run_id.as_deref(),
@@ -393,7 +395,7 @@ fn held_auto_fix_successor_decide_rewrite_applies_without_ambiguity() {
             panic!("resident triage answer must succeed: {error}")
         });
         assert_eq!(answered["state"], "answered");
-        let task = task::get_task(&fx.f.runtime, &fx.f.task).unwrap();
+        let task = task::get_task(fx.f.runtime.stored(), &fx.f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert_eq!(
             task.acceptance_criteria,
@@ -410,7 +412,7 @@ fn held_auto_fix_successor_decide_rewrite_applies_without_ambiguity() {
         let fx = orb_33362_shape_fixture(rewrite_decide_output(), true);
         answer(&fx.f, &fx.request, "1")
             .unwrap_or_else(|error| panic!("human triage answer must succeed: {error}"));
-        let task = task::get_task(&fx.f.runtime, &fx.f.task).unwrap();
+        let task = task::get_task(fx.f.runtime.stored(), &fx.f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert_eq!(
             task::get_decision_request(&fx.f.runtime, &fx.request.id)
@@ -453,10 +455,10 @@ fn held_auto_fix_successor_requeue_carries_local_repair_or_names_it_on_red_check
         answer(&fx.f, &fx.request, "1")
             .unwrap_or_else(|error| panic!("green requeue decision must apply: {error}"));
 
-        let task = task::get_task(&fx.f.runtime, &fx.f.task).unwrap();
+        let task = task::get_task(fx.f.runtime.stored(), &fx.f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert_eq!(recorded_by_anyone(&fx.f, CANDIDATE_DISCARDED_EVENT), 0);
-        let history = task::get_task_history(&fx.f.runtime, &fx.f.task).unwrap();
+        let history = task::get_task_history(fx.f.runtime.stored(), &fx.f.task).unwrap();
         assert!(
             history.iter().any(|entry| {
                 entry.event == FINAL_RECOVERY_DECIDED_EVENT
@@ -507,7 +509,9 @@ fn held_auto_fix_successor_requeue_carries_local_repair_or_names_it_on_red_check
             "must not fail with generic ambiguity refusal: {error}"
         );
         assert_eq!(
-            task::get_task(&fx.f.runtime, &fx.f.task).unwrap().status,
+            task::get_task(fx.f.runtime.stored(), &fx.f.task)
+                .unwrap()
+                .status,
             TaskStatus::Blocked
         );
         assert_eq!(
@@ -544,16 +548,18 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
     );
 
     // 2. Adversarial tamper checks on S's checkpoints stay fail-closed.
-    let original_state = orbit_core::app::run::read_run_state(&fx.f.runtime, &fx.successor.run_id)
-        .unwrap()
-        .unwrap();
+    let original_state =
+        orbit_core::app::run::read_run_state(fx.f.runtime.stored(), &fx.successor.run_id)
+            .unwrap()
+            .unwrap();
     {
         // Tampered `complete_pr.rebased.head_sha_before`
         let mut bad = original_state.clone();
         bad.pipeline["complete_pr"]["rebased"]["head_sha_before"] = json!(fx.f.base);
         bad.step_outputs
             .insert(7, bad.pipeline["complete_pr"].clone());
-        orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &bad).unwrap();
+        orbit_core::app::run::write_run_state(fx.f.runtime.stored(), &fx.successor.run_id, &bad)
+            .unwrap();
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
             &fx.f.runtime,
             "orbit.workflow.run.resume",
@@ -570,8 +576,12 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
             .as_mut()
             .unwrap()
             .output["handoff_run_id"] = json!("jrun-foreign");
-        orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &bad_handoff)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            fx.f.runtime.stored(),
+            &fx.successor.run_id,
+            &bad_handoff,
+        )
+        .unwrap();
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
             &fx.f.runtime,
             "orbit.workflow.run.resume",
@@ -587,8 +597,12 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         // Recorded `re_push` invalidates unpublished completion tip
         let mut bad_pushed = original_state.clone();
         bad_pushed.record_pipeline_output("re_push", json!({"phase": "push"}));
-        orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &bad_pushed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            fx.f.runtime.stored(),
+            &fx.successor.run_id,
+            &bad_pushed,
+        )
+        .unwrap();
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
             &fx.f.runtime,
             "orbit.workflow.run.resume",
@@ -598,8 +612,12 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         .to_string();
         assert!(err.contains("retained local branch moved"), "{err}");
 
-        orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &original_state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            fx.f.runtime.stored(),
+            &fx.successor.run_id,
+            &original_state,
+        )
+        .unwrap();
     }
 
     // 3. Targeting held successor S succeeds, binds candidate_head_sha = R, and carries R forward.
@@ -679,8 +697,8 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
     // Case A: RepairDispatched held hand-back with only non-rewrite backlog-return options.
     {
         let (f, handback) = owner_held_with_handback_held();
-        let current = task::get_task(&f.runtime, &f.task).unwrap();
-        let observed = task::final_recovery_revision(&f.runtime, &current).unwrap();
+        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let observed = task::final_recovery_revision(f.runtime.stored(), &current).unwrap();
         task::apply_final_recovery(
             &f.runtime,
             &FinalRecoveryRequest {
@@ -734,7 +752,7 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
         );
         answer(&f, &request, "dismiss").unwrap();
         assert_eq!(
-            task::get_task(&f.runtime, &f.task).unwrap().status,
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
             TaskStatus::Blocked
         );
     }
@@ -748,8 +766,8 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
             json!({"task_ids": [f.task], "completion": "done", "auto_fix": true}),
             DeliveryRefusal::CheckEvidenceInconclusive,
         );
-        let current = task::get_task(&f.runtime, &f.task).unwrap();
-        let observed = task::final_recovery_revision(&f.runtime, &current).unwrap();
+        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let observed = task::final_recovery_revision(f.runtime.stored(), &current).unwrap();
         task::apply_final_recovery(
             &f.runtime,
             &FinalRecoveryRequest {

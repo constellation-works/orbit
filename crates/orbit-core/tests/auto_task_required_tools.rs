@@ -279,7 +279,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     )
     .unwrap_or_else(|error| panic!("file the roll-up: {error}"));
     assert_eq!(
-        orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+        orbit_core::app::auto_task::open_auto_task_instance(runtime.stored(), &definition)
             .unwrap_or_else(|error| panic!("read open instances: {error}")),
         Some(task.id.to_string()),
         "an open roll-up is an open sweep, so skip_if_open mints no second set"
@@ -405,7 +405,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     assert_eq!(next_tick.reports.len(), 1, "{next_tick:?}");
     assert_eq!(next_tick.reports[0].action, "fired", "{next_tick:?}");
     assert!(
-        orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+        orbit_core::app::auto_task::open_auto_task_instance(runtime.stored(), &definition)
             .unwrap()
             .is_some(),
         "an inconclusive symbolic cursor leaves the next sweep eligible to mint"
@@ -485,7 +485,7 @@ fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
         },
     )
     .unwrap_or_else(|error| panic!("mint a task from the template criteria: {error}"));
-    task::lint_task(&runtime, task.id.as_str())
+    task::lint_task(runtime.stored(), task.id.as_str())
         .unwrap_or_else(|error| panic!("lint the minted task: {error}"))
         .findings
         .into_iter()

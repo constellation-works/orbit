@@ -26,7 +26,7 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
     crate::app::run::write_run_state(
-        runtime,
+        runtime.stored(),
         &run.run_id,
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
@@ -48,7 +48,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         "task_pilot_pipeline",
         json!({"task_ids": [task_id]}),
     );
-    let mut state = crate::app::run::read_run_state(runtime, &drain)
+    let mut state = crate::app::run::read_run_state(runtime.stored(), &drain)
         .expect("read drain state")
         .expect("drain state");
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -59,7 +59,8 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         false,
         Utc::now(),
     ));
-    crate::app::run::write_run_state(runtime, &drain, &state).expect("record pilot dispatch");
+    crate::app::run::write_run_state(runtime.stored(), &drain, &state)
+        .expect("record pilot dispatch");
     (drain, pilot)
 }
 
@@ -180,7 +181,7 @@ fn pilot_with_findings(
 }
 
 fn approvals(runtime: &OrbitRuntime, task: &Task) -> usize {
-    task::get_task_history(runtime, &task.id)
+    task::get_task_history(runtime.stored(), &task.id)
         .expect("history")
         .iter()
         .filter(|entry| entry.event == "proposal_approved")
@@ -224,7 +225,9 @@ fn opt_out_landing_before_the_approval_lock_keeps_the_task_proposed() {
     );
     assert_eq!(decision["approved"], false, "{decision}");
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
@@ -232,7 +235,9 @@ fn opt_out_landing_before_the_approval_lock_keeps_the_task_proposed() {
     // The hold binds only automation: the operator can still approve.
     task::approve_task(runtime, &task.id, None, None).expect("manual approval");
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
@@ -424,7 +429,9 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         }
         assert_eq!(decision["approved"], false, "{decision}");
         assert_eq!(
-            task::get_task(runtime, &task.id).expect("task").status,
+            task::get_task(runtime.stored(), &task.id)
+                .expect("task")
+                .status,
             TaskStatus::Proposed
         );
         assert_eq!(approvals(runtime, &task), 0);
@@ -448,7 +455,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
 
 /// The `task_pilot_applied` entry the pilot wrote for `task_id`.
 fn pilot_entry(runtime: &OrbitRuntime, task_id: &str) -> TaskHistoryEntry {
-    task::get_task_history(runtime, task_id)
+    task::get_task_history(runtime.stored(), task_id)
         .expect("history")
         .into_iter()
         .find(|entry| entry.event == "task_pilot_applied")
@@ -509,7 +516,9 @@ fn a_drain_hold_is_the_typed_decision_and_rationale_text_cannot_forge_one() {
         &format!("{forged}."),
     );
     assert_eq!(
-        task::get_task(runtime, &approved.id).expect("task").status,
+        task::get_task(runtime.stored(), &approved.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
     let entry = pilot_entry(runtime, &approved.id);
@@ -547,18 +556,18 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let decision = &applied["drain_approval"][0];
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
-    let current = task::get_task(runtime, &task.id).expect("task");
+    let current = task::get_task(runtime.stored(), &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [blocker.id.as_str()]);
-    let comments =
-        crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id).expect("comments");
+    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)
+        .expect("comments");
     let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
         TaskStatus::Proposed,
         &comments,
         &current.dependencies(),
         &|id: &str| {
             matches!(
-                task::get_task(runtime, id),
+                task::get_task(runtime.stored(), id),
                 Ok(found) if found.status == TaskStatus::Done
             )
         },
@@ -606,7 +615,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         "{applied}"
     );
     assert_eq!(applied["drain_approval"][0]["approved"], true, "{applied}");
-    let current = task::get_task(runtime, &task.id).expect("task");
+    let current = task::get_task(runtime.stored(), &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [intermediate.id]);
 
@@ -642,7 +651,9 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         "{applied}"
     );
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
 
@@ -667,7 +678,9 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         assert_eq!(decision["decision"], "withhold", "{decision}");
         assert_eq!(decision["classification"], "warnings", "{decision}");
         assert_eq!(
-            task::get_task(runtime, &task.id).expect("task").status,
+            task::get_task(runtime.stored(), &task.id)
+                .expect("task")
+                .status,
             TaskStatus::Proposed
         );
     }
@@ -794,12 +807,13 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                 assert_eq!(output["status"], "succeeded", "{output}");
                 assert_eq!(output[field][0]["decision"], "withhold", "{output}");
                 assert_eq!(output[field][0]["classification"], "warnings", "{output}");
-                let current = task::get_task(runtime, &task.id).expect("task");
+                let current = task::get_task(runtime.stored(), &task.id).expect("task");
                 assert_eq!(current.status, TaskStatus::Proposed);
                 assert!(current.dependencies().is_empty());
                 assert_eq!(approvals(runtime, &task), 0);
-                let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)
-                    .expect("comments");
+                let comments =
+                    crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)
+                        .expect("comments");
                 let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
                     current.status,
                     &comments,
@@ -842,12 +856,14 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
     assert_eq!(decision["decision"], "withhold", "{decision}");
     assert_eq!(decision["classification"], "warnings", "{decision}");
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
-    let comments =
-        crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id).expect("comments");
+    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)
+        .expect("comments");
     let warnings = crate::app::task::pilot::promotion::task_pilot_warnings(
         TaskStatus::Proposed,
         &comments,
@@ -879,7 +895,9 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
@@ -930,7 +948,9 @@ fn completed_prerequisite_lost_before_approval_still_holds() {
         "{applied}"
     );
     assert_eq!(
-        task::get_task(runtime, &task.id).expect("task").status,
+        task::get_task(runtime.stored(), &task.id)
+            .expect("task")
+            .status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);

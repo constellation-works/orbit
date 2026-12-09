@@ -205,7 +205,7 @@ fn denied_schedule_audits(
     operation: &str,
 ) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         None,
         Some(operation.into()),

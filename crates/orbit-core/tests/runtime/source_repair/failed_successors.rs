@@ -69,11 +69,11 @@ fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
         )
         .unwrap();
     let (mut run, setup) = next(f);
-    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id)
         .unwrap()
         .unwrap();
     state.record_step(ADOPTION, JobRunState::Failed, None, None);
-    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
     for step in ["worktree", "resume_candidate"] {
         audit_started(f, &run, step);
     }
@@ -144,13 +144,13 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     publication(&mut f);
     requeue(&mut f);
     let source_before = serde_json::to_value(
-        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap(),
     )
     .unwrap();
     let (mut first, _) = failed_pre_adoption(&f, true);
     let (second, _) = failed_pre_adoption(&f, true);
     assert_eq!(
-        task::get_task(&f.runtime, &f.task)
+        task::get_task(f.runtime.stored(), &f.task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -204,7 +204,7 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     );
     assert_eq!(
         serde_json::to_value(
-            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id).unwrap()
         )
         .unwrap(),
         source_before,
@@ -233,10 +233,10 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
     let accepted = f.inspect();
     assert_eq!(accepted["superseded"]["run_id"], second.run_id);
 
-    let first_state = orbit_core::app::run::read_run_state(&f.runtime, &first.run_id)
+    let first_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &first.run_id)
         .unwrap()
         .unwrap();
-    let second_state = orbit_core::app::run::read_run_state(&f.runtime, &second.run_id)
+    let second_state = orbit_core::app::run::read_run_state(f.runtime.stored(), &second.run_id)
         .unwrap()
         .unwrap();
     let stopped = "conclusively stopped cancelled, failed or held owner-local replacement";
@@ -350,11 +350,12 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
             (&second, &second_state)
         };
         let mut run =
-            orbit_core::app::run::show_job_run_observed(&f.runtime, &member.run_id).unwrap();
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &member.run_id)
+                .unwrap();
         let mut state = member_state.clone();
         mutate(&mut run, &mut state);
         save_run(&f, &run);
-        orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, &state).unwrap();
         if expected.is_empty() {
             assert_eq!(f.inspect()["superseded"]["run_id"], second.run_id, "{case}");
         } else {
@@ -362,7 +363,8 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
             assert!(refused.contains(expected), "{case}: {refused}");
         }
         save_run(&f, member);
-        orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, member_state).unwrap();
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &member.run_id, member_state)
+            .unwrap();
     }
     f.inspect();
 
@@ -439,7 +441,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
         "{refused}"
     );
     assert!(
-        !task::get_task_history(&f.runtime, &f.task)
+        !task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "source_repair_reserved"),

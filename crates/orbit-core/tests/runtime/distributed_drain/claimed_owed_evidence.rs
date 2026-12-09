@@ -720,7 +720,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
         "owner_fulfilment_resumes_the_held_mac_candidate_without_rework",
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
+    let receipt = task::get_task_history(owner.stored(), &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",
@@ -1089,7 +1089,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         "a mismatched command must not release the hold"
     );
     assert!(
-        task::get_task_history(&owner, &leaf.task)
+        task::get_task_history(owner.stored(), &leaf.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_evidence_received"),
@@ -1102,7 +1102,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
     owner_checkout(&leaf, &origin);
     attach_result(&leaf, &owner, &hold);
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
+    let receipt = task::get_task_history(owner.stored(), &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",

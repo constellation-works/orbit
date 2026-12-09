@@ -156,7 +156,7 @@ fn a_claimed_implementer_reads_every_finding_on_the_candidate_it_resumes() {
         assert_eq!(session.worker_invocation.as_ref(), Some(&fixture.binding));
     }
     let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some(GET.to_string()),
         None,

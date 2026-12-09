@@ -108,7 +108,7 @@ fn run_drain_pilots(
     std::thread::spawn(move || {
         let mut ran = Vec::new();
         while !stop.load(Ordering::SeqCst) {
-            let children = orbit_core::app::run::read_run_state(&runtime, &drain)
+            let children = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
                 .unwrap()
                 .map(|state| state.child_dispatches)
                 .unwrap_or_default();
@@ -128,7 +128,7 @@ fn run_drain_pilots(
 }
 
 fn prepared(workspace: &Workspace, run_id: &str) -> Value {
-    orbit_core::app::run::read_run_state(&workspace.runtime, run_id)
+    orbit_core::app::run::read_run_state(workspace.runtime.stored(), run_id)
         .unwrap()
         .unwrap()
         .pipeline["prepare"]
@@ -208,7 +208,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
         })
     };
     let first_pass = workspace.wait_for(&drain, "a drain pass over the piloted task", || {
-        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+        orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
             .unwrap()?
             .pull_drain
             .drain_approvals
@@ -228,7 +228,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     let leaf = workspace.wait_for(&drain, "the reused task's leaf", || {
         workspace.leaf_for(&drain, &task)
     });
-    let approval = task::get_task_history(&workspace.runtime, &task.id)
+    let approval = task::get_task_history(workspace.runtime.stored(), &task.id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "proposal_approved")
@@ -268,7 +268,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     // before the release marker and temporary root are removed.
     let mut expected_workers = vec![explicit.clone(), drain.clone()];
     expected_workers.extend(
-        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+        orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
             .unwrap()
             .unwrap()
             .child_dispatches
@@ -299,7 +299,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
         .find(|held| held.task_id == task.id)
         .unwrap_or_else(|| panic!("the first pass held the task: {first_pass:?}"));
     assert_eq!(held.reason.as_deref(), Some("pilot_running"), "{held:?}");
-    let report = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+    let report = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -321,8 +321,8 @@ fn certified_explicit_assessment_with_done_foreign_prerequisite_is_reused() {
     let unfinished_foreign =
         workspace.foreign_task("unfinished foreign prerequisite", TaskStatus::Backlog);
     // The foreign tasks are registered, not local to this workspace.
-    assert!(task::get_task(&workspace.runtime, &done_foreign.id).is_err());
-    assert!(task::get_task(&workspace.runtime, &unfinished_foreign.id).is_err());
+    assert!(task::get_task(workspace.runtime.stored(), &done_foreign.id).is_err());
+    assert!(task::get_task(workspace.runtime.stored(), &unfinished_foreign.id).is_err());
 
     let done_task = workspace.task(
         "done foreign dependent",
@@ -345,7 +345,7 @@ fn certified_explicit_assessment_with_done_foreign_prerequisite_is_reused() {
     // No stored dependency edges: the prerequisites exist only in pilot prose.
     for task in [&done_task, &unfinished_task, &missing_task] {
         assert!(
-            task::get_task(&workspace.runtime, &task.id)
+            task::get_task(workspace.runtime.stored(), &task.id)
                 .unwrap()
                 .dependencies()
                 .is_empty(),

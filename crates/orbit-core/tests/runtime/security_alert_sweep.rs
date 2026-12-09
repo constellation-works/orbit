@@ -274,7 +274,7 @@ fn reopen_runtime(root: &Path) -> OrbitRuntime {
 }
 
 fn created_decision(runtime: &OrbitRuntime, task_id: &str) -> Option<TaskDecision> {
-    let hist = task::get_task_history(runtime, task_id).unwrap();
+    let hist = task::get_task_history(runtime.stored(), task_id).unwrap();
     hist.into_iter()
         .find(|entry| entry.event == "created")
         .unwrap()
@@ -311,7 +311,10 @@ fn add_backlog_task(runtime: &OrbitRuntime, title: &str, tags: Vec<String>) -> T
 
 fn assert_task_statuses(runtime: &OrbitRuntime, ids: &[&str], expected: TaskStatus) {
     for id in ids {
-        assert_eq!(task::get_task(runtime, id).unwrap().status, expected);
+        assert_eq!(
+            task::get_task(runtime.stored(), id).unwrap().status,
+            expected
+        );
     }
 }
 
@@ -327,7 +330,7 @@ fn assert_single_group(report: &Value, outcome: &str, ids: &[String], alerts: Va
 fn file_one_task(runtime: &OrbitRuntime, snap: Value) -> Task {
     let filed = file(runtime, snap);
     assert_eq!(filed["filed_count"], 1, "{filed}");
-    task::get_task(runtime, filed_id(&filed)).unwrap()
+    task::get_task(runtime.stored(), filed_id(&filed)).unwrap()
 }
 
 fn code_tag_count(task: &Task) -> usize {
@@ -395,7 +398,11 @@ fn consolidation_retires_every_duplicate_alert_owner_once() {
         let applied = consolidate(&runtime, true);
         let group = assert_single_group(&applied, "applied", &source_ids, json!(unique_numbers));
         assert!(group["applied"] == true && group["sources_not_retired"] == json!([]));
-        let rep = task::get_task(&runtime, group["replacement_task_id"].as_str().unwrap()).unwrap();
+        let rep = task::get_task(
+            runtime.stored(),
+            group["replacement_task_id"].as_str().unwrap(),
+        )
+        .unwrap();
         assert_eq!(rep.status, TaskStatus::Backlog);
         assert_eq!(rep.dependencies(), vec![prerequisite.id]);
         assert_eq!(rep.context_files, selectors);
@@ -429,7 +436,7 @@ fn filing_applies_the_fixed_floor_and_reports_its_source() {
         .map(|a| a["number"].as_u64().unwrap())
         .collect();
     assert_eq!(numbers, vec![72]);
-    let task = task::get_task(&runtime, filed_id(&out)).unwrap();
+    let task = task::get_task(runtime.stored(), filed_id(&out)).unwrap();
     assert!(task.tags.iter().any(|tag| tag == "dependabot-sweep"));
     assert!(task.description.contains("rustls"));
 }
@@ -616,7 +623,7 @@ fn assert_rejected_alert_refiles(initial: &Value, changed_cases: &[Value]) {
 }
 
 fn code_tasks(runtime: &OrbitRuntime) -> usize {
-    task::list_tasks(runtime)
+    task::list_tasks(runtime.stored())
         .unwrap()
         .iter()
         .filter(|task| task.tags.iter().any(|tag| tag == CODE_SCANNING_SWEEP_TAG))
@@ -783,7 +790,7 @@ fn rejected_source_uses_supersedes_before_legacy_consolidation_comments() {
             Some(&comment),
         );
         assert!(
-            task::get_task(&runtime, &source_id)
+            task::get_task(runtime.stored(), &source_id)
                 .unwrap()
                 .relations
                 .is_empty()
@@ -991,7 +998,7 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
     assert_eq!(applied["outcome"], "applied", "{applied}");
     assert_eq!(applied["group_count"], 3);
     assert_eq!(
-        task::get_task(&runtime, &d83).unwrap().status,
+        task::get_task(runtime.stored(), &d83).unwrap().status,
         TaskStatus::Backlog
     );
     assert_task_statuses(
@@ -1038,7 +1045,7 @@ fn drift_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
 }
 
 fn task_ids_tagged(runtime: &OrbitRuntime, tag: &str) -> Vec<String> {
-    let mut ids = task::list_tasks(runtime)
+    let mut ids = task::list_tasks(runtime.stored())
         .unwrap()
         .into_iter()
         .filter(|task| task.tags.iter().any(|candidate| candidate == tag))
@@ -1086,7 +1093,7 @@ fn code_scanning_rule_missing_from_installed_bundle_waits_on_one_prerequisite() 
     assert_eq!(prereq_entry["created"], true);
     assert_eq!(prereq_entry["hosted_version"], "2.27.5");
     let prereq_id = prereq_entry["task_id"].as_str().unwrap().to_string();
-    let prereq = task::get_task(&runtime, &prereq_id).unwrap();
+    let prereq = task::get_task(runtime.stored(), &prereq_id).unwrap();
     assert_eq!(prereq.status, TaskStatus::Proposed);
     assert!(
         prereq.title.contains("CodeQL bundle 2.27.5"),
@@ -1095,7 +1102,7 @@ fn code_scanning_rule_missing_from_installed_bundle_waits_on_one_prerequisite() 
     );
 
     for entry in first["filed"].as_array().unwrap() {
-        let task = task::get_task(&runtime, entry["task_id"].as_str().unwrap()).unwrap();
+        let task = task::get_task(runtime.stored(), entry["task_id"].as_str().unwrap()).unwrap();
         if entry["rule_id"] == rule {
             assert_eq!(entry["held_by"], prereq_id.as_str(), "{entry}");
             assert_eq!(
@@ -1124,11 +1131,14 @@ fn code_scanning_rule_missing_from_installed_bundle_waits_on_one_prerequisite() 
     );
 
     // A second sweep over the same alerts files nothing new.
-    let tasks_before = task::list_tasks(&runtime).unwrap().len();
+    let tasks_before = task::list_tasks(runtime.stored()).unwrap().len();
     let second = file(&runtime, snapshot);
     assert_eq!(second["filed_count"], 0, "{second}");
     assert_eq!(second["codeql_bundle_prerequisites"], json!([]), "{second}");
-    assert_eq!(task::list_tasks(&runtime).unwrap().len(), tasks_before);
+    assert_eq!(
+        task::list_tasks(runtime.stored()).unwrap().len(),
+        tasks_before
+    );
     assert_eq!(drift_frictions(&runtime).len(), 1);
 
     // A later alert of a missing rule joins the same prerequisite.
@@ -1308,7 +1318,7 @@ fn remove_disposition_blob(runtime: &OrbitRuntime, id: &str) {
     let bundle = registry
         .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), id)
         .unwrap();
-    let file = task::get_task_artifact_manifest(runtime, id)
+    let file = task::get_task_artifact_manifest(runtime.stored(), id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.path == CODE_SCANNING_DISPOSITIONS_ARTIFACT)
@@ -1520,7 +1530,7 @@ fn install_pr_delivery_run_with_evidence(
         state.record_step(idx, JobRunState::Success, Some(out.clone()), None);
         state.record_pipeline_output(step, out);
     }
-    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
 }
 
 fn settle_507(rt: &OrbitRuntime, id: &str, ev: &str, note: &str, dec: Option<TaskDecision>) {
@@ -1640,7 +1650,7 @@ fn pre_fix_code_scanning_replay_defers_all_18_alerts_until_post_fix_scan() {
     settle_main(&runtime, &task_ids[2], 11411, sha2, &sum3);
 
     // Seed an archived duplicate carrying the same exact tags (like ORB-29173).
-    let tags = task::get_task(&runtime, &task_ids[0]).unwrap().tags;
+    let tags = task::get_task(runtime.stored(), &task_ids[0]).unwrap().tags;
     let archived = add_backlog_task(&runtime, "Archived duplicate", tags);
     apply_update(
         &runtime,
@@ -1677,7 +1687,7 @@ fn pre_fix_code_scanning_replay_defers_all_18_alerts_until_post_fix_scan() {
     assert_eq!(single_filed["filed_count"], 2, "{single_filed}");
     let single_a = single_filed["filed"][0]["task_id"].as_str().unwrap();
     let single_b = single_filed["filed"][1]["task_id"].as_str().unwrap();
-    assert_disposition_brief(&task::get_task(&runtime, single_b).unwrap());
+    assert_disposition_brief(&task::get_task(runtime.stored(), single_b).unwrap());
 
     let sum_a = "## Per-alert disposition\n- #601: `fixed`";
     mark_done(&runtime, single_a, sum_a, "completed");

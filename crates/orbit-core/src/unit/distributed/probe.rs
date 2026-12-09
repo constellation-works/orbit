@@ -17,6 +17,7 @@ use crate::app::review::{
     ClaimInspectionProfile, OwnerClaimRead, ReviewSwitches, inspect_owner_claims, raw_claim_json,
     review_switches,
 };
+use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// What the owner reports about itself before a follower enables pull.
@@ -134,7 +135,7 @@ pub struct AdmissionReceiptLookup {
 /// Inspect owner admission receipt storage without compacting or recovering
 /// interrupted task commits. Claim-mutation receipt usage is separate.
 pub fn inspect_admission_receipt_storage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
 ) -> Result<orbit_store::contract::AdmissionReceiptStorage, OrbitError> {
     super::contract::ensure_distributed_owner_workspace(rt)?;
     rt.stores().tasks().inspect_admission_receipt_storage()
@@ -154,7 +155,7 @@ pub fn drain_probe(
     session: &ToolSessionContext,
     declared: &DeclaredCallerContract,
 ) -> Result<DrainProbeReport, OrbitError> {
-    super::contract::ensure_distributed_owner_workspace(rt)?;
+    super::contract::ensure_distributed_owner_workspace(rt.stored())?;
     let fingerprint = orbit_store::contract::distributed_drain_protocol_fingerprint();
     if let Some(caller) = declared.caller_fingerprint.as_deref()
         && caller != fingerprint
@@ -175,7 +176,7 @@ pub fn drain_probe(
     let protocol_fingerprint = fingerprint.to_string();
     let binary_version = owner_binary_version().to_string();
     let workspace_id = rt.workspace_id()?;
-    let owner_machine_id = super::contract::distributed_owner_machine_id(rt);
+    let owner_machine_id = super::contract::distributed_owner_machine_id(rt.stored());
     let session = probe_session(rt.env(), session);
     let review = review_switches(rt, Utc::now())?;
     let validation_gates = super::contract::owner_validation_gates(rt.base());
@@ -208,7 +209,7 @@ pub fn drain_probe(
 /// a revival of the retired cross-caller ACL, because it is decided by the
 /// capability the destination serves this session.
 pub fn lookup_admission_receipt(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     session: &ToolSessionContext,
     request_id: &str,
     requested_machine: Option<&str>,
@@ -242,7 +243,8 @@ pub fn lookup_admission_receipt(
             // Input-dependent, so it cannot be a tool-name-keyed governed
             // row; it asks the shared resolution instead of the session so
             // the answer matches the chokepoint's on every surface.
-            if !resolved_caller_capabilities(rt.env(), session).contains(&McpCapability::Operator)
+            if !resolved_caller_capabilities(rt.base().env(), session)
+                .contains(&McpCapability::Operator)
                 && session_machine.as_deref() != Some(requested)
             {
                 return Err(OrbitError::CapabilityRefused(
@@ -294,12 +296,15 @@ pub fn lookup_admission_receipt(
 ///
 /// Age, reservation expiry, and an absent local run are diagnostics, not
 /// proof of death: nothing here reclaims, rebinds, or repairs.
-pub fn inspect_distributed_claims(rt: &OrbitRuntime) -> Result<Vec<serde_json::Value>, OrbitError> {
+pub fn inspect_distributed_claims(rt: &Stored) -> Result<Vec<serde_json::Value>, OrbitError> {
     match inspect_owner_claims(rt, ClaimInspectionProfile::RawOwnerInspection)? {
         OwnerClaimRead::Owner(claims) => claims.iter().map(raw_claim_json).collect(),
-        OwnerClaimRead::Replica(error) => Err(
-            super::contract::distributed_owner_workspace_refusal(rt.role().replica_owner(), error),
-        ),
+        OwnerClaimRead::Replica(error) => {
+            Err(super::contract::distributed_owner_workspace_refusal(
+                rt.base().role().replica_owner(),
+                error,
+            ))
+        }
     }
 }
 

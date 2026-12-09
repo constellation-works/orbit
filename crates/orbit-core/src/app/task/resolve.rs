@@ -30,6 +30,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::FINAL_RECOVERY_COMPLETED_EVENT;
 use crate::app::task::TaskRecords;
+use crate::runtime::Stored;
 
 const RESOLVES_LANDING_EVENT: &str = "friction_resolved_on_landing";
 
@@ -82,7 +83,7 @@ pub(crate) fn record_resolves_side_effects(
             TaskStatus::Review | TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
         )
     {
-        crate::app::port::TaskNotice(rt)
+        crate::app::port::TaskNotice(rt.stored())
             .close_resident_status_line_for_ended_mandate(task.id.as_str());
     }
     if task.status != TaskStatus::Done {
@@ -93,9 +94,10 @@ pub(crate) fn record_resolves_side_effects(
     crate::app::port::TaskCodebase { rt }.record_landed_diff_stats_on_done(previous_status, task);
     // ...and closes the fleet notices linked to the task.
     if previous_status != TaskStatus::Done {
-        crate::app::port::TaskNotice(rt).close_linked_notices_for_done_transition(task.id.as_str());
+        crate::app::port::TaskNotice(rt.stored())
+            .close_linked_notices_for_done_transition(task.id.as_str());
     }
-    let task_history = match resolves_task_history(rt, &task.id) {
+    let task_history = match resolves_task_history(rt.stored(), &task.id) {
         Ok(history) => history,
         Err(error) => {
             tracing::warn!(
@@ -130,7 +132,9 @@ pub(crate) fn record_resolves_side_effects(
             )
         })
         .collect();
-    for (target, outcome) in apply_resolves_side_effects(rt, task, &targets, landing.as_ref()) {
+    for (target, outcome) in
+        apply_resolves_side_effects(rt.stored(), task, &targets, landing.as_ref())
+    {
         match &outcome {
             // A target already recorded as failed keeps its earlier entry;
             // repeating it on every write would only grow the history.
@@ -171,7 +175,7 @@ pub(crate) fn record_resolves_side_effects(
         }
     }
     if !history.is_empty()
-        && let Err(error) = append_system_history(rt, &task.id, history)
+        && let Err(error) = append_system_history(rt.stored(), &task.id, history)
     {
         tracing::warn!(
             task_id = %task.id,
@@ -183,7 +187,7 @@ pub(crate) fn record_resolves_side_effects(
 
 /// Append system-authored side-effect bookkeeping to a task's history.
 pub(crate) fn append_system_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     history: Vec<TaskHistoryEntry>,
 ) -> Result<(), OrbitError> {
@@ -200,10 +204,7 @@ pub(crate) fn append_system_history(
     })
 }
 
-fn resolves_task_history(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+fn resolves_task_history(rt: &Stored, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
     #[cfg(test)]
     if FAIL_HISTORY_READ.with(|fail| fail.replace(false)) {
         return Err(OrbitError::Execution(
@@ -214,7 +215,7 @@ fn resolves_task_history(
 }
 
 fn apply_resolves_side_effects<'a>(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     targets: &[&'a str],
     landing: Option<&LandingResolution>,

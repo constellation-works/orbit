@@ -234,7 +234,8 @@ impl ResidentSeats<'_> {
     }
 
     fn configured_seat_of_task(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
-        let Some(artifact) = task::get_task_artifact(self.0, task_id, RESIDENT_MANDATE_ARTIFACT)?
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)?
         else {
             return Ok(None);
         };

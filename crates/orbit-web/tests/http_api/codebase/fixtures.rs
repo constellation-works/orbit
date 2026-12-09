@@ -184,7 +184,7 @@ pub(super) fn related(server: &Server, query: &str) -> Value {
 
 pub(super) fn denied_events(fixture: &Fixture) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         None,
         Some("orbit.task.locks.reserve".into()),
         Some(AuditEventStatus::Denied),
@@ -512,7 +512,7 @@ pub(super) fn lock_denial_in_workspace(
         "owner_run_id": run,
     });
     orbit_core::app::audit::record_audit_event(
-        &fixture.runtime,
+        fixture.runtime.stored(),
         &AuditEventInsertParams {
             execution_id: format!("lock-denial-{index}"),
             command: "task.locks.reserve.denied".into(),
@@ -714,7 +714,7 @@ pub(in super::super) fn pilot_run(
             auto_effort: None,
         },
     );
-    orbit_core::app::run::write_run_state(&fixture.runtime, run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), run_id, &state).unwrap();
 }
 
 /// A pilot run with invocation evidence under its actual worker step id.
@@ -797,7 +797,10 @@ pub(in super::super) fn pilot_receipt_with(
     // future histories: keep them inline so an attachment's current-time task
     // update cannot interfere with that timeline. Graded tasks use artifacts.
     if run_id.is_some()
-        && task::get_task(&fixture.runtime, task_id).unwrap().status != TaskStatus::Proposed
+        && task::get_task(fixture.runtime.stored(), task_id)
+            .unwrap()
+            .status
+            != TaskStatus::Proposed
     {
         let path = format!("fixture-pilot/assessment-{operation_id}.json");
         let content = serde_json::to_vec(&body).unwrap();

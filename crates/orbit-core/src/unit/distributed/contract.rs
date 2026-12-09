@@ -17,6 +17,7 @@ use crate::OrbitRuntime;
 use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::app::review::crew::pre_landing_review_crew_unset;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::unit::crew_pool::random_crew_ticket;
 
 /// The authorization reference an owner-policy completion carries: the config
@@ -85,9 +86,11 @@ pub(crate) fn claimed_review_refusal(
 /// the owner, so the caller has to reach the owner rather than this
 /// checkout. Every owner-side drain tool, read-only ones included, comes
 /// through here, which is why the message does not talk about writes.
-pub(super) fn ensure_distributed_owner_workspace(rt: &OrbitRuntime) -> Result<(), OrbitError> {
+pub(super) fn ensure_distributed_owner_workspace(rt: &Stored) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()
-        .map_err(|error| distributed_owner_workspace_refusal(rt.role().replica_owner(), error))
+        .map_err(|error| {
+            distributed_owner_workspace_refusal(rt.base().role().replica_owner(), error)
+        })
 }
 
 /// The owner-tool wording of an owner-workspace refusal: a replica of
@@ -107,8 +110,9 @@ pub(super) fn distributed_owner_workspace_refusal(
     }
 }
 
-pub(crate) fn distributed_owner_machine_id(rt: &OrbitRuntime) -> Option<String> {
-    rt.workspace_owner_machine_id()
+pub(crate) fn distributed_owner_machine_id(rt: &Stored) -> Option<String> {
+    rt.base()
+        .workspace_owner_machine_id()
         .map(ToOwned::to_owned)
         .or_else(|| rt.automation_machine_identity().map(ToOwned::to_owned))
 }

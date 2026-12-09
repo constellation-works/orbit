@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::legacy_decision;
+use crate::runtime::Stored;
 
 const PILOT_REQUIREMENTS_EDITED_EVENT: &str = "pilot_requirements_edited";
 
@@ -71,7 +71,7 @@ fn pilot_assessment_edited(history: &[TaskHistoryEntry], event: &str, operation_
 /// assessment remains evidence that a pilot ran even after material edits;
 /// it does not certify the edited material for dispatch.
 pub(crate) fn task_pilot_scheduling_assessment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     resolved_comments: &[TaskComment],
 ) -> Result<Option<bool>, OrbitError> {
@@ -83,7 +83,7 @@ pub(crate) fn task_pilot_scheduling_assessment(
 /// withholds live execution claims before consulting this evidence.
 /// Unrelated material or consumer-policy changes never queue a repilot.
 pub(crate) fn task_pilot_preparation_assessment(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
 ) -> Result<Option<bool>, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(rt, task_id)?;
@@ -92,7 +92,7 @@ pub(crate) fn task_pilot_preparation_assessment(
 
 /// `comments` must carry resolved pilot audits.
 fn task_pilot_assessment_from_comments(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
     reassess_requirements: bool,
@@ -142,7 +142,7 @@ fn task_pilot_assessment_from_comments(
 /// requirements they did not seal. The task update persists this marker
 /// atomically with its edit; a later assessment has its own receipt id.
 pub(crate) fn pilot_requirement_edit_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     params: &TaskUpdateParams,
     actor: &str,
@@ -190,7 +190,7 @@ pub(crate) fn pilot_requirement_edit_history(
 /// selector set unchanged, record nothing. Persisted atomically with the
 /// task update.
 pub(crate) fn pilot_context_files_edit_history(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     params: &TaskUpdateParams,
     actor: &str,

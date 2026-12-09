@@ -29,9 +29,9 @@ pub fn serve_claim_settle(
     attribution: ClaimAttribution,
 ) -> Result<ClaimMutationResult, OrbitError> {
     ensure_distributed_mutation_available("orbit.drain.claim.settle")?;
-    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
+    crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt.stored())?;
     let machine = super::identity::session_caller_machine(rt.base(), session)?;
-    let claim = super::identity::current_claim(rt, claim_id)?;
+    let claim = super::identity::current_claim(rt.stored(), claim_id)?;
     let run = run_id
         .map(str::trim)
         .filter(|run| !run.is_empty())
@@ -60,7 +60,7 @@ pub fn serve_claim_settle(
     // identity, so it must not become new mutation authority on replay.
     // Snapshot the task crew before the mutation so a delayed write also
     // cannot overwrite a crew recorded after this snapshot.
-    let recorded_crew = task::get_task(rt, &claim.task_id)
+    let recorded_crew = task::get_task(rt.stored(), &claim.task_id)
         .ok()
         .and_then(|task| task.crew);
     let context = ClaimInvocation::trusted_worker(
@@ -79,7 +79,9 @@ pub fn serve_claim_settle(
             )?;
             let evidence =
                 crate::unit::distributed::claimed_review::prepare_claimed_review_settlement(
-                    rt, &claim, evidence,
+                    rt.stored(),
+                    &claim,
+                    evidence,
                 );
             let final_recovery = evidence.final_recovery.clone();
             let carry = evidence.claimed_review.clone();
@@ -90,7 +92,7 @@ pub fn serve_claim_settle(
                 &ClaimMutation::Fail(evidence),
             )?;
             crate::unit::distributed::claimed_review::import_claimed_review_ledgers(
-                rt,
+                rt.stored(),
                 carry.as_ref(),
             );
             if let Some(final_recovery) = final_recovery {
@@ -122,7 +124,7 @@ pub fn serve_claim_settle(
                 &ClaimMutation::Release(evidence),
             )?;
             crate::unit::distributed::claimed_review::import_claimed_review_ledgers(
-                rt,
+                rt.stored(),
                 carry.as_ref(),
             );
             Ok(outcome)
@@ -198,7 +200,7 @@ fn refused_release_hold(
         .as_ref()
         .filter(|failure| failure.class == ClaimFailureClass::Provider)
         .filter(|failure| failure.provider_refusal)?;
-    let hold = task::get_task(rt, &claim.task_id).and_then(|task| {
+    let hold = task::get_task(rt.stored(), &claim.task_id).and_then(|task| {
         rt.claimed_provider_failure_hold(
             &task,
             run_id.unwrap_or(&claim.claim_id),

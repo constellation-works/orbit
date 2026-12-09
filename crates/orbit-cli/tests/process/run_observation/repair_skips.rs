@@ -44,7 +44,7 @@ fn readiness_and_run_show_expose_the_last_pass_repair_refusal() {
     }]}});
     let mut state = PipelineState::new(run.into(), "workspace_auto_pipeline".into(), json!({}));
     state.record_pipeline_output("adopt_orphans", pass.clone());
-    orbit_core::app::run::write_run_state(&runtime, run, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime.stored(), run, &state).unwrap();
 
     let shown = fixture.json(&[
         "run",

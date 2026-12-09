@@ -103,7 +103,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         record: &orbit_types::workflow::AutoTaskStepRecord,
     ) -> Result<(), DispatchError> {
-        auto_task::checkpoint_auto_task_step(self.runtime, run_id, step_id, record)
+        auto_task::checkpoint_auto_task_step(self.runtime.stored(), run_id, step_id, record)
     }
 
     fn admit_auto_task_step(
@@ -121,7 +121,13 @@ impl Recovery for EngineHost<'_> {
         branch_id: &str,
         output: &Value,
     ) -> Result<(), DispatchError> {
-        auto_task::checkpoint_parallel_branch(self.runtime, run_id, step_id, branch_id, output)
+        auto_task::checkpoint_parallel_branch(
+            self.runtime.stored(),
+            run_id,
+            step_id,
+            branch_id,
+            output,
+        )
     }
 
     fn park_job_run(
@@ -129,7 +135,7 @@ impl Recovery for EngineHost<'_> {
         run_id: &str,
         park: &orbit_types::workflow::ParkedWait,
     ) -> Result<(), DispatchError> {
-        auto_task::park_job_run(self.runtime, run_id, park)
+        auto_task::park_job_run(self.runtime.stored(), run_id, park)
     }
 
     fn checkpoint_step_diagnostic(
@@ -138,7 +144,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         output: &Value,
     ) -> Result<(), DispatchError> {
-        checkpoints::checkpoint_step_diagnostic(self.runtime, run_id, step_id, output)
+        checkpoints::checkpoint_step_diagnostic(self.runtime.stored(), run_id, step_id, output)
     }
 
     fn checkpoint_failure_activity(
@@ -149,7 +155,7 @@ impl Recovery for EngineHost<'_> {
         output: &Value,
     ) -> Result<(), DispatchError> {
         checkpoints::checkpoint_failure_activity(
-            self.runtime,
+            self.runtime.stored(),
             run_id,
             activity_name,
             failed_step_id,
@@ -166,7 +172,7 @@ impl Recovery for EngineHost<'_> {
         run_id: &str,
         request: &FinalRecoveryAdmissionRequest,
     ) -> Result<FinalRecoveryAdmission, OrbitError> {
-        recovery::admit_final_recovery(self.runtime, run_id, request)
+        recovery::admit_final_recovery(self.runtime.stored(), run_id, request)
     }
 
     fn completion_deadline(
@@ -175,7 +181,7 @@ impl Recovery for EngineHost<'_> {
         pull_request: &str,
         proposed: u64,
     ) -> Result<u64, OrbitError> {
-        checkpoints::completion_deadline(self.runtime, run_id, pull_request, proposed)
+        checkpoints::completion_deadline(self.runtime.stored(), run_id, pull_request, proposed)
     }
 
     fn completion_policy_digest(
@@ -236,7 +242,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         output: &Value,
     ) -> Result<(), DispatchError> {
-        checkpoints::checkpoint_rebase_recovery(self.runtime, run_id, step_id, output)
+        checkpoints::checkpoint_rebase_recovery(self.runtime.stored(), run_id, step_id, output)
     }
 
     fn verify_rebase_recovery(
@@ -281,7 +287,7 @@ impl Recovery for EngineHost<'_> {
         identity: &orbit_types::telemetry::AgentExecutionIdentity,
     ) -> Result<Option<i64>, OrbitError> {
         invocation::begin_agent_execution(
-            self.runtime,
+            self.runtime.stored(),
             run_id,
             activity_id,
             provider,
@@ -298,7 +304,7 @@ impl Recovery for EngineHost<'_> {
         invocation: &orbit_engine::DispatchInvocationTrace,
     ) -> Result<(), DispatchError> {
         invocation::persist_invocation_trace(
-            self.runtime,
+            self.runtime.stored(),
             job_run_id,
             activity_id,
             input,

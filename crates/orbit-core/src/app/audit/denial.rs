@@ -184,7 +184,7 @@ pub(super) fn read(
     let mut v2_events = Vec::new();
     for event_type in V2_DENIAL_EVENT_TYPES {
         v2_events.extend(crate::runtime::list_v2_audit_events(
-            runtime,
+            runtime.stored(),
             V2AuditEventFilter {
                 since,
                 event_type: Some((*event_type).to_string()),
@@ -199,7 +199,7 @@ pub(super) fn read(
         v2_events.retain(|event| event.agent_identity == agent);
     }
     let sqlite_events = event::list_audit_events(
-        runtime,
+        runtime.stored(),
         since,
         None,
         Some(AuditEventStatus::Denied),
@@ -208,7 +208,7 @@ pub(super) fn read(
     )?;
     // Decision counts use only the time window. Evidence filters do not
     // change the population shared with the audit summary and CLI.
-    let decisions = event::audit_policy_denial_stats(runtime, since.as_ref())?;
+    let decisions = event::audit_policy_denial_stats(runtime.stored(), since.as_ref())?;
     let rows = v2_events
         .iter()
         .filter_map(project_v2_loop_denial)

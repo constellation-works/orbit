@@ -92,11 +92,11 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
             }]}],
     }), ToolContext::default()).unwrap();
     assert_eq!(
-        task::get_task(&runtime, owner).unwrap().status,
+        task::get_task(runtime.stored(), owner).unwrap().status,
         TaskStatus::Archived,
         "{applied}"
     );
-    let history = task::get_task_history(&runtime, owner).unwrap();
+    let history = task::get_task_history(runtime.stored(), owner).unwrap();
     assert_eq!(
         history
             .iter()
@@ -106,13 +106,19 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
             .by,
         "system"
     );
-    let comments = task::get_task_comments(&runtime, owner).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), owner).unwrap();
     let held = file(&runtime, vec![failure(DOWNLOAD, 1, &commits[1])]);
     assert_eq!(held["filed_count"], 0, "{held}");
     assert_eq!(held["withheld"][0]["reason"], "automation_archived");
     assert_eq!(held["withheld"][0]["archive_actor"], "system");
-    assert_eq!(task::get_task_history(&runtime, owner).unwrap(), history);
-    assert_eq!(task::get_task_comments(&runtime, owner).unwrap(), comments);
+    assert_eq!(
+        task::get_task_history(runtime.stored(), owner).unwrap(),
+        history
+    );
+    assert_eq!(
+        task::get_task_comments(runtime.stored(), owner).unwrap(),
+        comments
+    );
 }
 
 #[test]
@@ -141,7 +147,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 .to_string();
             let first = file(&runtime, vec![failure(DOWNLOAD, 0, &commits[0])]);
             let original = first["filed"][0]["task_id"].as_str().unwrap();
-            let task = task::get_task(&runtime, original).unwrap();
+            let task = task::get_task(runtime.stored(), original).unwrap();
             let covered = !matches!(shape, ArchiveIdentity::DescriptionOnly);
             let description = match shape {
                 ArchiveIdentity::DescriptionOnly => task.description,
@@ -218,7 +224,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 status,
                 cover.as_ref().map(|task| task.id.as_str()),
             );
-            let history = task::get_task_history(&runtime, &historical.id).unwrap();
+            let history = task::get_task_history(runtime.stored(), &historical.id).unwrap();
             let observed = file(&runtime, vec![failure(CODE, 1, &commits[1])]);
             assert_eq!(
                 observed["filed_count"], 1,
@@ -228,14 +234,16 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 observed["withheld"].as_array().unwrap().is_empty(),
                 "{observed}"
             );
-            let repair =
-                task::get_task(&runtime, observed["filed"][0]["task_id"].as_str().unwrap())
-                    .unwrap();
+            let repair = task::get_task(
+                runtime.stored(),
+                observed["filed"][0]["task_id"].as_str().unwrap(),
+            )
+            .unwrap();
             assert!(repair.description.contains("stdout_over_cap"));
             assert!(repair.description.contains(&commits[1]));
             assert!(!repair.description.contains("aho-corasick"));
             assert_eq!(
-                task::get_task_history(&runtime, &historical.id).unwrap(),
+                task::get_task_history(runtime.stored(), &historical.id).unwrap(),
                 history
             );
             let repeat = file(&runtime, vec![failure(CODE, 2, &commits[2])]);

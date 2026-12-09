@@ -432,7 +432,7 @@ fn experiment_suppression_applies_before_prompt_budget_on_owner() {
         reason: None,
     };
     let created = experiment::create_experiment(
-        &fx.runtime,
+        fx.runtime.stored(),
         "suppress-ui-default",
         ExperimentDefinitionInput {
             mode: Some("live".into()),

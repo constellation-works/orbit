@@ -20,6 +20,7 @@ use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
@@ -124,7 +125,7 @@ fn plan_resume(
 ) -> Result<ResumePlan, OrbitError> {
     // Refuse before show_job_run can reconcile local liveness. Settled claims
     // retain immutable bindings, so even a revoked attempt cannot resume.
-    let recorded = crate::app::run::get_job_run_backend(rt, source_run_id)?;
+    let recorded = crate::app::run::get_job_run_backend(rt.stored(), source_run_id)?;
     if rt
         .stores()
         .jobs()
@@ -142,7 +143,7 @@ fn plan_resume(
     // command the operator reaches for next; it must replay that journal
     // like every other runtime read does, not refuse until something
     // unrelated happens to.
-    let claims = task::resolve_execution_claims(rt).map_err(|error| {
+    let claims = task::resolve_execution_claims(rt.stored()).map_err(|error| {
         let partition = rt
             .workspace_id()
             .unwrap_or_else(|_| "<unresolved>".to_string());
@@ -217,7 +218,7 @@ fn plan_resume(
             .last()
             .and_then(|step| step.error_code.as_deref())
             == Some(DeliveryRefusal::ForgeObservationUnavailable.error_code())
-            || crate::app::run::read_run_state(rt, &source.run_id)?
+            || crate::app::run::read_run_state(rt.stored(), &source.run_id)?
                 .is_some_and(|state| state.pull_drain.forge_hold.is_some()));
     // Completion can safely re-observe the PR after a failed-job log
     // became unreadable. The typed refusal also covers throttled reads;
@@ -293,7 +294,7 @@ fn plan_resume(
             JobRunState::Interrupted | JobRunState::Failed | JobRunState::Timeout
         )
     {
-        if let Some(refusal) = agent_blocker_resume_refusal(rt, &source)? {
+        if let Some(refusal) = agent_blocker_resume_refusal(rt.stored(), &source)? {
             return Err(OrbitError::JobValidation(refusal));
         }
         return Err(OrbitError::JobValidation(format!(
@@ -352,13 +353,14 @@ fn plan_resume(
     // step succeeded: it carries the frozen definitions, the admission
     // time and deadline, task bindings and succeeded branches, which a
     // resume must preserve rather than remint or reset.
-    let mut resume_state = crate::app::run::read_run_state(rt, &source.run_id)?.filter(|state| {
-        state.auto_task.is_some()
-            || state
-                .step_states
-                .values()
-                .any(|step_state| *step_state == JobRunState::Success)
-    });
+    let mut resume_state =
+        crate::app::run::read_run_state(rt.stored(), &source.run_id)?.filter(|state| {
+            state.auto_task.is_some()
+                || state
+                    .step_states
+                    .values()
+                    .any(|step_state| *step_state == JobRunState::Success)
+        });
     if merge_quota_held
         && resume_state
             .as_ref()
@@ -400,12 +402,18 @@ fn plan_resume(
         })
         .map(|state| review_checkpoints(&definition, state))
         .unwrap_or_default();
-    let (ancestors, lineage) = resume_lineage_run_ids(rt, &source)?;
+    let (ancestors, lineage) = resume_lineage_run_ids(rt.stored(), &source)?;
     let checkpoint_batch_id = resume_state.as_ref().and_then(checkpoint_ownership_id);
     let attempt = source.attempt.saturating_add(1);
     // Before the plan exists, so neither submission path can seed
     // checkpoints or start a step for a binding this lineage does not own.
-    refuse_foreign_resume_binding(rt, &source, &input, resume_state.as_ref(), &lineage)?;
+    refuse_foreign_resume_binding(
+        rt.stored(),
+        &source,
+        &input,
+        resume_state.as_ref(),
+        &lineage,
+    )?;
 
     Ok(ResumePlan {
         source,
@@ -427,7 +435,7 @@ fn plan_resume(
 /// *later* short-lived attempt (F2026-07-121: the task ended up owned by
 /// `jrun-…-2343`, a grandchild of the run being resumed).
 pub(crate) fn resume_lineage_run_ids(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), OrbitError> {
     let mut lineage = BTreeSet::from([source.run_id.clone()]);
@@ -479,7 +487,7 @@ pub(crate) fn resume_lineage_run_ids(
 /// it, so the way forward is to save it, attach it and requeue the task.
 /// `None` for every other refused run.
 fn agent_blocker_resume_refusal(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
 ) -> Result<Option<String>, OrbitError> {
     let Some(step) = source.steps.last() else {
@@ -548,7 +556,7 @@ fn agent_blocker_resume_refusal(
 /// validation input is copied. A lineage binding is restamped only by
 /// [`reclaim_task_for_resumed_run`].
 fn refuse_foreign_resume_binding(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     source: &JobRun,
     input: &Value,
     resume_state: Option<&PipelineState>,
@@ -582,7 +590,7 @@ fn refuse_foreign_resume_binding(
 /// the machine that lineage run executed on: run ids are unique only
 /// per machine, so the same id on another host is a different run.
 fn resume_binding_is_lineage(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     lineage: &BTreeSet<String>,
 ) -> Result<bool, OrbitError> {
@@ -615,7 +623,7 @@ fn resume_binding_is_lineage(
 /// Idempotent: a second call against already-reconciled tasks writes
 /// nothing and returns an empty list.
 pub(crate) fn reconcile_resume_task_ownership(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     plan: &ResumePlan,
     resumed_run_id: &str,
 ) -> Result<Vec<String>, OrbitError> {
@@ -669,7 +677,7 @@ pub(crate) fn reconcile_resume_task_ownership(
 /// Recheck ownership, withdrawal and stage evidence under the task lock.
 /// History is append-only; restoration grants no completion authority.
 fn reclaim_task_for_resumed_run(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     id: &str,
     expected_owner: &str,
     plan: &ResumePlan,
@@ -734,7 +742,7 @@ fn reclaim_task_for_resumed_run(
                 plan.source.run_id, blocking_run.unwrap_or("-"), checkpoint.is_some(),
                 if plan.completion_repair { "; out_of_run_auto_fix=true" } else { "" },
             );
-            rt.with_mutation(|| {
+            rt.base().with_mutation(|| {
                 let updated = rt.stores().task_records().update(id, TaskRecordUpdateParams {
                     actor: SYSTEM_ACTOR_LABEL.to_string(),
                     status: restored,

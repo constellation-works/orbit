@@ -68,7 +68,7 @@ impl Workspace {
 
     /// The newest task-pilot receipt: its operation id and audit.
     pub(super) fn latest_receipt(&self, task_id: &str) -> (String, Value) {
-        let comments = task::get_task_comments(&self.runtime, task_id).unwrap();
+        let comments = task::get_task_comments(self.runtime.stored(), task_id).unwrap();
         let comment = comments
             .iter()
             .rev()
@@ -226,7 +226,7 @@ fn a_recheck_keeps_untouched_fields_and_records_its_verdicts() {
         ] {
             assert!(kept.contains(&json!(field)), "{field}: {recorded}");
         }
-        let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let stored = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
         assert_eq!(stored.context_files, ["file:README.md"]);
         assert_eq!(
             stored.complexity,
@@ -528,7 +528,7 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
     let applied = workspace.apply_tasks(&prepared, vec![first]);
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -580,7 +580,7 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
         "{audit}"
     );
     assert_eq!(
-        task::get_task(&workspace.runtime, &task.id)
+        task::get_task(workspace.runtime.stored(), &task.id)
             .unwrap()
             .context_files,
         ["file:README.md"]

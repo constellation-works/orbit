@@ -175,8 +175,11 @@ pub(super) fn derive_subject_kind(
     let runtime = subject.runtime;
     let (item, state, high) = match kind {
         AttentionKind::PilotWarning => {
-            let Some(mut held) =
-                crate::app::task::pilot::observe_held_pilot_warnings(runtime, task, comments)?
+            let Some(mut held) = crate::app::task::pilot::observe_held_pilot_warnings(
+                runtime.stored(),
+                task,
+                comments,
+            )?
             else {
                 return Ok(None);
             };
@@ -291,7 +294,7 @@ pub(super) fn derive_subject_kind(
             if task.status != TaskStatus::Blocked {
                 return Ok(None);
             }
-            let artifacts = task::get_task_artifact_manifest(runtime, &task.id)?;
+            let artifacts = task::get_task_artifact_manifest(runtime.stored(), &task.id)?;
             let TriageCandidacy::Qualifies(episode) = crate::app::task::triage_candidacy(
                 task,
                 history,
@@ -348,7 +351,9 @@ pub(super) fn derive_subject_kind(
             if task.status != TaskStatus::Review {
                 return Ok(None);
             }
-            if let Some(hold) = crate::app::run::current_review_hold(runtime, task, history)? {
+            if let Some(hold) =
+                crate::app::run::current_review_hold(runtime.stored(), task, history)?
+            {
                 let state = json!({
                     "waiting_on": hold.kind.as_str(),
                     "run_id": hold.run_id,
@@ -363,7 +368,7 @@ pub(super) fn derive_subject_kind(
                 )
             } else {
                 let Some(artifact) =
-                    task::get_task_artifact(runtime, &task.id, REVIEW_GATE_ARTIFACT)?
+                    task::get_task_artifact(runtime.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
                 else {
                     // No certificate yet: the review has not settled (not run, still
                     // running, or in owner landing). A status or approval request alone

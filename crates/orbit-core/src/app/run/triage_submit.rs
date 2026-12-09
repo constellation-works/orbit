@@ -28,6 +28,7 @@ use crate::app::task;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::{PilotWarningCandidacy, pilot_warning_candidacy};
 use crate::app::task::{TaskAutomationPort, TaskRow};
+use crate::runtime::Stored;
 
 /// Bound on the live triage runs scanned for one task; non-terminal runs are
 /// always among the newest rows.
@@ -162,7 +163,7 @@ pub fn escalation_triage_eligibility_json(
     rt: &OrbitRuntime,
     row: &TaskRow,
 ) -> Result<Option<Value>, OrbitError> {
-    let base = match base_eligibility(rt, row, true) {
+    let base = match base_eligibility(rt.stored(), row, true) {
         Ok(Some(base)) => base,
         Ok(None) => return Ok(None),
         // Unreadable pilot evidence keeps the action disabled. Submit
@@ -243,9 +244,9 @@ pub fn submit_explicit_escalation_triage(
             },
         ));
     }
-    let row = task::get_task_row(rt, task_id)?;
+    let row = task::get_task_row(rt.stored(), task_id)?;
     let task = &row.task;
-    let Some(base) = base_eligibility(rt, &row, false)? else {
+    let Some(base) = base_eligibility(rt.stored(), &row, false)? else {
         return Err(EscalationTriageSubmitError::Refused(match task.status {
             // A proposed task with no held warnings: the readout hides
             // the action, and the endpoint names the candidacy.
@@ -292,7 +293,7 @@ pub fn submit_explicit_escalation_triage(
 /// The candidacy half of eligibility: `Ok(None)` when no action is shown.
 /// An unreadable receipt or prerequisite is an evidence error.
 fn base_eligibility(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     row: &TaskRow,
     observational: bool,
 ) -> Result<Option<BaseEligibility>, OrbitError> {

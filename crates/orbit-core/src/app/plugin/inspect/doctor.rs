@@ -17,6 +17,7 @@ use super::summary::{PluginSummary, list_plugins_with_pins, pinned_names};
 use crate::OrbitRuntime;
 use crate::app::plugin::lifecycle::build_pin_drift;
 use crate::runtime::Base;
+use crate::runtime::Stored;
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::build_witness::verify_build_record;
 use crate::runtime::plugin::paths::{plugin_install_root, plugin_namespace_dir, read_pin_file};
@@ -52,8 +53,8 @@ pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, 
     };
     let summaries = list_plugins_with_pins(runtime, pins)?;
     let stale_seeded = stale_seeded_definition_rows(runtime.base(), &summaries)?;
-    let archive_drift = archive_digest_drift_rows(runtime, &summaries)?;
-    let builds = build_rows(runtime, &summaries)?;
+    let archive_drift = archive_digest_drift_rows(runtime.stored(), &summaries)?;
+    let builds = build_rows(runtime.stored(), &summaries)?;
     let scoped_out = scoped_out_fs_root_rows(runtime)?;
     let ungranted_programs = ungranted_program_rows(&summaries);
     let drifted_programs = drifted_program_rows(&summaries);
@@ -70,7 +71,7 @@ pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, 
             intentional: true,
         }]
     } else {
-        crate::app::plugin::secret::unset_secret_rows(runtime, &summaries)?
+        crate::app::plugin::secret::unset_secret_rows(runtime.stored(), &summaries)?
     };
     // A skill link whose target is gone is invisible to the skill catalog's
     // own doctor — it only walks seeded trees — and to the plugin record,
@@ -324,12 +325,12 @@ fn scoped_out_fs_root_rows(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
 /// a digest nobody has installed — without turning a diagnostic command into
 /// a download.
 fn archive_digest_drift_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     // A pin file that does not parse is already its own doctor row; this
     // check has nothing to add about it.
-    let Ok(Some(pins)) = read_pin_file(&runtime.shared_root()) else {
+    let Ok(Some(pins)) = read_pin_file(&runtime.base().shared_root()) else {
         return Ok(Vec::new());
     };
     let status_of = summaries
@@ -391,7 +392,7 @@ pub fn plugin_build_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
     // The general plugin doctor reports pin-file errors; retain host build
     // findings here even when workspace pins cannot be read.
     build_rows(
-        runtime,
+        runtime.stored(),
         &list_plugins_with_pins(
             runtime,
             pinned_names(&runtime.shared_root()).unwrap_or_default(),
@@ -406,11 +407,11 @@ pub fn plugin_build_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorRes
 /// Witness findings are included here so the source-build section of
 /// `orbit doctor` sees them as well as `orbit plugin doctor`.
 fn build_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     summaries: &[PluginSummary],
 ) -> Result<Vec<PluginDoctorResult>, OrbitError> {
     // A pin file that does not parse is already its own doctor row.
-    let pins = read_pin_file(&runtime.shared_root())
+    let pins = read_pin_file(&runtime.base().shared_root())
         .ok()
         .flatten()
         .map(|file| file.plugins)
@@ -472,7 +473,7 @@ fn build_rows(
             .read()
             .and_then(|snapshot| snapshot.plugin().get(name))?
         {
-            if let Err(message) = verify_build_record(&runtime.global_root(), &installed) {
+            if let Err(message) = verify_build_record(&runtime.base().global_root(), &installed) {
                 rows.push(row(false, message));
             }
             if let Some(pin) = pins.iter().find(|pin| pin.name == *name)
@@ -482,7 +483,7 @@ fn build_rows(
             }
         }
     }
-    rows.extend(leftover_build_dir_rows(&runtime.global_root()));
+    rows.extend(leftover_build_dir_rows(&runtime.base().global_root()));
     Ok(rows)
 }
 

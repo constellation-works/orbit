@@ -17,8 +17,8 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Stored;
 use crate::runtime::host_resource::delivery::{
     ATTRIBUTED_CHILD_JOBS, RESOURCE_CLASS_KEY, SUBMITTED_DELIVERY_JOBS, resource_class_in,
 };
@@ -39,7 +39,7 @@ const CLAIM_REPAIR_KEY: &str = "claim_repair";
 /// Telemetry only: a task that cannot be read leaves the key unset, and
 /// the worker captures the class when it starts.
 pub(crate) fn install_resource_class_admission(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     job_name: &str,
     input: &mut Value,
     parent_run_id: Option<&str>,
@@ -90,7 +90,7 @@ pub(crate) fn install_resource_class_admission(
 /// not a delivery. Falls back to capturing it now when admission did not
 /// (a claimed leaf, or a run submitted before admission captured it).
 pub(crate) fn delivery_resource_class(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     run: &JobRun,
     adopted: bool,
 ) -> Option<DeliveryResourceClass> {

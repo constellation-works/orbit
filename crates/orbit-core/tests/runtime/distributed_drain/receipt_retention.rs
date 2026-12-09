@@ -90,9 +90,9 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
     )
     .unwrap();
     assert_eq!(pair.owner_status(task), "blocked");
-    assert!(orbit_core::app::review::accepted_task_handoff(owner, claim_id).is_err());
+    assert!(orbit_core::app::review::accepted_task_handoff(owner.stored(), claim_id).is_err());
     assert!(
-        task::get_task(owner, task)
+        task::get_task(owner.stored(), task)
             .unwrap()
             .external_refs
             .is_empty()
@@ -102,7 +102,8 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         "42"
     );
 
-    let compacted = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
+    let compacted =
+        orbit_core::unit::distributed::compact_admission_receipts(owner.stored()).unwrap();
     *forge.0.lock().unwrap() = Some(MergedPullRequest {
         pull: ForgePullRequest {
             number: 42,
@@ -155,10 +156,11 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
     let idle = pull(idle_request.clone()).unwrap();
     assert!(idle["receipt"]["claim"].is_null());
 
-    let before = orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap();
+    let before =
+        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner.stored()).unwrap();
     assert_eq!(before.full_receipts.count, 3);
     assert_eq!(before.tombstones.count, 0);
-    let first = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
+    let first = orbit_core::unit::distributed::compact_admission_receipts(owner.stored()).unwrap();
     assert_eq!(first.compacted_receipts, 1, "only idle is eligible");
     assert_eq!(first.storage.full_receipts.count, 2);
     assert_eq!(first.storage.tombstones.count, 1);
@@ -180,12 +182,13 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
         }),
     )
     .unwrap();
-    let mutations = orbit_core::unit::distributed::inspect_admission_receipt_storage(owner)
-        .unwrap()
-        .claim_mutation_receipts;
+    let mutations =
+        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner.stored())
+            .unwrap()
+            .claim_mutation_receipts;
     assert_eq!(mutations.count, 1);
     assert!(mutations.logical_payload_bytes > 0);
-    let second = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
+    let second = orbit_core::unit::distributed::compact_admission_receipts(owner.stored()).unwrap();
     assert_eq!(second.compacted_receipts, 1);
     assert_eq!(second.storage.full_receipts.count, 1);
     assert_eq!(second.storage.tombstones.count, 2);
@@ -228,13 +231,13 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
     );
     assert_eq!(pull(live_request).unwrap(), live);
     assert_eq!(
-        orbit_core::unit::distributed::compact_admission_receipts(owner)
+        orbit_core::unit::distributed::compact_admission_receipts(owner.stored())
             .unwrap()
             .compacted_receipts,
         0
     );
     assert_eq!(
-        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap(),
+        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner.stored()).unwrap(),
         second.storage
     );
 }
@@ -257,12 +260,13 @@ fn landed_no_diff_completion_replays_after_admission_receipt_compaction() {
     assert_eq!(landed["evidence"]["delivery"], "no_diff", "{landed}");
     fixture.assert_status("done");
     let owner = &fixture.pair.wire.owner;
-    let compacted = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
+    let compacted =
+        orbit_core::unit::distributed::compact_admission_receipts(owner.stored()).unwrap();
     assert_eq!(compacted.compacted_receipts, 1);
     assert_eq!(compacted.storage.full_receipts.count, 0);
     assert_eq!(compacted.storage.tombstones.count, 1);
-    let history = task::get_task_history(owner, &fixture.task).unwrap();
-    let attempts = landing::landing_attempts(owner).unwrap();
+    let history = task::get_task_history(owner.stored(), &fixture.task).unwrap();
+    let attempts = landing::landing_attempts(owner.stored()).unwrap();
     let update = orbit_engine::HandoffLandingUpdate {
         handoff_id: fixture.accepted(&handoff).handoff_id,
         step: orbit_engine::HandoffLandingStep::Complete,
@@ -281,12 +285,12 @@ fn landed_no_diff_completion_replays_after_admission_receipt_compaction() {
     assert!(error.to_string().contains("mutation_mismatch"), "{error}");
     fixture.assert_status("done");
     assert_eq!(
-        task::get_task_history(owner, &fixture.task).unwrap(),
+        task::get_task_history(owner.stored(), &fixture.task).unwrap(),
         history
     );
-    assert_eq!(landing::landing_attempts(owner).unwrap(), attempts);
+    assert_eq!(landing::landing_attempts(owner.stored()).unwrap(), attempts);
     assert_eq!(
-        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap(),
+        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner.stored()).unwrap(),
         compacted.storage
     );
 }

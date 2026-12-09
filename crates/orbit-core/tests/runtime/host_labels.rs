@@ -42,7 +42,7 @@ fn runtime_on(os: HostOs, labels: &[&str]) -> (TempDir, OrbitRuntime) {
 fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        task::list_task_metadata(runtime).unwrap().len()
+        task::list_task_metadata(runtime.stored()).unwrap().len()
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
@@ -236,7 +236,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         "{combined}"
     );
     assert!(
-        task::list_tasks(&runtime).unwrap().is_empty(),
+        task::list_tasks(runtime.stored()).unwrap().is_empty(),
         "nothing was created"
     );
 
@@ -253,7 +253,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         "{update}"
     );
     assert!(
-        task::get_task(&runtime, &valid.id)
+        task::get_task(runtime.stored(), &valid.id)
             .unwrap()
             .requires_labels
             .is_empty()
@@ -271,7 +271,9 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         )
         .expect("a servable requirement is stored");
         assert_eq!(
-            task::get_task(&runtime, &valid.id).unwrap().requires_labels,
+            task::get_task(runtime.stored(), &valid.id)
+                .unwrap()
+                .requires_labels,
             stored
         );
     }
@@ -300,7 +302,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
             if message.contains("no single host carries all of them together")),
         "{retagged}"
     );
-    let stored = task::get_task(&runtime, &labelled.id).unwrap();
+    let stored = task::get_task(runtime.stored(), &labelled.id).unwrap();
     assert_eq!(stored.tags, vec!["os:linux".to_string()]);
     assert_eq!(stored.requires_labels, vec!["gpu".to_string()]);
 
@@ -319,7 +321,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
     )
     .expect("a combined edit that stays servable is stored");
     assert_eq!(
-        task::get_task(&runtime, &labelled.id)
+        task::get_task(runtime.stored(), &labelled.id)
             .unwrap()
             .requires_labels,
         vec!["gpu".to_string()]
@@ -341,7 +343,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
                 "model": "codex", "workspace": workspace}),
     )
     .expect("clearing the requirement with the retag is stored");
-    let cleared = task::get_task(&runtime, &labelled.id).unwrap();
+    let cleared = task::get_task(runtime.stored(), &labelled.id).unwrap();
     assert!(cleared.requires_labels.is_empty());
     assert_eq!(cleared.tags, vec!["os:macos".to_string()]);
 }

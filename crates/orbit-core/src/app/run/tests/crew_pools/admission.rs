@@ -109,7 +109,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
 
     // The store keeps microseconds, so the expected reset must too.
     let resets_at = (Utc::now() + Duration::hours(1)).trunc_subsecs(6);
-    crate::runtime::record_provider_limit(&runtime, &reading(93.0, resets_at))
+    crate::runtime::record_provider_limit(runtime.stored(), &reading(93.0, resets_at))
         .expect("seed the reading");
     let (drawn, sources) = draws(&runtime);
     assert_eq!(drawn.keys().collect::<Vec<_>>(), ["sol"], "{drawn:?}");
@@ -125,7 +125,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
     );
 
     crate::runtime::record_provider_limit(
-        &runtime,
+        runtime.stored(),
         &reading(93.0, Utc::now() - Duration::minutes(1)),
     )
     .expect("record the reset reading");
@@ -195,7 +195,7 @@ fn a_claimed_leaf_redraws_an_automatic_crew_on_the_followers_own_pressure() {
         .expect("write crew config");
         let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
         for reading in readings {
-            crate::runtime::record_provider_limit(&runtime, reading).expect("seed reading");
+            crate::runtime::record_provider_limit(runtime.stored(), reading).expect("seed reading");
         }
         (root, runtime)
     };

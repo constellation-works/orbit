@@ -38,7 +38,7 @@ impl Command<'_, Vec<ExperimentProgress>> {
     /// Each experiment's progress.
     pub fn experiment_progress() -> Self {
         Self::dashboard("experiment-progress", |core| {
-            enrollment::experiment_progress(core.runtime())
+            enrollment::experiment_progress(core.runtime().stored())
         })
     }
 }
@@ -47,7 +47,7 @@ impl<'a> Command<'a, ExperimentView> {
     /// The view of one experiment.
     pub fn experiment_view(id_or_name: &'a str) -> Self {
         Self::dashboard("experiment-view", move |core| {
-            lifecycle::experiment_view(core.runtime(), id_or_name)
+            lifecycle::experiment_view(core.runtime().stored(), id_or_name)
         })
     }
 
@@ -58,7 +58,7 @@ impl<'a> Command<'a, ExperimentView> {
         by: ExperimentActor,
     ) -> Self {
         Self::dashboard("experiment-create", move |core| {
-            lifecycle::create_experiment(core.runtime(), name, input, by)
+            lifecycle::create_experiment(core.runtime().stored(), name, input, by)
         })
     }
 
@@ -69,7 +69,7 @@ impl<'a> Command<'a, ExperimentView> {
         by: ExperimentActor,
     ) -> Self {
         Self::dashboard("experiment-update", move |core| {
-            lifecycle::update_experiment(core.runtime(), id_or_name, input, by)
+            lifecycle::update_experiment(core.runtime().stored(), id_or_name, input, by)
         })
     }
 
@@ -89,7 +89,7 @@ impl<'a> Command<'a, ExperimentReadout> {
     /// One experiment's readout.
     pub fn experiment_readout(id_or_name: &'a str, metric: Option<&'a str>) -> Self {
         Self::dashboard("experiment-readout", move |core| {
-            readout::experiment_readout(core.runtime(), id_or_name, metric)
+            readout::experiment_readout(core.runtime().stored(), id_or_name, metric)
         })
     }
 }

@@ -521,7 +521,7 @@ printf '{"ok":true,"output":{}}\n'
             .expect("runtime"),
             ActorIdentity::human("fixture-operator"),
         );
-        let task = task::get_task(&runtime, &task_id).expect("proposed task");
+        let task = task::get_task(runtime.stored(), &task_id).expect("proposed task");
         let request = DecisionRequest::new(
             task.id.clone(),
             DecisionGate::ProposedApproval,

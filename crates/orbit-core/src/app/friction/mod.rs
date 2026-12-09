@@ -316,9 +316,9 @@ impl App for FrictionApp {
                 let spec = FrictionVerb::List.spec();
                 let parsed = spec.parse_input_fields(fields)?;
                 spec.require_input_fields(&parsed)?;
-                let store = crate::runtime::stored::friction::store_for(runtime)?;
+                let store = crate::runtime::stored::friction::store_for(runtime.stored())?;
                 let items = redact_sensitive_env_json(list::list(
-                    runtime,
+                    runtime.stored(),
                     &store,
                     &parsed,
                     core.caller().is_dashboard_operator() && scope::can_widen(runtime),
@@ -384,21 +384,27 @@ impl App for FrictionApp {
                                 && session.worker_invocation.is_none()
                                 && scope::can_widen(runtime));
                         match verb {
-                            FrictionVerb::Add => add::add(runtime, &input, model),
+                            FrictionVerb::Add => add::add(runtime.stored(), &input, model),
                             FrictionVerb::List => list::list(
-                                runtime,
-                                &crate::runtime::stored::friction::store_for(runtime)?,
+                                runtime.stored(),
+                                &crate::runtime::stored::friction::store_for(runtime.stored())?,
                                 &input,
                                 hub_granted,
                             ),
-                            FrictionVerb::Show => show::show(runtime, &input, reference_hub),
-                            FrictionVerb::Stats => stats::requested(core, &input, hub_granted),
-                            FrictionVerb::Tags => tags::tags(runtime),
-                            FrictionVerb::Update => update::update(runtime, &input, reference_hub),
-                            FrictionVerb::Resolve => {
-                                resolve::resolve(runtime, &input, reference_hub)
+                            FrictionVerb::Show => {
+                                show::show(runtime.stored(), &input, reference_hub)
                             }
-                            FrictionVerb::Rehome => rehome::rehome(runtime, &input, reference_hub),
+                            FrictionVerb::Stats => stats::requested(core, &input, hub_granted),
+                            FrictionVerb::Tags => tags::tags(runtime.stored()),
+                            FrictionVerb::Update => {
+                                update::update(runtime.stored(), &input, reference_hub)
+                            }
+                            FrictionVerb::Resolve => {
+                                resolve::resolve(runtime.stored(), &input, reference_hub)
+                            }
+                            FrictionVerb::Rehome => {
+                                rehome::rehome(runtime.stored(), &input, reference_hub)
+                            }
                         }?
                     }
                     Caller::CommandLine | Caller::Session(_) => {

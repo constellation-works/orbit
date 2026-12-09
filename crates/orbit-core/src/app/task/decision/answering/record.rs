@@ -240,7 +240,7 @@ pub(super) fn answer_decision_request_admitted(
                 .is_some_and(|option| option.action == Some(DecisionAction::Land)) =>
         {
             Some({
-                let task = task::get_task(rt, &task_id)?;
+                let task = task::get_task(rt.stored(), &task_id)?;
                 let head = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.head_sha);
                 crate::app::port::TaskReview(rt)
                     .prepare_handoff_landing_review(&task, head.as_deref())?
@@ -457,7 +457,7 @@ fn apply_decision_answer(
                 )?;
                 return Ok(DecisionAnswerEffects::default());
             }
-            let edit = super::option::triage_option_edit(rt, task_id, answer_id)?;
+            let edit = super::option::triage_option_edit(rt.stored(), task_id, answer_id)?;
             let consequence = format!(
                 "The task's {} is replaced and it returns to backlog.\nReplacement text:\n{}",
                 edit.target.as_str(),
@@ -473,7 +473,7 @@ fn apply_decision_answer(
                 }
                 TriageTarget::Description => params.description = Some(edit.replacement),
             }
-            let task = task::get_task(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
             params.discard_candidate = task::rewrite_strands_candidate(
                 rt,
                 &task,
@@ -566,7 +566,7 @@ fn apply_decision_answer(
             Ok(DecisionAnswerEffects::default())
         }
         DecisionGate::AgentRequest => {
-            let task = task::get_task(rt, task_id)?;
+            let task = task::get_task(rt.stored(), task_id)?;
             if !rt.is_human_crew(task.crew.as_deref()) {
                 return Err(OrbitError::decision_refused(
                     DecisionRefusalCode::AnswerNotApplicable,

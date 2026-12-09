@@ -20,7 +20,11 @@ pub fn accuracy<'a>(
         Operation::command("run", "profiles")
             .target(Some("host"), Some("resource_profiles".into())),
         move |core| {
-            crate::unit::workspace_auto::forecast_accuracy_selected(core.runtime(), selection, at)
+            crate::unit::workspace_auto::forecast_accuracy_selected(
+                core.runtime().stored(),
+                selection,
+                at,
+            )
         },
     )
 }
@@ -32,7 +36,9 @@ pub fn settlements<'a>(
 ) -> Command<'a, Vec<LeafSettlement>> {
     Command::new(
         Operation::command("run", "settlements").target(Some("execution_claim"), None),
-        move |core| crate::unit::distributed::leaf_settlements(core.runtime(), since, reconcile),
+        move |core| {
+            crate::unit::distributed::leaf_settlements(core.runtime().stored(), since, reconcile)
+        },
     )
 }
 
@@ -95,7 +101,7 @@ pub fn hydrate<'a, O: FollowerRunObserver>(
                 }
             };
             let (request, observer) = make_observer(root, caller)?;
-            crate::unit::distributed::hydrate_leaf_run_evidence(rt, &request, &observer)
+            crate::unit::distributed::hydrate_leaf_run_evidence(rt.stored(), &request, &observer)
         },
     )
 }

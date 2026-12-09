@@ -14,6 +14,7 @@ use super::{HandoffReceipt, operator_discard_hint};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
+use crate::runtime::Stored;
 
 /// Refuse a fresh requeue when the stopped local run recorded a worktree
 /// whose uncommitted candidate has not been carried by a supported route.
@@ -146,14 +147,14 @@ pub(crate) fn run_published_through_pipeline(
 /// stopped run held, identified the same way, is what admission offers
 /// instead of an earlier claim settlement.
 pub(crate) fn kept_claim_requeue(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
     kept_claim_requeue_with(rt, task, None, false)
 }
 
 pub(super) fn kept_claim_requeue_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
     observational: bool,
@@ -211,7 +212,7 @@ pub(super) fn stopped_run_kept_this_candidate(task: &Task, kept: &KeptClaimCandi
 /// discarded it since it was held. A retired hold resumes nothing, as
 /// in `held_candidate_offer`.
 pub(crate) fn held_candidate_requeue(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<HeldCandidate>, OrbitError> {
     let Some((held, held_at)) = stopped_run_held_candidate(rt, task)? else {
@@ -237,13 +238,13 @@ pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<
     if matches!(task.status, TaskStatus::Done | TaskStatus::Archived) {
         return Ok(false);
     }
-    let history = task::get_task_history(rt, &task.id)?;
+    let history = task::get_task_history(rt.stored(), &task.id)?;
     let discarded_at = history
         .iter()
         .rev()
         .find(|entry| entry.event == CANDIDATE_DISCARDED_EVENT)
         .map(|entry| entry.at);
-    if let Some((_, held_at)) = stopped_run_held_candidate(rt, task)?
+    if let Some((_, held_at)) = stopped_run_held_candidate(rt.stored(), task)?
         && discarded_at.is_none_or(|at| held_at > at)
     {
         return Ok(true);
@@ -386,7 +387,7 @@ pub(crate) fn preserved_candidate_bound_with(
     }
     // Admission offers a held candidate instead of the kept claim, and a
     // plain requeue does not refuse that hold for a specification change.
-    if stopped_run_holds_candidate_with(rt, task, history)? {
+    if stopped_run_holds_candidate_with(rt.stored(), task, history)? {
         return Ok(false);
     }
     let machine_id = rt.automation_machine_identity().unwrap_or_default();
@@ -412,7 +413,7 @@ pub(crate) fn preserved_candidate_bound_with(
 /// than the latest claim settlement. The run id matches only together
 /// with the machine, the same linkage admission uses.
 fn stopped_run_holds_candidate_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
 ) -> Result<bool, OrbitError> {
@@ -423,14 +424,14 @@ fn stopped_run_holds_candidate_with(
 /// linked to that run. The run id matches only together with the
 /// machine, the same linkage admission uses.
 fn stopped_run_held_candidate(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
 ) -> Result<Option<(HeldCandidate, chrono::DateTime<Utc>)>, OrbitError> {
     stopped_run_held_candidate_with(rt, task, None)
 }
 
 fn stopped_run_held_candidate_with(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task: &Task,
     history: Option<&[orbit_types::task::TaskHistoryEntry]>,
 ) -> Result<Option<(HeldCandidate, chrono::DateTime<Utc>)>, OrbitError> {

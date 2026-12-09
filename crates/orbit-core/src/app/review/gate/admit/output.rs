@@ -19,6 +19,7 @@ use crate::app::review::gate::context::{
 };
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
+use crate::runtime::Stored;
 
 /// Admit a reviewer for the committed, base-synchronized candidate.
 ///
@@ -35,7 +36,12 @@ pub(crate) fn review_gate_admit(
     if let ReviewGateAdmissionOutput::NotApplicable(not_applicable) = &output
         && run_never_reviews(&not_applicable.reason)
     {
-        refuse_unreviewed_mutation_proposals(runtime, action, input, &not_applicable.reason)?;
+        refuse_unreviewed_mutation_proposals(
+            runtime.stored(),
+            action,
+            input,
+            &not_applicable.reason,
+        )?;
     }
     serde_json::to_value(&output).map_err(|error| {
         DispatchError::action_failed(action, format!("serialize review admission: {error}"))
@@ -61,12 +67,12 @@ fn run_never_reviews(reason: &str) -> bool {
 /// task carrying one: refuse, naming the proposals, rather than land a diff
 /// whose proposed change silently never happens.
 fn refuse_unreviewed_mutation_proposals(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     action: &str,
     input: &Value,
     reason: &str,
 ) -> Result<(), DispatchError> {
-    if runtime.role().is_worker() {
+    if runtime.base().role().is_worker() {
         return Ok(());
     }
     let task_ids = input
@@ -131,16 +137,17 @@ fn admission_output(
     let run_id = admitted_run_id(input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let rebase = match input.get("re_review_after").and_then(Value::as_str) {
-        Some(step_id) => match holds::completion_rebase(runtime, &run_id, step_id, input)
-            .map_err(|error| DispatchError::action_failed(action, error.to_string()))?
-        {
+        Some(step_id) => match holds::completion_rebase(runtime.stored(), &run_id, step_id, input)
+            .map_err(|error| {
+            DispatchError::action_failed(action, error.to_string())
+        })? {
             Some(rebase) => Some(rebase),
             None => return Ok(not_applicable("re_review_not_required", None)),
         },
         None => None,
     };
     let security_review = crate::app::review::delivery_requires_security_state_review(
-        runtime,
+        runtime.stored(),
         completed_task_ids(input),
     )
     .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
@@ -155,7 +162,7 @@ fn admission_output(
              this run has no captured review layer. Ship it through the owner's PR route"
         ))
     };
-    let persisted = run_review_admission(runtime, &run_id)
+    let persisted = run_review_admission(runtime.stored(), &run_id)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let claimed_leaf = if runtime.role().is_worker() {
         Some(crate::app::run::current_claimed_leaf(runtime).map_err(refused_or_failed)?)
@@ -264,25 +271,26 @@ fn admission_output(
         return Ok(not_applicable(SKIP_REVIEW_REASON, Some(&admission)));
     }
     let mut awaiting_evidence = false;
-    let outcome = holds::awaiting_external_evidence(runtime, &context).and_then(|awaiting| {
-        awaiting_evidence = awaiting;
-        if awaiting {
-            Err(OrbitError::CapabilityDenied(
+    let outcome =
+        holds::awaiting_external_evidence(runtime.stored(), &context).and_then(|awaiting| {
+            awaiting_evidence = awaiting;
+            if awaiting {
+                Err(OrbitError::CapabilityDenied(
                 "review_awaiting_evidence: named external checks have not arrived for the held \
                  candidate"
                     .into(),
             ))
-        } else if preflight {
-            reviewer::preflight_budget(runtime, &context)
-        } else {
-            let host_step = input
-                .get(HOST_VALIDATION_STEP_INPUT)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|step| !step.is_empty());
-            admission::admit(runtime, &context, &admission, rebase.as_ref(), host_step)
-        }
-    });
+            } else if preflight {
+                reviewer::preflight_budget(runtime.stored(), &context)
+            } else {
+                let host_step = input
+                    .get(HOST_VALIDATION_STEP_INPUT)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|step| !step.is_empty());
+                admission::admit(runtime, &context, &admission, rebase.as_ref(), host_step)
+            }
+        });
     let audit_args = json!({
         "phase": if preflight { "preflight" } else { "admit" },
         "run_id": context.run_id,
@@ -293,7 +301,7 @@ fn admission_output(
         "recorded_at": Utc::now().to_rfc3339(),
     });
     crate::app::run::record_pipeline_audit(
-        runtime,
+        runtime.stored(),
         REVIEW_AUDIT,
         Some(&context.run_id),
         Some("system"),

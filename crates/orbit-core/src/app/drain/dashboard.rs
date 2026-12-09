@@ -61,10 +61,14 @@ dashboard_reads! {
     /// The forecast's accuracy over a selection, reported at `report_at`.
     forecast_accuracy(selection: AccuracySelection, report_at: DateTime<Utc>) -> ForecastAccuracy
         = "forecast-accuracy",
-        |rt| crate::unit::workspace_auto::forecast_accuracy_selected(rt, selection, report_at);
+        |rt| crate::unit::workspace_auto::forecast_accuracy_selected(
+            rt.stored(),
+            selection,
+            report_at,
+        );
     /// The facts fleet readiness is judged from.
     fleet_readiness_facts() -> FleetReadinessFacts = "fleet-readiness-facts",
-        |rt| Ok(crate::unit::workspace_auto::fleet_readiness_facts(rt));
+        |rt| Ok(crate::unit::workspace_auto::fleet_readiness_facts(rt.stored()));
     /// This workspace's fleet readiness under `facts`, and the machine that
     /// owns it when this checkout is a replica.
     fleet_readiness(facts: &'a FleetReadinessFacts) -> (Result<Value, OrbitError>, Option<String>)

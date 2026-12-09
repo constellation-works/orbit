@@ -19,6 +19,7 @@ use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
+use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
 use crate::unit::crew_pool::HostProviderHold;
@@ -45,7 +46,7 @@ pub(crate) fn final_recovery_crew(
     let source = FINAL_RECOVERY_CREWS_CONFIG_KEY;
     let now = Utc::now();
     // Holds are read only for a draw this run has not frozen yet.
-    let holds = if frozen_activity_draw(rt, input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
+    let holds = if frozen_activity_draw(rt.stored(), input, FINAL_RECOVERY_CREWS_KEY)?.is_some() {
         Vec::new()
     } else {
         crate::app::port::JobDrain(rt).host_provider_holds(now)
@@ -91,7 +92,7 @@ pub(crate) fn complexity_pool_activity_crew(
     let now = Utc::now();
     // The hold scans read run history. They run before the run-state
     // write transaction, and not at all once this run has frozen its draw.
-    let holds = if frozen_activity_draw(rt, input, &key)?.is_some() {
+    let holds = if frozen_activity_draw(rt.stored(), input, &key)?.is_some() {
         Vec::new()
     } else {
         crate::app::port::JobDrain(rt).host_provider_holds(now)
@@ -130,8 +131,8 @@ pub(crate) fn purpose_activity_crew(
             "`{key}` names a purpose no activity draws its crew from"
         ))
     })?;
-    let frozen = frozen_activity_draw(rt, input, key)?.is_some();
-    if !frozen && frozen_activity_draw(rt, input, &complexity_crews_key(tier))?.is_some() {
+    let frozen = frozen_activity_draw(rt.stored(), input, key)?.is_some();
+    if !frozen && frozen_activity_draw(rt.stored(), input, &complexity_crews_key(tier))?.is_some() {
         return complexity_pool_activity_crew(rt, input, tier, random);
     }
     let inspection = requires_native_inspection(input);
@@ -151,7 +152,7 @@ pub(crate) fn purpose_activity_crew(
     // partition at the effort its filed complexity (or its escalation)
     // resolves to, frozen per partition.
     if purpose == CrewPurpose::TaskPilot
-        && let Some(family) = frozen_activity_draw(rt, input, key)?
+        && let Some(family) = frozen_activity_draw(rt.stored(), input, key)?
         && let Some(choice) = family.auto_effort.clone()
         && let Some((partition_key, draw)) =
             crate::app::task::pilot::pilot_partition_draw(rt, input, &family, &choice)
@@ -304,7 +305,7 @@ fn frozen_activity_crew(
 /// transaction. The frozen-draw transaction stays authoritative: a draw
 /// that lands between this read and it still wins there.
 fn frozen_activity_draw(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     input: &Value,
     key: &str,
 ) -> Result<Option<ActivityCrewDraw>, OrbitError> {

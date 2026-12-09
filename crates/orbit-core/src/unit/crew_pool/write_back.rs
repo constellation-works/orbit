@@ -27,6 +27,7 @@ use super::pool::{POLICY_PIPELINES, SELECTION_KEY};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Stored;
 use crate::runtime::run_input::{non_empty, singular_task_id_from_input};
 
 thread_local! {
@@ -105,7 +106,7 @@ pub struct TaskCrewChange {
 /// The write-back of a crew an admitted run drew, applied only while the
 /// task still names the crew the draw read [ORB-19485].
 pub(crate) fn write_back_admitted_task_crew(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     pending: &PendingCrewWriteBack,
 ) -> Result<bool, OrbitError> {
@@ -169,7 +170,7 @@ pub(crate) fn write_back_claimed_leaf_crew(
         None => AdmittedCrewSource::redraw_reason(RedrawReason::ClaimedLeaf),
     };
     match write_task_crew(
-        rt,
+        rt.stored(),
         task_id,
         crew,
         &written,
@@ -195,7 +196,7 @@ pub(crate) fn write_back_claimed_leaf_crew(
 /// before implementing, so a crew that never ran cannot replace the
 /// task's, and when its explicit crew assignment is newer than the
 /// delivery it would copy from. Running it again changes nothing.
-pub fn backfill_admitted_task_crews(rt: &OrbitRuntime) -> Result<TaskCrewBackfill, OrbitError> {
+pub fn backfill_admitted_task_crews(rt: &Stored) -> Result<TaskCrewBackfill, OrbitError> {
     let mut latest_run: BTreeMap<String, JobRun> = BTreeMap::new();
     for job in POLICY_PIPELINES {
         let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
@@ -241,7 +242,7 @@ pub fn backfill_admitted_task_crews(rt: &OrbitRuntime) -> Result<TaskCrewBackfil
         }
     }
     let mut report = TaskCrewBackfill {
-        workspace: rt.workspace_id()?,
+        workspace: rt.base().workspace_id()?,
         ..TaskCrewBackfill::default()
     };
     let written = AdmittedCrewSource {
@@ -319,7 +320,7 @@ pub fn backfill_admitted_task_crews(rt: &OrbitRuntime) -> Result<TaskCrewBackfil
 /// The crew `run` selected for `task_id`: its admission selection, else
 /// the selection a claimed leaf froze in its pipeline state.
 fn run_selected_crew(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     run: &JobRun,
 ) -> Result<Option<String>, OrbitError> {
@@ -348,7 +349,7 @@ fn run_selected_crew(
 /// The locked write behind every write-back. `Some(previous crew)` when
 /// it wrote.
 fn write_task_crew(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     crew: &str,
     written: &AdmittedCrewSource,
@@ -416,7 +417,7 @@ fn write_task_crew(
 
 /// Whether the task has a `crew_assigned` history entry newer than `at`.
 fn crew_assigned_after(
-    rt: &OrbitRuntime,
+    rt: &Stored,
     task_id: &str,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool, OrbitError> {
@@ -429,10 +430,7 @@ fn crew_assigned_after(
 /// implemented: no implement step completed, so its crew selection never
 /// ran [ORB-19602]. Step hydration is read only for a cancelled run;
 /// any other state needs no steps.
-fn run_cancelled_before_implementation(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-) -> Result<bool, OrbitError> {
+fn run_cancelled_before_implementation(rt: &Stored, run: &JobRun) -> Result<bool, OrbitError> {
     if run.state != JobRunState::Cancelled {
         return Ok(false);
     }

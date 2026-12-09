@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use super::{COMMENT_HYGIENE_ESCALATION_TAG, COMMENT_HYGIENE_TAG, HoldReason, is_iso_date};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
+use crate::runtime::Stored;
 
 /// Artifact path carrying the versioned comment-hygiene attempt ledger.
 const LEDGER_ARTIFACT_PATH: &str = "comment-hygiene-ledger.json";
@@ -96,7 +96,7 @@ pub(super) fn open_tasks_json(open_tasks: &OpenTaskScan) -> Value {
 }
 
 pub(super) fn load_carried_ledger(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     hold_reasons: &mut Vec<HoldReason>,
 ) -> LedgerResolution {
     let mut resolution = LedgerResolution {
@@ -465,7 +465,7 @@ fn parse_attempt_row(row: &Value, recency_rank: usize, label: &str) -> Result<At
 }
 
 pub(super) fn load_open_task_footprints(
-    runtime: &OrbitRuntime,
+    runtime: &Stored,
     current_task_id: &str,
     hold_reasons: &mut Vec<HoldReason>,
 ) -> OpenTaskScan {

@@ -226,8 +226,14 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");
-    assert_eq!(task::get_task(&workspace.runtime, &held.id).unwrap(), held);
-    assert_eq!(task::get_task(&workspace.runtime, &free.id).unwrap(), free);
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &held.id).unwrap(),
+        held
+    );
+    assert_eq!(
+        task::get_task(workspace.runtime.stored(), &free.id).unwrap(),
+        free
+    );
 
     // The state scheduler must observe the held member afresh, rather than
     // certifying a missing assessment as a permanent failure at this material.

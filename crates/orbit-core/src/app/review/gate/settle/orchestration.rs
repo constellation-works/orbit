@@ -96,7 +96,7 @@ pub(crate) fn review_gate_settle(
         ));
     }
     let attempt_id = admitted.attempt_id.clone();
-    let reviewer = reviewer_identity(runtime, &context, &admitted.reviewer)
+    let reviewer = reviewer_identity(runtime.stored(), &context, &admitted.reviewer)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
 
     let outcome = settle(runtime, &mut context, &attempt_id, reviewer, &admitted);
@@ -132,7 +132,7 @@ pub(crate) fn review_gate_settle(
         ),
     };
     crate::app::run::record_pipeline_audit(
-        runtime,
+        runtime.stored(),
         REVIEW_AUDIT,
         Some(&context.run_id),
         Some("system"),
@@ -313,7 +313,7 @@ fn settle(
         }
         let held_attempt = admitted.held_attempt_id.as_deref();
         Some(
-            owed_hold_received(runtime, context, &reviewed)?
+            owed_hold_received(runtime.stored(), context, &reviewed)?
                 .filter(|(hold, _)| Some(hold.attempt_id.as_str()) == held_attempt)
                 .ok_or_else(|| {
                     OrbitError::Execution(format!(
@@ -327,7 +327,7 @@ fn settle(
     };
     let mut judgement = match &held {
         Some((hold, certificate)) => Judgement::from_held_certificate(context, hold, certificate),
-        None => Judgement::from_report(runtime, context, &attempt)?,
+        None => Judgement::from_report(runtime.stored(), context, &attempt)?,
     };
     let admitted_selectors = &admitted.task_selectors;
     judgement.check_task_meaning(context, &attempt, admitted_selectors)?;
@@ -345,7 +345,7 @@ fn settle(
         && uncommitted_paths(runtime.env(), &context.workspace_path)?.is_empty()
     {
         release_review_attempt(
-            runtime,
+            runtime.stored(),
             &ReviewReleaseRequest {
                 run_id: context.run_id.clone(),
                 lineage_key: lineage_key.clone(),
@@ -357,12 +357,12 @@ fn settle(
     let repair = match committed_repair {
         Some(commit) => {
             let paths = committed_paths(runtime.env(), &context.workspace_path, &commit.commit)?;
-            judgement.adopt_repairs(runtime, context, &paths, admitted_selectors)?;
+            judgement.adopt_repairs(runtime.stored(), context, &paths, admitted_selectors)?;
             Some(commit)
         }
         // A settled ledger never charged a repair that was not committed.
         None if recorded.is_some() => None,
-        None => judgement.commit_repairs(runtime, context, &reviewer, &attempt)?,
+        None => judgement.commit_repairs(runtime.stored(), context, &reviewer, &attempt)?,
     };
 
     let validation_scope =
@@ -376,7 +376,7 @@ fn settle(
     };
     let carry = match context.task_ids.as_slice() {
         [task_id] => crate::app::review::evidence::evidence_carry(
-            runtime,
+            runtime.stored(),
             task_id,
             &context.workspace_path,
             &reviewed.base,
@@ -461,7 +461,7 @@ fn settle(
         repair: repair.as_ref(),
         scope: &validation_scope,
     };
-    judgement.reconcile_external_evidence(runtime, inputs, carry.carried(), host)?;
+    judgement.reconcile_external_evidence(runtime.stored(), inputs, carry.carried(), host)?;
     // [ORB-14434] Check the reviewer's red-base claims on the final
     // candidate before the verdict is reconciled: a refused claim settles
     // the review incomplete. [ORB-15122] A check the host passes on the
@@ -638,7 +638,7 @@ fn settle(
     })?;
     publication::publish_certificate(runtime, context, &certificate)?;
     if certificate.verdict.passed() {
-        baseline::record_known_red(runtime, &context.task_ids, &certificate.known_red)?;
+        baseline::record_known_red(runtime.stored(), &context.task_ids, &certificate.known_red)?;
     }
     output::settled_outcome(runtime, context, certificate)
 }
