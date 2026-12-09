@@ -92,7 +92,7 @@ pilot crew. The eval-harness feature is still designing and focuses on implement
 
 ### Decision
 
-Use a one-step job in `tools/pilot-fixtures/` that invokes the shipped read-only pilot activity.
+Use a one-step job in `scripts/pilot-fixtures/` that invokes the shipped read-only pilot activity.
 Give each case its own Git tree and task store. Compare the raw assessment against field
 assertions before apply can change the verdict. Run the live matrix on the operator host and
 register the offline fixture and scoring checks with the CI guards.

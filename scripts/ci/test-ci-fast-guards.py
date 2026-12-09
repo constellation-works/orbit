@@ -244,7 +244,7 @@ else:
 
     def prepare_ci(self):
         source = (SCRIPTS_ROOT / "ci/ci-guardrails.sh").read_text()
-        guard_dirs = "scripts|docs/standards|tools/pilot-fixtures"
+        guard_dirs = "scripts|docs/standards"
         for relative in re.findall(rf'\$repo_root/((?:{guard_dirs})/[\w./-]+)', source):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -450,7 +450,7 @@ exec {shlex.quote(sys.executable)} "$@"
                      ".config/nextest.toml",
                      "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
                      "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
-                     "plugin/new.json", ".cargo/config.toml", "tools/pilot-fixtures/cases.yaml",
+                     "plugin/new.json", ".cargo/config.toml", "scripts/pilot-fixtures/cases.yaml",
                      "crates/orbit-core/assets/activities/task_pilot.yaml",
                      "docs/design/task-pilot/specs/instruction-core.md"):
             with self.subTest(path=path):

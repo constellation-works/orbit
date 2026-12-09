@@ -11,9 +11,9 @@ build it and no ML crate enters the `orbit` binary.
 
 ```sh
 orbit agents scorecard --role implementers --per-task --json > export.json
-python3 tools/crew-type-discovery/crew_type_discovery.py export.json
-# or: cat export.json | python3 tools/crew-type-discovery/crew_type_discovery.py
-python3 tools/crew-type-discovery/crew_type_discovery.py --json export.json
+python3 scripts/crew-risk/type-discovery/crew_type_discovery.py export.json
+# or: cat export.json | python3 scripts/crew-risk/type-discovery/crew_type_discovery.py
+python3 scripts/crew-risk/type-discovery/crew_type_discovery.py --json export.json
 ```
 
 ## How to read it
@@ -54,6 +54,6 @@ split (+20 for one crew); the report prints that leaf and emits a
 yields no suggestion:
 
 ```sh
-python3 tools/crew-type-discovery/crew_type_discovery.py fixtures/planted.json
-python3 tools/crew-type-discovery/crew_type_discovery.py fixtures/no-effect.json
+python3 scripts/crew-risk/type-discovery/crew_type_discovery.py fixtures/planted.json
+python3 scripts/crew-risk/type-discovery/crew_type_discovery.py fixtures/no-effect.json
 ```
