@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: "Where Orbit reads configuration, how to define crews and crew pools, and every settable key."
+description: "Where Orbit reads configuration, how to define crews and crew pools, and how to set fixed and dynamic keys."
 ---
 
 Orbit reads a global `config.toml` and one per workspace. Use this page to
@@ -37,8 +37,14 @@ orbit config show              # values with their source
 orbit config show --all        # every key, plus summaries
 orbit config get workflow.default_crew
 orbit config set workflow.default_crew opus
-orbit config keys              # every settable key, with type, allowed values and description
+orbit config keys              # fixed registry, including read-only identity keys
 ```
+
+`orbit config keys` prints the fixed registry, not every key that `orbit config set`
+accepts. Its output includes the read-only `machine.id` and `machine.task_prefix`;
+`config set` also accepts named crew fields (`crews.<name>.<field>`) and declared
+settings from installed plugins (`plugins.<ns>.<key>`), which the listing omits.
+See [Crews](#crews) and [Install and grant plugins](/how-to/plugins/).
 
 - `orbit config show` hides **Advanced** keys that no file sets; `--all`
   lists them. `--scope global|workspace` resolves one file alone. `--json`
@@ -560,9 +566,10 @@ type and tier from global.
 
 ## Settable keys
 
-`orbit config set` accepts every key below except the read-only `machine.id`
-and `machine.task_prefix`. `orbit config keys` prints the same list.
-**Advanced** keys are hidden from `orbit config show` until a file sets them.
+The table lists the fixed registry. `orbit config set` accepts every key below
+except the read-only `machine.id` and `machine.task_prefix`, plus the dynamic
+crew and plugin keys described above. **Advanced** keys are hidden from
+`orbit config show` until a file sets them.
 
 | Key | Type, default and purpose |
 |---|---|
