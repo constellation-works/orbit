@@ -92,9 +92,11 @@ spec:
     mandate, your grant (`brief.authority`), your latest checkpoint in full
     and up to four earlier summaries (both skipping heartbeat `unchanged`
     records), open requests, comments since your last cycle, why you woke and
-    the notices in scope (open ones first, at most 20, bodies cut; when
-    `brief.notices_omitted` is above 0, read the rest by id with
-    `orbit.notice.show`). On a seat's first cycle, `brief.shift_handoff` can
+    the notices in scope (open ones first, at most 20, bodies cut at 600
+    characters; absence from that quote proves nothing while
+    `brief.notices_omitted` is above 0: the brief gives no id for an omitted
+    row, so find it with a scoped `orbit.notice.list` whose `status` covers
+    it, then read a body flagged `body_truncated` with `orbit.notice.show`). On a seat's first cycle, `brief.shift_handoff` can
     carry the previous shift's notes, decisions, planned wake and carried
     watched tasks.
 

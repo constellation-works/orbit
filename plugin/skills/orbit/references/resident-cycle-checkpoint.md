@@ -88,8 +88,14 @@ registered decision channel does not send one. Once a transport exists, a
 channel sends a `warn` to the human after it has stood `notice_after`;
 `notice_after = "off"` selects none, so none is sent and the digest lists none.
 
-The brief lists the notices in scope, your own included, open ones first and
-capped: check it for warns you opened before posting or closing. The cap is 10 open non-status notices
+The brief lists the notices in scope, your own included, open ones first,
+at most 20, each body cut to 600 characters. While `notices_omitted` is above
+0, a missing warn may only be outside the quote: check the quote for warns you
+opened before posting or closing, then confirm with `orbit.notice.list`
+(`linked_task` or `author_class`, and `status` `all` to include ended rows)
+and read a cut body with `orbit.notice.show`.
+
+The cap is 10 open non-status notices
 per mandate; its mandatory status line is exempt from that count but still
 counts toward the workspace-wide limit of 20 open notices. The rate remains
 30 posts an hour per mandate. A refusal is a cost to record, not a reason to

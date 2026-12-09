@@ -497,7 +497,7 @@ publishes the live cycle and records a `resident_cycle_granted` history entry: t
 maintenance notice in a covered workspace (or the global scope) empties the rights with
 `narrowed_by: notice:<id>`; a passed deadline does the same with `narrowed_by: deadline`. An
 unreadable notice store narrows too. The brief carries the mandate, the grant, the latest full checkpoint and up to four earlier summaries (both skipping heartbeat `unchanged` records), open requests, comments since the last cycle, the wake, the notices (title and body as
-`untrusted_*`), and for a recovery cycle the dead cycle's ledger rows. Standing goals and the skill
+`untrusted_*`; open ones first, then closed or expired, at most 20, each body cut to 600 characters, with `notices_total` counting every scoped row and `notices_omitted` the rows outside the quote, whose ids the brief does not carry: the resident consults `orbit.notice.list` and `orbit.notice.show` before relying on a notice's absence), and for a recovery cycle the dead cycle's ledger rows. Standing goals and the skill
 reference arrive with [ORB-21250]. Observe also makes a detached managed checkout of the registered
 workspace's current `HEAD` for this cycle (with Git's parallel checkout workers, which write the
 same files) and includes its path in the brief; the job forwards that
