@@ -376,6 +376,7 @@ registry ledger and the feature absorption copy its engine and golden.
 ## A retired config key becomes an unknown setting that warns and loads
 
 **Recorded:** 2026-12-09 · [ORB-34659]
+**Principles:** CP-1, CP-2 and CP-3 decided it. CP-2 over CP-1: a refusal would stop every host still writing the shared file, and a warning on every admission path meets CP-1's bar because the key is never silently ignored.
 **Code anchors:** `crates/orbit-config/src/unknown.rs::warn_unknown_keys`, `crates/orbit-config/src/resolved/config.rs::ResolvedConfig::from_raw_str`
 
 ### Context
