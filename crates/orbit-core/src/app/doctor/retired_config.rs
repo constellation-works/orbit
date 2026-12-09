@@ -13,7 +13,7 @@ use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
     compatibility_config_keys_present, deprecated_key_rewrites, unknown_config_keys_at,
-    unknown_config_keys_present,
+    unknown_config_keys_present, workspace_config_sets_policy,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -339,6 +339,22 @@ fn prepare_layer<'a>(
         if store.remove_unknown_key(&key)? {
             removed_keys.push(key.key);
         }
+    }
+    // A workspace file left holding only `[plugin_enablement]` stops being a
+    // policy layer, so the replace-only execution keys would silently start
+    // inheriting from global. Refuse rather than change effective policy.
+    if layer.scope == ConfigScope::Workspace
+        && workspace_config_sets_policy(&layer.path)
+        && !store.staged_workspace_sets_policy()
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot automatically remove the retired keys from {}: the file would be left holding \
+             only [plugin_enablement], which stops it overriding the global \
+             execution.codex.approval_policy, execution.codex.sandbox and execution.env.pass. \
+             Set those keys explicitly in this workspace file (`orbit config set <key> <value>` \
+             writes the workspace file), then rerun the repair; no config files were changed",
+            redact_home_dir(&layer.path.display().to_string())
+        )));
     }
     validate_edited(runtime, layer.scope, &store)?;
     Ok(Some(PlannedRepair {

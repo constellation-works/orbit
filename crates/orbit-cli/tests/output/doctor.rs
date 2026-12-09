@@ -1326,6 +1326,44 @@ fn doctor_retired_review_repair_preserves_or_refuses_policy() {
     }
 }
 
+/// A workspace file holding a plugin toggle and a retired explorer table must not
+/// stop overriding the replace-only execution keys once the repair removes the table.
+#[test]
+fn doctor_retired_repair_keeps_workspace_policy_layer_beside_plugin_toggle() {
+    child_guard!(doctor_retired_repair_keeps_workspace_policy_layer_beside_plugin_toggle);
+    let fx = Fx::new();
+    let global = "[execution.env]\npass = [\"ORBIT_POLICY_SENTINEL\"]\n";
+    let ws = "[plugin_enablement]\ngraph = false\n\n[workflow.explore]\nenabled = true\n";
+    let cfg = fx.cfg(global, ws);
+    let pass = || fx.json("config get execution.env.pass --json")["value"].clone();
+    let before = pass();
+    assert!(
+        !before.to_string().contains("ORBIT_POLICY_SENTINEL"),
+        "the workspace file overrides global policy: {before}"
+    );
+    let out = fx.doctor("--fix-retired-config-keys");
+    assert!(!out.status.success(), "repair must refuse: {out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    has(&stderr, "[plugin_enablement]");
+    has(&stderr, "orbit config set");
+    expect_file(&cfg.global, global);
+    expect_file(&cfg.ws, ws);
+    assert!(backup_names(&fx.global()).is_empty() && backup_names(&fx.ws()).is_empty());
+    assert_eq!(pass(), before, "refusal leaves effective policy alone");
+    // Following the guidance restates the policy, and the repair then succeeds.
+    fx.ok("config set execution.env.pass []");
+    let before_repair = pass();
+    expect_status(&fx.fix(), "fix-retired-config-keys", "ok");
+    assert_eq!(pass(), before_repair, "repair keeps effective policy");
+    let repaired = read_toml(&cfg.ws);
+    assert!(repaired.get("workflow").is_none(), "{repaired}");
+    assert_eq!(
+        repaired["plugin_enablement"]["graph"].as_bool(),
+        Some(false)
+    );
+    let _ = cfg.assert_settled(&fx);
+}
+
 /// [ORB-16775] Consolidated families are rewritten in their layer; effective values stay equal.
 #[test]
 fn doctor_retired_repair_rewrites_consolidated_key_families() {
