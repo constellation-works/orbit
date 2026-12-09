@@ -860,8 +860,8 @@ fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext
     format!("{in_progress_remedy} or {backlog_remedy}")
 }
 
-/// Why the newest unmet-criteria report in `history` holds its task in
-/// review, or `None` when it names no criterion.
+/// Why the newest unmet-criteria report holds settlement, or `None` when it
+/// names no criterion.
 ///
 /// An active `handed_off` claim (`revoked.is_some()`) rejects ordinary
 /// approval and cannot receive a later handoff until recovered, so the
@@ -909,11 +909,26 @@ fn unmet_criteria_hold(
                     remedy,
                 )
             }
-            None => format!(
+            None if status == TaskStatus::Review => format!(
                 "held for review: the implementer of run {} handed off {}; approve the task or \
                  have a later handoff report every criterion met",
                 report.run_id,
                 report.summary(),
+            ),
+            None if status == TaskStatus::Backlog => format!(
+                "held: the implementer of run {} handed off {}; the task stays backlog; start \
+                 work with `orbit task update {} --status in-progress` and have a later handoff \
+                 report every criterion met",
+                report.run_id,
+                report.summary(),
+                task_id,
+            ),
+            None => format!(
+                "held: the implementer of run {} handed off {}; the task stays {}; continue \
+                 work and have a later handoff report every criterion met",
+                report.run_id,
+                report.summary(),
+                status,
             ),
         }),
         Err(reason) => Some(match revoked {

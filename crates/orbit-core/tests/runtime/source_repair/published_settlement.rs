@@ -145,6 +145,52 @@ fn external_merge(f: &Fixture) -> MergedPullRequest {
     }
 }
 
+fn preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy() {
+    let f = requeued_publisher();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
+                    )
+                    .with_note(Some(
+                        crate::external_merge_fixture::partial_criterion_report().to_string(),
+                    )),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let merge = external_merge(&f);
+    let runtime = runtime_with_merge(&f, Some(merge), None);
+    let error = task::settle_externally_merged_task(&runtime, &f.task)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("criterion 2 partial") && error.contains("stays backlog"),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!(
+            "orbit task update {} --status in-progress",
+            f.task
+        )),
+        "{error}"
+    );
+    assert!(
+        !error.contains("approve the task") && !error.contains("held for review"),
+        "{error}"
+    );
+    assert_eq!(
+        task::get_task(&runtime, &f.task).unwrap().status,
+        TaskStatus::Backlog
+    );
+}
+
 fn final_recovery_publication_settles_through_both_entry_points() {
     for automatic in [false, true] {
         let f = requeued_publisher();
@@ -455,6 +501,7 @@ crate::scenario_table!(
     reviewer_binding_is_required_for_external_settlement,
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
+    preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,
     changes_during_forge_lookup_refuse_the_settlement_write
