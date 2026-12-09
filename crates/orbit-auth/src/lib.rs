@@ -4,11 +4,10 @@
 //! security review: the token format, generation, hashing and constant-time
 //! verification ([`token`]); principals, classes, verbs, scopes and the
 //! allow-or-deny decision ([`scope`]); the listener user's token store
-//! ([`store`]); the execution-environment check every listener-user
-//! command runs first ([`environment`]); the listener's client-address rule
-//! ([`client_address`]); and its keyed request limiter and coalesced rejection audits
-//! ([`limiter`]). It has no HTTP framework, runtime handle or Orbit store;
-//! surfaces wrap it.
+//! ([`store`]); the listener user's name ([`environment`]); the listener's
+//! client-address rule ([`client_address`]); and its keyed request limiter and
+//! coalesced rejection audits ([`limiter`]). It has no HTTP framework, runtime
+//! handle or Orbit store; surfaces wrap it.
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
