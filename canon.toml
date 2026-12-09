@@ -87,10 +87,6 @@ rule = "STD-12@4 §R1"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 
 [[adopt.deviation]]
-rule = "STD-12@10 §R12"
-decision = "docs/design/architecture-restructure/4_decisions.md"
-
-[[adopt.deviation]]
 rule = "STD-12@4 §R13"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 
