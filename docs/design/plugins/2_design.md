@@ -2,8 +2,8 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 status: Accepted
 feature: plugins
 doc_role: design
@@ -1325,7 +1325,7 @@ Typed definition hashes retain their existing struct field order.
 
 - `requires.host_api` must equal the host's `PLUGIN_HOST_API` or be one major behind it; one
   behind still registers, and `doctor` prints a deprecation. Anything else refuses
-  (`unmet_requirement` in `orbit-runtime/src/plugin/requirements.rs`).
+  (`unmet_requirement` in `orbit-runtime/src/host/plugin/requirements.rs`).
 - `requires.orbit` is checked on `enable` and again at runtime build; a mismatch after an
   upgrade flips the plugin Inactive with a diagnostic rather than failing the runtime.
 - v1 `*.orbit-tool.yaml` sidecars and `orbit tool add` keep working;
