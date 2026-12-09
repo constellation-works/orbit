@@ -459,6 +459,7 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R20, R23 | Clippy `arbitrary_source_item_ordering` and `inconsistent_struct_constructor`, plus the baseline in `check-rust-source-order.py` ([ORB-28969]) | coverage gaps tracked by [ORB-29039] |
 | R21, R22 | the wrapper | 605 and 1,886 breaches |
 | R26 | the wrapper | 2,585 breaches |
+| R27 | the wrapper, whole tree | none |
 | R6–R10, R17, R24, R25 | review only | none |
 
 ## Source-style checker gates STD-12@6 R12's mod block and R27 ahead of the re-pin
@@ -478,9 +479,9 @@ STD-12@6 changes R12 (v5: consecutive `mod x;` declarations form one block) and 
 - `--fix` regroups each use block and sorts each comment-free stretch as rustfmt does; `--mod-block` closes and sorts each run of `mod x;` lines. It changes nothing else and is idempotent. Over the whole tree at `8954e268e` it rewrote 3,033 files, after which `cargo fmt --check` passed in both workspaces, the checker reported no R27 finding and every other rule's count was unchanged. That run was reverted: this change edits no Rust source.
 - The wrapper gates R27 like the other rules: a changed file may not add a finding.
 
-### Scoped deviation: recorded R27 debt
+### Recorded R27 debt, now retired
 
-At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup is filed as crate-sized tasks from that list.
+At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup was filed as crate-sized tasks from that list. The debt is retired on the whole tree and its `STD-12@6 §R27` deviation is removed, per [R27 is retired on the whole tree](#r27-is-retired-on-the-whole-tree) below.
 
 ## R12 is retired on the whole tree at STD-12@10
 
@@ -504,6 +505,13 @@ STD-12@10 (v10) forbids a blank line between consecutive `mod x;` declarations, 
 **Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `canon.toml`
 
 At `fdf610bf1` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R16 only) was 171 findings in 140 files; after the change it is 0. No nightly toolchain was installed, so the fixer was a one-off script (not committed) that parsed each flagged `use` tree and rewrote it as one `use` per module, followed by stable `cargo fmt` and `check-source-style.py --fix crates`, which rewrote no file. Splitting five `use super::super::{…}` groups turned one R26 line into several, so those lines now name `crate::` paths. No file was left out for in-flight work. The wrapper lists R16 in its whole-tree set, and the `STD-12@4 §R16` deviation is removed from `canon.toml`.
+
+## R27 is retired on the whole tree
+
+**Recorded:** 2026-12-09 · [ORB-34248]
+**Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `canon.toml`, `scripts/rust-style/test-check-source-style-diff.py`
+
+At `06e83cf6e` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R27 lines) is 0. At `b229dc4daf` it was 1 finding in 1 file, `crates/orbit-tools/src/github_quota/store/mod.rs` (a blank line split its re-exports). The `--fix` regroup in [ORB-34246] (`bf0ac823e`) removed that finding, so this change edits no Rust source. The wrapper lists R27 in its whole-tree set, a whole-tree regression test covers it, and the `STD-12@6 §R27` deviation is removed from `canon.toml`.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
@@ -593,6 +601,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-28427] — moved the notice, search, evolution and crew memory operations into `app/` at `4022037bf`; the ratchet change and the 13 exemptions above are its record. A commit with the same subject, `6425e2200`, is not an ancestor of `f1df352b3`.
 - [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
 - [ORB-34246] — retired STD-12@10 R12 on the whole tree but for six files in flight; ORB-34452 finishes it.
+- [ORB-34248] — gated STD-12@6 R27 on the whole tree and removed its deviation; the regroup that fixed its last finding was ORB-34246's.
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
