@@ -696,19 +696,9 @@ fn resident_brief(
             &resolved_notices
         }
     };
-    let notice_entries: Vec<Value> = in_scope_notices
-        .iter()
-        .map(|notice| {
-            json!({
-                "id": notice.id,
-                "kind": notice.kind,
-                "status": notice.status,
-                "workspace": notice.workspace.name,
-                "untrusted_title": notice.title,
-                "untrusted_body": notice.body,
-            })
-        })
-        .collect();
+    // Bound only what the model reads: the standing-warn read below keeps
+    // the complete in-scope listing.
+    let quoted_notices = super::notice_brief::brief_notices(in_scope_notices);
     // Core's synthesized `incomplete` checkpoint says nothing about any ask;
     // one the agent wrote itself is an observation and stays in the streak.
     let synthesized = synthesized_cycles(task_id, &comments);
@@ -749,7 +739,9 @@ fn resident_brief(
         "wake": {"reasons": grant.reasons, "digest": grant.digest},
         // A manager asked for status: checkpoint even when idle.
         "status_request": grant.reasons.iter().any(|reason| reason == "status_request"),
-        "notices": notice_entries,
+        "notices": quoted_notices.entries,
+        "notices_total": quoted_notices.total,
+        "notices_omitted": quoted_notices.omitted,
         "standing_warns": standing_warns,
         "recovery_of": grant.recovery_of,
         "recovered_actions": recovered,

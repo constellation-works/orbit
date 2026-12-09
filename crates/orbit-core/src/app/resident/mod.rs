@@ -44,6 +44,7 @@ mod guard;
 mod leader;
 mod mandate;
 mod metric;
+mod notice_brief;
 mod notice_port;
 mod operation;
 mod read;
