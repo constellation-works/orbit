@@ -203,9 +203,23 @@ fn the_retired_block_subject_is_refused_and_points_at_final_recovery() {
 }
 
 fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
-    let fx = triage_fixture("pilot_warning_triage = [\"pilot_codex\"]");
-    let tasks = (0..7)
-        .map(|_| held_pilot_warning(&fx, None))
+    let fx = triage_fixture("pilot_warning_triage = [\"pilot_codex\", \"pilot_claude\"]");
+    // A draw passes over the assessment's author while the pool has another
+    // crew, so the authors pin each task's triager: six land on `pilot_codex`
+    // (more than one partition's cap) and two on `pilot_claude`.
+    let authors = [
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_claude",
+        "pilot_codex",
+        "pilot_codex",
+    ];
+    let tasks = authors
+        .iter()
+        .map(|author| held_pilot_warning(&fx, Some(author)))
         .collect::<Vec<_>>();
     let prepared = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
@@ -216,12 +230,30 @@ fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
         )
         .unwrap();
     assert_eq!(prepared["task_count"], tasks.len(), "{prepared}");
+    let task_crew = |id: &Value| {
+        prepared["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == *id)
+            .map(|row| row["crew"].clone())
+            .unwrap_or_else(|| panic!("no prepared row for {id}: {prepared}"))
+    };
+    let mut crews = std::collections::BTreeSet::new();
     let sizes = prepared["partitions"]
         .as_array()
         .unwrap()
         .iter()
         .map(|partition| {
-            assert_eq!(partition["crew"], "pilot_codex", "{prepared}");
+            let ids = partition["task_ids"].as_array().unwrap();
+            for id in ids {
+                assert_eq!(
+                    task_crew(id),
+                    partition["crew"],
+                    "partition mixes crews: {prepared}"
+                );
+            }
+            crews.insert(partition["crew"].as_str().unwrap().to_string());
             assert!(
                 partition["draws"]
                     .as_array()
@@ -230,11 +262,20 @@ fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
                     .all(|draw| draw["source"] == "purpose:pilot_warning_triage"),
                 "{prepared}"
             );
-            partition["task_ids"].as_array().unwrap().len()
+            ids.len()
         })
         .collect::<Vec<_>>();
+    assert_eq!(
+        crews.into_iter().collect::<Vec<_>>(),
+        ["pilot_claude", "pilot_codex"],
+        "the pool must yield both crews: {prepared}"
+    );
     assert_eq!(sizes.iter().sum::<usize>(), tasks.len());
     assert!(sizes.iter().all(|size| *size <= 5), "{sizes:?}");
+    assert!(
+        sizes.len() >= 3,
+        "six same-crew tasks must split across partitions: {sizes:?}"
+    );
 }
 
 fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {

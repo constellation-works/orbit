@@ -940,8 +940,8 @@ fn final_recovery_keeps_run_observers_and_every_declared_tool_write_denied() {
         );
         for tool in &denied {
             assert!(
-                !resolved.effective_tools.contains(tool),
-                "denied tool {tool} must never be delegated to the harness"
+                !orbit_types::workflow::tool_allowed(tool, &resolved.effective_tools),
+                "denied tool {tool} must never be delegated to the harness, alone or through its whole family"
             );
         }
 

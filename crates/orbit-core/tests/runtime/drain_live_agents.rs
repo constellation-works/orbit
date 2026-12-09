@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-#[test]
 fn readiness_counts_live_agents_by_activity() {
     let temp = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let root = temp.path().join("root");
