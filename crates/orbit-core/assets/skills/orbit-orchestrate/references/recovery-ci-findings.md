@@ -8,6 +8,14 @@ selector-backed tasks; it does not implement them. Inspect the resulting task
 and admission evidence instead of duplicating that work. See
 [workflows-ci-sweep.md](workflows-ci-sweep.md).
 
+Name a failing test from nextest's `FAIL [` line and the run summary, never from
+a `panicked at` line or other panic text. Nextest also prints a passing test's
+stderr under its `PASS` block, so panic text there is not a failure. For
+example, a log with `PASS [ 0.031s] orbit-core::runtime cleanup_on_timeout`,
+then `panicked at …`, then `FAIL [ 0.210s] orbit-core::runtime flaky_reader` and
+`Summary [ 4.100s] 12 tests run: 11 passed, 1 failed` fails on `flaky_reader`
+alone.
+
 Before filing or dispatching a repair, compare the failing run/job and SHA with
 the current landing branch and prior fix PRs. An old failure can arrive after
 the repair merged; the sweep holds such failures in `pending_supersession`
