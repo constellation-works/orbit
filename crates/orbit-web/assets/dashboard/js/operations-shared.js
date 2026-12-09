@@ -538,7 +538,8 @@ export function withInactivePlugins(path) {
 }
 
 // Offered only when something is hidden (or already shown). Flipping it
-// refetches every Operations panel, so routines and auto-tasks agree.
+// refetches the Operations subtab on screen; the panels that list these
+// definitions read the flag when they load.
 export function inactivePluginToggle(hiddenCount) {
   if (!showInactivePlugins && !hiddenCount) return null;
   const button = el("button", {
@@ -550,7 +551,9 @@ export function inactivePluginToggle(hiddenCount) {
   button.setAttribute("aria-pressed", showInactivePlugins ? "true" : "false");
   button.addEventListener("click", () => {
     showInactivePlugins = !showInactivePlugins;
-    return refreshOperations();
+    // Each failed panel already shows its own error (requestPanel); the
+    // rejection would only repeat it as an unhandled promise rejection.
+    void refreshOperations().catch(() => {});
   });
   return el("p", { class: "operation-control-note operation-inactive-note" }, [button]);
 }
