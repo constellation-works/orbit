@@ -20,7 +20,7 @@ Composes the application for CLI and web: given flags and an optional workspace 
 - Depends on (internal, production): `orbit-common`, `orbit-config`, `orbit-core`, `orbit-mcp`, `orbit-registry`, `orbit-runtime`, `orbit-store`, `orbit-tools`, `orbit-types`.
 - Depended on by: `orbit-cli`, `orbit-web`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

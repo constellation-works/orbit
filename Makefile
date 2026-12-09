@@ -149,9 +149,9 @@ fmt-check:
 clippy: ci-lint
 
 # Supply-chain audit: advisories + license allow-list via cargo-deny (deny.toml).
-# Canonical command; CI runs the same check via scripts/ci-guardrails.sh. [ORB-11983]
+# Canonical command; CI runs the same check via scripts/ci/ci-guardrails.sh. [ORB-11983]
 audit:
-	./scripts/cargo-deny.sh check
+	./scripts/release/cargo-deny.sh check
 
 # Dependency tree inspection
 tree:
@@ -159,28 +159,28 @@ tree:
 
 # Full CI pass
 ci:
-	$(BUILD_BUDGET) -- ./scripts/ci-guardrails.sh
+	$(BUILD_BUDGET) -- ./scripts/ci/ci-guardrails.sh
 
 # Verify that every native macOS CI filter still selects a real test.
 check-ci-macos:
-	$(BUILD_BUDGET) -- ./scripts/check-ci-macos.sh --workspace-build
+	$(BUILD_BUDGET) -- ./scripts/ci/check-ci-macos.sh --workspace-build
 
 # File and metadata-only repository guards: no Cargo build or network.
 ci-guards:
-	./scripts/ci-guardrails.sh --static
+	./scripts/ci/ci-guardrails.sh --static
 
 # Format and shared guardrails plus the MSRV compile check: no Rust tests.
 # The MSRV check's wall time is its own line, separate from each guardrail.
 # Full make ci runs on PRs.
 ci-fast:
-	./scripts/require-python.sh
-	./scripts/ci-guardrails.sh --fast
+	./scripts/ci/require-python.sh
+	./scripts/ci/ci-guardrails.sh --fast
 	@bash -c 'TIMEFORMAT="ci-fast: MSRV check %3R s"; time "$$@"' bash $(BUILD_BUDGET) -- $(CARGO) +$(MSRV) check --workspace --locked
 
 # Full test targets of changed crates and all reverse workspace dependents.
 # The selector includes committed and working-tree changes against the base.
 ci-test-affected:
-	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" ORBIT_VALIDATION_GATE="make ci-test-affected" python3 ./scripts/ci-test-affected.py
+	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" ORBIT_VALIDATION_GATE="make ci-test-affected" python3 ./scripts/ci/ci-test-affected.py
 
 # Compile-time pre-handoff gate for agents. Every pass runs under the one
 # folded-build lint environment, with warnings checked against the source-order
@@ -193,46 +193,46 @@ ci-test-affected:
 # `not(feature = "test-support")` sites the all-targets build cfg's out.
 # This gate does not build test binaries, so it cannot fold the
 # all-targets lint into a test build. The CI job does that fold inside
-# scripts/check-ci-macos.sh --workspace-build and no longer runs a second
-# clippy-all-targets phase (scripts/ci-guardrails.sh). Rustdoc then denies
+# scripts/ci/check-ci-macos.sh --workspace-build and no longer runs a second
+# clippy-all-targets phase (scripts/ci/ci-guardrails.sh). Rustdoc then denies
 # warnings (private intra-doc links turned agent-main red twice on
 # 2026-10-07 because no agent gate built docs), under the same lint
 # environment so it reuses Clippy's check instead of re-checking with
 # plain rustc.
 ci-lint:
-	./scripts/require-python.sh
-	./scripts/check-dependency-direction.sh
-	./scripts/check-architecture-ratchet.py
-	$(BUILD_BUDGET) -- ./scripts/with-test-build-lint.sh --check $(CARGO) check $(WORKSPACE) --lib --bins --message-format=json
-	$(BUILD_BUDGET) -- ./scripts/with-test-build-lint.sh --check $(CARGO) check $(WORKSPACE) --all-targets --message-format=json
-	RUSTDOCFLAGS="-D warnings" $(BUILD_BUDGET) -- ./scripts/with-test-build-lint.sh --check $(CARGO) doc --no-deps $(WORKSPACE) --message-format=json
+	./scripts/ci/require-python.sh
+	./scripts/architecture/check-dependency-direction.sh
+	./scripts/architecture/check-architecture-ratchet.py
+	$(BUILD_BUDGET) -- ./scripts/ci/with-test-build-lint.sh --check $(CARGO) check $(WORKSPACE) --lib --bins --message-format=json
+	$(BUILD_BUDGET) -- ./scripts/ci/with-test-build-lint.sh --check $(CARGO) check $(WORKSPACE) --all-targets --message-format=json
+	RUSTDOCFLAGS="-D warnings" $(BUILD_BUDGET) -- ./scripts/ci/with-test-build-lint.sh --check $(CARGO) doc --no-deps $(WORKSPACE) --message-format=json
 
 # Diff-scoped pre-handoff lint gate: runs the production, all-targets and
 # warnings-denied rustdoc wrapper checks sequentially under build-budget
 # admission for each workspace crate changed against CI_TEST_BASE (or the merge
 # base with origin/agent-main). Exits 0 without compiling when no crate changed.
 ci-lint-affected:
-	./scripts/require-python.sh
-	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" python3 ./scripts/ci-lint-affected.py
+	./scripts/ci/require-python.sh
+	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" python3 ./scripts/ci/ci-lint-affected.py
 
 # Focused pre-review golden gate: CLI long-help text, output_goldens, the
 # MCP tools/list snapshot, CI/GitHub log fixtures, sandbox profiles, and store and
 # task-registry ledger schema prefixes. Compiles orbit-cli
 # tests plus the tools, exec, core and store golden binaries. UPDATE=1 regenerates.
 goldens:
-	$(BUILD_BUDGET) -- ./scripts/check-goldens.sh $(GOLDENS_FLAGS)
+	$(BUILD_BUDGET) -- ./scripts/test-guards/check-goldens.sh $(GOLDENS_FLAGS)
 
 # Verify every workspace crate declares its stability tier
 stability:
-	./scripts/check-stability.sh
+	./scripts/architecture/check-stability.sh
 
 # Verify Cargo/npm/plugin/release version invariant before cutting a release
 release-check:
-	./scripts/release-check.sh
+	./scripts/release/release-check.sh
 
 # Regenerate human-authored documentation indexes from source frontmatter.
 docs-index:
-	./scripts/generate-doc-indexes.sh
+	./scripts/docs/generate-doc-indexes.sh
 
 # ------------------------------------------------------------
 # Install
@@ -259,32 +259,32 @@ clean:
 # Force-remove every linked worktree and local branch except main/agent-main.
 # Destructive: discards in-progress task branches and uncommitted work in worktrees.
 cleanup-branches:
-	./scripts/cleanup-branches.sh
+	./scripts/dev/cleanup-branches.sh
 
 # Cooperative host-wide build admission. See docs/runbooks/RB-02-build-budget.md.
 build-budget-test:
-	./scripts/test-build-budget.sh
-	./scripts/test-bench-build-budget.py
+	./scripts/build/test-build-budget.sh
+	./scripts/build/test-bench-build-budget.py
 
 build-budget-bench:
-	./scripts/bench-build-budget.sh
+	./scripts/build/bench-build-budget.sh
 
 # Opt-in host compiler cache shared across worktrees (sccache). Falls back to
 # ordinary rustc when the cache is missing or unwritable. See
 # docs/runbooks/RB-05-compiler-cache.md. [ORB-11259]
 compiler-cache-status:
-	./scripts/compiler-cache.sh status
+	./scripts/build/compiler-cache.sh status
 
 compiler-cache-setup:
-	./scripts/compiler-cache.sh setup $(SETUP_FLAGS)
+	./scripts/build/compiler-cache.sh setup $(SETUP_FLAGS)
 
 compiler-cache-bench:
-	./scripts/bench-compiler-cache.sh
+	./scripts/build/bench-compiler-cache.sh
 
 # Provenance-safe before/after validation across two revisions. See
 # docs/runbooks/RB-05-compiler-cache.md. [ORB-11981]
 cross-revision-check-test:
-	./scripts/test-cross-revision-check.sh
+	./scripts/dev/test-cross-revision-check.sh
 
 # Dashboard resident-memory soak on a large disposable store (Linux only). See
 # docs/runbooks/RB-21-web-memory-soak.md. [ORB-14723]
@@ -295,7 +295,7 @@ web-memory-soak:
 	$(BUILD_BUDGET) -- $(CARGO) build -p $(BIN_CRATE) --bin $(BINARY) --release --message-format=json-render-diagnostics >"$$json"; \
 	bin="$$(python3 -c "$$CARGO_EXECUTABLE_FROM_JSON" web-memory-soak <"$$json")"; \
 	rm -f "$$json"; \
-	python3 scripts/web-memory-soak.py --bin "$$bin" $(SOAK_FLAGS)
+	python3 scripts/dashboard/web-memory-soak.py --bin "$$bin" $(SOAK_FLAGS)
 
 # ------------------------------------------------------------
 # Dev Loop

@@ -386,7 +386,7 @@
       "boundary": "workflow::task::publish_task_snapshot; existing pending-record, failed-save and authority-conflict fixtures"
     }
   ],
-  "macos_workflow": "No owned moved or retired identity, source module path or filter is named by .github/workflows/ci-macos.yml; workflow remains unchanged and scripts/check-ci-macos.sh verifies its current selections.",
+  "macos_workflow": "No owned moved or retired identity, source module path or filter is named by .github/workflows/ci-macos.yml; workflow remains unchanged and scripts/ci/check-ci-macos.sh verifies its current selections.",
   "preserved_later_admissions": [
     "driver/sqlite/migration/tests/feature_ledgers.rs::a_binary_without_absorption_keeps_writing_and_decides_features_from_their_records",
     "driver/sqlite/migration/tests/feature_ledgers.rs::absorbed_repair_releases_members_shelved_at_a_source_the_branch_left",

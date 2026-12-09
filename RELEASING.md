@@ -55,7 +55,7 @@ The lists above are the definition. Two records carry it from the task to the re
 - **`breaking-change` tag.** The implementer adds it to a task whose change is breaking, and the reviewer confirms it. A landed task with the tag makes the release a minor bump.
 - **`Breaking:` note.** The task's execution summary has one line starting `Breaking:` with the migration as a phrase, for example `Breaking: orbit run ship-sweep removed → use orbit run auto drains or orbit run ship`. It becomes the task's Breaking Changes bullet.
 
-`scripts/release-breaking-changes.py` reads both for the landed tasks in a range. It also detects mechanical signals: a raised `SUPPORTED_SCHEMA_VERSION` or `SUPPORTED_LAYOUT_VERSION`; a command, flag or possible value gone from the CLI help goldens; a non-additive change in the MCP `tools/list` snapshot (tool or property removed or renamed, type changed, enum value removed, property newly required, or a required, enum or whole properties-map constraint relaxed inside a surviving `oneOf` branch, or an edited conditional `if` that moves previously valid input into a stricter `then` or `else` branch); a field added to a `deny_unknown_fields` type in `orbit-types` or `orbit-store`; a new `DEPRECATED_CONFIG_KEYS` entry; or a removed seeded routine, activity or job asset. The bump is **minor** when any landed task carries the tag or any signal fires, otherwise **patch**. A signal on an untagged task is listed as *detected, untagged*. The survey stops with the revision and path, without a recommendation, when the MCP snapshot exists in a commit but cannot be read or is not a tool array (or an object with a `tools` array); an absent snapshot reads as an empty catalog.
+`scripts/release/release-breaking-changes.py` reads both for the landed tasks in a range. It also detects mechanical signals: a raised `SUPPORTED_SCHEMA_VERSION` or `SUPPORTED_LAYOUT_VERSION`; a command, flag or possible value gone from the CLI help goldens; a non-additive change in the MCP `tools/list` snapshot (tool or property removed or renamed, type changed, enum value removed, property newly required, or a required, enum or whole properties-map constraint relaxed inside a surviving `oneOf` branch, or an edited conditional `if` that moves previously valid input into a stricter `then` or `else` branch); a field added to a `deny_unknown_fields` type in `orbit-types` or `orbit-store`; a new `DEPRECATED_CONFIG_KEYS` entry; or a removed seeded routine, activity or job asset. The bump is **minor** when any landed task carries the tag or any signal fires, otherwise **patch**. A signal on an untagged task is listed as *detected, untagged*. The survey stops with the revision and path, without a recommendation, when the MCP snapshot exists in a commit but cannot be read or is not a tool array (or an object with a `tools` array); an absent snapshot reads as an empty catalog.
 
 The detector can't see hidden flags, output-shape changes or new validation, so the tag is still needed for those.
 
@@ -79,7 +79,7 @@ Archiving happens only on a **major** release, so not before `1.0.0`. Until then
 On a major release:
 
 - Move the released `## <X.Y.Z>` sections byte-for-byte into `docs/changelogs/`. Don't edit old bullets or stale task IDs. `## Unreleased` never moves.
-- Keep `CHANGELOG.md` at the repo root under the same name. `scripts/check-changelog-style.sh` and the convention-file allowlist in `crates/orbit-core/src/app/task/paths.rs` depend on that path.
+- Keep `CHANGELOG.md` at the repo root under the same name. `scripts/release/check-changelog-style.sh` and the convention-file allowlist in `crates/orbit-core/src/app/task/paths.rs` depend on that path.
 - Start the live file fresh with the new version's section and a blank `## Unreleased`.
 - Link the two locations both ways.
 
@@ -90,10 +90,10 @@ On a major release:
 ```sh
 git log v<prev>..HEAD --pretty='%h%x09%s' --no-merges
 git log v<prev>..HEAD --pretty='%s' --no-merges | grep -oE '\[[A-Z]+-[0-9]+\]' | sort -u
-scripts/release-breaking-changes.py --range v<prev>..HEAD
+scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 ```
 
-- `scripts/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
+- `scripts/release/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
@@ -127,7 +127,7 @@ Bullet shape:
 ```
 
 - Group related tasks into one themed bullet and cite only the lead task ID. No commit SHAs.
-- Aim for about 50 words. `scripts/check-changelog-style.sh` fails a bullet over 60 words or 3 non-blank lines.
+- Aim for about 50 words. `scripts/release/check-changelog-style.sh` fails a bullet over 60 words or 3 non-blank lines.
 - Migration steps, rationale, and test inventories stay in the cited task or commit. The task ID is the pointer.
 - A breaking bullet gets at most one extra line, with the migration as a phrase (`x removed → use y`).
 
@@ -157,7 +157,7 @@ Show the script's candidate list: each task ID, its title, and its signals or it
 | `plugin/.mcp.json` | `@orbit-tools/cli@<version>` launch pin |
 
 - Pins are always `npx -y @orbit-tools/cli@<version> mcp serve`, never `@latest`.
-- If `crates/orbit-core/assets/skills/orbit/` changed, run `scripts/sync-plugin-skills.sh`. CI runs it with `--check` and rejects drift in `plugin/skills/orbit/`.
+- If `crates/orbit-core/assets/skills/orbit/` changed, run `scripts/plugins/sync-plugin-skills.sh`. CI runs it with `--check` and rejects drift in `plugin/skills/orbit/`.
 - Leave other `0.X.Y` strings alone (install-script comments, website task pages, the Node pin in `website/package-lock.json`).
 
 ### 5. Verify
@@ -165,15 +165,15 @@ Show the script's candidate list: each task ID, its title, and its signals or it
 ```sh
 make build
 make release-check
-./scripts/smoke-plugin-install.sh
-./scripts/smoke-npm-install.sh --dry-run-version-assertion
-./scripts/smoke-npm-install.sh --local-package-check
-./scripts/smoke-npm-install.sh --local-binary-check target/debug/orbit
+./scripts/plugins/smoke-plugin-install.sh
+./scripts/release/smoke-npm-install.sh --dry-run-version-assertion
+./scripts/release/smoke-npm-install.sh --local-package-check
+./scripts/release/smoke-npm-install.sh --local-binary-check target/debug/orbit
 ```
 
 - `make build` must be clean. `cargo update --workspace` should re-lock only Orbit crates. Investigate any third-party movement.
 - `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
-- If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
+- If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
 - If this cycle changed `desktop/` or the desktop jobs, prove the Linux desktop legs before tagging: Actions → `Desktop App` → **Run workflow** on the branch you will tag. Its `Release bundle` jobs run `build-desktop`'s Linux legs (`ubuntu-22.04` x86_64 and `ubuntu-22.04-arm` arm64, the same `cargo tauri build --ci --target … -- --locked` command) and check for exactly one `.deb` and one `.AppImage` each. They upload unsigned workflow artifacts and publish nothing.
@@ -197,8 +197,8 @@ context_files:
   - file:plugin/plugin.json
   - file:plugin/mcp.json
   - file:plugin/.mcp.json
-  - file:scripts/smoke-npm-install.sh
-  - file:scripts/smoke-plugin-install.sh
+  - file:scripts/release/smoke-npm-install.sh
+  - file:scripts/plugins/smoke-plugin-install.sh
 ```
 
 Acceptance criteria: Cargo (including `desktop/Cargo.toml`), npm, `server.json`, and all three plugin manifests report the new version. `Cargo.lock` and `desktop/Cargo.lock` are refreshed without third-party drift. The CHANGELOG section is in place. The npm and plugin install smokes pass.

@@ -180,7 +180,7 @@ Existing tables keep their names. New tables are singular (decision 7).
 ## Ratchets first, and the surface boundary before the inside of core
 
 **Recorded:** 2026-11 · [ORB-28318]
-**Code anchors:** `scripts/architecture-ratchet-baseline.json`
+**Code anchors:** `scripts/architecture/architecture-ratchet-baseline.json`
 
 ### Context
 
@@ -203,7 +203,7 @@ The root and desktop workspaces use the template groups for
 [STD-12@4 §R20 and §R23](../../standards/STD-12-source-style/STD-12.md#rust-profile).
 Clippy checks declarations, tests-last placement and local struct literals.
 The root production and folded test builds reject compiler warnings through
-[the Cargo diagnostic checker](../../../scripts/check-rust-source-order.py).
+[the Cargo diagnostic checker](../../../scripts/rust-style/check-rust-source-order.py).
 Desktop uses the same Clippy configuration with its native Linux and macOS
 `-D warnings` gate.
 
@@ -217,7 +217,7 @@ inventory found 11 declaration and four literal occurrences on Linux.
 Those were corrected along with the out-of-line desktop test module placement
 and the macOS installer declarations.
 
-The [root baseline](../../../scripts/rust-source-order-baseline.tsv) admits
+The [root baseline](../../../scripts/rust-style/rust-source-order-baseline.tsv) admits
 only the recorded occurrences. The checker keys them by file, lint and a
 fingerprint of the reported declaration pair or literal fields. Counts permit
 line shifts and reject additional occurrences with the same fingerprint.
@@ -251,7 +251,7 @@ baseline once these batches leave it empty.
 
 **Recorded:** 2026-11-26 · [ORB-29039]
 
-[The source guard](../../../scripts/check-rust-module-order.py) supplements
+[The source guard](../../../scripts/rust-style/check-rust-module-order.py) supplements
 Clippy for STD-12@4 §R20. It reads file and inline-module scopes in `crates/`
 and `desktop/`, including underscore-prefixed items and written declarations
 in inactive platform and feature branches. Put test-only modules last whether
@@ -282,7 +282,7 @@ and test-module ordering and §R23 type resolution are outside its rule set.
 The complementary guard uses the repository's Rust tokenizer and leaves the
 shared checker and its pins independent.
 
-The [seeded tests](../../../scripts/test-rust-source-order.py) reproduced
+The [seeded tests](../../../scripts/rust-style/test-rust-source-order.py) reproduced
 these results under Clippy 1.98.1.
 
 | Seed | Clippy | Source guard |
@@ -375,7 +375,7 @@ The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invo
 ## Apps sit in three tiers above a frame
 
 **Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; not built
-**Code anchors:** `crates/orbit-core/src/app/`, `scripts/check-dependency-direction.sh`, `scripts/check-architecture-ratchet.py`
+**Code anchors:** `crates/orbit-core/src/app/`, `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-ratchet.py`
 
 ### Context
 
@@ -400,7 +400,7 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 ## Shared source-style checker gates new findings
 
 **Recorded:** 2026-11-26 · [ORB-28985]
-**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`, `rustfmt.toml`
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`, `rustfmt.toml`
 
 ### Context
 
@@ -408,12 +408,12 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
 
 ### Decision
 
-- The checker is carried unchanged from `constellation-works/rust-cli-template` at `7539c089`: `scripts/check-source-style.py` (sha256 `edf6a6e8…`, 34,783 bytes) and `rustfmt.toml` (sha256 `a72f2301…`), which also sits at `desktop/rustfmt.toml`. The wrapper pins those digests and fails when either changes.
-- `scripts/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
+- The checker is carried unchanged from `constellation-works/rust-cli-template` at `7539c089`: `scripts/rust-style/check-source-style.py` (sha256 `edf6a6e8…`, 34,783 bytes) and `rustfmt.toml` (sha256 `a72f2301…`), which also sits at `desktop/rustfmt.toml`. The wrapper pins those digests and fails when either changes.
+- `scripts/rust-style/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
 - The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out, and the run takes about two seconds.
 - A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
 - The Rust format gate is `cargo fmt --all -- --check` at the root and `cargo fmt --check` in `desktop/`. Both read the same stable profile, `edition = "2024"` and `max_width = 100`, the rustfmt default that STD-12 R11 fixes.
-- `scripts/test-check-source-style-diff.py` seeds R1, R12, R22 and R26 violations in scratch repositories and expects the gate to fail, then expects the corrected fixtures to pass. It also covers a change inside recorded debt, a rename, a new file in a recorded directory, `@generated`, a pin mismatch and an unresolved base.
+- `scripts/rust-style/test-check-source-style-diff.py` seeds R1, R12, R22 and R26 violations in scratch repositories and expects the gate to fail, then expects the corrected fixtures to pass. It also covers a change inside recorded debt, a rename, a new file in a recorded directory, `@generated`, a pin mismatch and an unresolved base.
 - `ci-guardrails.sh` runs the gate beside the Clippy source-order checker. `desktop.yml` also runs when `rustfmt.toml` changes.
 
 ### Scoped deviation: recorded debt
@@ -453,7 +453,7 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 ## Source-style checker gates STD-12@6 R12's mod block and R27 ahead of the re-pin
 
 **Recorded:** 2026-11-29 · [ORB-30229]
-**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`
 
 ### Context
 
@@ -474,7 +474,7 @@ At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The t
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
-**Code anchors:** `scripts/architecture-ratchet-baseline.json`, `scripts/check-architecture-ratchet.py`
+**Code anchors:** `scripts/architecture/architecture-ratchet-baseline.json`, `scripts/architecture/check-architecture-ratchet.py`
 
 ### Context
 
@@ -482,14 +482,14 @@ The baseline for `orbit_runtime_ref_param_fns` is 1524, up from 1171 before [ORB
 
 ### Decision
 
-[ORB-28427] changed two entries of `scripts/architecture-ratchet-baseline.json`:
+[ORB-28427] changed two entries of `scripts/architecture/architecture-ratchet-baseline.json`:
 
 | Count | Before (`a19679759`) | Landed (`4022037bf`) | At `f1df352b3` |
 | --- | ---: | ---: | ---: |
 | `impl_orbit_runtime_files` | 324 | 308 (-16) | 258 |
 | `orbit_runtime_ref_param_fns` | 1171 | 1240 (+69) | 1524 |
 
-Other phase 5 landings also raised the count by hand; `git log -p -- scripts/architecture-ratchet-baseline.json` lists each step. The +69 is the landing's share, not the current rise.
+Other phase 5 landings also raised the count by hand; `git log -p -- scripts/architecture/architecture-ratchet-baseline.json` lists each step. The +69 is the landing's share, not the current rise.
 
 **Approved source.** Daniel approved the design as proposed on 2026-11-25 [ORB-28318]. The design does not name a count rise. The rise follows from decision 2 above, "Operations are functions in one app per subject", and Pass A as approved. The formation chief's audit receipt 104 judged that the temporary increase fits that approval.
 

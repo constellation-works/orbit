@@ -305,7 +305,7 @@ fn a_package_wide_lib_deferral_is_refused_for_a_mismatched_package_target_or_fil
         (
             "nested wrapper inside build-budget",
             format!(
-                "scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo test -p {PACKAGE} --lib"
+                "scripts/build-budget.py -- scripts/ci/with-test-build-lint.sh --check cargo test -p {PACKAGE} --lib"
             ),
             exact.clone(),
         ),

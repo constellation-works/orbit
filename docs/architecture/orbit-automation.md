@@ -20,7 +20,7 @@ Scheduling domain for routines and auto-tasks: definition validation, due evalua
 - Depends on (internal, production): `orbit-common`, `orbit-store`, `orbit-types`.
 - Depended on by: `orbit-core`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

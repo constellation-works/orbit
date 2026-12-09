@@ -3,7 +3,7 @@
 //! A private leaf: it depends only on `std`, `orbit-common` and `orbit-types`, so
 //! snapshot admission, resolved config, layering provenance and seeding can all
 //! read the same defaults without depending on one another.
-//! `scripts/check-dependency-direction.sh` rejects any import of a higher
+//! `scripts/architecture/check-dependency-direction.sh` rejects any import of a higher
 //! config module here.
 
 use orbit_common::model_defaults::{

@@ -32,7 +32,7 @@
 //! - `tests/*` — helpers and regression tests split by concern (actions, reconcile, owner, conflict).
 
 // Pipeline imports record audit writers, definition reads, worker-exit evidence and scope reads,
-// and `scripts/check-dependency-direction.sh` refuses the reverse edge.
+// and `scripts/architecture/check-dependency-direction.sh` refuses the reverse edge.
 mod action;
 mod admissions_stop;
 mod audit_record;

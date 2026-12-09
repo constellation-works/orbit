@@ -1,5 +1,5 @@
 // Serves the dashboard asset tree the way `orbit web serve` does, for the
-// workspace visual fixture (scripts/visual-fixture-front.mjs):
+// workspace visual fixture (scripts/dashboard/visual-fixture-front.mjs):
 // `/static/<path>` and `/` map to assets/dashboard, and
 // `/static/dashboard.css` joins css/ in the order `DASHBOARD_CSS` in assets.rs
 // lists the files. `dashboardCsp()` is the page policy `DASHBOARD_CSP` in

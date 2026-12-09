@@ -11,7 +11,7 @@ embedded registry. Installing them is the workspace owner's decision.
 | `auto_tasks/release-prep.yaml` | The current report-first preparation probe, disabled, plus its evidence contract. |
 | `routines/release-readiness.yaml` | Condition-triggered routine, disabled, that triggers the release-readiness job. |
 | `docs/development/examples/release-readiness/scripts/release-readiness.yaml` | Script manifest that registers the adapter. |
-| [`scripts/release-readiness-adapter.py`](../../../../scripts/release-readiness-adapter.py) | The workspace's QA, security and preparation policy. Stays at the repository's `scripts/`. |
+| [`scripts/release/release-readiness-adapter.py`](../../../../scripts/release/release-readiness-adapter.py) | The workspace's QA, security and preparation policy. Stays at the repository's `scripts/`. |
 
 There is deliberately no `full-qa-sweep.yaml`. Full QA is this workspace's existing
 `.orbit/auto_tasks/qa-full-sweep.yaml`, whose harness, inventory, supplemental

@@ -107,8 +107,8 @@ inspection sequence and interpretation notes.
 ## 6. Section index
 
 Do not edit [`../INDEX.md`](../INDEX.md#runbooks) by hand. Give each runbook a precise H1 and
-one-line `summary`, then run `scripts/generate-doc-indexes.sh` from the repository root. Use
-`scripts/generate-doc-indexes.sh --check` to verify that the top-level doc index is current.
+one-line `summary`, then run `scripts/docs/generate-doc-indexes.sh` from the repository root. Use
+`scripts/docs/generate-doc-indexes.sh --check` to verify that the top-level doc index is current.
 
 The generator's `runbook_group` function maps filenames to exactly one audience group:
 

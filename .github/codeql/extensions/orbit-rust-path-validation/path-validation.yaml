@@ -1,6 +1,6 @@
 # Source-defined validators use whole-call ReturnValue barriers; field-only
 # barriers do not stop body flow in CodeQL 2.27.1. See codeql-local.md and the
-# real-CodeQL fixture in scripts/test-codeql-path-barriers.py. Error payloads
+# real-CodeQL fixture in scripts/codeql/test-codeql-path-barriers.py. Error payloads
 # remain diagnostics, never paths used by filesystem operations.
 extensions:
   - addsTo:

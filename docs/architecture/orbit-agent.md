@@ -20,7 +20,7 @@ One `AgentRuntime` per provider CLI (claude, codex, copilot, gemini, antigravity
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-engine`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

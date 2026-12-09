@@ -187,8 +187,8 @@ fn release_readiness_example_loads_and_rejects_nested_input_names() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = Fixture::new();
     fixture.write_entry(
-        "scripts/release-readiness-adapter.py",
-        &fs::read_to_string(root.join("scripts/release-readiness-adapter.py")).unwrap(),
+        "scripts/release/release-readiness-adapter.py",
+        &fs::read_to_string(root.join("scripts/release/release-readiness-adapter.py")).unwrap(),
     );
     let manifest = fixture.scripts_dir().join("release-readiness.yaml");
     fs::copy(
@@ -201,7 +201,7 @@ fn release_readiness_example_loads_and_rejects_nested_input_names() {
 
     let mut yaml: serde_yaml::Value =
         serde_yaml::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
-    let nested_name = "scripts/qa-full-sweep-inventory.json";
+    let nested_name = "scripts/qa/qa-full-sweep-inventory.json";
     yaml["spec"]["files"]["inputs"][0]["as"] = nested_name.into();
     fs::write(&manifest, serde_yaml::to_string(&yaml).unwrap()).unwrap();
     let mut catalog =

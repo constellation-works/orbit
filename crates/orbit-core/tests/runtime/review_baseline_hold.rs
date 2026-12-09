@@ -986,7 +986,7 @@ fn a_deferred_host_pass_never_overrides_the_reviewers_failure() -> Outcome {
     Outcome::Passed
 }
 
-/// A gated task whose check is the real `scripts/ci-test-affected.py` over a
+/// A gated task whose check is the real `scripts/ci/ci-test-affected.py` over a
 /// one-crate Cargo workspace, run by real cargo-nextest [ORB-15161]. The
 /// crate's integration test is `test_body`; the candidate changes the crate so
 /// the gate selects it. `None` when this host lacks cargo-nextest.
@@ -1011,14 +1011,14 @@ fn nextest_fixture(test_body: &str) -> Option<Fixture> {
         "#!/bin/sh\n\
          {toolchain}CI_TEST_BASE=main BUILD_BUDGET=env CARGO_NET_OFFLINE=true \\\n\
          CARGO_TARGET_DIR=\"$(git rev-parse --path-format=absolute --git-common-dir)/suite-target\" \\\n\
-         exec python3 scripts/ci-test-affected.py\n"
+         exec python3 scripts/ci/ci-test-affected.py\n"
     );
     let fixture = fixture(&check, "after\n");
     let repo = &fixture.repo;
     git(repo, &["checkout", "--quiet", "main"]);
-    let gate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ci-test-affected.py");
-    std::fs::create_dir_all(repo.join("scripts")).unwrap();
-    std::fs::copy(gate, repo.join("scripts/ci-test-affected.py")).unwrap();
+    let gate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ci/ci-test-affected.py");
+    std::fs::create_dir_all(repo.join("scripts/ci")).unwrap();
+    std::fs::copy(gate, repo.join("scripts/ci/ci-test-affected.py")).unwrap();
     std::fs::create_dir_all(repo.join("crates/suite/src")).unwrap();
     std::fs::create_dir_all(repo.join("crates/suite/tests")).unwrap();
     std::fs::write(
@@ -1682,7 +1682,8 @@ fn unavailable_nextest_rows_report_the_capability_and_take_no_pass_credit() {
 fn assert_qa_boundary_withholds_nextest_credit(stdout: &str, stderr: &str) {
     let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
         .expect("qa boundary directory");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-qa-full-sweep.py");
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/qa/test-qa-full-sweep.py");
     std::fs::write(dir.path().join("stdout.txt"), stdout).expect("write captured stdout");
     std::fs::write(dir.path().join("stderr.txt"), stderr).expect("write captured stderr");
     std::fs::write(

@@ -20,7 +20,7 @@ Runtime kernel: `RuntimeKernel`, stores, engine handles, event bus, audit, claim
 - Depends on (internal, production): `orbit-common`, `orbit-config`, `orbit-engine`, `orbit-exec`, `orbit-policy`, `orbit-search`, `orbit-store`, `orbit-tools`, `orbit-types`.
 - Depended on by: `orbit-core`, `orbit-cmd`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 
@@ -39,7 +39,7 @@ The kernel's state is four structs, each holding the one below it and its own fi
 | `Host` | `crates/orbit-runtime/src/host/` | `Stored` plus this machine as a place work runs: PR forge (`host/forge/`), lifecycle signals (`host/signal.rs`), resource probes/profiles/forecasts (`host/resource/`), cached admission policy (`host/admission.rs`), host probes (`host/probes.rs`), command/tool/script/Git-sandbox execution, embedded assets and the activity catalog (`host/exec/`), host plugins (`host/plugin/`), context assembly (`host/context.rs`), tool authorization (`host/authorization.rs`), and host accessors (`host/accessors.rs`) | one that starts, validates or lands work |
 | `Run` | `crates/orbit-runtime/src/run/` | `Host` plus the run this process carries: the worker binding (`run/worker_coordination.rs`), a claimed worker's routed tool calls and a follower drain's owner transport (`run/transport.rs`), engine execution and crew helpers (`run/engine/`), step-recovery decisions (`run/recovery_decision.rs`), run-input task IDs (`run/run_input.rs`), the upgrade handover's worker binding (`run/upgrade_handover.rs`), cost accounting (`run/cost.rs`), and the tasks coupled to a run (`run/task_coupling/`) | code inside a drain or a worker |
 
-Layer direction is enforced by `scripts/check-dependency-direction.sh`: `base/` names none of `stored`, `host` or `run`; `stored/` names only `base`; `host/` names only `base` and `stored`; `run/` may name any lower layer.
+Layer direction is enforced by `scripts/architecture/check-dependency-direction.sh`: `base/` names none of `stored`, `host` or `run`; `stored/` names only `base`; `host/` names only `base` and `stored`; `run/` may name any lower layer.
 
 Job runs, local pull admissions and drain intent are reached through `stores().jobs()`, a `JobRuns` handle (`crates/orbit-runtime/src/stored/job_runs/mod.rs`). Read-only pull occupancy queries use `Store::read` snapshots. `allocate_pull_request` computes occupancy inside its `Store::write` transaction before reserving capacity.
 

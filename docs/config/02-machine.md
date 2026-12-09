@@ -318,7 +318,7 @@ browser-kit requirement remains in force as well.
 Orbit's [workspace policy example](../../config/orbit-workspace.toml) maps `ui`
 to `visual-fixture`. During rollout, merge that table into the owning workspace
 and add `visual-fixture` to `machine.labels` only on hosts where
-`scripts/visual-fixture-server.sh busy-workspace` has been verified **inside
+`scripts/dashboard/visual-fixture-server.sh busy-workspace` has been verified **inside
 the managed worker runtime**, with a disposable home and workspace. A working
 browser kit or a host-shell fixture run alone does not establish that capability.
 A host whose worker denies the backend must omit the label. If no serving host

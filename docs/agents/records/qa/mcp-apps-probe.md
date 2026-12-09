@@ -270,7 +270,7 @@ directory or checkout, run `df --output=pcent <parent-directory>` and stop at
 ./scripts/build-budget.py -- cargo test -p orbit-mcp --test boundary mcp_wire_roundtrip::
 ./scripts/build-budget.py -- cargo test -p orbit-cli --test mcp mcp_roundtrip::desktop::
 node --test crates/orbit-mcp/src/adapter/tests/task-panel.mjs
-python3 scripts/probe-mcp-apps.py --binary target/debug/orbit
+python3 scripts/mcp/probe-mcp-apps.py --binary target/debug/orbit
 ORBIT_PANEL_RESOURCE=.orbit/tmp/mcp-apps-probe/task-panel.html node --test crates/orbit-mcp/src/adapter/tests/task-panel.mjs
 ```
 

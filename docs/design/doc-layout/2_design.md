@@ -60,7 +60,7 @@ Each folder answers one question, and a page goes where its question is answered
 Rules:
 
 1. The root of `docs/` holds `INDEX.md`, `CONFIG.md` and `DEVELOPMENT.md` and nothing else.
-   `scripts/generate-doc-indexes.sh` fails on any other Markdown file there, so a page with no
+   `scripts/docs/generate-doc-indexes.sh` fails on any other Markdown file there, so a page with no
    home is raised as a layout question instead of being parked.
 2. Files inside a folder use lowercase, hyphenated names, as `runbooks/` and `architecture/` do. A `principles/` page also takes a two-digit number prefix (see [principles/CONVENTIONS.md](../../principles/CONVENTIONS.md)).
 3. The index gains a Principles table built from `docs/principles/*.md`, and its Guides table
@@ -163,7 +163,7 @@ change faster than Orbit does.
 ### Surfaces
 
 - `docs/INDEX.md`: a Principles table; the Guides table lists the two maps.
-- `scripts/generate-doc-indexes.sh`: renders the Principles table and enforces the root rule in
+- `scripts/docs/generate-doc-indexes.sh`: renders the Principles table and enforces the root rule in
   both write and `--check` modes.
 - `README.md`: its two links point at the moved pages.
 

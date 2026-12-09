@@ -25,6 +25,6 @@ Current human answers to decision requests are recorded in the task history of t
 task each request belongs to, as `decision_answered` entries, and are read with
 `orbit decision show <id>`.
 
-The reviewed batch materializer (`scripts/agent-corpus.py --records`) replays only
+The reviewed batch materializer (`scripts/history/agent-corpus.py --records`) replays only
 `agent_corpus_append` events already recorded in supplied task-history JSON. It cannot
 turn `decision_answered` events into entries here.

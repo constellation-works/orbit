@@ -44,7 +44,7 @@ orbit-tools = { path = "../orbit-tools" }
 # With the feature entries above and below, these resolve a test build of this
 # crate as the workspace test build does, so a pull request's selected build
 # reuses the cached dependencies without compiling other crates' test harnesses
-# as feature anchors (scripts/ci-test-affected.py --test-build-packages).
+# as feature anchors (scripts/ci/ci-test-affected.py --test-build-packages).
 orbit-mcp = { path = "../orbit-mcp", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 # Substitute pipeline worker for tests that submit runs [ORB-12902].

@@ -187,7 +187,7 @@ Run-observation fixtures pin an enabled deterministic crew and give every child 
 
 ```sh
 ORBIT_QA_TRACE_CLI=1 cargo test -p orbit-cli --tests --no-fail-fast -- --nocapture
-python3 scripts/test-qa-full-sweep.py --check
+python3 scripts/qa/test-qa-full-sweep.py --check
 ```
 
 The inventory requires exact named passing cases for the supplemental scenarios. A zero-test suite or a different passing case cannot satisfy those requirements. Help-only discovery is available with `--list-cli-paths --orbit-bin target/debug/orbit` and explicitly reports `behavioral_coverage: false`.

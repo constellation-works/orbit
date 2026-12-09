@@ -875,9 +875,9 @@ Clippy for changed crates, and `make goldens` when CLI help, MCP text, or
 another golden surface changes. Whole-workspace commands are not blanket local
 pre-handoff gates; the delivery pipeline owns required PR checks and any
 configured final validation. Documentation validation uses
-`python3 scripts/check-doc-links.py`; when an indexed row changes, regenerate
+`python3 scripts/docs/check-doc-links.py`; when an indexed row changes, regenerate
 with `make docs-index` and verify with
-`scripts/generate-doc-indexes.sh --check`. Metadata, YAML consistency and
+`scripts/docs/generate-doc-indexes.sh --check`. Metadata, YAML consistency and
 timeline invariants are not yet automated.
 
 Extend existing routine/auto-task/task/run/audit projections with effective trigger

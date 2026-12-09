@@ -4,7 +4,7 @@
 # The wrapper is a bash script, so native Windows builds must set
 # CARGO_BUILD_RUSTC_WRAPPER="" (docs/runbooks/RB-05-compiler-cache.md#windows).
 [build]
-rustc-wrapper = "./scripts/rustc-compiler-cache.sh"
+rustc-wrapper = "./scripts/build/rustc-compiler-cache.sh"
 
 # Test fixtures run `orbit init` under an isolated HOME, never --root. They
 # must not install packages, load AppArmor profiles, or ask for sudo on the

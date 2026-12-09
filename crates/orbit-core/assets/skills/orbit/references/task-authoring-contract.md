@@ -224,7 +224,7 @@ filing a move:
 For example, a move that renames a module watched by a dependency-direction guard
 can carry these criteria:
 
-> - `scripts/check-dependency-direction.sh` still fails on a planted import that
+> - `scripts/architecture/check-dependency-direction.sh` still fails on a planted import that
 >   crosses the moved module's boundary, and still passes on the clean tree.
 > - Test edits are limited to the moved module's path literals in the guard's
 >   fixture; no expected message or other test changes.

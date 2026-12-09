@@ -78,7 +78,7 @@ fn sandbox_exec_build_budget_self_test_passes_under_worker_profile() {
             (-start).max(0).to_string(),
             "/bin/bash".to_string(),
             checkout
-                .join("scripts/test-build-budget.sh")
+                .join("scripts/build/test-build-budget.sh")
                 .display()
                 .to_string(),
         ],

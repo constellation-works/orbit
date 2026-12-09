@@ -20,7 +20,7 @@ HTTP API + embedded dashboard (axum), `web connect` SSH tunnel, `/api/on/<host>`
 - Depends on (internal, production): `orbit-auth`, `orbit-cmd`, `orbit-common`, `orbit-config`, `orbit-core`, `orbit-registry`, `orbit-types`.
 - Depended on by: `orbit-cli`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

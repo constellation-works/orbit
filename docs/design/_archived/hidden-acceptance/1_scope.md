@@ -34,14 +34,14 @@ only continuous check after landing is `delivery-code-review`, an LLM reading th
 same diff the implementer wrote. The release sign-off is meant to be the independent
 check, but today the implementer writes the exam:
 
-- **The scenarios live in the implementer's tree.** `scripts/qa-full-sweep-inventory.json`
+- **The scenarios live in the implementer's tree.** `scripts/qa/qa-full-sweep-inventory.json`
   holds 89 scenarios: 52 are `cargo-test` pointers into the repository's own test
   suites, 22 are commands (17 of which run in-repo test scripts), 14 are harness
   builtins and 1 is a recorded coverage gap. A worker that changes a behaviour can
   change the test that checks it in the same diff.
 - **A guard forces that co-edit.** The inventory pins `surface_contracts.sha256` over
   the sorted CLI, MCP, job, activity, HTTP API and dashboard surface lists, and CI runs
-  `scripts/test-qa-full-sweep.py --check` from `scripts/ci-guardrails.sh`, which fails
+  `scripts/qa/test-qa-full-sweep.py --check` from `scripts/ci/ci-guardrails.sh`, which fails
   when the live surface of any of those kinds no longer hashes to its pinned value.
   Every surface-changing feature therefore edits its own acceptance entry to get
   green: the file has 142 commits on `agent-main`, and recent ones come
@@ -217,7 +217,7 @@ in the plugin, not in Orbit core.
   feature family, and the latest report artifact.
 - **qa-full-sweep:** the release decision cites the latest hidden run on the release
   candidate as an input. The public inventory shrinks to the public set, and
-  `scripts/test-qa-full-sweep.py` drops the surface-hash assertion.
+  `scripts/qa/test-qa-full-sweep.py` drops the surface-hash assertion.
 
 ## Non-goals
 
@@ -263,7 +263,7 @@ in the plugin, not in Orbit core.
 ## Phasing
 
 1. **Decouple and measure.** Remove the `surface_contracts.sha256` assertion from
-   `scripts/test-qa-full-sweep.py`; the coverage report moves into the runner. Stop
+   `scripts/qa/test-qa-full-sweep.py`; the coverage report moves into the runner. Stop
    adding `cargo-test` scenarios to the inventory. Run qa-full-sweep nightly in
    report-only mode for two weeks to get a baseline pass rate and runtime.
 2. **Hidden store and runner.** Create the `acceptance` plugin skeleton, the private

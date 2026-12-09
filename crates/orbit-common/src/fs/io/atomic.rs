@@ -556,7 +556,7 @@ pub fn sync_file_data(file: &File) -> io::Result<()> {
 /// (`"NORMAL"` or `"FULL"`): `"OFF"` in a relaxed test run, else `durable`.
 ///
 /// Every `synchronous` pragma takes its level from here;
-/// `scripts/check-durability-syncs.py` rejects one that does not.
+/// `scripts/architecture/check-durability-syncs.py` rejects one that does not.
 pub fn sqlite_synchronous(durable: &'static str) -> &'static str {
     if durability_syncs_relaxed() {
         "OFF"

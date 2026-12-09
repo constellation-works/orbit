@@ -6,7 +6,7 @@ The runtime kernel `orbit-core` builds `OrbitRuntime` on: `RuntimeKernel` and th
 
 ## Rules
 
-- Never depends on `orbit-core`, `orbit-cmd`, `orbit-web`, `orbit-cli` or `orbit-registry`; `scripts/check-dependency-direction.sh` encodes the allowed list. The kernel may not load config or open the store: composition resolves the config, opens the store and hands both in.
+- Never depends on `orbit-core`, `orbit-cmd`, `orbit-web`, `orbit-cli` or `orbit-registry`; `scripts/architecture/check-dependency-direction.sh` encodes the allowed list. The kernel may not load config or open the store: composition resolves the config, opens the store and hands both in.
 - The kernel never calls application or adapter code, and no trait or callback stands in for that call. A mechanism that needs a use case's answer takes it as an argument; a flow that needs both a mechanism and a use case lives in `orbit-core`.
 - Runtime state lives in four layer structs, `Base`, `Stored`, `Host` and `Run` (`src/{base,stored,host,run}/mod.rs`), each holding the one below. A new field goes to the lowest layer in which every operation could use it and gets a row in [the field inventory](../../docs/architecture/orbit-runtime.md#runtime-layers); `RuntimeKernel` gains no field. Reach a lower layer by its accessor (`rt.base()`), never by `Deref`.
 - Keep the public surface to what `orbit-core` uses. `orbit-core` adds methods on its `OrbitRuntime` wrapper, never on `RuntimeKernel`, and the wrapper re-declares a kernel builder or a name shadowed by one of its trait impls (see `crates/orbit-core/src/runtime/builders.rs` and `crates/orbit-core/src/runtime/forwarders.rs`).

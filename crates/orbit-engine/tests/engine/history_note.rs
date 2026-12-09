@@ -7,7 +7,7 @@
 //! Measurement over 845 task bundles found that every history entry over 2 KB
 //! was a `workflow_run_failed` note inlining a run's whole `error_message` — 9
 //! entries carrying 16.6% of all history bytes, one of them 85 KB.
-//! `scripts/check-history-note-size.sh` pins the structural side (one
+//! `scripts/history/check-history-note-size.sh` pins the structural side (one
 //! threshold, one producer); these tests pin what the blocked-task updates
 //! actually write.
 

@@ -20,7 +20,7 @@ Sandboxes and runner entry points for commands run under an `FsProfile`; process
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-core`, `orbit-engine`, `orbit-runtime`, `orbit-tools`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

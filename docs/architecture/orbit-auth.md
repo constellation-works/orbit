@@ -20,7 +20,7 @@ All credential code for the lease listener: `orbl_` tokens, principals/scopes, a
 - Depends on (internal, production): `orbit-common`, `orbit-types`.
 - Depended on by: `orbit-web`.
 
-Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
+Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 

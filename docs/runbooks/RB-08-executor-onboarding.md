@@ -165,8 +165,8 @@ provider filter/module name (for example, `antigravity`):
 cargo test -p orbit-agent <provider>
 cargo test -p orbit-core --test provider <provider>_fake_agent::
 cargo test -p orbit-engine --test engine v2_local_shell::
-./scripts/generate-doc-indexes.sh --check
-./scripts/sync-plugin-skills.sh --check
+./scripts/docs/generate-doc-indexes.sh --check
+./scripts/plugins/sync-plugin-skills.sh --check
 ```
 
 The fake-agent fixtures are modules in the `provider` integration-test target,
@@ -193,10 +193,10 @@ Do not substitute a live authenticated smoke for fixture coverage.
 `crates/orbit-core/assets/` is the canonical source for embedded executors and skills. A new executor asset needs the catalog registration in `DEFAULT_EXECUTOR_FILES`; a changed skill reference needs the matching `include_str!` registration in `crates/orbit-core/src/app/skill/catalog.rs::DEFAULT_SKILL_FILES` only when it adds a new file. Then materialize the committed plugin mirror from canonical assets:
 
 ```bash
-./scripts/sync-plugin-skills.sh
-./scripts/sync-plugin-skills.sh --check
-./scripts/generate-doc-indexes.sh
-./scripts/generate-doc-indexes.sh --check
+./scripts/plugins/sync-plugin-skills.sh
+./scripts/plugins/sync-plugin-skills.sh --check
+./scripts/docs/generate-doc-indexes.sh
+./scripts/docs/generate-doc-indexes.sh --check
 ```
 
 Do not edit `plugin/skills/` as an independent source. The sync script copies each canonical skill tree, and `make ci-fast` rejects drift. Do not create or edit the runtime `.orbit-managed-assets.json` manifest: reconciliation owns its digests and records the new catalog after `orbit workspace sync`. Run the managed-asset migration/sync tests when changing executor seeding; use `orbit workspace sync --check` to inspect an installed workspace before asking an operator to reconcile it. Customized managed assets must be preserved with a warning or migration path, never overwritten silently.
