@@ -2,8 +2,8 @@
 """The STD-12 source-style checks that stable rustfmt cannot make.
 
 Run in `style` mode (R12, R13, R16, R19, R21, R22, R26, R27) or `names` mode (R1),
-given as the first argument; in Orbit, scripts/check-source-style-diff.py runs
-both and gates the findings a change adds. `--fix [--mod-block] [PATH...]`
+given as the first argument; in Orbit, `scripts/rust-style/check-source-style-diff.py`
+runs both and gates the findings a change adds. `--fix [--mod-block] [PATH...]`
 rewrites each file's use block into the R27 groups and, with `--mod-block`,
 closes the blank lines inside each run of `mod x;` declarations; see Fixes. Every tracked or new `.rs` file is read, apart from a file whose
 leading comment block says `@generated`, which STD-12 exempts. Each breach is
