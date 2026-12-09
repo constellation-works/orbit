@@ -43,7 +43,8 @@ let noticesRead = null;
 // what the write changed even when it arrives last. A workspace notice's write
 // fences only the scopes it changed: its own host and workspace, and that
 // host's aggregate read. A global notice is visible in every workspace of its
-// host, so its write fences that host's aggregate and every workspace read.
+// host, so its write fences that host's aggregate and every workspace read; so
+// does a post that updated an existing notice, which may have narrowed a global.
 // A write on one host never rejects a read of another, and a write whose visit
 // the operator has left still fences the scope it wrote.
 let noticeReadSeq = 0;
@@ -72,6 +73,15 @@ function noticeScopesOverlap(a, b) {
 // of the host when the notice is global (the aggregate scope of that host).
 function writtenNoticeScope(visit, isGlobal) {
   return noticeScope(visit.host, visit.workspace, isGlobal);
+}
+
+// The scope a post changed. A workspace-scoped post that matched an existing
+// notice may have narrowed a global one to workspace, and the reply carries only
+// the new scope, so every read of the host is fenced unless the reply shows a
+// new notice (`created`) or a global one. An unreadable reply fences the host too.
+function postedNoticeScope(visit, input, reply) {
+  const global = input.scope === "global" || reply?.notice?.scope === "global";
+  return writtenNoticeScope(visit, global || reply?.outcome !== "created");
 }
 
 // JSON keeps the aggregate's null workspace distinct from any workspace name.
@@ -691,8 +701,9 @@ function wirePostDialog() {
     syncSubmit();
     feedback.textContent = "";
     const isCurrentSession = () => session === mine && mine.visit.isCurrent();
+    let reply = null;
     try {
-      await requestJson("/api/notices", "POST", input, mine.visit);
+      reply = await requestJson("/api/notices", "POST", input, mine.visit);
     } catch (error) {
       if (isCurrentSession()) feedback.textContent = String(error?.message || error);
       return;
@@ -701,7 +712,7 @@ function wirePostDialog() {
       if (session) syncSubmit();
     }
     // The post stands whichever session sent it, so the shared read is dropped.
-    const written = writtenNoticeScope(mine.visit, input.scope === "global");
+    const written = postedNoticeScope(mine.visit, input, reply);
     retireNoticeReads(written);
     if (isCurrentSession()) {
       resetDraft();
