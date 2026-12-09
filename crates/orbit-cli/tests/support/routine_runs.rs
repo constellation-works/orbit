@@ -98,9 +98,11 @@ impl RoutineRuns {
         let mut errors = Vec::new();
         for repo in &self.repos {
             let result = (|| {
-                let runtime =
-                    OrbitRuntime::from_roots(&self.home.join(".orbit"), &repo.join(".orbit"))
-                        .map_err(|error| error.to_string())?;
+                let runtime = orbit_core::composition::from_roots(
+                    &self.home.join(".orbit"),
+                    &repo.join(".orbit"),
+                )
+                .map_err(|error| error.to_string())?;
                 // Discover every admission, including the --wait seed and a
                 // sweep which failed before retain_sweep could inspect stdout.
                 let runs = orbit_core::app::run::list_job_runs_observed(

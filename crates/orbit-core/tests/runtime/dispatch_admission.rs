@@ -56,10 +56,10 @@ mod unlocked_context;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
+use orbit_core::app::run::DrainEntryPoint;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::application::contracts::DrainEntryPoint;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::{DiskSample, HostResourceProbe, HostResourceSample};
 use orbit_core::unit::distributed::DrainEntryAdmission;
@@ -313,9 +313,10 @@ fn open_roots(
         std::fs::write(global.join("config.toml"), toml).unwrap();
     }
     let probe = PressureProbe::calm();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(probe.clone());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+        probe.clone(),
+    );
     (root, runtime, repo, probe)
 }
 
@@ -1216,7 +1217,8 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
 fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
     let (_root, rt, _repo) = runtime();
     let source = running_run(&rt, "replay_fixture", json!({"task_ids": ["some-task"]}));
-    let replica = rt.with_coordination_write_owner(Some("owner-machine".into()));
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(rt, Some("owner-machine".into()));
     let before = orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap();
     for err in [
         orbit_core::app::run::replay_job_run(&replica, &source).unwrap_err(),
@@ -1294,9 +1296,10 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
              [operation]\nreview_crew = \"reviewers\"\n[review]\nbefore_pr = true\n",
         )
         .unwrap();
-        let rt = OrbitRuntime::from_roots(&global, &workspace)
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:daniel"));
+        let rt = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            ActorIdentity::human("human:daniel"),
+        );
         let git = |args: &[&str]| {
             let out = crate::git_test_support::command()
                 .args(args)
@@ -1350,7 +1353,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             crew_source: policy.review_crew.source.label().into(),
             budget: policy.review_budget(),
             required_validation_commands: Some(rt.workflow_required_validation_commands().to_vec()),
-            baseline_commands: rt.review_baseline_commands().to_vec(),
+            baseline_commands: orbit_core::runtime::review_baseline_commands(&rt).to_vec(),
             selective_before_landing: None,
             captured_at: Utc::now(),
             host_evidence: Vec::new(),
@@ -1421,7 +1424,8 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         std::fs::create_dir_all(&scratch).unwrap();
         let report_path = scratch.join(REVIEW_REPORT_ARTIFACT);
         std::fs::write(&report_path, report.to_string()).unwrap();
-        rt.run_tool(
+        orbit_core::adapter::tool_execution::run_tool(
+            &rt,
             "orbit.task.artifact.put",
             json!({
                 "id": task.id, "model": "codex",
@@ -1429,7 +1433,8 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             }),
         )
         .unwrap();
-        rt.run_tool(
+        orbit_core::adapter::tool_execution::run_tool(
+            &rt,
             "orbit.task.update",
             json!({"id": task.id, "model": "codex", "comment": "Reviewer report ready."}),
         )
@@ -1930,7 +1935,8 @@ fn memory_and_disk_pressure_still_hold_light_auto_tasks() {
 /// expire in the queue; one further from its deadline keeps its place.
 fn a_frozen_batch_near_its_deadline_sorts_ahead_of_same_priority_backlog() {
     let (_root, rt, _repo) = runtime();
-    let rt = rt.with_automation_machine_identity(Some("hm_fixture".to_string()));
+    let rt =
+        orbit_core::runtime::with_automation_machine_identity(rt, Some("hm_fixture".to_string()));
     let older = seed(&rt, Seed::named("older chore"));
     let corrective = seed(&rt, Seed::named("corrective").kind(TaskType::Bug));
     let high = seed(
@@ -1997,7 +2003,10 @@ fn surface_reservations_follow_frozen_batch_expiry_order() {
         (TaskType::Bug, TaskPriority::High),
     ] {
         let (_root, rt, repo) = runtime();
-        let rt = rt.with_automation_machine_identity(Some("hm_fixture".to_string()));
+        let rt = orbit_core::runtime::with_automation_machine_identity(
+            rt,
+            Some("hm_fixture".to_string()),
+        );
         write_files(&repo, &["held.rs", "foo/expiring.rs", "foo/ordinary.rs"]);
         let holder = seed_active(&rt, "lock holder", &["held.rs"]);
         let reserver = seed(
@@ -2071,15 +2080,18 @@ fn a_shutdown_inside_the_hold_horizon_holds_local_admission_and_one_beyond_it_ad
 
     // 180 minutes is inside the horizon and holds; 181 admits. Both still name the schedule.
     for (minutes, holding) in [(180_i64, true), (181, false)] {
-        let rt = rt.clone().with_host_signal_probe(Arc::new(
-            orbit_core::runtime::host_signal::FixedHostSignals::scheduled(
-                orbit_core::runtime::host_signal::ScheduledShutdown {
-                    mode: "reboot".into(),
-                    scheduled_at: Utc::now() + chrono::Duration::minutes(minutes),
-                    source: "fixture".into(),
-                },
+        let rt = orbit_core::runtime::with_host_signal_probe(
+            rt.clone(),
+            Arc::new(
+                orbit_core::runtime::host_signal::FixedHostSignals::scheduled(
+                    orbit_core::runtime::host_signal::ScheduledShutdown {
+                        mode: "reboot".into(),
+                        scheduled_at: Utc::now() + chrono::Duration::minutes(minutes),
+                        source: "fixture".into(),
+                    },
+                ),
             ),
-        ));
+        );
         let drain = auto_drain(&rt);
         let wave = classify(&rt, &drain);
         let case = format!("{minutes} minutes");
@@ -2162,9 +2174,11 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     if let Some(root) = std::env::var_os(WARM_ROOT) {
         let root = PathBuf::from(root);
         let probe = PressureProbe::calm();
-        let rt = OrbitRuntime::from_roots(&root.join("global"), &root.join("repo/.orbit"))
-            .unwrap()
-            .with_host_resource_probe(probe.clone());
+        let rt = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&root.join("global"), &root.join("repo/.orbit"))
+                .unwrap(),
+            probe.clone(),
+        );
         probe.sustain_memory(&rt, 95.0);
         assert!(rt.resource_admission().throttle.is_some());
         return;
@@ -2191,9 +2205,10 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     let probe = PressureProbe::calm();
     probe.memory(95.0, Utc::now());
     let open = |ws: &Path| {
-        OrbitRuntime::from_roots(&global, ws)
-            .unwrap()
-            .with_host_resource_probe(probe.clone())
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, ws).unwrap(),
+            probe.clone(),
+        )
     };
     let rt = open(&workspace);
     let queued = seed(&rt, Seed::default());

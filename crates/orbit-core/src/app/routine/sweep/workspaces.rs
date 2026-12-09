@@ -9,7 +9,7 @@ use std::time::Instant;
 use super::super::loader::{DiscoveredWorkspaces, RoutineLoadError};
 use super::SweepOptions;
 use crate::OrbitRuntime;
-use crate::application::contracts::PullSettlementOutcome;
+use crate::app::run::PullSettlementOutcome;
 use crate::runtime::host_signal::{HostSignalProbe, ScheduledShutdown};
 
 /// Load the `clock.env` values any discovered workspace's effective

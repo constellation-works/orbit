@@ -259,19 +259,29 @@ exit 99
             ship_mode: ShipMode::Pr,
             base_branch: Some("main".to_string()),
         };
-        let initial =
-            OrbitRuntime::from_roots_with_binding(&global_root, &workspace_orbit, binding.clone())
-                .unwrap()
-                .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+        let initial = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &global_root,
+                &workspace_orbit,
+                binding.clone(),
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        );
 
         install_syncproof_plugin(&initial, &root_path, &repo);
 
         // Reload runtime so newly installed plugin tools, activities and jobs
         // are active on the catalog and registry.
-        let runtime =
-            OrbitRuntime::from_roots_with_binding(&global_root, &workspace_orbit, binding)
-                .unwrap()
-                .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &global_root,
+                &workspace_orbit,
+                binding,
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        );
         let plugin_state_dir = global_root.join("state/plugins/syncproof");
 
         Self {

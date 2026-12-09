@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use super::reservation::{context_conflict_check, dependency_admission_for_input};
 use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };

@@ -11,7 +11,7 @@ use tempfile::tempdir_in;
 use super::interval_params;
 
 fn runtime() -> OrbitRuntime {
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+    orbit_core::composition::in_memory().expect("build in-memory runtime")
 }
 
 fn write_external_definition(directory: &Path, name: &str) {

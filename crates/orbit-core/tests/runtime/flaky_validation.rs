@@ -1,7 +1,6 @@
 //! Real runtime persistence of flaky signatures and task history.
 
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::ReviewGate;
 use orbit_store::contract::FrictionListFilter;
@@ -39,14 +38,14 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     let repo = repo.canonicalize().unwrap();
     let workspace = workspace.canonicalize().unwrap();
     let global = global.canonicalize().unwrap();
-    let roots = OrbitRuntime::resolve_roots_for_cwd(&repo, None).unwrap();
+    let roots = orbit_core::composition::resolve_roots_for_cwd(&repo, None).unwrap();
     assert_eq!(roots.shared_root, workspace);
     assert_eq!(roots.local_root, workspace);
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     assert_eq!(runtime.paths().repo_root, repo);
     assert_eq!(runtime.paths().orbit_dir, workspace);
     assert_eq!(runtime.global_root(), global);
-    assert_eq!(runtime.data_root(), workspace);
+    assert_eq!(orbit_core::runtime::data_root(&runtime), workspace);
     assert_eq!(runtime.local_root(), workspace);
     let mut record = FlakyValidation {
         command: "make ci-test-affected".into(),
@@ -63,7 +62,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
         validation_env: json!({"source": "login_shell"}),
     };
     for index in 0..2 {
-        let task = runtime.run_tool("orbit.task.add", json!({
+        let task = orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.add", json!({
             "title": format!("Flaky replay task {index}"), "description": "Fixture for validation history.",
             "acceptance_criteria": ["Captured replay is durable."], "type": "feature", "model": "codex",
             "workspace": repo, "complexity": "low",
@@ -96,7 +95,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     let store = FrictionStore::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(&runtime).join("frictions"),
     )
     .unwrap();
     let filed = store.list(&FrictionListFilter::default()).unwrap();

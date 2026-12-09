@@ -220,10 +220,12 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     let inherited_before = orbit_core::app::run::read_run_state(&f.runtime, &inherited.run_id)
         .unwrap()
         .unwrap();
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     assert_eq!(inspection["binding"]["source_run_id"], f.source.run_id);
     assert_eq!(inspection["binding"]["head_sha"], f.head);
     assert!(inspection["policy_digest"].is_string());
@@ -232,10 +234,12 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     input["source_repair"]["unmet_acceptance"] = json!(
         "Hosted help-entrypoint check failed on this published head; completion budget expired before repair."
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input.clone())
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input.clone(),
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
@@ -257,16 +261,18 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     let audit = [&retry, &inherited]
         .iter()
         .map(|member| {
-            f.runtime
-                .list_v2_audit_events(orbit_store::contract::V2AuditEventFilter {
+            orbit_core::runtime::list_v2_audit_events(
+                &f.runtime,
+                orbit_store::contract::V2AuditEventFilter {
                     workspace_id: f.runtime.workspace_id().unwrap(),
                     run_id: Some(member.run_id.clone()),
                     ..Default::default()
-                })
-                .unwrap()
-                .into_iter()
-                .map(|row| row.payload_json)
-                .collect::<Vec<_>>()
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|row| row.payload_json)
+            .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
     use std::io::Write;
@@ -291,9 +297,12 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         let mut conflict = input.clone();
         conflict["source_repair"][field] = json!("conflicting-request");
         assert!(
-            f.runtime
-                .run_tool_as_human("orbit.workflow.run.resume", conflict)
-                .is_err(),
+            orbit_core::adapter::tool_execution::run_tool_as_human(
+                &f.runtime,
+                "orbit.workflow.run.resume",
+                conflict
+            )
+            .is_err(),
             "{field}"
         );
     }
@@ -325,9 +334,12 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     );
     assert!(!calls.lines().any(|line| line.starts_with("pr merge ")));
     assert_eq!(
-        f.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", input)
-            .unwrap()["run_id"],
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            input
+        )
+        .unwrap()["run_id"],
         id
     );
     assert_eq!(
@@ -351,22 +363,23 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
 }
 
 pub(super) fn reload(f: &mut Fixture) {
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
 }
 
 pub(super) fn rework(f: &Fixture) -> Value {
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     let mut input = f.submit(inspection["binding"].clone());
     input["source_repair"]["policy_digest"] = inspection["policy_digest"].clone();
     input["source_repair"]["unmet_acceptance"] = json!(
@@ -383,12 +396,14 @@ pub(super) fn refused_without_effects(f: &Fixture, input: Value, case: &str) -> 
         "refs":git(&f.repo, &["ls-remote", "origin"])})
     };
     let before = snapshot();
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .err()
-        .unwrap_or_else(|| panic!("{case}: unexpectedly admitted"))
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .err()
+    .unwrap_or_else(|| panic!("{case}: unexpectedly admitted"))
+    .to_string();
     assert_eq!(
         snapshot(),
         before,
@@ -611,10 +626,12 @@ fn inline_repair_rechecks_policy_and_stopped_lineage_before_source_effects() {
     std::fs::write(&config, &original_policy).unwrap();
     reload(&mut f);
     let request = rework(&f);
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", request)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request,
+    )
+    .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     f.start_actions(id);

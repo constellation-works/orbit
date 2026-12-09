@@ -16,7 +16,6 @@ use super::template::{
     ShippedRoutineTemplate, ShippedShape, adoptable_binding, binding_of,
     reconcile_lifecycle_variant, render_refresh, render_routine_template, shipped_shape_of,
 };
-use crate::application::seeding_policy::seeded_defaults;
 use crate::unit::managed_asset::{
     MANAGED_ASSET_MANIFEST_FILE, ManagedAssetAction, ManagedAssetLayout, ManagedAssetManifest,
     ManagedAssetOutcome, ManagedAssetReconcileMode, ManagedAssetReconciliation,
@@ -908,4 +907,16 @@ pub(super) fn write_confined_routine(path: &Path, content: &str) -> Result<(), O
             path.display()
         ))
     })
+}
+
+/// The entries of `files` that `policy` seeds, in shipped order.
+pub(crate) fn seeded_defaults(
+    files: &'static [(&'static str, &'static str)],
+    policy: &SeedingPolicy,
+) -> Vec<(&'static str, &'static str)> {
+    files
+        .iter()
+        .filter(|(name, _)| policy.includes(name))
+        .copied()
+        .collect()
 }

@@ -1152,12 +1152,12 @@ fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
 
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
         .unwrap_or_else(|error| panic!("resolve roots: {error}"));
-    orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap_or_else(|error| panic!("runtime: {error}"))
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "fixture",
-        ))
+    orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .map(orbit_core::composition::Opening::into_runtime)
+            .unwrap_or_else(|error| panic!("runtime: {error}")),
+        orbit_core::runtime::context::ActorIdentity::human("fixture"),
+    )
 }
 
 fn runtime_roots(fixture: &Fixture) -> (PathBuf, PathBuf) {
@@ -1221,7 +1221,7 @@ fn stalled_auto_task_worker_is_terminated_and_reaped_on_timeout_and_unwind() {
             "600".to_string(),
         ],
     );
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
         .unwrap_or_else(|error| panic!("runtime: {error}"));
     let bystander = Bystander(
         std::process::Command::new("/bin/sleep")
@@ -1326,9 +1326,8 @@ fn execute_submitted_auto_task_job() {
     let workspace =
         std::env::var_os("ORBIT_TEST_AUTO_TASK_WORKSPACE").expect("worker workspace root");
     let run = std::env::var("ORBIT_TEST_AUTO_TASK_RUN").expect("worker run id");
-    let runtime =
-        orbit_core::runtime::OrbitRuntime::from_roots(Path::new(&global), Path::new(&workspace))
-            .unwrap_or_else(|error| panic!("worker runtime: {error}"));
+    let runtime = orbit_core::composition::from_roots(Path::new(&global), Path::new(&workspace))
+        .unwrap_or_else(|error| panic!("worker runtime: {error}"));
     orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run)
         .unwrap_or_else(|error| panic!("worker {run}: {error}"));
 }
@@ -1349,7 +1348,7 @@ fn run_auto_task_step(fixture: &Fixture, job: &str, auto_task: &str) -> String {
     let path = write_auto_task_job(fixture, job, auto_task);
     let (global, workspace) = runtime_roots(fixture);
     install_auto_task_job_worker(&global, &workspace);
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
         .unwrap_or_else(|error| panic!("{job} runtime: {error}"));
     let guard = submit_auto_task_job(&runtime, &global, &path, job, auto_task);
     await_auto_task_park(&runtime, job, &guard, AUTO_TASK_PARK_TIMEOUT)

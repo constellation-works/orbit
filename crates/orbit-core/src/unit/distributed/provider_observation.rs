@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::auth_failures::{SCAN_LIMIT, host_of};
 use crate::OrbitRuntime;
-use crate::application::contracts::canonical_provider;
+use crate::unit::crew_pool::canonical_provider;
 
 pub(super) struct ProviderInvocationObservation {
     pub run_id: String,
@@ -30,15 +30,18 @@ pub(super) fn provider_invocation_observations(
     rt: &OrbitRuntime,
     since: DateTime<Utc>,
 ) -> Result<Vec<ProviderInvocationObservation>, OrbitError> {
-    let rows = rt.list_v2_audit_events(V2AuditEventFilter {
-        workspace_id: rt.workspace_id()?,
-        since: Some(since),
-        source: Some("v2_envelope".into()),
-        event_type: Some("provider.invocation.observed".into()),
-        limit: Some(SCAN_LIMIT),
-        body_kinds: vec!["provider_invocation_observed".into()],
-        ..Default::default()
-    })?;
+    let rows = crate::runtime::list_v2_audit_events(
+        rt,
+        V2AuditEventFilter {
+            workspace_id: rt.workspace_id()?,
+            since: Some(since),
+            source: Some("v2_envelope".into()),
+            event_type: Some("provider.invocation.observed".into()),
+            limit: Some(SCAN_LIMIT),
+            body_kinds: vec!["provider_invocation_observed".into()],
+            ..Default::default()
+        },
+    )?;
     let fallback = super::auth_failures::fallback_host(rt);
     let mut runs: HashMap<String, Option<JobRun>> = HashMap::new();
     let mut observations = Vec::new();

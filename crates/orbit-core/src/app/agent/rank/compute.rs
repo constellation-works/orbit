@@ -14,7 +14,7 @@ use super::{board, sample};
 use crate::OrbitRuntime;
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 use crate::app::agent::{AgentFacts, MODEL_UNKNOWN, WindowBounds, role};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// The scales a board divides by, and where they came from.
 pub(super) struct Scales {

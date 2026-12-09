@@ -14,9 +14,9 @@ use tempfile::TempDir;
 use super::super::persist::lock_hook::{self, Point};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
 
 pub(super) struct Workspace {
     _root: TempDir,
@@ -192,7 +192,8 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
     let second_prepared = prepare(&workspace, &c);
 
     let paths = workspace.runtime.paths().clone();
-    let open = || OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
+    let open =
+        || crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
     let discovered = Arc::new(Barrier::new(2));
     let (first_locked, first_holds_locks) = mpsc::channel();
     let second_discoveries = Arc::new(AtomicUsize::new(0));
@@ -430,8 +431,8 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
             if point != Point::BeforeFindingRejection {
                 return;
             }
-            let runtime =
-                OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
+            let runtime = crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
+                .expect("runtime");
             if edit {
                 task::update_task(
                     &runtime,
@@ -506,7 +507,8 @@ fn a_task_deleted_before_graph_discovery_is_stale() {
     lock_hook::set(Some(Box::new(move |point| {
         if point == Point::BeforeDiscovery {
             task::delete_task(
-                &OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime"),
+                &crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
+                    .expect("runtime"),
                 &id,
             )
             .expect("delete the task");

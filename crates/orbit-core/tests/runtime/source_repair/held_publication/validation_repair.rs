@@ -302,10 +302,12 @@ fn assert_refused(fixture: &Fixture, binding: &Value, case: &str, reason: &str) 
     let history = task::get_task_history(&fixture.runtime, &fixture.task).unwrap();
     let remote = git(&fixture.repo, &["ls-remote", "origin", &fixture.branch]);
     for request in [fixture.request("inspect"), fixture.submit(binding.clone())] {
-        let error = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", request)
-            .unwrap_err();
+        let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains(reason), "{case}: {error}");
     }
     assert_eq!(
@@ -537,17 +539,17 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
         let path = f.repo.join(".orbit/tmp/handoff-review-report.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, report.to_string()).unwrap();
-        f.runtime
-            .run_tool(
-                "orbit.task.artifact.put",
-                json!({
-                    "id": f.task,
-                    "model": "codex",
-                    "path": REVIEW_REPORT_ARTIFACT,
-                    "source_path": path
-                }),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &f.runtime,
+            "orbit.task.artifact.put",
+            json!({
+                "id": f.task,
+                "model": "codex",
+                "path": REVIEW_REPORT_ARTIFACT,
+                "source_path": path
+            }),
+        )
+        .unwrap();
         gate["admission"] = admission;
         let settled = f.action("review_gate_settle", gate);
         assert_eq!(settled["gate"], "passed");
@@ -748,10 +750,12 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
         let task = task::get_task(&fixture.runtime, &fixture.task).unwrap();
         let history = task::get_task_history(&fixture.runtime, &fixture.task).unwrap();
         for request in [fixture.request("inspect"), fixture.submit(binding.clone())] {
-            let error = fixture
-                .runtime
-                .run_tool_as_human("orbit.workflow.run.resume", request)
-                .unwrap_err();
+            let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                &fixture.runtime,
+                "orbit.workflow.run.resume",
+                request,
+            )
+            .unwrap_err();
             assert!(error.to_string().contains(reason), "{case}: {error}");
         }
         assert_eq!(
@@ -787,10 +791,12 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
             b"{}".to_vec(),
         )
         .unwrap();
-    let error = fixture
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &fixture.runtime,
+        "orbit.workflow.run.resume",
+        fixture.request("inspect"),
+    )
+    .unwrap_err();
     assert!(
         error
             .to_string()

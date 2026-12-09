@@ -860,19 +860,22 @@ fn inactive_tool_calls_are_denied_by_registry_and_audit_classifier() {
         "audit::inactive_tool_calls_are_denied_by_registry_and_audit_classifier",
         || {
             let fixture = Fixture::new();
-            let error = fixture
-                .runtime
-                .execute_tool_command("orbit.friction.list", json!({"model":"codex"}), None, None)
-                .unwrap_err();
+            let error = orbit_core::adapter::command::execute_tool_command(
+                &fixture.runtime,
+                "orbit.friction.list",
+                json!({"model":"codex"}),
+                None,
+                None,
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, OrbitError::PolicyDenied(_)),
                 "inactive tool is a policy refusal: {error}"
             );
             // The second registry refusal site is the already-set inactive toggle.
-            let error = fixture
-                .runtime
-                .enable_tool("orbit.friction.list")
-                .unwrap_err();
+            let error =
+                orbit_core::adapter::command::enable_tool(&fixture.runtime, "orbit.friction.list")
+                    .unwrap_err();
             assert!(
                 matches!(error, OrbitError::PolicyDenied(_)),
                 "inactive no-op toggle is a policy refusal: {error}"

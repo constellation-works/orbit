@@ -27,7 +27,7 @@ use std::path::Path;
 use super::projection::job_run_task_ids;
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// Keep the uncommitted repair of the review `run` stopped inside, if
 /// any; `carry` also pushes it to `origin`. Best effort: a run is

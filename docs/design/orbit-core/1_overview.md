@@ -125,10 +125,10 @@ source scan, enforces the runtime direction.
 |---|---|---|
 | Runtime mechanisms | `crates/orbit-runtime/src/` | [ORB-10886], [ORB-17906] |
 | Kernel re-export and `OrbitRuntime` wrapper | `crates/orbit-core/src/runtime/` | [ORB-17906] |
-| Application operations and DTOs | `crates/orbit-core/src/application/` | [ORB-10886] |
-| Shared application constants and DTOs | `crates/orbit-core/src/application/contracts/` | [ORB-17924] |
-| Clock settings and schedule display state below `routines` | `crates/orbit-clock/src/clock_settings.rs` (re-exported from `contracts`), `crates/orbit-core/src/application/contracts/schedule_display.rs` | [ORB-22623], [ORB-22688] |
-| Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`; operations re-exported by `app::routine`, settings by `application::contracts` | [ORB-22688] |
+| Apps and shared units | `crates/orbit-core/src/app/`, `crates/orbit-core/src/unit/` | [ORB-10886] |
+| Shared constants and DTOs | the app that owns each shape, or the lower of the units that share it (`app/task/`, `app/run/`, `app/review/`, `unit/crew_pool/`) | [ORB-17924] |
+| Clock settings and schedule display state below `routines` | `crates/orbit-clock/src/clock_settings.rs`, `crates/orbit-core/src/app/auto_task/schedule_display.rs` | [ORB-22623], [ORB-22688] |
+| Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`; operations re-exported by `app::routine`; settings named from `orbit_clock` directly | [ORB-22688] |
 | Task-to-automation port | `crates/orbit-core/src/app/task/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
 | Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/*_port.rs` (job: `job_{crew,dispatch,publication,run_read}_port.rs`), implemented in each module's `task_port.rs` (job: `app/run/task_{crew,dispatch,publication,run_read}_port.rs`) | [ORB-17936] |
 | Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
@@ -141,9 +141,9 @@ source scan, enforces the runtime direction.
 | Run-owned audit writer, worker-exit evidence and definition reads, below the pipeline (`app/run/pipeline`) | `crates/orbit-core/src/app/run/record/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
 | Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
 | Distributed-owned experiment capture port | `crates/orbit-core/src/unit/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
-| Tag-instruction-owned experiment overlay port | `crates/orbit-core/src/application/tag_instructions.rs` (`TagInstructionExperimentPort`), implemented in `experiment/tag_instruction_port.rs` | [ORB-23019] |
-| Application-owned ports the adapter implements | `crates/orbit-core/src/application/contracts/tool_invocation.rs` (`ToolInvocationPort`) and `crates/orbit-core/src/unit/pull_drain/drain/mod.rs` (`PullTransportPort`), implemented in `adapter/tool_execution.rs` and `adapter/engine_host/actions/pull/adapters.rs` | [ORB-22004] |
-| Task bundle export/import/reindex and publication | `crates/orbit-core/src/application/task_bundle/{migration,publication}.rs` | [ORB-24534] |
+| Tag-instruction-owned experiment overlay port | `crates/orbit-core/src/unit/tag_instruction.rs` (`TagInstructionExperimentPort`), implemented in `experiment/tag_instruction_port.rs` | [ORB-23019] |
+| Application-owned ports the adapter implements | `crates/orbit-core/src/app/tool_call.rs` (`ToolInvocationPort`) and `crates/orbit-core/src/unit/pull_drain/drain/mod.rs` (`PullTransportPort`), implemented in `adapter/tool_execution.rs` and `adapter/engine_host/actions/pull/adapters.rs` | [ORB-22004] |
+| Task bundle export/import/reindex and publication | `crates/orbit-core/src/migrate/task_bundle.rs`, `crates/orbit-core/src/app/task/bundle_publication.rs` | [ORB-24534] |
 | Product identity marker | `crates/orbit-core/src/app/workspace/product_profile.rs` | [ORB-22005] |
 | Tool/engine/command adapters | `crates/orbit-core/src/adapter/` | [ORB-10886] |
 | Initialization and managed defaults | `crates/orbit-core/src/bootstrap/` | [ORB-10886] |

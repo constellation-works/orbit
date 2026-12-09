@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::baseline_hold::FAIL_BASELINE_HOLD_HISTORY;
-use crate::application::contracts::EngineHostPort;
 
 fn hold(run_id: &str) -> BaselineRedHold {
     BaselineRedHold {

@@ -158,7 +158,7 @@ fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
     let next = pair.run_drain();
     let pass = pair.pass(&next);
     assert_eq!(pass["admitted"], 0, "this host no longer takes it: {pass}");
-    pair.follower = pair.follower.clone().with_host_os(Some(os));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(os));
     let next = pair.start_drain();
     let next_leaf = pair.running_leaf(&next, 1);
     assert_eq!(pair.claimed_task(&next_leaf), task);
@@ -187,7 +187,7 @@ fn an_incompatible_assigned_crew_holds_the_candidate() {
         updated_at: None,
     };
     pair.wire.owner.upsert_executor_def(&executor).unwrap();
-    pair.follower = pair.follower.clone().with_host_os(Some(current));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(current));
     let os = foreign_os();
     let (pair, _, leaf, task) = stopped_on_pair(
         pair,

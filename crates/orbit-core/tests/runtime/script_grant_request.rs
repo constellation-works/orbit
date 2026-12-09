@@ -57,7 +57,7 @@ fn fixture() -> Fixture {
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let fx = Fixture {
         _root: root,
         repo,
@@ -138,16 +138,15 @@ impl Fixture {
     }
 
     fn tool(&self, tool: &str, input: serde_json::Value, session: ToolSessionContext) -> String {
-        match self
-            .runtime
-            .execute_tool_command_dispatch_with_session_context(
-                tool,
-                input,
-                None,
-                None,
-                ToolEntryPoint::Mcp,
-                session,
-            ) {
+        match orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &self.runtime,
+            tool,
+            input,
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            session,
+        ) {
             Ok(outcome) => panic!("{tool} must be refused, got {:?}", outcome.value),
             Err(error) => error.to_string(),
         }
@@ -416,18 +415,17 @@ fn a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it() {
     );
 
     // The decision tool surface filters by the new gate.
-    let listed = fx
-        .runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.decision",
-            json!({"action": "list", "gate": "script_grant"}),
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            agent_session(),
-        )
-        .expect("`script_grant` is a known gate filter")
-        .value;
+    let listed = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &fx.runtime,
+        "orbit.decision",
+        json!({"action": "list", "gate": "script_grant"}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        agent_session(),
+    )
+    .expect("`script_grant` is a known gate filter")
+    .value;
     assert!(listed.to_string().contains(&request.id), "{listed}");
 
     let again = fx.run();

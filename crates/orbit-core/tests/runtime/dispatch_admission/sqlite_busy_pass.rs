@@ -25,7 +25,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
     if !isolated(TEST) {
         return;
     }
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_store::contract::RunResourceMinute;
     use rusqlite::functions::FunctionFlags;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -33,7 +33,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
 
     let (root, runtime, _repo) = runtime();
     let task = seed(&runtime, Seed::default());
-    let writer = OrbitRuntime::from_roots(
+    let writer = orbit_core::composition::from_roots(
         &root.path().join("home/.orbit"),
         &root.path().join("repo/.orbit"),
     )

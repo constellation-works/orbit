@@ -97,10 +97,14 @@ impl Workspace {
             let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities");
             std::fs::copy(source.join(&file), activities.join(file)).unwrap();
         }
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-        let runtime = runtime
-            .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()));
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                runtime,
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        );
         Self {
             _root: Arc::new(root),
             runtime,
@@ -500,10 +504,15 @@ impl Workspace {
             std::fs::copy(self.repo.join(".orbit/config.toml"), foreign_config).unwrap();
         }
         let runtime =
-            OrbitRuntime::from_roots(&self.runtime.global_root(), &root.join(".orbit")).unwrap();
-        runtime
-            .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()))
+            orbit_core::composition::from_roots(&self.runtime.global_root(), &root.join(".orbit"))
+                .unwrap();
+        orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                runtime,
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        )
     }
 
     fn complete_foreign_task(&self, task: &Task) {

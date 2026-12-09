@@ -34,18 +34,17 @@ fn granted_fixture() -> Fixture {
 
 fn granted_fixture_with(timing: ReviewTiming) -> Fixture {
     let fixture = Fixture::granted(timing, &[GRANT]);
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": DEFINITION,
-                "description": "before",
-                "schedule": {"every_minutes": 60},
-                "template": {"title": "Proposal target"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": DEFINITION,
+            "description": "before",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Proposal target"},
+        }),
+    )
+    .unwrap();
     fixture
 }
 
@@ -55,7 +54,8 @@ fn put(fixture: &Fixture, path: &str, content: &Value) -> Result<Value, orbit_co
     let source = fixture.repo.join(".orbit/tmp/put.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, content.to_string()).unwrap();
-    fixture.runtime.run_tool(
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
         "orbit.task.artifact.put",
         json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
     )
@@ -70,10 +70,10 @@ fn describe(description: &str) -> Value {
 }
 
 fn definition_description(runtime: &OrbitRuntime) -> String {
-    let listed = runtime
-        .run_tool("orbit.auto_task.list", json!({}))
-        .unwrap()
-        .to_string();
+    let listed =
+        orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.auto_task.list", json!({}))
+            .unwrap()
+            .to_string();
     for description in ["before", "revised", "rewritten"] {
         if listed.contains(&format!("\"description\":\"{description}\"")) {
             return description.to_string();
@@ -186,18 +186,17 @@ fn approved_proposal_applies_once_case() {
 
 fn same_key_paths_apply_once_case() {
     let mut fixture = Fixture::granted(ReviewTiming::BeforePr, &["orbit.auto_task:mint"]);
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": DEFINITION,
-                "description": "disposable definition",
-                "schedule": {"every_minutes": 60},
-                "template": {"title": "Counted proposal effect"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": DEFINITION,
+            "description": "disposable definition",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Counted proposal effect"},
+        }),
+    )
+    .unwrap();
     let draft = json!({"tool": FAMILY, "input": {"action": "mint", "name": DEFINITION}, "rationale": "First reason."});
     let mut second = draft.clone();
     second["rationale"] = json!("Another reason.");
@@ -290,7 +289,7 @@ fn unapplied_proposal_blocks_completion_case() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -349,7 +348,7 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -455,11 +454,10 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
         task::get_task(&runtime, &task_id).unwrap().status,
         TaskStatus::Review
     );
-    let human = runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ));
+    let human = orbit_core::runtime::with_actor(
+        runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     task::force_update_task_with_identity(
         &human,
         &task_id,
@@ -540,11 +538,10 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
 /// terminal refusal even while a mutation proposal is still unapplied.
 fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     let (root, runtime, task_id) = unapplied_review_task();
-    let human = runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ));
+    let human = orbit_core::runtime::with_actor(
+        runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+    );
     task::force_update_task_with_identity(
         &human,
         &task_id,
@@ -688,10 +685,10 @@ fn external_merge_runtime(fixture: &Fixture) -> OrbitRuntime {
         merge_commit: "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9".to_string(),
         merged_at: chrono::Utc::now(),
     };
-    fixture
-        .runtime
-        .clone()
-        .with_task_pr_forge(std::sync::Arc::new(MergedForge { merged }))
+    orbit_core::runtime::with_task_pr_forge(
+        fixture.runtime.clone(),
+        std::sync::Arc::new(MergedForge { merged }),
+    )
 }
 
 fn external_merge_unapplied_proposal_blocks_case() {

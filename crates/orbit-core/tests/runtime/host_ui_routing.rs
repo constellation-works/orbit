@@ -91,11 +91,16 @@ fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
         std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(workspace.join("config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_host_os(Some(os))
-        .with_browser_kit_home(&kit_home);
+    let runtime = orbit_core::runtime::with_browser_kit_home(
+        orbit_core::runtime::with_host_os(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+                super::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some(os),
+        ),
+        &kit_home,
+    );
     (root, runtime)
 }
 
@@ -379,7 +384,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
 
     // No kit on macOS: the OS is right for the macOS and muse tasks, so the
     // kit is what they wait for.
-    let mac = linux.clone().with_host_os(Some(HostOs::Macos));
+    let mac = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
     for task in [&mac_ui, &muse_ui] {
         assert_eq!(reason(&mac, task).as_deref(), Some("browser_kit_missing"));
     }

@@ -52,62 +52,62 @@ fn test_runtime() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
     let workspace_root = repo_root.join(".orbit");
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     (root, runtime, repo_root)
 }
 
 fn in_progress_task(runtime: &OrbitRuntime, repo_root: &std::path::Path) -> String {
     let workspace = repo_root.to_string_lossy().to_string();
-    let task = runtime
-        .execute_tool_command(
-            "orbit.task.add",
-            json!({
-                "title": "Implementation blocker refusal",
-                "description": "Fixture for the implementation status gate.",
-                "acceptance_criteria": ["The gate refuses a direct block."],
-                "complexity": "low",
-                "workspace": workspace,
-                "type": "bug",
-                "model": "grok",
-            }),
-            None,
-            None,
-        )
-        .expect("add task");
+    let task = orbit_core::adapter::command::execute_tool_command(
+        runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Implementation blocker refusal",
+            "description": "Fixture for the implementation status gate.",
+            "acceptance_criteria": ["The gate refuses a direct block."],
+            "complexity": "low",
+            "workspace": workspace,
+            "type": "bug",
+            "model": "grok",
+        }),
+        None,
+        None,
+    )
+    .expect("add task");
     let task_id = task["id"].as_str().expect("task id").to_string();
-    runtime
-        .execute_tool_command(
-            "orbit.task.update",
-            json!({
-                "id": task_id,
-                "plan": "1. Prove an implementer cannot set blocked.",
-                "model": "grok",
-            }),
-            None,
-            None,
-        )
-        .expect("set plan");
-    runtime
-        .execute_tool_command(
-            "orbit.task.update",
-            json!({ "id": task_id, "status": "in-progress", "model": "grok" }),
-            None,
-            None,
-        )
-        .expect("start task");
+    orbit_core::adapter::command::execute_tool_command(
+        runtime,
+        "orbit.task.update",
+        json!({
+            "id": task_id,
+            "plan": "1. Prove an implementer cannot set blocked.",
+            "model": "grok",
+        }),
+        None,
+        None,
+    )
+    .expect("set plan");
+    orbit_core::adapter::command::execute_tool_command(
+        runtime,
+        "orbit.task.update",
+        json!({ "id": task_id, "status": "in-progress", "model": "grok" }),
+        None,
+        None,
+    )
+    .expect("start task");
     task_id
 }
 
 fn show(runtime: &OrbitRuntime, task_id: &str) -> Value {
-    runtime
-        .execute_tool_command(
-            "orbit.task.show",
-            json!({ "id": task_id, "model": "grok" }),
-            None,
-            None,
-        )
-        .expect("show task")
+    orbit_core::adapter::command::execute_tool_command(
+        runtime,
+        "orbit.task.show",
+        json!({ "id": task_id, "model": "grok" }),
+        None,
+        None,
+    )
+    .expect("show task")
 }
 
 fn quiet_env() -> test_env::ScopedEnv {
@@ -137,19 +137,19 @@ fn execute_tool_command_with_current_env(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let env = orbit_common::Env::capture();
-    runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name,
-                input,
-                agent_override: None,
-                model_override: None,
-                entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
-                session_context: orbit_types::tool::ToolSessionContext::default(),
-            },
-        )
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
+            session_context: orbit_types::tool::ToolSessionContext::default(),
+        },
+    )
+    .map(|outcome| outcome.value)
 }
 
 #[test]
@@ -232,19 +232,19 @@ fn an_implementation_activity_cannot_set_status_blocked() {
 
     {
         let _env = quiet_env();
-        let blocked = runtime
-            .execute_tool_command(
-                "orbit.task.update",
-                json!({
-                    "id": task_id,
-                    "status": "blocked",
-                    "note": "operator block",
-                    "model": "grok",
-                }),
-                None,
-                None,
-            )
-            .expect("a caller outside an implementation activity can still block");
+        let blocked = orbit_core::adapter::command::execute_tool_command(
+            &runtime,
+            "orbit.task.update",
+            json!({
+                "id": task_id,
+                "status": "blocked",
+                "note": "operator block",
+                "model": "grok",
+            }),
+            None,
+            None,
+        )
+        .expect("a caller outside an implementation activity can still block");
         assert_eq!(blocked["status"], "blocked");
     }
 }

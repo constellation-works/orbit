@@ -1375,7 +1375,7 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
     use orbit_core::app::notice::{
         NoticeCaller, NoticePostRequest, NoticeSelector, close_notice, post_notice,
     };
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_types::record::NoticeKind;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -1399,12 +1399,14 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(
-            &workspace.home.join(".orbit"),
-            &workspace.work.join(".orbit"),
-        )
-        .expect("open notice fixture runtime")
-        .with_actor(ActorIdentity::human("notice-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(
+                &workspace.home.join(".orbit"),
+                &workspace.work.join(".orbit"),
+            )
+            .expect("open notice fixture runtime"),
+            ActorIdentity::human("notice-fixture"),
+        );
         let caller = NoticeCaller {
             session: ToolSessionContext {
                 effective_capabilities: [McpCapability::Operator].into(),

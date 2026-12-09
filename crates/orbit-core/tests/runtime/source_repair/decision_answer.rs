@@ -110,10 +110,7 @@ pub(super) fn answer(
 fn a_rewrite_answer_discards_the_candidate_it_invalidates() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let request = raise_block_triage(&f);
 
     answer(&f, &request, "1").unwrap();
@@ -327,10 +324,7 @@ fn a_held_review_decision_split_applies_the_rewrite() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
     park_source(&mut f, JobRunState::Held, true);
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let request = raise_split(&f, true);
 
     answer(&f, &request, "1").unwrap();
@@ -528,11 +522,13 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     with_rework["source_repair"]["request_key"] = json!("repair-2");
     with_rework["source_repair"]["unmet_acceptance"] = json!("the PR conflicts with its base");
     with_rework["source_repair"]["policy_digest"] = json!("policy");
-    let refusal = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", with_rework)
-        .unwrap_err()
-        .to_string();
+    let refusal = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        with_rework,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         refusal.contains("do not authorize this source state")
             && refusal.contains("resubmit without unmet_acceptance and policy_digest"),
@@ -540,10 +536,12 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     );
 
     // The named route: inspect, then submit without rework fields.
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(status(&f), TaskStatus::InProgress);
     assert_eq!(
@@ -720,10 +718,7 @@ fn a_rewrite_of_a_held_handoff_discards_instead_of_refusing_on_the_specification
     let (mut f, _) = escalated_handoff_fixture(None, None);
     park_source(&mut f, JobRunState::Held, false);
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let request = raise_block_triage(&f);
     assert_rewrite_says_the_candidate_is_discarded(&offered(&f, &request));
 

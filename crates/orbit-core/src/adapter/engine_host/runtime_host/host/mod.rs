@@ -17,7 +17,7 @@ use orbit_engine::{RunSettings, RuntimeHostProcessEnvironment};
 use std::sync::Arc;
 
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// Adapter that implements `orbit-engine`'s host traits over a borrowed
 /// [`OrbitRuntime`], holding the run settings resolved when it was built.

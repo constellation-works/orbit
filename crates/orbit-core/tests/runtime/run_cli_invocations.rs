@@ -37,7 +37,7 @@ fn insert(runtime: &OrbitRuntime, event_id: &str, body: Value) {
 }
 
 fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) {
-    let blobs = BlobStore::new(runtime.data_root().join("state/audit/blobs"));
+    let blobs = BlobStore::new(orbit_core::runtime::data_root(runtime).join("state/audit/blobs"));
     let blob = blobs.write(stdout.as_bytes()).unwrap();
     insert(
         runtime,
@@ -67,7 +67,7 @@ fn new_invocations_skip_seen_events_and_other_steps() {
         },
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&root, &root).unwrap();
+    let runtime = orbit_core::composition::from_roots(&root, &root).unwrap();
     for step in ["implement", "review"] {
         insert(
             &runtime,

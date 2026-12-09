@@ -45,10 +45,8 @@ fn forecasting_using(mode: &str, tasks: usize, bytes: u64) -> (Pair, PathBuf) {
     );
     let proc_root = pair._root.path().join(FOLLOWER).join("proc");
     std::fs::create_dir_all(&proc_root).unwrap();
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_load_proc_root(proc_root.clone());
+    pair.follower =
+        orbit_core::runtime::with_host_load_proc_root(pair.follower.clone(), proc_root.clone());
     finished_delivery(&pair.follower, bytes);
     (pair, proc_root)
 }
@@ -540,13 +538,25 @@ fn another_workspace(pair: &Pair, proc_root: &Path) -> Pair {
         .output()
         .unwrap();
     assert!(output.status.success());
-    let follower = calm_host(
-        OrbitRuntime::from_roots(&pair.follower.global_root(), &repo.join(".orbit")).unwrap(),
-    )
-    .with_automation_machine_identity(Some(FOLLOWER.into()))
-    .with_coordination_write_owner(Some(OWNER.into()))
-    .with_drain_owner_transport(pair.wire.clone())
-    .with_host_load_proc_root(proc_root.to_path_buf());
+    let follower = orbit_core::runtime::with_host_load_proc_root(
+        orbit_core::runtime::with_drain_owner_transport(
+            orbit_core::runtime::with_coordination_write_owner(
+                orbit_core::runtime::with_automation_machine_identity(
+                    calm_host(
+                        orbit_core::composition::from_roots(
+                            &pair.follower.global_root(),
+                            &repo.join(".orbit"),
+                        )
+                        .unwrap(),
+                    ),
+                    Some(FOLLOWER.into()),
+                ),
+                Some(OWNER.into()),
+            ),
+            pair.wire.clone(),
+        ),
+        proc_root.to_path_buf(),
+    );
     let jobs = orbit_core::runtime::JobRuns::shared(
         follower.sqlite_store().unwrap(),
         follower.workspace_id().unwrap(),

@@ -286,7 +286,7 @@ fn state_for<'a>(repo: &'a Path, old_tip: &str) -> (Source<'a>, AutomationState)
 #[test]
 fn missing_git_executable_defers_ancestor_check_instead_of_reporting_divergence() {
     // This fault changes PATH; isolate it from other source tests spawning Git.
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &missing_git_executable_defers_ancestor_check_instead_of_reporting_divergence,
     )) {
         return;
@@ -453,7 +453,7 @@ fn replay(
 
 #[test]
 fn admitted_replay_limit_completes_and_one_past_it_is_refused() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &admitted_replay_limit_completes_and_one_past_it_is_refused,
     )) {
         return;
@@ -877,7 +877,7 @@ fn recorded_associations_survive_observation_and_missing_identities_back_off() {
     use orbit_automation::delivery::{self, ActionOutcome, DeliveryHost, Evaluation};
     use orbit_types::workflow::automation::{BatchAttempt, DeliveryAssociation, SourceRevision};
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &recorded_associations_survive_observation_and_missing_identities_back_off,
     )) {
         return;
@@ -1046,7 +1046,7 @@ fn timed_out_source_reaps_its_leader_and_kills_the_grandchild() {
         }),
     };
     let git_ceiling = git_ceiling.as_deref().unwrap_or("");
-    if crate::application::run_isolated_test_with_env(
+    if crate::runtime::run_isolated_test_with_env(
         std::any::type_name_of_val(&timed_out_source_reaps_its_leader_and_kills_the_grandchild),
         &[
             ("GIT_CEILING_DIRECTORIES", git_ceiling),
@@ -1306,7 +1306,7 @@ fn held_quota_refusal_meeting_a_spent_command_budget_defers_as_source_budget_unc
 #[cfg(unix)]
 #[test]
 fn slow_quota_probe_consuming_source_deadline_prevents_spawning_gh() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &slow_quota_probe_consuming_source_deadline_prevents_spawning_gh,
     )) {
         return;

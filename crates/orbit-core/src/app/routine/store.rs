@@ -14,7 +14,7 @@ use orbit_common::OrbitError;
 use orbit_store::Store;
 use std::path::Path;
 
-use crate::application::store_opener::StoreOpener;
+use crate::unit::store_opener::StoreOpener;
 
 /// Who this machine is, as reported by routine status and sweep output.
 /// Routine eligibility no longer consults it: it identifies the machine whose

@@ -188,7 +188,7 @@ model = "fixture-model"
         let env = Env::from_vars(env_entries);
 
         let runtime = with_runtime_env(
-            OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
             env.clone(),
         );
 
@@ -716,18 +716,18 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
                 ]),
         );
         let managed_rt = with_runtime_env(
-            OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
             managed_env,
         );
-        managed_rt
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": fx.task_id,
-                    "execution_summary": "live summary before terminalization",
-                }),
-            )
-            .expect("managed-run orbit.task.update must succeed while run is live");
+        orbit_core::adapter::tool_execution::run_tool(
+            &managed_rt,
+            "orbit.task.update",
+            json!({
+                "id": fx.task_id,
+                "execution_summary": "live summary before terminalization",
+            }),
+        )
+        .expect("managed-run orbit.task.update must succeed while run is live");
 
         // Turn the run terminal and operator-requeue the task to backlog.
         assert!(
@@ -893,16 +893,16 @@ fn terminal_run_fences_direct_task_vcs_and_tool_mutations() {
         }
 
         // 6. Managed-run `orbit.task.update` tool call scoped to the terminal run is refused.
-        let tool_err = managed_rt
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": fx.task_id,
-                    "status": "blocked",
-                    "execution_summary": "late summary",
-                }),
-            )
-            .expect_err("managed-run orbit.task.update must be refused for terminal run");
+        let tool_err = orbit_core::adapter::tool_execution::run_tool(
+            &managed_rt,
+            "orbit.task.update",
+            json!({
+                "id": fx.task_id,
+                "status": "blocked",
+                "execution_summary": "late summary",
+            }),
+        )
+        .expect_err("managed-run orbit.task.update must be refused for terminal run");
         assert!(
             tool_err
                 .to_string()

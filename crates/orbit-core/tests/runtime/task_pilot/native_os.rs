@@ -18,7 +18,7 @@ use super::{Workspace, runtime_at};
 const NATIVE_CRITERION: &str = "A real macOS `sandbox-exec` launch of the fixture succeeds.";
 
 fn on(workspace: &mut Workspace, os: HostOs) {
-    workspace.runtime = workspace.runtime.clone().with_host_os(Some(os));
+    workspace.runtime = orbit_core::runtime::with_host_os(workspace.runtime.clone(), Some(os));
 }
 
 fn backlog_task(workspace: &Workspace, criteria: &[&str], tags: &[&str]) -> Task {
@@ -422,10 +422,10 @@ fn a_native_os_decision_is_superseded_by_changed_findings() {
                         })),
                     );
                     assert_eq!(applied["applied_count"], 1, "{applied}");
-                    workspace.runtime = workspace
-                        .runtime
-                        .clone()
-                        .with_automation_machine_identity(Some("other-machine".into()));
+                    workspace.runtime = orbit_core::runtime::with_automation_machine_identity(
+                        workspace.runtime.clone(),
+                        Some("other-machine".into()),
+                    );
                     let (reason, detail) =
                         exclusion(&workspace, &task).expect("changed machine is held");
                     assert_eq!(reason, "native_os_required");
@@ -674,10 +674,10 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
     assert_eq!(exclusion(&workspace, &task), None);
 
     // Any other machine is held, with the machine named.
-    workspace.runtime = workspace
-        .runtime
-        .clone()
-        .with_automation_machine_identity(Some("other-machine".into()));
+    workspace.runtime = orbit_core::runtime::with_automation_machine_identity(
+        workspace.runtime.clone(),
+        Some("other-machine".into()),
+    );
     let (reason, detail) = exclusion(&workspace, &task).expect("another machine is held");
     assert_eq!(reason, "native_os_required");
     assert!(
@@ -756,10 +756,10 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
 
     let non_owner = Workspace {
         root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
-        runtime: workspace
-            .runtime
-            .clone()
-            .with_automation_machine_identity(Some("other-machine".into())),
+        runtime: orbit_core::runtime::with_automation_machine_identity(
+            workspace.runtime.clone(),
+            Some("other-machine".into()),
+        ),
         repo: workspace.repo.clone(),
         jobs: workspace.jobs.clone(),
     };
@@ -796,10 +796,10 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
         assert!(audit["native_os_hold"].is_null(), "{criterion}: {audit}");
         let follower_ws = Workspace {
             root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
-            runtime: portable_ws
-                .runtime
-                .clone()
-                .with_automation_machine_identity(Some("other-machine".into())),
+            runtime: orbit_core::runtime::with_automation_machine_identity(
+                portable_ws.runtime.clone(),
+                Some("other-machine".into()),
+            ),
             repo: portable_ws.repo.clone(),
             jobs: portable_ws.jobs.clone(),
         };
@@ -911,10 +911,8 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
 
     // Missing owner identity remains an explicit refusal rather than a guessed machine.
     let mut headless_ws = Workspace::new();
-    headless_ws.runtime = headless_ws
-        .runtime
-        .clone()
-        .with_automation_machine_identity(None);
+    headless_ws.runtime =
+        orbit_core::runtime::with_automation_machine_identity(headless_ws.runtime.clone(), None);
     let headless_task = backlog_task(&headless_ws, &[owner_criterion], &[]);
     let refused_missing_owner = apply_findings(
         &headless_ws,

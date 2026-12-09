@@ -408,7 +408,7 @@ pub(super) fn merge_delivery_pull_request(
         rt.env(),
         &repo_root,
         std::slice::from_ref(&task),
-        rt.pr_config(),
+        crate::runtime::pr_config(rt),
         base.as_deref(),
         &blockers.head_sha,
         number,

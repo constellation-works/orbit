@@ -21,6 +21,7 @@ use super::classify::templated_u64;
 use super::drains::{drain_run_id, live_admissions_stop};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::INSPECTION_CREW_UNAVAILABLE;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::pilot::{
     ExplicitAssessmentReuse, UNRESOLVED_PILOT_EVENT, approved_by_drain,
@@ -28,7 +29,6 @@ use crate::app::task::pilot::{
     unresolved_pilot_run_id,
 };
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
-use crate::application::contracts::INSPECTION_CREW_UNAVAILABLE;
 
 /// One task-pilot child this drain dispatched.
 pub(super) struct PilotChild {

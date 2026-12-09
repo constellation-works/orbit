@@ -44,7 +44,7 @@ pub(super) struct TaskOwner {
 impl TaskOwner {
     pub(super) fn over(runtime: &OrbitRuntime) -> Self {
         Self {
-            runtime: runtime.without_worker_routing(),
+            runtime: crate::runtime::without_worker_routing(runtime),
             calls: AtomicUsize::new(0),
         }
     }
@@ -55,7 +55,7 @@ impl TaskOwner {
         // Like the owner's MCP route, a family action re-enters as its family.
         input["workspace"] = json!(self.runtime.workspace_id()?);
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        self.runtime.execute_tool_command(&tool, input, None, None)
+        crate::adapter::command::execute_tool_command(&self.runtime, &tool, input, None, None)
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -384,10 +384,10 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
     assert!(fixture.owner.calls.lock().unwrap().is_empty());
 
     // A broker running on another execution machine cannot use this binding.
-    let foreign = fixture
-        .runtime
-        .clone()
-        .with_automation_machine_identity(Some("other-machine".into()));
+    let foreign = crate::runtime::with_automation_machine_identity(
+        fixture.runtime.clone(),
+        Some("other-machine".into()),
+    );
     let denied = RunDispatch::new(foreign, fixture.run("step_failure_recovery")).call(
         BrokerRequest {
             tool: FRICTION.into(),

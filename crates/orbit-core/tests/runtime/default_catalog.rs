@@ -62,7 +62,7 @@ fn published_lists_cover_initialized_defaults_and_owner_pinned_routines() {
 
     // Regression: an activity naming inactive tools once broke loading of
     // every activity catalog.
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
         .expect("initialized public runtime");
     runtime
         .v2_activity_catalog()

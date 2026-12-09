@@ -124,14 +124,14 @@ fn metadata_fixture() -> (
         limits: Mutex::new((2, CEILING)),
         fault: Mutex::new(None),
     });
-    let bound = leaf
-        .bound
-        .clone()
-        .with_worker_invocation(
-            leaf.bound.worker_invocation().unwrap().clone(),
-            wire.clone(),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        leaf.bound.clone(),
+        orbit_core::runtime::worker_invocation(&leaf.bound)
+            .unwrap()
+            .clone(),
+        wire.clone(),
+    )
+    .unwrap();
     (leaf, wire, bound, ids)
 }
 
@@ -257,12 +257,12 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
             && !full.acceptance_criteria.is_empty()
     );
     assert!(
-        leaf.bound
-            .run_tool(
-                "orbit.task.show",
-                json!({"id": leaf.task, "_worker_read": "task_metadata", "metadata_page": {}})
-            )
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool(
+            &leaf.bound,
+            "orbit.task.show",
+            json!({"id": leaf.task, "_worker_read": "task_metadata", "metadata_page": {}})
+        )
+        .is_err()
     );
 }
 
@@ -334,7 +334,9 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         "unrelated oversized rows cannot affect keyed reads"
     );
 
-    let mut binding = bound.worker_invocation().unwrap().clone();
+    let mut binding = orbit_core::runtime::worker_invocation(&bound)
+        .unwrap()
+        .clone();
     binding.owner_workspace_id = "ws_wrong".into();
     let session = ToolSessionContext {
         worker_invocation: Some(binding),
@@ -343,7 +345,8 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         ..Default::default()
     };
     assert!(matches!(
-        owner.execute_owner_coordination(
+        orbit_core::adapter::tool_execution::execute_owner_coordination(
+            owner,
             "orbit.task.show",
             json!({"_worker_read": "task_metadata", "metadata_page": {
                 "schema_version": 1, "ids": [ids.first().unwrap()],

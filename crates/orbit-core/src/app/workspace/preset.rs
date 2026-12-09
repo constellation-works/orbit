@@ -41,7 +41,7 @@ use crate::app::plugin::plugin_seeded_definitions;
 use crate::app::routine::checkout_edit_report;
 use crate::app::routine::set_routine_enabled;
 use crate::app::run::DEFAULT_JOB_FILES;
-use crate::application::store_opener::StoreOpener;
+use crate::unit::store_opener::StoreOpener;
 
 /// Largest preset file Orbit reads.
 const MAX_PRESET_BYTES: u64 = 256 * 1024;

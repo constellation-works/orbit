@@ -35,13 +35,13 @@ fn runtime_at(root: &Path) -> OrbitRuntime {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
 /// Runtime whose writes are attributed to a human, so a control write made
 /// through `control_resident` carries the human writer label.
 fn human_runtime_at(root: &Path) -> OrbitRuntime {
-    runtime_at(root).with_actor(ActorIdentity::human("human:daniel"))
+    orbit_core::runtime::with_actor(runtime_at(root), ActorIdentity::human("human:daniel"))
 }
 
 fn operator() -> ToolSessionContext {
@@ -52,17 +52,17 @@ fn operator() -> ToolSessionContext {
 }
 
 fn call(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            operator(),
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        operator(),
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 fn metrics(runtime: &OrbitRuntime, input: Value) -> Value {
@@ -594,8 +594,9 @@ fn invalid_and_day_windows_at_tool_boundary() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
     for window in ["999999999999d", "99999999d", "-5d"] {
-        let error = runtime
-            .execute_tool_command_dispatch_with_session_context(
+        let error =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &runtime,
                 "orbit.resident.metrics",
                 json!({"since": window}),
                 None,
@@ -625,7 +626,8 @@ fn baseline_reads_references_in_another_workspace() {
     std::fs::create_dir_all(&foreign_orbit).unwrap();
     std::fs::write(foreign_orbit.join("config.toml"), CONFIG).unwrap();
     let foreign =
-        OrbitRuntime::from_roots(&root.path().join("home/.orbit"), &foreign_orbit).unwrap();
+        orbit_core::composition::from_roots(&root.path().join("home/.orbit"), &foreign_orbit)
+            .unwrap();
     let foreign_id = task::add_task(
         &foreign,
         TaskAddParams {
@@ -1165,7 +1167,8 @@ fn custom_human_actor_control_counts_but_agent_and_system_controls_do_not() {
     let (agent, _) = mandate_with_human_watched(&runtime, "agent actor leaf");
     let (system, _) = mandate_with_human_watched(&runtime, "system actor leaf");
 
-    let custom_human_runtime = runtime.clone().with_actor(ActorIdentity::human("alice"));
+    let custom_human_runtime =
+        orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::human("alice"));
     call(
         &custom_human_runtime,
         "orbit.resident.control",
@@ -1173,7 +1176,8 @@ fn custom_human_actor_control_counts_but_agent_and_system_controls_do_not() {
     )
     .unwrap();
 
-    let agent_runtime = runtime.clone().with_actor(ActorIdentity::agent("codex"));
+    let agent_runtime =
+        orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::agent("codex"));
     call(
         &agent_runtime,
         "orbit.resident.control",

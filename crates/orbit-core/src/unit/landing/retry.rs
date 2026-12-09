@@ -40,8 +40,8 @@ use super::attempt;
 use super::dispatch;
 use super::{LANDING_JOB, LandingDispatch};
 use crate::OrbitRuntime;
+use crate::app::review::operator_input;
 use crate::app::task;
-use crate::application::operator_input;
 
 /// Retry a stopped, terminal-job dispatched, or uncertain landing under
 /// trusted operator authority. The store proves exact terminal owner-job

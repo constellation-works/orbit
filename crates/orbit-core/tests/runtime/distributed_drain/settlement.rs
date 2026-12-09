@@ -998,9 +998,12 @@ fn an_overlapping_fail_replay_leaves_the_crew_chosen_after_the_settlement_unchan
             )
             .expect("the settlement that wins the commit");
             let show = |owner: &OrbitRuntime| {
-                owner
-                    .run_tool("orbit.task.show", json!({"id": task}))
-                    .expect("owner task")
+                orbit_core::adapter::tool_execution::run_tool(
+                    owner,
+                    "orbit.task.show",
+                    json!({"id": task}),
+                )
+                .expect("owner task")
             };
             let after_first = show(&owner);
             task::update_task_as_human(
@@ -1266,11 +1269,12 @@ fn settle_reporting_effort(effort: Option<Value>, expected: &Value) {
     assert_eq!(settled["phase"], "failed", "{settled}");
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     let rows: Vec<&Value> = card["rows"]
         .as_array()
         .unwrap()
@@ -1344,11 +1348,12 @@ fn a_follower_reports_its_leafs_recorded_effort_on_settlement() {
     assert_eq!(settles[0]["reasoning_effort"], "high", "{:#}", settles[0]);
     assert_eq!(pair.owner_status(&task), "backlog");
 
-    let card = pair
-        .wire
-        .owner
-        .run_tool("orbit.agents.scorecard", json!({"role": "implementers"}))
-        .expect("owner scorecard");
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
     let efforts: Vec<&Value> = card["rows"]
         .as_array()
         .unwrap()

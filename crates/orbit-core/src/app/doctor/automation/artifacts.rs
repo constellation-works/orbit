@@ -24,17 +24,18 @@ pub(in crate::app::doctor) fn doctor_check_task_relations(
             );
         }
     };
-    let audit = match runtime.audit_dangling_relations(Some(&workspace_id)) {
-        Ok(audit) => audit,
-        Err(error) => {
-            return actionable_check(
-                "task-relations",
-                WorkspaceDoctorStatus::Warning,
-                format!("cannot audit task relations: {error}"),
-                "Resolve the reported audit error, then rerun `orbit doctor`.".to_string(),
-            );
-        }
-    };
+    let audit =
+        match crate::migrate::task_bundle::audit_dangling_relations(runtime, Some(&workspace_id)) {
+            Ok(audit) => audit,
+            Err(error) => {
+                return actionable_check(
+                    "task-relations",
+                    WorkspaceDoctorStatus::Warning,
+                    format!("cannot audit task relations: {error}"),
+                    "Resolve the reported audit error, then rerun `orbit doctor`.".to_string(),
+                );
+            }
+        };
     // A bundle a live writer holds is not audited, so an empty `dangling` is
     // not proof the workspace is clean; say so rather than report `ok`.
     let incomplete = if audit.is_complete() {

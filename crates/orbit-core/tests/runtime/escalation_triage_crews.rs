@@ -7,7 +7,6 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{ActivityCrewDraw, JobRunState, PipelineState};
@@ -95,21 +94,20 @@ fn drawn(prepared: &Value, task: &str) -> (String, String, Vec<String>) {
 /// A `proposed` task whose latest task-pilot assessment holds promotion on a
 /// warning, written by the pilot run `author` drew for (`None`: no run).
 pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
-    let created = fx
-        .runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "A task its pilot held on a warning",
-                "description": "Escalation triage crew fixture task.",
-                "acceptance_criteria": ["Triaged."],
-                "complexity": "low",
-                "type": "chore",
-                "workspace": fx.repo.to_string_lossy(),
-                "model": "codex",
-            }),
-        )
-        .unwrap();
+    let created = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": "A task its pilot held on a warning",
+            "description": "Escalation triage crew fixture task.",
+            "acceptance_criteria": ["Triaged."],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": fx.repo.to_string_lossy(),
+            "model": "codex",
+        }),
+    )
+    .unwrap();
     let task = created["id"].as_str().unwrap().to_string();
     let mut audit = json!({"assessment": {
         "surface_warnings": [{"text": "The change reaches an unnamed surface.", "holds_promotion": true}],
@@ -137,18 +135,19 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
         audit["pilot_run_id"] = json!(run.run_id);
     }
     // A comment is a pilot receipt only when the task pilot wrote it.
-    OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_actor(ActorIdentity::human("task-pilot"))
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task,
-                "comment": format!("operation_id={}\n{audit}", "b".repeat(64)),
-                "workspace": fx.repo.to_string_lossy(),
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("task-pilot"),
+        ),
+        "orbit.task.update",
+        json!({
+            "id": task,
+            "comment": format!("operation_id={}\n{audit}", "b".repeat(64)),
+            "workspace": fx.repo.to_string_lossy(),
+        }),
+    )
+    .unwrap();
     task
 }
 
@@ -242,20 +241,19 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
     let fx = triage_fixture("");
     let selected = held_pilot_warning(&fx, None);
     let qualifying_tail = held_pilot_warning(&fx, None);
-    let not_held = fx
-        .runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "A proposed task without a pilot hold",
-                "description": "This task is not a triage candidate.",
-                "acceptance_criteria": ["Not counted as qualifying work."],
-                "complexity": "low",
-                "type": "chore",
-                "workspace": fx.repo.to_string_lossy(),
-            }),
-        )
-        .unwrap()["id"]
+    let not_held = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": "A proposed task without a pilot hold",
+            "description": "This task is not a triage candidate.",
+            "acceptance_criteria": ["Not counted as qualifying work."],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": fx.repo.to_string_lossy(),
+        }),
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -340,18 +338,19 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
         "assessment_artifact": "pilot/missing-assessment.json",
         "assessment_sha256": "deadbeef",
     });
-    OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_actor(ActorIdentity::human("task-pilot"))
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task,
-                "comment": format!("operation_id={}\n{audit}", "c".repeat(64)),
-                "workspace": fx.repo.to_string_lossy(),
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("task-pilot"),
+        ),
+        "orbit.task.update",
+        json!({
+            "id": task,
+            "comment": format!("operation_id={}\n{audit}", "c".repeat(64)),
+            "workspace": fx.repo.to_string_lossy(),
+        }),
+    )
+    .unwrap();
 
     let row = task::get_task_row(&fx.runtime, &task).unwrap();
     let eligibility = orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &row)
@@ -394,20 +393,20 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
 }
 
 fn proposed_task(fx: &Fixture, title: &str) -> String {
-    fx.runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": title,
-                "description": "Escalation triage comment-read fixture.",
-                "acceptance_criteria": ["Diagnosed."],
-                "complexity": "low",
-                "type": "chore",
-                "workspace": fx.repo.to_string_lossy(),
-                "model": "codex",
-            }),
-        )
-        .unwrap()["id"]
+    orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": title,
+            "description": "Escalation triage comment-read fixture.",
+            "acceptance_criteria": ["Diagnosed."],
+            "complexity": "low",
+            "type": "chore",
+            "workspace": fx.repo.to_string_lossy(),
+            "model": "codex",
+        }),
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string()

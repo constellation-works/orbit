@@ -943,7 +943,7 @@ fn run_show_reports_the_failed_step_before_a_later_skip() {
         .expect("seed cascade audit event");
     }
 
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &fixture.home.join(".orbit"),
         &fixture.work.join(".orbit"),
     )
@@ -1181,9 +1181,11 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
     use orbit_types::workflow::{ChildDispatch, PipelineState};
 
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task = |title: &str, status: TaskStatus| {
         task::add_task(
             &runtime,
@@ -1446,9 +1448,10 @@ fn run_show_prints_a_settled_leaf_terminal_status() {
     const PILOT: &str = "jrun-leaf-dispatch-pilot";
     let (_seeded, mut state) =
         fixture.seed_running(DRAIN, "workspace_auto_pipeline", serde_json::json!({}));
-    let runtime = fixture
-        .runtime()
-        .with_host_resource_probe(std::sync::Arc::new(CalmHost));
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        fixture.runtime(),
+        std::sync::Arc::new(CalmHost),
+    );
     let now = chrono::Utc::now();
     let stamp = now.to_rfc3339();
     let workspace_id = fixture.workspace_id();

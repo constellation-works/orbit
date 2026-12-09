@@ -472,23 +472,23 @@ fn call_attributed(
     capability: McpCapability,
 ) -> Result<Value, String> {
     let env = orbit_common::Env::capture();
-    orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone())
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: "orbit.resident.control",
-                input,
-                agent_override: None,
-                model_override: None,
-                entry_point: orbit_core::adapter::command::ToolEntryPoint::Mcp,
-                session_context: orbit_types::tool::ToolSessionContext {
-                    effective_capabilities: [capability].into(),
-                    ..Default::default()
-                },
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env.clone()),
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: "orbit.resident.control",
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            session_context: orbit_types::tool::ToolSessionContext {
+                effective_capabilities: [capability].into(),
+                ..Default::default()
             },
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 /// A caller the process envelope cannot identify is refused a stop, whatever

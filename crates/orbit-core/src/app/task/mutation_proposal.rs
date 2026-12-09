@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// Contract label folded into every proposal idempotency key.

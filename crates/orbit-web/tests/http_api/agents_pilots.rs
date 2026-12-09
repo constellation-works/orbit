@@ -1105,15 +1105,14 @@ fn pilots_calibrate_only_placed_tasks() {
         let runtime = scorecard(&fixture, "30d");
         assert_eq!(runtime["rows"], card["rows"]);
         assert_eq!(runtime["terms"], card["terms"]);
-        let tool = fixture
-            .runtime
-            .run_tool(
-                "orbit.agents.scorecard",
-                json!({
-                    "role": "pilots", "window": "30d", "min_support": 1,
-                }),
-            )
-            .unwrap();
+        let tool = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.agents.scorecard",
+            json!({
+                "role": "pilots", "window": "30d", "min_support": 1,
+            }),
+        )
+        .unwrap();
         assert_eq!(tool["rows"], card["rows"]);
         assert_eq!(tool["terms"], card["terms"]);
     });

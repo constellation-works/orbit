@@ -44,7 +44,7 @@ use crate::app::codebase::PilotRun;
 use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
 use crate::app::task::pilot::warning_hold_findings;
 use crate::app::task::{self, LegacyBlockedTriageDisposition};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// The actor that writes task-pilot receipts.
 const PILOT_ACTOR: &str = "task-pilot";

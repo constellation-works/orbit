@@ -39,22 +39,20 @@ impl OwnerCoordinator for LockedOwner {
 fn locked_owner_failure(pair: &Pair, leaf: &str) -> String {
     let record = pair.admission(leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            orbit_types::tool::WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: claim.task_id.clone(),
-                claim_id: claim.claim_id.clone(),
-                execution: claim.executed_on.clone(),
-                bound_run_id: leaf.to_string(),
-            },
-            Arc::new(LockedOwner),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        orbit_types::tool::WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            execution: claim.executed_on.clone(),
+            bound_run_id: leaf.to_string(),
+        },
+        Arc::new(LockedOwner),
+    )
+    .unwrap();
     let error = orbit_core::test_support::with_owner_read_retry_wait(
         |_| {},
         || task::get_task(&bound, &claim.task_id),

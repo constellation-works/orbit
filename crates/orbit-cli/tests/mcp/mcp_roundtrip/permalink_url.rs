@@ -49,7 +49,7 @@ fn single_task_and_run_urls_match_configured_origin_and_execution_location() {
         .as_str()
         .expect("workspace id")
         .to_string();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )

@@ -26,9 +26,10 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         format!("schema_version: 1\nworkspace_id: ws_{name}\n"),
     )
     .expect("write workspace identity");
-    let runtime = FixtureRuntime::from_roots(global_root, &orbit_dir)
-        .expect("build runtime")
-        .with_actor(ActorIdentity::human("human"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(global_root, &orbit_dir).expect("build runtime"),
+        ActorIdentity::human("human"),
+    );
     task::add_task(
         &runtime,
         TaskAddParams {

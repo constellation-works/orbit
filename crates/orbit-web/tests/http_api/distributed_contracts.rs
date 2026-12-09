@@ -839,10 +839,12 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
             add_raw_steering_evidence(&fixture.runtime, "settled-1");
             let rows_before = coordination_row_count(&fixture.runtime);
 
-            let raw = fixture
-                .runtime
-                .run_tool("orbit.drain.claims", serde_json::json!({}))
-                .expect("owner tool claims");
+            let raw = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.drain.claims",
+                serde_json::json!({}),
+            )
+            .expect("owner tool claims");
             let raw = raw.as_array().expect("raw claims are an array");
             assert_eq!(raw.len(), 2, "{raw:?}");
             let raw_row = |id: &str| {
@@ -933,10 +935,12 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
             );
 
             let replica = Fixture::replica_of("hm_fixture_remote");
-            let refused = replica
-                .runtime
-                .run_tool("orbit.drain.claims", serde_json::json!({}))
-                .expect_err("a replica refuses the raw owner read");
+            let refused = orbit_core::adapter::tool_execution::run_tool(
+                &replica.runtime,
+                "orbit.drain.claims",
+                serde_json::json!({}),
+            )
+            .expect_err("a replica refuses the raw owner read");
             assert!(
                 refused.to_string().contains("replica of machine"),
                 "{refused}"

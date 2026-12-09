@@ -5,7 +5,6 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskComplexity;
@@ -60,7 +59,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
             vec!["held"]
         };
         std::fs::write(&config_path, config(&original_pool, "held")).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -140,7 +139,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
             "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_auto_pipeline\nspec:\n  state: enabled\n  steps: []\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let before = orbit_core::app::run::show_job_run(&runtime, &source.run_id).unwrap();
         let replay = orbit_core::app::run::submit_replay_run(
             &runtime,

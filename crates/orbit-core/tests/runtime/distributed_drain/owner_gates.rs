@@ -158,7 +158,8 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
         json!(["make owner-check"]),
         "an owner's implementer leaves its own configured commands to `candidate_validate`"
     );
-    let no_diff = leaf.pair.wire.owner.run_tool("orbit.task.add", json!({
+    let owner = &leaf.pair.wire.owner;
+    let no_diff = orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.add", json!({
         "title": "Read-only envelope fixture", "description": "Inspect without a candidate change.",
         "acceptance_criteria": ["Inspection recorded"], "type": "chore", "tags": ["no-diff-expected"],
         "complexity": "low", "model": "codex",

@@ -179,7 +179,7 @@ fn task(
     )?;
     let mut value = serde_json::to_value(snapshot)
         .map_err(crate::app::tool_fields::serialize_error("desktop task"))?;
-    if let Some(url) = runtime.task_permalink_url(&id) {
+    if let Some(url) = crate::runtime::task_permalink_url(runtime, &id) {
         value["url"] = serde_json::Value::String(url);
     }
     for (field, offset) in [
@@ -246,7 +246,7 @@ fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Orb
     let offset = number(input, "log_offset", 0)?;
     prefix_bound(offset, MAX_LOG_PREFIX, "log_offset")?;
     let run = crate::app::run::show_job_run_observed(runtime, &id)?;
-    let url = runtime.run_permalink_url(&run);
+    let url = crate::runtime::run_permalink_url(runtime, &run);
     let mut value = run_summary(&run, url.as_deref());
     let state = crate::app::run::read_run_state(runtime, &id).ok().flatten();
     // Progress and the log page come from one bounded audit read; its total

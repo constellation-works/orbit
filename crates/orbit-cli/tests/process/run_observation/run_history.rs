@@ -154,9 +154,11 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
 
     const ROOT: &str = "jrun-diagnostic-root";
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task_id = task::add_task(
         &runtime,
         TaskAddParams {
@@ -292,9 +294,11 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -792,9 +796,11 @@ fn history_failures_reports_one_row_per_task_and_root_cause() {
     use orbit_types::workflow::{PipelineState, RunRootCause};
 
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let task = |title: &str| {
         task::add_task(
             &runtime,
@@ -981,9 +987,11 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let now = Utc::now().to_rfc3339();
     let db = fixture.db();
     for (id, job) in [

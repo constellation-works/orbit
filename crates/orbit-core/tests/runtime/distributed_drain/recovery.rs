@@ -95,11 +95,14 @@ model = "fixture-b"
         },
     )
     .expect("seed shipped recovery job and activities");
-    let owner = calm_host(
-        OrbitRuntime::from_roots(&pair.wire.owner.global_root(), &owner_repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.into())),
-    );
+    let owner = calm_host(orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(
+            &pair.wire.owner.global_root(),
+            &owner_repo.join(".orbit"),
+        )
+        .unwrap(),
+        Some(OWNER.into()),
+    ));
     assert!(
         orbit_core::app::run::read_run_state(&owner, &leaf)
             .unwrap()
@@ -145,9 +148,12 @@ model = "fixture-b"
     jobs.finalize_job_run(&leaf, JobRunState::Failed, now, None)
         .unwrap();
 
-    let shown = owner
-        .run_tool("orbit.task.show", json!({"id": task_id}))
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &owner,
+        "orbit.task.show",
+        json!({"id": task_id}),
+    )
+    .unwrap();
     assert_eq!(shown["job_run_machine"]["machine_id"], FOLLOWER);
     assert_eq!(
         shown["resolved_crew"], "sol",
@@ -354,9 +360,12 @@ model = "fixture-b"
             .unwrap();
         let task = task::get_task(&owner, &task.id).unwrap();
         assert_eq!(task.job_run_machine, location);
-        let shown = owner
-            .run_tool("orbit.task.show", json!({"id": task.id}))
-            .unwrap();
+        let shown = orbit_core::adapter::tool_execution::run_tool(
+            &owner,
+            "orbit.task.show",
+            json!({"id": task.id}),
+        )
+        .unwrap();
         assert_eq!(shown["resolved_crew"], "recorded_local_crew");
         assert_eq!(shown["crew_model"], "gpt-6-sol");
         assert_eq!(
@@ -551,7 +560,11 @@ fn a_claimed_leaf_final_recovery_decision_is_applied_by_the_owner_through_settle
     let at_settlement = Arc::new(Mutex::new(None));
     let seen = at_settlement.clone();
     *pair.wire.before_settle.lock().unwrap() = Some(Box::new(move || {
-        let task = owner.run_tool("orbit.task.show", json!({"id": task_id}));
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &owner,
+            "orbit.task.show",
+            json!({"id": task_id}),
+        );
         *seen.lock().unwrap() = Some(task.expect("owner task at settlement"));
     }));
 
@@ -634,31 +647,29 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
     let record = pair.admission(&leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
     // The leaf's worker, as its final-recovery agent calls the owner.
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: claim.task_id.clone(),
-                claim_id: claim.claim_id.clone(),
-                execution: claim.executed_on.clone(),
-                bound_run_id: leaf.clone(),
-            },
-            Arc::new(ToOwner(owner.clone())),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            execution: claim.executed_on.clone(),
+            bound_run_id: leaf.clone(),
+        },
+        Arc::new(ToOwner(owner.clone())),
+    )
+    .unwrap();
     let observed =
         task::final_recovery_revision(owner, &task::get_task(owner, &task).unwrap()).unwrap();
 
-    bound
-        .run_tool(
-            "orbit.friction.add",
-            json!({"body": "The golden fixtures timed out.", "model": "codex"}),
-        )
-        .expect("the recovery records a friction during the claim");
+    orbit_core::adapter::tool_execution::run_tool(
+        &bound,
+        "orbit.friction.add",
+        json!({"body": "The golden fixtures timed out.", "model": "codex"}),
+    )
+    .expect("the recovery records a friction during the claim");
     let history = task::get_task_history(owner, &task).unwrap();
     assert_eq!(
         history.last().map(|entry| entry.event.as_str()),
@@ -1797,8 +1808,8 @@ fn a_sync_base_conflict_without_a_no_diff_decision_still_releases() {
 fn bound_owner(mode: ShipMode) -> Pair {
     let pair = Pair::with_owner_host("", "", &[None], |owner| {
         let repo = owner.paths().repo_root.clone();
-        calm_host(
-            OrbitRuntime::from_roots_with_binding(
+        calm_host(orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots_with_binding(
                 &owner.global_root(),
                 &repo.join(".orbit"),
                 orbit_core::runtime::WorkspaceRuntimeBinding {
@@ -1811,9 +1822,9 @@ fn bound_owner(mode: ShipMode) -> Pair {
                     base_branch: Some(DELIVERY_BASE.into()),
                 },
             )
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.into())),
-        )
+            .unwrap(),
+            Some(OWNER.into()),
+        ))
     });
     if mode == ShipMode::Local {
         let local = Pair::follower_of(

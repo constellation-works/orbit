@@ -453,17 +453,15 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
 fn a_ui_repair_waits_for_a_verified_browser_kit() {
     let mut owner = OwnerLocal::new();
     let task = owner.pair.tasks[0].clone();
-    owner
-        .pair
-        .wire
-        .owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "tags": ["ui"], "model": "codex"}),
-        )
-        .expect("tag the task ui");
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner.pair.wire.owner,
+        "orbit.task.update",
+        json!({"id": task, "tags": ["ui"], "model": "codex"}),
+    )
+    .expect("tag the task ui");
     let host = |owner: &mut OwnerLocal, home: &Path| {
-        owner.pair.follower = owner.pair.follower.clone().with_browser_kit_home(home);
+        owner.pair.follower =
+            orbit_core::runtime::with_browser_kit_home(owner.pair.follower.clone(), home);
     };
     let verified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     super::super::host_ui_routing::write_kit(verified.path(), true);
@@ -621,21 +619,23 @@ impl OwnerLocal {
         .unwrap();
 
         let workspace_id = unbound.workspace_id().unwrap();
-        let owner = OrbitRuntime::from_roots_with_binding(
-            &unbound.global_root(),
-            &repo.join(".orbit"),
-            orbit_core::runtime::WorkspaceRuntimeBinding {
-                logical_workspace_id: workspace_id.clone(),
-                task_partition_id: workspace_id.clone(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo.clone(),
-                ship_mode: orbit_core::app::run::ShipMode::Local,
-                base_branch: Some("main".to_string()),
-            },
-        )
-        .expect("owner bound to a local-mode workspace")
-        .with_automation_machine_identity(Some(OWNER.into()));
+        let owner = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots_with_binding(
+                &unbound.global_root(),
+                &repo.join(".orbit"),
+                orbit_core::runtime::WorkspaceRuntimeBinding {
+                    logical_workspace_id: workspace_id.clone(),
+                    task_partition_id: workspace_id.clone(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo.clone(),
+                    ship_mode: orbit_core::app::run::ShipMode::Local,
+                    base_branch: Some("main".to_string()),
+                },
+            )
+            .expect("owner bound to a local-mode workspace"),
+            Some(OWNER.into()),
+        );
         let owner = calm_host(owner);
         // No provider runs here, but the drain's window preflight still
         // refuses a host whose crews have no launchable provider.
@@ -645,7 +645,7 @@ impl OwnerLocal {
             owner.sqlite_store().unwrap(),
             workspace_id.clone(),
         );
-        let follower = owner.clone().with_drain_owner_transport(wire.clone());
+        let follower = orbit_core::runtime::with_drain_owner_transport(owner.clone(), wire.clone());
         let pair = Pair {
             _root: Arc::new(root),
             wire,
@@ -803,11 +803,12 @@ impl OwnerLocal {
     /// The drain's runtime bound to `invocation`, whatever claim it names,
     /// coordinating with its own owner as the launcher's bound clone does.
     fn bound_as(&self, invocation: WorkerInvocation) -> OrbitRuntime {
-        self.pair
-            .follower
-            .clone()
-            .with_worker_invocation(invocation, Arc::new(ToSelf(self.pair.wire.owner.clone())))
-            .unwrap()
+        orbit_core::runtime::with_worker_invocation(
+            self.pair.follower.clone(),
+            invocation,
+            Arc::new(ToSelf(self.pair.wire.owner.clone())),
+        )
+        .unwrap()
     }
 
     /// The landing job the owner dispatched when it accepted `task`'s open
@@ -1155,7 +1156,9 @@ impl OwnerCoordinator for ToSelf {
         session.caller_machine_id = Some(OWNER.to_string());
         session.transport = Some(McpTransport::Local);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
-        self.0.execute_owner_coordination(name, input, session)
+        orbit_core::adapter::tool_execution::execute_owner_coordination(
+            &self.0, name, input, session,
+        )
     }
 }
 

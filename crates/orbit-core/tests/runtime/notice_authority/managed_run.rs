@@ -37,20 +37,20 @@ fn call_with_env(
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> Result<Value, String> {
-    orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            env,
-            ToolCommandCall {
-                name: tool,
-                input,
-                agent_override: None,
-                model_override: None,
-                entry_point,
-                session_context,
-            },
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone()),
+        env,
+        ToolCommandCall {
+            name: tool,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point,
+            session_context,
+        },
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 fn managed_pipeline_env(run_id: &str, task_id: Option<&str>) -> Env {
@@ -813,19 +813,19 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         "human:fixture".into(),
     )
     .unwrap();
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.resident.grant",
-            json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            ToolSessionContext {
-                effective_capabilities: [McpCapability::Operator].into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &runtime,
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let cycle = insert_run(
         &runtime,
         "resident_cycle_pipeline",

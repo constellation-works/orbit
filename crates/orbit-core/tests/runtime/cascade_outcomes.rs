@@ -77,7 +77,7 @@ impl Fixture {
             .unwrap(),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
@@ -202,18 +202,18 @@ fn mcp_views(runtime: &OrbitRuntime, run_id: &str) -> [(&'static str, Value); 2]
     let call = |tool: &str, input: Value| {
         // MCP names a family action through its family.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        runtime
-            .execute_tool_command_with_session_context(
-                &tool,
-                input,
-                None,
-                None,
-                ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Operator]),
-                    ..Default::default()
-                },
-            )
-            .unwrap_or_else(|error| panic!("{tool}: {error}"))
+        orbit_core::adapter::command::execute_tool_command_with_session_context(
+            runtime,
+            &tool,
+            input,
+            None,
+            None,
+            ToolSessionContext {
+                effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{tool}: {error}"))
     };
     let shown = call("orbit.workflow.run.show", json!({ "id": run_id }));
     let listed = call("orbit.workflow.run.list", json!({}))["items"]

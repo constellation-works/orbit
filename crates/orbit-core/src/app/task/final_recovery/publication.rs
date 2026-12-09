@@ -53,25 +53,24 @@ pub(super) fn unresumable_publication(
          source fails the check candidate resume applies: {reason}",
         request.run_id
     );
-    let human_action = if reason
-        == crate::application::contracts::OwnerSourceIdentityRefusal::PrCheckpointMissing
-    {
-        format!(
-            "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
+    let human_action =
+        if reason == crate::app::task::OwnerSourceIdentityRefusal::PrCheckpointMissing {
+            format!(
+                "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
              so the next run implements fresh. This push has no authenticated pull request. \
              Without inherited source-repair input, explicit source repair cannot adopt it; \
              the failed-open exception applies only to a source already carrying operator \
              source-repair input and an authenticated failed pr_open attempt.",
-            task.id
-        )
-    } else {
-        format!(
-            "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
+                task.id
+            )
+        } else {
+            format!(
+                "Discard the candidate (orbit task update {} --status backlog --discard-candidate) \
              so the next run implements fresh, or repair the published candidate through \
              explicit source repair.",
-            task.id
-        )
-    };
+                task.id
+            )
+        };
     let note = serde_json::json!({
         "source_run_id": request.run_id,
         "step": step,

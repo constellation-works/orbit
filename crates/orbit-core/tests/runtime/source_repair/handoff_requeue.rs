@@ -122,7 +122,8 @@ fn tick(f: &Fixture) {
 }
 
 pub(super) fn requeue(f: &Fixture, discard: bool) -> Result<Value, orbit_common::OrbitError> {
-    f.runtime.run_tool_as_human(
+    orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
         "orbit.task.requeue",
         json!({"id": f.task, "workspace": f.repo, "reason": "the publication is sound; resume it",
             "discard_candidate": discard}),
@@ -443,10 +444,7 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
         "the mismatch offers its exit: {error}"
     );
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     let answer = requeue(&f, true).unwrap();
     assert_eq!(answer["status"], "backlog");
     assert_eq!(answer["candidate_discarded"], true);
@@ -547,10 +545,7 @@ fn transient_requeues_are_bounded_per_publication() {
     // The preserved [BLOCKED] pull request survives a shelf move: the next
     // run still resumes it.
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     for shelf in [TaskStatus::Someday, TaskStatus::Backlog] {
         task::update_task_as_human(
             &f.runtime,
@@ -797,12 +792,12 @@ fn a_refused_publication_is_recorded_once() {
 
 /// An operator re-blocks the backlog task, as a human would.
 fn reblock(f: &Fixture) {
-    f.runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": f.task, "workspace": f.repo, "status": "blocked", "model": "claude"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({"id": f.task, "workspace": f.repo, "status": "blocked", "model": "claude"}),
+    )
+    .unwrap();
     assert_eq!(status(f), TaskStatus::Blocked);
 }
 
@@ -827,8 +822,7 @@ fn a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit() {
     let (f, _) = escalated_handoff_fixture(None, None);
     requeue(&f, false).unwrap();
     reblock(&f);
-    f.runtime
-        .run_tool(
+    orbit_core::adapter::tool_execution::run_tool(&f.runtime,
             "orbit.task.update",
             json!({"id": f.task, "workspace": f.repo, "title": "Retitled after the requeue", "model": "claude"}),
         )
@@ -877,7 +871,8 @@ pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_comm
         )?;
         return Ok(());
     }
-    f.runtime.run_tool(
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
         "orbit.task.update",
         json!({"id": f.task, "workspace": f.repo, "status": "backlog", "model": "claude"}),
     )?;
@@ -961,16 +956,15 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
     let task_before = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
     let history_before =
         serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
-    let mcp_discard_error = f
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": f.task, "workspace": f.repo, "status": "backlog",
+    let mcp_discard_error = orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({"id": f.task, "workspace": f.repo, "status": "backlog",
                 "discard_candidate": true, "model": "claude"}),
-        )
-        .err()
-        .unwrap_or_else(|| panic!("ORB-20955: MCP unexpectedly accepted discard_candidate"))
-        .to_string();
+    )
+    .err()
+    .unwrap_or_else(|| panic!("ORB-20955: MCP unexpectedly accepted discard_candidate"))
+    .to_string();
     assert!(
         mcp_discard_error.contains("discard_candidate"),
         "ORB-20955: the MCP refusal names the field: {mcp_discard_error}"
@@ -991,10 +985,7 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
         "ORB-20955: refused MCP discard wrote history"
     );
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     plain_backlog(&f, true).unwrap();
     assert_eq!(status(&f), TaskStatus::Backlog);
     let closed = forge.closed.lock().unwrap().clone();
@@ -1290,12 +1281,12 @@ fn requeue_recovers_the_owner_commit_after_sync_fails_with_output() {
     let path = f.repo.join(".orbit/tmp/recovered-review.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, report.to_string()).unwrap();
-    f.runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":path}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.artifact.put",
+        json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":path}),
+    )
+    .unwrap();
     gate["admission"] = review;
     let settled = f.action("review_gate_settle", gate);
     assert_eq!(settled["gate"], "passed");
@@ -1453,11 +1444,13 @@ fn a_refused_handoff_names_the_condition_that_disagreed() {
     let (f, _) = escalated_handoff_fixture(None, None);
     forget_the_failed_step_state(&f);
     tamper_receipt(&f, "task_spec_digest", json!("0".repeat(64)));
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap_err()
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("specification digest disagrees"), "{error}");
 }
 

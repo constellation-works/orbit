@@ -609,10 +609,7 @@ fn interrupted_pipeline_publication_rewrite_discloses_and_discards_on_answer() {
     let mut f = Fixture::new();
     super::published_owner::publication(&mut f);
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     park_source(&mut f, JobRunState::Interrupted, false);
     apply_interrupted(
         &f,
@@ -682,10 +679,7 @@ fn interrupted_unbound_publication_rewrite_discloses_and_discards_on_answer() {
     state.pipeline["pr_open"] = Value::Null;
     orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     park_source(&mut f, JobRunState::Interrupted, false);
     apply_interrupted(
         &f,
@@ -747,10 +741,7 @@ fn live_interrupted_pipeline_publication_refuses_rewrite_without_discarding() {
     let mut f = Fixture::new();
     super::published_owner::publication(&mut f);
     let forge = delivery_forge(&f);
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     park_source(&mut f, JobRunState::Interrupted, false);
     let mut source = f.source.clone();
     source.pid = Some(std::process::id());

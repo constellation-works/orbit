@@ -7,7 +7,7 @@ use orbit_types::workflow::JobRun;
 use super::settle;
 use crate::OrbitRuntime;
 use crate::app::run::JobPullSettlementPort;
-use crate::application::contracts::PullSettlementEntry;
+use crate::app::run::PullSettlementEntry;
 
 pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
 

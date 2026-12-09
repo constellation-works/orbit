@@ -194,7 +194,8 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
                 .unwrap();
             host.finalize_job_run(run_id, JobRunState::Success, Utc::now(), None)
                 .unwrap();
-            fixture.runtime = fixture.runtime.clone().with_task_pr_forge(forge.clone());
+            fixture.runtime =
+                orbit_core::runtime::with_task_pr_forge(fixture.runtime.clone(), forge.clone());
             let refused = task::land_task_pull_request(&fixture.runtime, &fixture.task_id, None)
                 .unwrap_err()
                 .to_string();

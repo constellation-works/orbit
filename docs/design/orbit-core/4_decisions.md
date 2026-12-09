@@ -320,8 +320,8 @@ sync [ORB-27881]).
   `crates/orbit-config/src/operation/legacy.rs`,
   `crates/orbit-common/src/fs/generation/admission/legacy.rs`,
   `crates/orbit-cmd/src/migrate.rs`,
-  `crates/orbit-core/src/application/tool_name_migration/`,
-  `crates/orbit-core/src/application/task_bundle/migration.rs` and
+  `crates/orbit-core/src/migrate/tool_name/`,
+  `crates/orbit-core/src/migrate/task_bundle.rs` and
   `crates/orbit-core/src/app/plugin/lifecycle/migrate.rs`.
   Rationale: each quarantines against the live path it upgrades (the live
   path reads and writes the current shape only); consolidating them into one

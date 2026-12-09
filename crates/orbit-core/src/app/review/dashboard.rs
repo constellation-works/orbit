@@ -15,8 +15,8 @@ use super::{DashboardAction, DashboardWrite, DashboardWritten, ReviewLandingDisp
 use crate::Core;
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
 use crate::app::port::ReviewLandingDispatch;
+use crate::app::review::operator_input;
 use crate::app::task::with_task_write_provenance;
-use crate::application::operator_input;
 
 /// Actor recorded for a dashboard-authored owner decision. The dashboard is a
 /// human surface, so approval is attributed to a human even when the server

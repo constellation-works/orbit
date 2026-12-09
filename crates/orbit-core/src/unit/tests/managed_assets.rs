@@ -5,7 +5,7 @@ use std::borrow::Cow;
 #[cfg(unix)]
 #[test]
 fn failed_create_only_write_is_retried_on_the_next_reconcile() {
-    const CHILD: &str = "application::tests::managed_assets::create_only_write_failure_child";
+    const CHILD: &str = "unit::tests::managed_assets::create_only_write_failure_child";
     let mut command = std::process::Command::new(std::env::current_exe().expect("test executable"));
     orbit_common::test_env::clear_inherited_authority(|name| {
         command.env_remove(name);

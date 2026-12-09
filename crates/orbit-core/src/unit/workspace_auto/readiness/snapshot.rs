@@ -137,7 +137,7 @@ pub(super) fn readiness_snapshot_with_detail(
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
 ) -> Result<ReadinessSnapshotDetail, OrbitError> {
-    let snapshot = runtime.admission_policy_snapshot();
+    let snapshot = crate::runtime::admission_policy_snapshot(runtime);
     let runtime = &snapshot;
     if !(1..=MAX_READINESS_LIMIT).contains(&limit) {
         return Err(OrbitError::InvalidInput(format!(

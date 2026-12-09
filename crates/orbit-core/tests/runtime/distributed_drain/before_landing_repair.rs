@@ -76,22 +76,20 @@ fn stop_handoff_for_repair(leaf: &ReviewedLeaf, delivered_candidate: &HandoffCan
 fn bind_claimed_leaf(pair: &Pair, leaf: &str) -> (OrbitRuntime, String, Value) {
     let record = pair.admission(leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-    let bound = pair
-        .follower
-        .clone()
-        .with_worker_invocation(
-            WorkerInvocation {
-                owner_machine_id: OWNER.into(),
-                owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                owner_destination: record.destination.selector.clone(),
-                task_id: claim.task_id.clone(),
-                claim_id: claim.claim_id.clone(),
-                execution: claim.executed_on.clone(),
-                bound_run_id: leaf.to_string(),
-            },
-            Arc::new(ToOwner(pair.wire.owner.clone())),
-        )
-        .unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        pair.follower.clone(),
+        WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            execution: claim.executed_on.clone(),
+            bound_run_id: leaf.to_string(),
+        },
+        Arc::new(ToOwner(pair.wire.owner.clone())),
+    )
+    .unwrap();
     let gate_input = json!({
         "run_id": leaf,
         "job_run_id": leaf,

@@ -59,7 +59,7 @@ fn fixture(
     repo.remote("origin", "https://github.com/example/review-fixture.git")
         .unwrap();
     let forge = Arc::new(ReviewForge(Mutex::new(ReviewDelivery::Open(head))));
-    let runtime = runtime.with_task_pr_forge(forge.clone());
+    let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
     let task = task::add_task(
         &runtime,
         TaskAddParams {

@@ -81,7 +81,7 @@ pub(super) fn host_labels_exclusion(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Option<BacklogTaskExclusion> {
-    let reason = runtime.task_host_labels_wait(task)?;
+    let reason = crate::unit::host_label::task_host_labels_wait(runtime, task)?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
         reason: BacklogTaskExclusionReason::HostLabelsMissing,
@@ -316,7 +316,7 @@ pub(super) fn pilot_hold_exclusion(
                 BacklogTaskExclusionReason::NativeOsRequired,
                 hold.wait_on(
                     task,
-                    runtime.host_os(),
+                    crate::runtime::host_os(runtime),
                     runtime.automation_machine_identity(),
                 )?,
             ),

@@ -105,7 +105,7 @@ additional activation opportunities.
    session. Process inspection confirmed nested `orbit_core` test binaries
    running with `job run-pipeline-worker jrun-...` arguments.
 5. Recursive test entry reached
-   [`duplicate_worker_exit_leaves_real_owner_authoritative_and_non_terminal`](../../../crates/orbit-core/src/application/tests/job_pipeline.rs#L313),
+   [`duplicate_worker_exit_leaves_real_owner_authoritative_and_non_terminal`](../../../crates/orbit-core/src/app/run/tests/job_pipeline.rs#L313),
    which detached the 10 ms shell waiter before later assertions.
 6. The fixture released the owner only near the end of the normal path. It had
    no scope guard that would terminate and reap the child during unwinding or

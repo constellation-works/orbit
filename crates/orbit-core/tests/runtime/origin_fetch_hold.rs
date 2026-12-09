@@ -59,11 +59,10 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     let jobs = global.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     write_setup_job(&jobs.join(format!("{JOB}.yaml")));
-    let runtime = Arc::new(
-        OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(PressureProbe::calm()),
-    );
+    let runtime = Arc::new(orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+        PressureProbe::calm(),
+    ));
 
     let admitted: Vec<_> = (0..3)
         .map(|index| {

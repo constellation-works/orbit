@@ -168,9 +168,10 @@ fn runtime_with_human_crew() -> (TempDir, OrbitRuntime, std::path::PathBuf) {
         "[crews.dk]\nkind = \"human\"\ndescription = \"The operator\"\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+        PressureProbe::calm(),
+    );
     (root, runtime, repo)
 }
 

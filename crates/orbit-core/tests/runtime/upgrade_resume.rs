@@ -148,7 +148,7 @@ spec:
     std::fs::write(jobs_dir.join("test_pipeline.yaml"), job_yaml).unwrap();
 
     let workspace = repo.join(".orbit");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -534,7 +534,7 @@ fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
         required_validation_commands: Some(
             runtime.workflow_required_validation_commands().to_vec(),
         ),
-        baseline_commands: runtime.review_baseline_commands().to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(runtime).to_vec(),
         selective_before_landing: None,
         captured_at: Utc::now(),
         host_evidence: Vec::new(),
@@ -598,7 +598,7 @@ fn clock_sweep_resumes_only_the_current_upgrades_interruptions_and_audits_each_d
         "[review]\nbefore_pr = true\n",
     )
     .unwrap();
-    ctx.runtime = OrbitRuntime::from_roots(&ctx.global, &ctx.workspace).unwrap();
+    ctx.runtime = orbit_core::composition::from_roots(&ctx.global, &ctx.workspace).unwrap();
     assert!(ctx.runtime.operation_policy().review_before_pr.value);
 
     // An earlier upgrade's interruption, and the current upgrade's.
@@ -765,7 +765,7 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
         "[review]\nbefore_landing = false\n",
     )
     .unwrap();
-    ctx.runtime = OrbitRuntime::from_roots(&ctx.global, &ctx.workspace).unwrap();
+    ctx.runtime = orbit_core::composition::from_roots(&ctx.global, &ctx.workspace).unwrap();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     for (kind, name) in [
         ("jobs", "workspace_pull_pipeline"),
@@ -795,7 +795,7 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
             "crew_source": "built-in",
             "budget": policy.review_budget(),
             "required_validation_commands": ctx.runtime.workflow_required_validation_commands(),
-            "baseline_commands": ctx.runtime.review_baseline_commands(),
+            "baseline_commands": orbit_core::runtime::review_baseline_commands(&ctx.runtime),
             "captured_at": "2026-10-01T00:00:00Z",
         }});
         let run = ctx

@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::ToolCaller;
 use super::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
-use crate::application::contracts::RetryKey;
+use crate::app::task::RetryKey;
 
 /// The dispatch operations task code calls, implemented by `job`.
 pub(crate) trait TaskDispatchPort {

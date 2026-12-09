@@ -51,13 +51,16 @@ fn reported(pull: &Value, crew: &str) -> Option<u64> {
 fn a_follower_reports_its_own_pressure_and_the_leaf_carries_its_source() {
     let follower = crews_config("crew_selection = \"usage_pressure\"");
     let pair = Pair::with_configs(&crews_config(""), &follower, &[Some("sol")]);
-    pair.wire
-        .owner
-        .record_provider_limit(&week("claude", 95.0, Duration::days(6)))
-        .unwrap();
-    pair.follower
-        .record_provider_limit(&week("claude", 10.0, Duration::hours(6)))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &pair.wire.owner,
+        &week("claude", 95.0, Duration::days(6)),
+    )
+    .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &pair.follower,
+        &week("claude", 10.0, Duration::hours(6)),
+    )
+    .unwrap();
     let drain = pair.run_drain();
     pair.pass(&drain);
 
@@ -89,9 +92,11 @@ fn a_follower_reports_its_own_pressure_and_the_leaf_carries_its_source() {
 fn a_static_follower_reports_no_pressure() {
     let follower = crews_config("crew_selection = \"static\"");
     let pair = Pair::with_configs(&crews_config(""), &follower, &[Some("sol")]);
-    pair.follower
-        .record_provider_limit(&week("claude", 10.0, Duration::hours(6)))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &pair.follower,
+        &week("claude", 10.0, Duration::hours(6)),
+    )
+    .unwrap();
     let drain = pair.run_drain();
     pair.pass(&drain);
 

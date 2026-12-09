@@ -185,11 +185,15 @@ impl Fixture {
             bound_run_id: LEAF.into(),
         };
         let owner = Arc::new(Owner::default());
-        let runtime = OrbitRuntime::from_roots(&global_root, &worktree.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some(FOLLOWER.into()))
-            .with_worker_invocation(binding.clone(), owner.clone())
-            .unwrap();
+        let runtime = crate::runtime::with_worker_invocation(
+            crate::runtime::with_automation_machine_identity(
+                crate::composition::from_roots(&global_root, &worktree.join(".orbit")).unwrap(),
+                Some(FOLLOWER.into()),
+            ),
+            binding.clone(),
+            owner.clone(),
+        )
+        .unwrap();
         let workspace = runtime.workspace_id().unwrap();
         let store = runtime.sqlite_store().unwrap();
         let (reservation, _) = store

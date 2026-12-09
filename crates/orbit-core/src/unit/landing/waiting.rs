@@ -9,7 +9,7 @@ use super::context;
 use super::dispatch;
 use super::retry;
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 // Count all attempts, including explicit retries, so neither restarts nor
 // alternating stop reasons replenish the automatic budget for this handoff.

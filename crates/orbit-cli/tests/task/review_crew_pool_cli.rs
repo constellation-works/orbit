@@ -53,8 +53,9 @@ fn minted_review(
 
     let runtime = open_runtime(&fixture);
     if let Some(provider) = limited_provider {
-        runtime
-            .record_provider_limit(&ProviderLimitObservation {
+        orbit_core::runtime::record_provider_limit(
+            &runtime,
+            &ProviderLimitObservation {
                 provider: provider.into(),
                 account: None,
                 model: None,
@@ -70,8 +71,9 @@ fn minted_review(
                 run_id: None,
                 crew: None,
                 detail: "Usage limit reached.".into(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let implemented = task::add_task(
         &runtime,

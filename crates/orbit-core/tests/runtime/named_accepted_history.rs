@@ -149,9 +149,10 @@ fn verdict(report: &Value) -> &'static str {
 }
 
 fn readable_history_drives_the_named_24_hour_guard() {
-    let runtime = OrbitRuntime::in_memory()
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_fixture".into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::in_memory().unwrap(),
+        Some("hm_fixture".into()),
+    );
     add_auto_task(&runtime, "release-prep", true);
     add_guard_routine(&runtime, "release-guard", "release-prep");
 
@@ -191,9 +192,10 @@ fn readable_history_drives_the_named_24_hour_guard() {
 }
 
 fn unavailable_named_history_fails_closed_even_under_has() {
-    let runtime = OrbitRuntime::in_memory()
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_fixture".into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::in_memory().unwrap(),
+        Some("hm_fixture".into()),
+    );
     add_auto_task(&runtime, "release-prep", true);
     add_auto_task(&runtime, "plain-chore", false);
     add_guard_routine(&runtime, "corrupt-guard", "release-prep");

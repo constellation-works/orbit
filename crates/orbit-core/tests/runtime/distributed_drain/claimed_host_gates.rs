@@ -39,7 +39,7 @@ fn mac_landing_leaf(extra: &str) -> ReviewedLeaf {
         ),
         "",
     );
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     leaf.gate_input["host_validation_step"] = json!("validate");
     leaf
@@ -313,7 +313,7 @@ fn the_owner_accepts_only_owner_owed_codeql_its_rule_declared_hosted() {
         ),
         "",
     );
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Macos));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Macos));
     leaf.gate_input["before_landing"] = json!(true);
     let admitted = leaf.admit_review();
     leaf.put_report(&claimed_owed_evidence::claimed_review_report(
@@ -360,16 +360,16 @@ fn the_owner_accepts_only_owner_owed_codeql_its_rule_declared_hosted() {
         .join(".orbit/tmp")
         .join(&forged_evidence.certificate.path);
     std::fs::write(&source, forged).unwrap();
-    leaf.bound
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({
-                "id": leaf.task,
-                "path": forged_evidence.certificate.path,
-                "source_path": source,
-            }),
-        )
-        .expect("the leaf's binding writes the certificate to the owner");
+    orbit_core::adapter::tool_execution::run_tool(
+        &leaf.bound,
+        "orbit.task.artifact.put",
+        json!({
+            "id": leaf.task,
+            "path": forged_evidence.certificate.path,
+            "source_path": source,
+        }),
+    )
+    .expect("the leaf's binding writes the certificate to the owner");
     let refused = leaf
         .owner_accepts_review(landing(forged_evidence), &head)
         .expect_err("an undeclared owner-owed check never reaches landing");

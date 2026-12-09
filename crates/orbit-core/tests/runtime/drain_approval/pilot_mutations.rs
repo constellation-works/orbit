@@ -127,7 +127,8 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
              [workflow.task_pilot_freshness]\n\
              material_fields = [\"title\", \"description\", \"criteria\", \"plan\", \"selectors\", \"tags\", \"crew\", \"complexity\", \"relations\", \"dependencies\"]\n",
         );
-        workspace.runtime = workspace.runtime.clone().with_host_os(Some(HostOs::Macos));
+        workspace.runtime =
+            orbit_core::runtime::with_host_os(workspace.runtime.clone(), Some(HostOs::Macos));
         let task = workspace.task(
             "native validation",
             &[],
@@ -240,7 +241,8 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
                 .map(|entry| entry["reason"].as_str().unwrap().to_string())
         };
         assert_eq!(exclusion(&workspace), None);
-        workspace.runtime = workspace.runtime.clone().with_host_os(Some(HostOs::Linux));
+        workspace.runtime =
+            orbit_core::runtime::with_host_os(workspace.runtime.clone(), Some(HostOs::Linux));
         assert_eq!(exclusion(&workspace).as_deref(), Some("host_os_mismatch"));
         task::update_task_as_human(
             &workspace.runtime,

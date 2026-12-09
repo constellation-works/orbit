@@ -646,12 +646,15 @@ pub(super) fn record_deduplicated_start(
         "duplicate job run start delivery deduplicated; the incumbent \
          owner keeps execution authority",
     );
-    rt.record_event(OrbitEvent::JobRunStartDeduplicated {
-        job_id: run.job_id.clone(),
-        run_id: run.run_id.clone(),
-        attempt: run.attempt,
-        reason: reason.to_string(),
-    })
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunStartDeduplicated {
+            job_id: run.job_id.clone(),
+            run_id: run.run_id.clone(),
+            attempt: run.attempt,
+            reason: reason.to_string(),
+        },
+    )
 }
 
 pub(crate) fn record_run_trigger(

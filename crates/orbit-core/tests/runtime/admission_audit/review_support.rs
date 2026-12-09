@@ -129,7 +129,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
         required_validation_commands: Some(
             runtime.workflow_required_validation_commands().to_vec(),
         ),
-        baseline_commands: runtime.review_baseline_commands().to_vec(),
+        baseline_commands: orbit_core::runtime::review_baseline_commands(runtime).to_vec(),
         host_evidence: policy.review_host_evidence.value.clone(),
         selective_before_landing: None,
         captured_at: Utc::now(),

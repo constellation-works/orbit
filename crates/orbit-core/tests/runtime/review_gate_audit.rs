@@ -209,7 +209,7 @@ impl Fixture {
         git(&["add", "."]);
         git(&["commit", "-m", "candidate"]);
 
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -270,7 +270,7 @@ impl Fixture {
             required_validation_commands: Some(
                 runtime.workflow_required_validation_commands().to_vec(),
             ),
-            baseline_commands: runtime.review_baseline_commands().to_vec(),
+            baseline_commands: orbit_core::runtime::review_baseline_commands(&runtime).to_vec(),
             selective_before_landing: None,
             captured_at: Utc::now(),
             host_evidence: Vec::new(),
@@ -349,9 +349,14 @@ impl Fixture {
         let path = self.repo.join(".orbit/tmp").join(REVIEW_REPORT_ARTIFACT);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, report.to_string()).unwrap();
-        self.runtime.run_tool("orbit.task.artifact.put", json!({
-            "id": self.task_id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT, "source_path": path,
-        }))
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.artifact.put",
+            json!({
+                "id": self.task_id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT,
+                "source_path": path,
+            }),
+        )
     }
 
     /// Run the deterministic settlement for the admitted attempt.

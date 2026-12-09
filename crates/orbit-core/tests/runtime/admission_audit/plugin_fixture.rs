@@ -118,8 +118,8 @@ impl PluginFixture {
         for dir in [&global_root, &workspace_root, &sources] {
             std::fs::create_dir_all(dir).expect("create fixture dir");
         }
-        let runtime =
-            OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+        let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+            .expect("build runtime");
         Self {
             _home_env: home_env,
             _root: root,
@@ -134,7 +134,8 @@ impl PluginFixture {
     /// Rebuild the runtime so a newly installed plugin reaches the registry,
     /// exactly as the next `orbit` invocation would.
     pub(crate) fn reopen(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global_root, &self.workspace_root).expect("reopen runtime")
+        orbit_core::composition::from_roots(&self.global_root, &self.workspace_root)
+            .expect("reopen runtime")
     }
 
     /// Call one plugin tool through the audited dispatch this runtime uses,
@@ -161,7 +162,8 @@ impl PluginFixture {
         // read-only plugin tool. Name the caller here — `agent` is the floor
         // `plugin.tool.read_only` already admits — rather than depending on
         // the runner's environment.
-        runtime.execute_tool_command_with_session_context(
+        orbit_core::adapter::command::execute_tool_command_with_session_context(
+            runtime,
             tool,
             input,
             None,

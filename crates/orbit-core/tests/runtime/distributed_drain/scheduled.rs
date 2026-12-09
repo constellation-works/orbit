@@ -15,13 +15,12 @@ fn a_scheduled_task_is_claimed_by_no_follower_before_its_time() {
     let pair = Pair::new(2);
     let (scheduled, plain) = (pair.tasks[0].clone(), pair.tasks[1].clone());
     let schedule = |pair: &Pair, time: &str| {
-        pair.wire
-            .owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": scheduled, "not_before": time, "model": "codex"}),
-            )
-            .expect("schedule owner task");
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.update",
+            json!({"id": scheduled, "not_before": time, "model": "codex"}),
+        )
+        .expect("schedule owner task");
     };
     schedule(&pair, FUTURE);
 

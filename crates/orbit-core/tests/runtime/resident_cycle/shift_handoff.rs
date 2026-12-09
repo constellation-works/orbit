@@ -37,21 +37,20 @@ fn ask(fx: &Fixture, title: &str) -> (String, String) {
         crew: Some("dk".into()),
         ..Default::default()
     });
-    let request = fx
-        .runtime
-        .run_tool(
-            "orbit.decision.raise",
-            json!({
-                "task_id": holder,
-                "model": "codex",
-                "question": title,
-                "options": [
-                    {"label": "Proceed", "consequence": "Continue the work.", "recommended": true},
-                    {"label": "Wait", "consequence": "Leave the work pending."}
-                ]
-            }),
-        )
-        .unwrap();
+    let request = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.raise",
+        json!({
+            "task_id": holder,
+            "model": "codex",
+            "question": title,
+            "options": [
+                {"label": "Proceed", "consequence": "Continue the work.", "recommended": true},
+                {"label": "Wait", "consequence": "Leave the work pending."}
+            ]
+        }),
+    )
+    .unwrap();
     (holder, request["id"].as_str().unwrap().to_string())
 }
 

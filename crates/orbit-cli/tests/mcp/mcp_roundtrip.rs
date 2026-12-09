@@ -1233,25 +1233,29 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
     }
 
     use orbit_core::adapter::command::ToolEntryPoint;
-    use orbit_core::runtime::OrbitRuntime;
+
     use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 
-    let runtime = OrbitRuntime::in_memory().expect("isolated runtime");
-    let task = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "workspace": "fixture", "title": "Deletion guard", "description": "Keep history",
-                "complexity": "low", "model": "codex",
-            }),
-        )
-        .expect("seed a disposable task");
+    let runtime = orbit_core::composition::in_memory().expect("isolated runtime");
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "workspace": "fixture", "title": "Deletion guard", "description": "Keep history",
+            "complexity": "low", "model": "codex",
+        }),
+    )
+    .expect("seed a disposable task");
     let task_id = task["id"].as_str().expect("created task id");
     let input = json!({"id": task_id, "force": true});
     let delete = "orbit.task.delete";
-    let as_human = runtime.run_tool_as_human(delete, input.clone());
+    let as_human =
+        orbit_core::adapter::tool_execution::run_tool_as_human(&runtime, delete, input.clone());
     for (path, result) in [
-        ("runtime", runtime.run_tool(delete, input.clone())),
+        (
+            "runtime",
+            orbit_core::adapter::tool_execution::run_tool(&runtime, delete, input.clone()),
+        ),
         ("human", as_human),
     ] {
         assert!(
@@ -1265,19 +1269,21 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
     }
     for entry in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
         for transport in [McpTransport::Local, McpTransport::SshMcp] {
-            let result = runtime.execute_tool_command_dispatch_with_session_context(
-                "orbit.task.delete",
-                input.clone(),
-                None,
-                Some("codex".into()),
-                entry,
-                ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                    transport: Some(transport),
-                    caller_machine_id: Some("agent-origin".into()),
-                    ..ToolSessionContext::default()
-                },
-            );
+            let result =
+                orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                    &runtime,
+                    "orbit.task.delete",
+                    input.clone(),
+                    None,
+                    Some("codex".into()),
+                    entry,
+                    ToolSessionContext {
+                        effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                        transport: Some(transport),
+                        caller_machine_id: Some("agent-origin".into()),
+                        ..ToolSessionContext::default()
+                    },
+                );
             let path = format!("{entry:?}/{transport:?}");
             assert!(result.is_err(), "agent deletion reached {path}: {result:?}");
             assert!(
@@ -1293,9 +1299,15 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
         let _operator =
             test_env::scoped([("ORBIT_OPERATOR", Some("1")), ("ORBIT_AGENT_MODEL", None)]);
         // The runtime resolves the caller from the Env it is built with.
-        orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture())
-            .run_tool("orbit.task.delete", input)
-            .expect("operator reaches task deletion");
+        orbit_core::adapter::tool_execution::run_tool(
+            &orbit_core::test_support::with_runtime_env(
+                runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            "orbit.task.delete",
+            input,
+        )
+        .expect("operator reaches task deletion");
         assert!(
             task::get_task(&runtime, task_id).is_err(),
             "operator deletion must persist"
@@ -2132,7 +2144,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
 
     // The run row and its checkpoints, written against the fixture's own
     // disposable roots exactly as the host's pipeline worker leaves them.
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )

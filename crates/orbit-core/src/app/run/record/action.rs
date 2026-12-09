@@ -161,11 +161,11 @@ where
 pub(super) fn pull_settlements_after_cancel(
     rt: &OrbitRuntime,
     run_id: &str,
-) -> Vec<crate::application::contracts::PullSettlementEntry> {
+) -> Vec<crate::app::run::PullSettlementEntry> {
     let is_pull_drain = super::query::get_job_run_backend(rt, run_id)
         .ok()
         .flatten()
-        .is_some_and(|run| run.job_id == crate::application::contracts::PULL_DRAIN_JOB);
+        .is_some_and(|run| run.job_id == crate::app::run::PULL_DRAIN_JOB);
     if is_pull_drain {
         return crate::app::port::JobPullSettlement(rt).settle_workspace_pulls();
     }
@@ -390,16 +390,19 @@ where
     )?;
     mark_cancelled_pipeline_state(rt, &cancelled_run)?;
     settle_child_dispatches_on_cancel(rt, &cancelled_run, request, depth)?;
-    rt.record_event(OrbitEvent::JobRunCancelled {
-        job_id: run.job_id.clone(),
-        run_id: run_id.to_string(),
-        previous_state: Some(run.state.to_string()),
-        final_state: Some(JobRunState::Cancelled.to_string()),
-        actor: Some(request.actor.to_string()),
-        source: Some(request.source.to_string()),
-        signal_attempted: Some(signal_attempted),
-        signal_outcome: signal_outcome.clone(),
-    })?;
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunCancelled {
+            job_id: run.job_id.clone(),
+            run_id: run_id.to_string(),
+            previous_state: Some(run.state.to_string()),
+            final_state: Some(JobRunState::Cancelled.to_string()),
+            actor: Some(request.actor.to_string()),
+            source: Some(request.source.to_string()),
+            signal_attempted: Some(signal_attempted),
+            signal_outcome: signal_outcome.clone(),
+        },
+    )?;
     record_cancellation_completion(
         rt,
         &cancelled_run,
@@ -615,10 +618,13 @@ pub fn archive_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError
         )));
     }
     let job_id = rt.stores().jobs().archive_job_run(run_id)?;
-    rt.record_event(OrbitEvent::JobRunArchived {
-        job_id,
-        run_id: run_id.to_string(),
-    })
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunArchived {
+            job_id,
+            run_id: run_id.to_string(),
+        },
+    )
 }
 
 pub fn delete_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
@@ -634,10 +640,13 @@ pub fn delete_job_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError>
         )));
     }
     let job_id = rt.stores().jobs().delete_job_run(run_id)?;
-    rt.record_event(OrbitEvent::JobRunDeleted {
-        job_id,
-        run_id: run_id.to_string(),
-    })
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunDeleted {
+            job_id,
+            run_id: run_id.to_string(),
+        },
+    )
 }
 
 pub fn read_run_state(

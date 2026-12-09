@@ -83,7 +83,7 @@ impl Fixture {
             format!("[machine.auto_concurrency]\n{auto_concurrency}"),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let store = runtime.sqlite_store().unwrap();
         let workspace = runtime.workspace_id().unwrap();
         Self {

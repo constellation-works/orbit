@@ -33,25 +33,29 @@ fn replica_gc(mut pair: Pair, config: &str) -> Pair {
         .unwrap()
         .set_task_prefix("DANI")
         .unwrap();
-    pair.follower = calm_host(
-        OrbitRuntime::from_roots_with_binding(
-            &global,
-            &pair.follower_repo.join(".orbit"),
-            orbit_core::runtime::WorkspaceRuntimeBinding {
-                logical_workspace_id: pair.wire.owner.workspace_id().unwrap(),
-                task_partition_id: pair.follower.workspace_id().unwrap(),
-                owner_machine_id: Some(OWNER.into()),
-                checkout_role: None,
-                repo_root: pair.follower_repo.clone(),
-                ship_mode: orbit_core::app::run::ShipMode::Local,
-                base_branch: None,
-            },
-        )
-        .unwrap()
-        .with_automation_machine_identity(Some(FOLLOWER.into()))
-        .with_coordination_write_owner(Some(OWNER.into()))
-        .with_drain_owner_transport(pair.wire.clone()),
-    );
+    pair.follower = calm_host(orbit_core::runtime::with_drain_owner_transport(
+        orbit_core::runtime::with_coordination_write_owner(
+            orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::from_roots_with_binding(
+                    &global,
+                    &pair.follower_repo.join(".orbit"),
+                    orbit_core::runtime::WorkspaceRuntimeBinding {
+                        logical_workspace_id: pair.wire.owner.workspace_id().unwrap(),
+                        task_partition_id: pair.follower.workspace_id().unwrap(),
+                        owner_machine_id: Some(OWNER.into()),
+                        checkout_role: None,
+                        repo_root: pair.follower_repo.clone(),
+                        ship_mode: orbit_core::app::run::ShipMode::Local,
+                        base_branch: None,
+                    },
+                )
+                .unwrap(),
+                Some(FOLLOWER.into()),
+            ),
+            Some(OWNER.into()),
+        ),
+        pair.wire.clone(),
+    ));
     pair
 }
 
@@ -95,7 +99,7 @@ fn terminal_worktree_at(
 }
 
 fn local_done_task(pair: &Pair) -> String {
-    let local = pair.follower.clone().with_coordination_write_owner(None);
+    let local = orbit_core::runtime::with_coordination_write_owner(pair.follower.clone(), None);
     let id = task::add_task(
         &local,
         orbit_core::app::task::TaskAddParams {
@@ -246,7 +250,8 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
     for stable_token in [true, false] {
         for running in [false, true] {
             let pair = gc_pair(0);
-            let runtime = pair.follower.clone().with_coordination_write_owner(None);
+            let runtime =
+                orbit_core::runtime::with_coordination_write_owner(pair.follower.clone(), None);
             let task = local_done_task(&pair);
             let token = if stable_token {
                 "shared-delivery".to_string()
@@ -892,7 +897,7 @@ fn park(pair: &Pair, task: &str) {
 /// only copy of a run that committed before publication failed.
 fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
     let mut pair = gc_pair_with(1, "");
-    pair.follower = pair.follower.with_worktree_parked_reclaim_after_hours(0);
+    pair.follower = orbit_core::runtime::with_worktree_parked_reclaim_after_hours(pair.follower, 0);
     let drain = pair.start_drain();
     // Cancellation's terminal hook and the launch pass both try delivery,
     // so the leaf's claim stays unsettled.

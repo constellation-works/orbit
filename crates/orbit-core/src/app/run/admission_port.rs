@@ -13,7 +13,7 @@ use orbit_types::task::Task;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::application::contracts::PublishedDelivery;
+use crate::app::run::PublishedDelivery;
 use crate::runtime::stored::locks::ReservationOutcome;
 
 /// The run-input key an operator's explicit ship sets, so its listing step

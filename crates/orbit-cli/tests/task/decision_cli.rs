@@ -4,7 +4,6 @@
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -34,7 +33,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(
+        let runtime = orbit_core::composition::from_roots(
             &fixture.root,
             Path::new(shown["orbit_root"].as_str().unwrap()),
         )
@@ -133,9 +132,10 @@ fn decision_cli_filters_plugin_request_gate() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let plugin_task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -247,9 +247,10 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -457,9 +458,10 @@ fn decision_raise_cli_raises_lists_and_completes_on_answer() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         task::add_task(
             &runtime,
             TaskAddParams {
@@ -553,9 +555,10 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -892,9 +895,10 @@ fn decision_digest_cli_raises_and_refuses_agents() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -1098,7 +1102,7 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
                 .iter()
                 .copied(),
         );
-        OrbitRuntime::from_roots(&fixture.root, &workspace_root).unwrap()
+        orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap()
     };
     let refused = format!(
         "{:?}",
@@ -1164,9 +1168,10 @@ fn attention_preserves_review_decisions_bound_to_nonempty_requirements() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -1251,9 +1256,10 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         let id = task::add_task(
             &runtime,
             TaskAddParams {
@@ -1370,9 +1376,10 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("decision-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
         task::register_decision_channel(
             &runtime,
             "email",

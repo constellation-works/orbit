@@ -69,10 +69,13 @@ impl LocalDrainFixture {
         )
         .unwrap();
 
-        let runtime = OrbitRuntime::from_roots(&global, &workspace)
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
-            .with_automation_machine_identity(Some("fixture-machine".into()));
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+                crate::dispatch_admission::PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        );
         Self {
             _root: Arc::new(root),
             repo,

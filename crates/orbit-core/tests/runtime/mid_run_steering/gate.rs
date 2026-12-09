@@ -202,25 +202,23 @@ impl<'a> Pipeline<'a> {
         let Some(owner) = &self.owner else {
             return self.fx.runtime.clone();
         };
-        self.fx
-            .runtime
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: "hm_owner".into(),
-                    owner_workspace_id: "ws_owner".into(),
-                    owner_destination: "owner".into(),
-                    task_id: self.fx.task.clone(),
-                    claim_id: "claim-steering".into(),
-                    execution: ExecutionLocation {
-                        machine_id: "hm_follower".into(),
-                        machine_name: None,
-                    },
-                    bound_run_id: self.run.clone(),
+        orbit_core::runtime::with_worker_invocation(
+            self.fx.runtime.clone(),
+            WorkerInvocation {
+                owner_machine_id: "hm_owner".into(),
+                owner_workspace_id: "ws_owner".into(),
+                owner_destination: "owner".into(),
+                task_id: self.fx.task.clone(),
+                claim_id: "claim-steering".into(),
+                execution: ExecutionLocation {
+                    machine_id: "hm_follower".into(),
+                    machine_name: None,
                 },
-                owner.clone(),
-            )
-            .unwrap()
+                bound_run_id: self.run.clone(),
+            },
+            owner.clone(),
+        )
+        .unwrap()
     }
 }
 

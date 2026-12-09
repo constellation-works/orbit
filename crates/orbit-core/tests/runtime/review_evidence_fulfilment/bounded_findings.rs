@@ -89,15 +89,14 @@ fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping()
         );
 
         let read = |path: &str| {
-            fixture
-                .runtime
-                .execute_tool_command(
-                    "orbit.task.artifact",
-                    json!({"action": "get", "id": fixture.task_id, "path": path}),
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap_or_else(|error| panic!("{case}: {path} must remain retrievable: {error}"))
+            orbit_core::adapter::command::execute_tool_command(
+                &fixture.runtime,
+                "orbit.task.artifact",
+                json!({"action": "get", "id": fixture.task_id, "path": path}),
+                None,
+                Some("codex".into()),
+            )
+            .unwrap_or_else(|error| panic!("{case}: {path} must remain retrievable: {error}"))
         };
         let artifact = read(REVIEW_EVIDENCE_FINDINGS_ARTIFACT);
         let content = artifact["content"].as_str().unwrap();

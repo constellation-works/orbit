@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 fn open_runtime(global: &Path, workspace: &Path) -> OrbitRuntime {
     crate::scenarios::require_isolated_mutable_fixture("sandbox_off::open_runtime");
-    OrbitRuntime::from_roots(global, workspace).expect("runtime open")
+    orbit_core::composition::from_roots(global, workspace).expect("runtime open")
 }
 
 fn seed_global(global: &Path) {

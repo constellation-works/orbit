@@ -2,7 +2,6 @@ use chrono::Utc;
 use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionRow};
 use serde_json::{Value, json};
@@ -15,7 +14,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
         return;
     }
     let fx = crate::isolated_cli_fixture::Fixture::new();
-    let runtime = OrbitRuntime::from_roots(&fx.root, &fx.repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&fx.root, &fx.repo.join(".orbit")).unwrap();
     let watched = task::add_task(
         &runtime,
         TaskAddParams {

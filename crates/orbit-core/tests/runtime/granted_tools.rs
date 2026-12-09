@@ -2,7 +2,6 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Recovery;
 use orbit_types::tool::StoredTool;
 
@@ -12,7 +11,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -205,7 +204,7 @@ fn wildcard_covered_grant_refuses_admission_case() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {

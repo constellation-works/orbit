@@ -103,7 +103,7 @@ impl Fixture {
     }
 
     fn open(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.workspace).unwrap()
+        orbit_core::composition::from_roots(&self.global, &self.workspace).unwrap()
     }
 
     fn auto_task(&self, name: &str) -> PathBuf {
@@ -1106,7 +1106,7 @@ fn a_competing_plugin_migration_survives_a_failed_digest_write() {
             // The competing opener reads the consented manifest, records the
             // healed digest and publishes the completion marker before this
             // opener writes the file.
-            OrbitRuntime::from_roots(&global, &workspace).unwrap();
+            orbit_core::composition::from_roots(&global, &workspace).unwrap();
             orbit_core::test_support::fail_next_plugin_digest_upsert();
         },
         || drop(fixture.open()),

@@ -13,9 +13,11 @@ fn readiness_and_run_show_expose_the_last_pass_repair_refusal() {
         return;
     }
     let fixture = Fixture::terminal();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let run = "jrun-repair-skips";
     let now = chrono::Utc::now().to_rfc3339();
     fixture

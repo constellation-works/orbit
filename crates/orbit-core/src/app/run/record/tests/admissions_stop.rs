@@ -12,7 +12,7 @@ use super::run::{
 use crate::app::run::DrainAdmissionsStopOutcome;
 use crate::app::run::DrainAdmissionsStopRequest;
 use crate::app::run::record::state_write::set_run_state_write_hook;
-use crate::application::run_isolated_test;
+use crate::runtime::run_isolated_test;
 
 fn request() -> DrainAdmissionsStopRequest<'static> {
     DrainAdmissionsStopRequest {

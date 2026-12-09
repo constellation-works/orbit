@@ -25,7 +25,7 @@ use super::branch::retain_compiler_observations;
 use super::snapshot::FilingSnapshot;
 use crate::OrbitRuntime;
 use crate::app::task::{CiSweepFilingEvidence, TaskAddParams};
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
 use crate::unit::sweep_filing::{bounded_error, digest, display};

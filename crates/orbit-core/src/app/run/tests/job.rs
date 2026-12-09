@@ -22,7 +22,7 @@ impl SubmissionAuditFault {
             "[workflow]\ndefault_crew = \"system\"\n\n[crews.system]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n",
         )
         .unwrap();
-        let runtime = crate::OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
         let jobs_dir = global.join("resources/jobs");
         std::fs::create_dir_all(&jobs_dir).unwrap();
         let job_path = jobs_dir.join(format!("{job_name}.yaml"));

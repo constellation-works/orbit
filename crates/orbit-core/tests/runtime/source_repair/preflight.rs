@@ -46,10 +46,12 @@ fn invalid_plans_refuse_before_any_admission_effect() {
             set_plan(&f, plan);
             let request = super::inline_publication::rework(&f);
             let before = snapshot(&f);
-            let error = f
-                .runtime
-                .run_tool_as_human("orbit.workflow.run.resume", request)
-                .unwrap_err();
+            let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                &f.runtime,
+                "orbit.workflow.run.resume",
+                request,
+            )
+            .unwrap_err();
             assert!(
                 error.to_string().contains("non-empty execution plan"),
                 "{status}, {plan:?}: {error}"

@@ -5,7 +5,6 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::JobRunState;
@@ -23,7 +22,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -252,18 +251,18 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         )
         .unwrap();
         assert_eq!(runs.len(), limit);
-        let output = runtime
-            .execute_tool_command_with_session_context(
-                "orbit.run",
-                json!({"action": "list", "limit": limit}),
-                None,
-                Some("codex".into()),
-                ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Operator]),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let output = orbit_core::adapter::command::execute_tool_command_with_session_context(
+            &runtime,
+            "orbit.run",
+            json!({"action": "list", "limit": limit}),
+            None,
+            Some("codex".into()),
+            ToolSessionContext {
+                effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let items = output["items"].as_array().unwrap();
         assert_eq!(items.len(), limit);
         if limit == 200 {

@@ -365,9 +365,10 @@ fn replica_and_managed_callers_cannot_recover_a_terminal_owner_job() {
     let (owner, _task, request, prior) = retry_fixture(false, Some(JobRunState::Cancelled));
     let runtime = &owner.pair.wire.owner;
     let before = landing::landing_attempts(runtime).unwrap();
-    let replica = runtime
-        .clone()
-        .with_coordination_write_owner(Some("another-owner".into()));
+    let replica = orbit_core::runtime::with_coordination_write_owner(
+        runtime.clone(),
+        Some("another-owner".into()),
+    );
     assert!(retry_tool(&replica, &request, McpCapability::Operator).is_err());
     assert!(retry_tool(runtime, &request, McpCapability::Agent).is_err());
     {

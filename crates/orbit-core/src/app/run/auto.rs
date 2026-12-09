@@ -7,9 +7,9 @@ use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 
 use crate::app::run::AutoDrainSubmissionProfile;
+use crate::app::run::drain_window_input_error;
 use crate::app::run::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::app::tool_fields::optional_u32;
-use crate::application::workflow::drain_window_input_error;
 use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, OrbitRuntime};
 
 /// Inputs only `resize` accepts.

@@ -204,9 +204,11 @@ fn second_readiness_read_skips_bundle_reads_git_subprocesses_ref_stamps_and_exec
         ship_mode: ShipMode::Pr,
         base_branch: Some("main".to_string()),
     };
-    let runtime = OrbitRuntime::from_roots_with_binding(&global, &repo.join(".orbit"), binding)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(&global, &repo.join(".orbit"), binding)
+            .unwrap(),
+        PressureProbe::calm(),
+    );
 
     let landed = seed(
         &runtime,

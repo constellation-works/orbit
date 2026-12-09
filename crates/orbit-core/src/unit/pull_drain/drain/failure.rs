@@ -24,7 +24,7 @@ use super::super::candidate::{
     SYNC_BASE_STEP, candidate_note, first_incomplete_step, preserved_candidate_with_carry,
 };
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 /// Largest failure excerpt a settlement carries. The whole diagnostic stays in
 /// the executor's run record; the owner's reader needs enough to decide.

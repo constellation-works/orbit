@@ -44,9 +44,11 @@ fn open(ship_mode: ShipMode, global: &str, workspace: &str) -> (TempDir, OrbitRu
         ship_mode,
         base_branch: Some("main".to_string()),
     };
-    let runtime = OrbitRuntime::from_roots_with_binding(&global_root, &workspace_root, binding)
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(&global_root, &workspace_root, binding)
+            .unwrap(),
+        super::dispatch_admission::PressureProbe::calm(),
+    );
     (root, runtime)
 }
 
@@ -123,16 +125,18 @@ fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {
         },
     )
     .expect("install local delivery plugin");
-    OrbitRuntime::from_roots_with_binding(
-        &runtime.global_root(),
-        &runtime.paths().orbit_dir,
-        runtime
-            .workspace_runtime_binding()
-            .expect("bound fixture workspace")
-            .clone(),
+    orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots_with_binding(
+            &runtime.global_root(),
+            &runtime.paths().orbit_dir,
+            runtime
+                .workspace_runtime_binding()
+                .expect("bound fixture workspace")
+                .clone(),
+        )
+        .unwrap(),
+        super::dispatch_admission::PressureProbe::calm(),
     )
-    .unwrap()
-    .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
 }
 
 fn backlog(runtime: &OrbitRuntime, input: Value) -> Value {

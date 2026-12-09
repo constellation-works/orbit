@@ -25,16 +25,16 @@ fn attention(
     input: Value,
     session: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.attention",
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session,
-        )
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.attention",
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .map(|outcome| outcome.value)
 }
 
 /// A shell wait for `token`, run the way the command line runs it.
@@ -61,7 +61,7 @@ fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     (root, runtime)
 }
 

@@ -104,12 +104,10 @@ impl SeedingPolicyExclusions {
     }
 }
 
-impl OrbitRuntime {
-    /// This workspace's seeding policies, read from the config layers this
-    /// runtime resolves (`seeding.routines`, `seeding.auto_tasks`).
-    pub fn workspace_seeding_policies(&self) -> Result<WorkspaceSeedingPolicies, OrbitError> {
-        workspace_seeding_policies(&self.global_root(), &self.shared_root())
-    }
+/// This workspace's seeding policies, read from the config layers this
+/// runtime resolves (`seeding.routines`, `seeding.auto_tasks`).
+pub fn runtime_seeding_policies(rt: &OrbitRuntime) -> Result<WorkspaceSeedingPolicies, OrbitError> {
+    workspace_seeding_policies(&rt.global_root(), &rt.shared_root())
 }
 
 const fn same_str(left: &str, right: &str) -> bool {
@@ -207,16 +205,4 @@ pub fn workspace_seeding_policies(
     workspace_orbit_root: &Path,
 ) -> Result<WorkspaceSeedingPolicies, OrbitError> {
     load_workspace_seeding_policies(&ConfigRoots::new(global_root, workspace_orbit_root))
-}
-
-/// The entries of `files` that `policy` seeds, in shipped order.
-pub(crate) fn seeded_defaults(
-    files: &'static [(&'static str, &'static str)],
-    policy: &SeedingPolicy,
-) -> Vec<(&'static str, &'static str)> {
-    files
-        .iter()
-        .filter(|(name, _)| policy.includes(name))
-        .copied()
-        .collect()
 }

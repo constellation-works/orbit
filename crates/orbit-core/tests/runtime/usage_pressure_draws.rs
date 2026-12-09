@@ -35,8 +35,9 @@ pub(crate) fn record_week(
     used_percent: f64,
     resets_in: Duration,
 ) {
-    runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        runtime,
+        &ProviderLimitObservation {
             provider: provider.into(),
             account: None,
             model: None,
@@ -52,8 +53,9 @@ pub(crate) fn record_week(
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 /// Configured weights stay observable beside the actual pressure-adjusted
@@ -125,21 +127,23 @@ impl Fixture {
 
     fn runtime(&self) -> OrbitRuntime {
         let repo = self.root.path().join("repo");
-        OrbitRuntime::from_roots_with_binding(
-            &self.root.path().join("global"),
-            &repo.join(".orbit"),
-            WorkspaceRuntimeBinding {
-                logical_workspace_id: "ws_usage_pressure".into(),
-                task_partition_id: "ws_usage_pressure".into(),
-                owner_machine_id: None,
-                checkout_role: None,
-                repo_root: repo,
-                ship_mode: ShipMode::Local,
-                base_branch: Some("main".into()),
-            },
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots_with_binding(
+                &self.root.path().join("global"),
+                &repo.join(".orbit"),
+                WorkspaceRuntimeBinding {
+                    logical_workspace_id: "ws_usage_pressure".into(),
+                    task_partition_id: "ws_usage_pressure".into(),
+                    owner_machine_id: None,
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: ShipMode::Local,
+                    base_branch: Some("main".into()),
+                },
+            )
+            .unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
         )
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
     }
 
     /// A backlog task of `complexity`, tagged `tags`, on `crew` when one is
@@ -557,12 +561,12 @@ fn a_complexity_rerate_of_a_pool_task_draws_with_usage_pressure() {
 
         let task = fx.task("rerated.txt", TaskComplexity::Medium, None, &[]);
         assert_eq!(task.crew.as_deref(), Some("sol"));
-        fx.runtime()
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task.id, "complexity": "hard", "model": "codex"}),
-            )
-            .expect("complexity re-rate");
+        orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime(),
+            "orbit.task.update",
+            json!({"id": task.id, "complexity": "hard", "model": "codex"}),
+        )
+        .expect("complexity re-rate");
         let rerated = task::get_task(&fx.runtime(), &task.id).unwrap();
         assert_eq!(
             rerated.crew.as_deref(),

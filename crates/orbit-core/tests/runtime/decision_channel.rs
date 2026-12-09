@@ -90,7 +90,7 @@ fn fixture_with_config(config: &str) -> Fixture {
     if !config.is_empty() {
         std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
     }
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     Fixture {
         _root: root,
         global,
@@ -164,27 +164,27 @@ fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
 
 impl Fixture {
     fn human(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human(HUMAN))
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human(HUMAN),
+        )
     }
 
     fn add_task(&self, title: &str, description: &str, criterion: &str) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": title,
-                    "description": description,
-                    "acceptance_criteria": [criterion],
-                    "complexity": "low",
-                    "type": "chore",
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": title,
+                "description": description,
+                "acceptance_criteria": [criterion],
+                "complexity": "low",
+                "type": "chore",
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         task["id"].as_str().unwrap().to_string()
     }
 
@@ -212,7 +212,8 @@ impl Fixture {
 
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        self.runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     fn escalate(&self, task: &str) {
@@ -1037,8 +1038,13 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
         // Reproduce the observed dangling manifest in this disposable store.
         std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
     }
-    let decisions = fx.runtime.run_tool("orbit.decision.list", json!({}));
-    let tasks = fx.runtime.run_tool(
+    let decisions = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({}),
+    );
+    let tasks = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
         "orbit.task.list",
         json!({"fields": ["id", "title", "open_decisions"], "limit": 10}),
     );
@@ -1093,9 +1099,12 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
             Some("cli".into()),
         )
         .unwrap_err(),
-        fx.runtime
-            .run_tool("orbit.decision.list", json!({"task_id": damaged}))
-            .unwrap_err(),
+        orbit_core::adapter::tool_execution::run_tool(
+            &fx.runtime,
+            "orbit.decision.list",
+            json!({"task_id": damaged}),
+        )
+        .unwrap_err(),
     ] {
         assert!(
             matches!(error, OrbitError::TaskBundleCorrupt { .. }),
@@ -1354,20 +1363,20 @@ fn an_edit_between_an_answers_lookup_and_its_apply_supersedes_the_answer() {
     let stale = request_for(&fx.digest(Fixture::plugin_caller()).unwrap().raised, &task);
     let comments = fx.comments(&task);
 
-    let editor = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let editor = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let edited = task.clone();
     let refused = orbit_core::test_support::with_decision_answer_checkpoint(
         move || {
-            editor
-                .run_tool(
-                    "orbit.task.update",
-                    json!({
-                        "id": edited,
-                        "description": "A proposal rewritten while the answer was in flight.",
-                        "model": "codex",
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &editor,
+                "orbit.task.update",
+                json!({
+                    "id": edited,
+                    "description": "A proposal rewritten while the answer was in flight.",
+                    "model": "codex",
+                }),
+            )
+            .unwrap();
         },
         || fx.submit_minted(&stale, "approve"),
     );

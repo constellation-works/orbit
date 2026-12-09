@@ -2,7 +2,7 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-04
+updated_date: 2026-12-08
 last_validated: 2026-12-04
 status: Accepted
 feature: architecture-restructure
@@ -379,7 +379,7 @@ The declared order in [App order](../../architecture/orbit-core.md#app-order) ke
 
 **The gate.**
 
-- During rollout, `check-dependency-direction.sh` requires each production app-to-app reference to appear in the source app's declared names, while `check-architecture-map.py` keeps the table and each app's tier-and-names `mod.rs` line in sync. A listed higher-app edge remains allowed during rollout; existing targeted prohibitions still apply. The architecture ratchet (§10) counts places where an app or a frame module names something above it, including a leaf app naming any app. Its current baseline is zero, so any newly counted wrong-direction app or frame place fails the ratchet.
+- `check-dependency-direction.sh` enforces the declared order as a plain import rule: an app, frame module or unit names no app or unit on a later row, a leaf app names no app, and each production app-to-app reference appears in the source app's declared names. `check-architecture-map.py` keeps the table and each app's tier-and-names `mod.rs` line in sync and requires each app's `mod.rs` to expose `Command`, `Outcome` and a public `exec`, except a named list of exempt apps. The targeted prohibitions still apply. The architecture ratchet (§10) counts the same wrong-direction places; its baseline is zero.
 
 **Limits.**
 
@@ -484,8 +484,8 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | Rule | End-state gate | Mechanism |
 |---|---|---|
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; surfaces have no edge to the lower crates | crate edge and visibility |
-| An app exposes `Command`, `Outcome` and `exec`; its private implementation may use an app-specific `Error`, which the chokepoint converts to shared `orbit_core::Error`; its flows are private | public entry signatures return the shared error; private child modules hold flows | Rust visibility and signatures; `check-architecture-map.py` checks the app-order row and its `Tier`/`Names` metadata, not whether `Command`, `Outcome`, `Error` or `exec` are defined |
-| Apps and subsystem units follow one declared order | import rule per unit | `check-dependency-direction.sh` |
+| An app exposes `Command`, `Outcome` and `exec`; its private implementation may use an app-specific `Error`, which the chokepoint converts to shared `orbit_core::Error`; its flows are private | public entry signatures return the shared error; private child modules hold flows | Rust visibility and signatures; `check-architecture-map.py` checks the app-order row, its `Tier`/`Names` metadata, and that each app's `mod.rs` exposes `Command`, `Outcome` and a public `exec`, except a named exempt list with reasons (`drain`, `host`, `inventory`, `update`); it does not check `Error` |
+| Apps and subsystem units follow one declared order | import rule per app and unit: none names an app or unit declared after it; no method name is derived from an `impl` block | `check-dependency-direction.sh` (`app_order.py check-order`) |
 | An app names only apps below it, and a leaf app and the frame name none (§5; the table and tier lines are built, and `app_wrong_direction_places` is zero) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; the zero-baseline ratchet rejects any newly counted wrong-direction app or frame place |
 | Every operation is authorized and audited once | `app/exec/` is the only caller of the authorization and audit functions | visibility |
 | A write happens in one transaction | the writer connection is private to the driver; writing methods take `&Tx` | visibility |
@@ -597,7 +597,7 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
 - [ORB-28415] — gave the dashboard a `Core` instead of the runtime.
 - [ORB-28417] — will close `orbit-core`'s exports to `app`, `Core` and `Error`.
 - [ORB-28443] — will move the rest of `application/job` into `app::run`.
-- [ORB-28450] — will end pass A by dissolving `contracts` and deleting `application/`.
+- [ORB-28450] — ended pass A: dissolved `contracts`, deleted `application/` and turned the last `impl OrbitRuntime` methods into functions.
 - [ORB-28451] — will start pass B by narrowing flows to `&Base`.
 - [ORB-28454] — will end pass B by narrowing the remaining flows to `&Run`.
 - [ORB-28455] — will delete the wrapper and build layers on demand.

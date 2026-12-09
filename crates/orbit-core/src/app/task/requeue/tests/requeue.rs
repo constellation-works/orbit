@@ -9,12 +9,12 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate, JobRunState};
 
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::requeue::operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
-use crate::application::contracts::EngineHostPort;
 
 #[test]
 fn requeue_reports_the_candidate_its_stopped_run_held() {

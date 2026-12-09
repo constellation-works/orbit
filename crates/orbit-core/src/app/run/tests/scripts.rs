@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::app::run::script_step::{script_env, script_launcher_env_from};
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 
 fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
     env.iter()
@@ -125,7 +125,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
 
     use crate::app::task::TaskAddParams;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes,
     )) {
         return;
@@ -135,7 +135,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let global = root.path().join("home/.orbit");
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::create_dir_all(&global).unwrap();
-    let runtime = crate::OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = crate::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = |title: &str| {
         task::add_task(
             &runtime,

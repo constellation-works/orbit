@@ -38,7 +38,7 @@ impl Harness {
         let body = body.replace("{EDIT_PATH}", &edit_path.display().to_string());
         let program = fake_copilot(dir.path(), &body, &argv_path, &stdin_path);
 
-        let runtime = OrbitRuntime::in_memory().expect("build runtime");
+        let runtime = orbit_core::composition::in_memory().expect("build runtime");
         seed_copilot_executor(&runtime, &program);
         Self {
             _dir: dir,

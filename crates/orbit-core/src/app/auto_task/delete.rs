@@ -331,7 +331,13 @@ pub fn auto_task_restore(rt: &OrbitRuntime, name: &str) -> Result<AutoTaskDefini
             ))
         })?;
         // Sync would retire it again on its next pass.
-        if !rt.workspace_seeding_policies()?.auto_tasks.includes(name) {
+        if !orbit_config::load_workspace_seeding_policies(&orbit_config::ConfigRoots::new(
+            rt.global_root(),
+            rt.shared_root(),
+        ))?
+        .auto_tasks
+        .includes(name)
+        {
             return Err(OrbitError::InvalidInput(format!(
                 "shipped auto-task '{name}' is left out by `seeding.auto_tasks`; add it to \
                  that policy, then run `orbit workspace sync` to seed it"

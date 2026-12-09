@@ -30,10 +30,12 @@ fn historical_refs_preserve_identity(action: &str) {
     } else {
         f.submit(binding)
     };
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap();
     let binding = if action == "inspect" {
         result["binding"].clone()
     } else {
@@ -108,10 +110,12 @@ fn missing_or_conflicting_associations_refuse_before_reservation() {
         }
         f.replace_refs(refs.clone());
         for input in [f.request("inspect"), f.submit(binding.clone())] {
-            let error = f
-                .runtime
-                .run_tool_as_human("orbit.workflow.run.resume", input)
-                .unwrap_err();
+            let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+                &f.runtime,
+                "orbit.workflow.run.resume",
+                input,
+            )
+            .unwrap_err();
             assert!(
                 error.to_string().contains("task PR association"),
                 "{case}: {error}"

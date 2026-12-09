@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use super::LeafSettlement;
 use crate::OrbitRuntime;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
 
 /// Most claims one hydration observes.
 pub const MAX_LEAF_HYDRATION_LIMIT: usize = 100;

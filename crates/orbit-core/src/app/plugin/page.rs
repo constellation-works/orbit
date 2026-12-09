@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::app::exec::{DashboardOrigin, Operation};
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::plugin::grants;
 use crate::{Core, OrbitRuntime};
 

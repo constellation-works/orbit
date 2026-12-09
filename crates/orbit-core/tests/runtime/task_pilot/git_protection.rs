@@ -308,21 +308,22 @@ fn held_pilot_fixture_worker() {
 }
 
 fn pilot_events(workspace: &Workspace, run: &JobRun) -> Vec<V2AuditEventKind> {
-    workspace
-        .runtime
-        .list_v2_audit_events(orbit_store::V2AuditEventFilter {
+    orbit_core::runtime::list_v2_audit_events(
+        &workspace.runtime,
+        orbit_store::V2AuditEventFilter {
             workspace_id: workspace.runtime.workspace_id().unwrap(),
             run_id: Some(run.run_id.clone()),
             ..Default::default()
-        })
-        .unwrap()
-        .into_iter()
-        .map(|row| {
-            serde_json::from_str::<V2AuditEvent>(&row.payload_json)
-                .unwrap()
-                .kind
-        })
-        .collect()
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .map(|row| {
+        serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+            .unwrap()
+            .kind
+    })
+    .collect()
 }
 
 fn assert_no_provider(events: &[V2AuditEventKind]) {

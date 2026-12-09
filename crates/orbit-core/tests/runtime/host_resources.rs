@@ -1,7 +1,6 @@
 //! Host resource observations through the composed runtime's public injection boundary.
 
 use chrono::{Duration, Utc};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::{
     DiskSample, HostResourceProbe, HostResourceSample, ResourceSeverity,
     host_resource_probe_with_clock,
@@ -44,9 +43,10 @@ fn runtime_injection_shares_hysteresis_and_reports_unknown_and_stale() {
             disks: vec![],
         },
     ))));
-    let runtime = OrbitRuntime::in_memory()
-        .unwrap()
-        .with_host_resource_probe(probe.clone());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::in_memory().unwrap(),
+        probe.clone(),
+    );
     let first = runtime.host_resource_status();
     assert!(!first.throttle);
     assert_eq!(first.disk.as_ref().unwrap().reading.percent, Some(10.0));
@@ -154,7 +154,8 @@ fn cached_sample_statuses_do_not_rewrite_shared_history() {
     let offset_ms = Arc::new(AtomicU64::new(0));
     let origin = std::time::Instant::now();
     let clock = Arc::clone(&offset_ms);
-    let runtime = OrbitRuntime::in_memory().unwrap().with_host_resource_probe(
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::in_memory().unwrap(),
         host_resource_probe_with_clock(Arc::new(move || {
             origin + std::time::Duration::from_millis(clock.load(Ordering::SeqCst))
         })),
@@ -193,7 +194,7 @@ fn cached_sample_statuses_do_not_rewrite_shared_history() {
 fn first_admission_in_a_fresh_process_reads_host_cpu() {
     // The native probe is process-global: only a fresh child process makes
     // this runtime's first observation the host's first observation.
-    let runtime = OrbitRuntime::in_memory().unwrap();
+    let runtime = orbit_core::composition::in_memory().unwrap();
     let started = std::time::Instant::now();
     let status = runtime.host_resource_status();
     let elapsed = started.elapsed();

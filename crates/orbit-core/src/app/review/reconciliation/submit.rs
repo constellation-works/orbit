@@ -24,7 +24,7 @@ use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
-use crate::application::contracts::{EngineHostPort, RetryKey};
+use crate::app::task::{EngineHostPort, RetryKey};
 
 /// Governed tool name; operator-only.
 pub(crate) const RECONCILE_REVIEW_OPERATION_ID: &str = "orbit.task.reconcile_review";

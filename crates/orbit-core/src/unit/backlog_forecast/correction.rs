@@ -49,7 +49,7 @@ use super::model::{self, Draw, Script};
 use super::outcomes::TaskEpisodes;
 use super::usage::ForecastRun;
 use super::{scoring, usage};
-use crate::application::statistics::SplitMix64;
+use crate::unit::statistics::SplitMix64;
 
 /// Exponential half-life of a scored residual, in days.
 pub(super) const HALF_LIFE_DAYS: f64 = 14.0;

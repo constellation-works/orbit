@@ -35,7 +35,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
 
     // This runtime keeps the disabled settings snapshot after the config is
     // enabled below, just like a long-lived drain process.
-    let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let disabled_task = task::add_task(
         &stale_runtime,
         TaskAddParams {
@@ -61,7 +61,7 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
         "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let enabled_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let enabled_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
@@ -131,7 +131,7 @@ fn enabled_population_miss_stays_final_across_retries() {
     )
     .unwrap();
     let job_path = capture_job(root.path());
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
@@ -254,7 +254,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
     .unwrap();
     let job_path = capture_job(root.path());
 
-    let enabled_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let enabled_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
@@ -314,7 +314,7 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
         "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n[experiments]\nenabled = false\n",
     )
     .unwrap();
-    let disabled_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let disabled_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     let fresh_capture = submit_experiment_capture(&disabled_runtime, &job_path, &fresh_task.id);
     assert!(fresh_capture["assignments"].as_array().unwrap().is_empty());
@@ -355,7 +355,7 @@ fn start_refuses_after_experiments_are_disabled_on_an_open_runtime() {
 
     // This runtime keeps the enabled settings snapshot after the operator
     // disables experiments, just like a long-lived drain process.
-    let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let experiment_id = draft_experiment(&stale_runtime, "disabled-before-start", actor.clone());
 
     std::fs::write(&config_path, "[experiments]\nenabled = false\n").unwrap();
@@ -401,7 +401,7 @@ fn start_accepts_after_experiments_are_enabled_on_an_open_runtime() {
 
     // This runtime keeps the disabled settings snapshot after the operator
     // enables experiments, so start must read the current config as admission does.
-    let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let stale_runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let experiment_id = draft_experiment(&stale_runtime, "enabled-before-start", actor.clone());
 
     std::fs::write(&config_path, "[experiments]\nenabled = true\n").unwrap();
@@ -438,7 +438,7 @@ fn start_refuses_legacy_step_local_primary() {
     )
     .unwrap();
     let job_path = capture_job(root.path());
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,
@@ -559,7 +559,7 @@ fn reweight_events_classify_weight_edits_separately_from_retirements() {
     )
     .unwrap();
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "experiment-lifecycle-test".into(),
         reason: None,

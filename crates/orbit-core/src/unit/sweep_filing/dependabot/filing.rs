@@ -27,7 +27,7 @@ use super::duplicates::{
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
-use crate::application::contracts::DEPENDABOT_TAG;
+use crate::unit::crew_pool::DEPENDABOT_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
     find_covering_task,

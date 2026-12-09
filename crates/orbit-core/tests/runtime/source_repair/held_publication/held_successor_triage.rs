@@ -529,14 +529,13 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
     let fx = orb_33362_shape_fixture(rewrite_decide_output(), true);
 
     // 1. Targeting bound run B refuses naming held successor S, local repair R, and source_repair.
-    let bound_err =
-        fx.f.runtime
-            .run_tool_as_human(
-                "orbit.workflow.run.resume",
-                handback_request(&fx.f, &fx.f.source.run_id, "inspect"),
-            )
-            .unwrap_err()
-            .to_string();
+    let bound_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &fx.f.runtime,
+        "orbit.workflow.run.resume",
+        handback_request(&fx.f, &fx.f.source.run_id, "inspect"),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         bound_err.contains(&fx.successor.run_id)
             && bound_err.contains(&fx.local_repair_head)
@@ -555,14 +554,13 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         bad.step_outputs
             .insert(7, bad.pipeline["complete_pr"].clone());
         orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &bad).unwrap();
-        let err =
-            fx.f.runtime
-                .run_tool_as_human(
-                    "orbit.workflow.run.resume",
-                    handback_request(&fx.f, &fx.successor.run_id, "inspect"),
-                )
-                .unwrap_err()
-                .to_string();
+        let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fx.f.runtime,
+            "orbit.workflow.run.resume",
+            handback_request(&fx.f, &fx.successor.run_id, "inspect"),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("source repair refused"), "{err}");
 
         // Tampered `handoff_run_id` in failure_activity_checkpoint
@@ -574,14 +572,13 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
             .output["handoff_run_id"] = json!("jrun-foreign");
         orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &bad_handoff)
             .unwrap();
-        let err =
-            fx.f.runtime
-                .run_tool_as_human(
-                    "orbit.workflow.run.resume",
-                    handback_request(&fx.f, &fx.successor.run_id, "inspect"),
-                )
-                .unwrap_err()
-                .to_string();
+        let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fx.f.runtime,
+            "orbit.workflow.run.resume",
+            handback_request(&fx.f, &fx.successor.run_id, "inspect"),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains("held publication is no longer the task's bound run"),
             "{err}"
@@ -592,14 +589,13 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         bad_pushed.record_pipeline_output("re_push", json!({"phase": "push"}));
         orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &bad_pushed)
             .unwrap();
-        let err =
-            fx.f.runtime
-                .run_tool_as_human(
-                    "orbit.workflow.run.resume",
-                    handback_request(&fx.f, &fx.successor.run_id, "inspect"),
-                )
-                .unwrap_err()
-                .to_string();
+        let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fx.f.runtime,
+            "orbit.workflow.run.resume",
+            handback_request(&fx.f, &fx.successor.run_id, "inspect"),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("retained local branch moved"), "{err}");
 
         orbit_core::app::run::write_run_state(&fx.f.runtime, &fx.successor.run_id, &original_state)
@@ -607,13 +603,12 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
     }
 
     // 3. Targeting held successor S succeeds, binds candidate_head_sha = R, and carries R forward.
-    let inspected =
-        fx.f.runtime
-            .run_tool_as_human(
-                "orbit.workflow.run.resume",
-                handback_request(&fx.f, &fx.successor.run_id, "inspect"),
-            )
-            .unwrap_or_else(|error| panic!("inspect on held successor S must succeed: {error}"));
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &fx.f.runtime,
+        "orbit.workflow.run.resume",
+        handback_request(&fx.f, &fx.successor.run_id, "inspect"),
+    )
+    .unwrap_or_else(|error| panic!("inspect on held successor S must succeed: {error}"));
     assert_eq!(inspected["binding"]["source_run_id"], fx.successor.run_id);
     assert_eq!(inspected["binding"]["head_sha"], fx.published_head);
     assert_eq!(
@@ -626,10 +621,12 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
     submit["source_repair"]["request_key"] = json!("held-successor-repair-1");
     submit["source_repair"]["diagnosis"] =
         json!("Carry the fixture fix forward and resolve the layering finding.");
-    let admitted =
-        fx.f.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", submit)
-            .unwrap_or_else(|error| panic!("submit on held successor S must succeed: {error}"));
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &fx.f.runtime,
+        "orbit.workflow.run.resume",
+        submit,
+    )
+    .unwrap_or_else(|error| panic!("submit on held successor S must succeed: {error}"));
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["retry_source_run_id"], fx.successor.run_id);
     assert_eq!(

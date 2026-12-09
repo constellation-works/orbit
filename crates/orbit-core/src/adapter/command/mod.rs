@@ -13,6 +13,7 @@ mod registry;
 
 #[cfg(unix)]
 pub(crate) use dispatch::RunDispatch;
+pub(crate) use dispatch::run_tool_dry_run_with_session_context;
 pub(crate) use dispatch::with_decision_apply_attribution;
 #[cfg(unix)]
 pub use dispatch::{
@@ -25,6 +26,12 @@ pub use dispatch::{
     refuse_plugin_child_remote_callback, take_tool_audit_recorded, tool_suggestion_context,
     trusted_mcp_audit_context,
 };
+pub use dispatch::{
+    execute_in_process_tool_dispatch, execute_tool_command, execute_tool_command_dispatch,
+    execute_tool_command_dispatch_with_session_context,
+    execute_tool_command_dispatch_with_session_context_and_env,
+    execute_tool_command_with_session_context,
+};
 pub(crate) use dispatch::{mark_tool_audit_recorded, stamp_registered_tool_denial_liveness};
 pub use orbit_tools::tool_suggestions;
 pub use plugin::{
@@ -36,3 +43,11 @@ pub use plugin::{
     execute_global_plugin_tool, host_plugin_cli_groups, host_plugin_rows, plugin_summary_json,
 };
 pub use registry::{DoctorResult, DoctorStatus, ToolInfo};
+pub use registry::{
+    add_tool, disable_tool, doctor, enable_tool, list_all_tools, list_mcp_tool_definitions,
+    list_tools, remove_tool,
+};
+pub(crate) use registry::{
+    ensure_plugin_enabled_in_workspace, ensure_tool_agent_facing,
+    ensure_tool_agent_facing_with_context, show_tool,
+};

@@ -15,8 +15,7 @@ fn triage(fx: &Fixture, input: Value) -> Result<Value, String> {
     let mut input = input;
     input["model"] = json!("claude");
     input["workspace"] = json!(fx.repo.to_string_lossy());
-    fx.runtime
-        .run_tool("orbit.task.block_triage", input)
+    orbit_core::adapter::tool_execution::run_tool(&fx.runtime, "orbit.task.block_triage", input)
         .map_err(|error| error.to_string())
 }
 

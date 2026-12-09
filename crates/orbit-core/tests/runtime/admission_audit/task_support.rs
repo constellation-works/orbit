@@ -87,7 +87,7 @@ backend = "cli"
 "#,
     )
     .expect("write crew config");
-    let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("build test runtime");
     (root, runtime)
 }

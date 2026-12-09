@@ -110,8 +110,12 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
         std::fs::write(repo.join("shared.txt"), name).unwrap();
         let logical = format!("ws_{name}");
         HubCoordinationExecutor::register_workspace(&root, &logical, name).unwrap();
-        OrbitRuntime::from_roots_with_binding(&root, &root, binding(&repo, &logical, "ws_alpha"))
-            .unwrap()
+        orbit_core::composition::from_roots_with_binding(
+            &root,
+            &root,
+            binding(&repo, &logical, "ws_alpha"),
+        )
+        .unwrap()
     };
     let alpha = open("alpha");
     let beta = open("beta");
@@ -119,7 +123,7 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
     assert_eq!(beta.workspace_id().unwrap(), "ws_beta");
     // Opening the same root without a selected binding retains compatibility.
     assert_eq!(
-        OrbitRuntime::from_roots(&root, &root)
+        orbit_core::composition::from_roots(&root, &root)
             .unwrap()
             .workspace_id()
             .unwrap(),
@@ -181,9 +185,9 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
         (&alpha, "alpha-run", "beta-run", "alpha-event"),
         (&beta, "beta-run", "alpha-run", "beta-event"),
     ] {
-        let events = runtime
-            .list_v2_audit_events(V2AuditEventFilter::default())
-            .unwrap();
+        let events =
+            orbit_core::runtime::list_v2_audit_events(runtime, V2AuditEventFilter::default())
+                .unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_id, event_id);
         let recovery = runtime
@@ -270,7 +274,7 @@ fn ordinary_checkout_keeps_its_partition_after_logical_registration() {
     let root = repo.join(".orbit");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(repo.join("shared.txt"), "fixture").unwrap();
-    let unregistered = OrbitRuntime::from_roots(&global, &root).unwrap();
+    let unregistered = orbit_core::composition::from_roots(&global, &root).unwrap();
     let partition = unregistered.workspace_id().unwrap();
     let friction = tool(
         &unregistered,
@@ -281,7 +285,7 @@ fn ordinary_checkout_keeps_its_partition_after_logical_registration() {
     assert_eq!(reserve(&unregistered, 60)["reserved"], true);
     assert_eq!(claim(&unregistered, 60)["acquired"], true);
 
-    let registered = OrbitRuntime::from_roots_with_binding(
+    let registered = orbit_core::composition::from_roots_with_binding(
         &global,
         &root,
         binding(&repo, "ws_registered", &partition),
@@ -294,12 +298,14 @@ fn ordinary_checkout_keeps_its_partition_after_logical_registration() {
         friction["id"]
     );
     assert_eq!(
-        registered
-            .list_v2_audit_events(V2AuditEventFilter {
+        orbit_core::runtime::list_v2_audit_events(
+            &registered,
+            V2AuditEventFilter {
                 source: Some("v2_envelope".into()),
                 ..Default::default()
-            })
-            .unwrap()[0]
+            }
+        )
+        .unwrap()[0]
             .event_id,
         "checkout-event"
     );

@@ -8,7 +8,7 @@ use orbit_core::runtime::OrbitRuntime;
 use super::interval_params;
 
 fn runtime() -> OrbitRuntime {
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+    orbit_core::composition::in_memory().expect("build in-memory runtime")
 }
 
 fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {

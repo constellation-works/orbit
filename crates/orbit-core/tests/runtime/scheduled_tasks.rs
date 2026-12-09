@@ -239,25 +239,25 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
     )
     .unwrap();
     let workspace = runtime.paths().repo_root.to_string_lossy().into_owned();
-    let added = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Fractionally scheduled by tool", "description": "Fixture.",
-                "acceptance_criteria": ["Observable."], "complexity": "medium",
-                "context_files": ["file:fractional-tool.txt"],
-                "not_before": "2099-01-01T11:00:00.900+02:00",
-                "model": "codex", "workspace": workspace,
-            }),
-        )
-        .expect("add a fractionally scheduled task");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Fractionally scheduled by tool", "description": "Fixture.",
+            "acceptance_criteria": ["Observable."], "complexity": "medium",
+            "context_files": ["file:fractional-tool.txt"],
+            "not_before": "2099-01-01T11:00:00.900+02:00",
+            "model": "codex", "workspace": workspace,
+        }),
+    )
+    .expect("add a fractionally scheduled task");
     let id = added["id"].as_str().expect("added id").to_string();
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "status": "backlog", "model": "codex", "workspace": workspace}),
-        )
-        .expect("promote the task");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": id, "status": "backlog", "model": "codex", "workspace": workspace}),
+    )
+    .expect("promote the task");
 
     let scheduled = task::get_task(&runtime, &id).expect("read the scheduled task");
     let requested = at(REQUESTED);
@@ -273,9 +273,12 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
         "the schedule is due at its requested instant"
     );
 
-    let shown = runtime
-        .run_tool("orbit.task.show", json!({"id": id}))
-        .expect("show the scheduled task");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id}),
+    )
+    .expect("show the scheduled task");
     assert_eq!(shown["not_before"], SHOWN, "{shown}");
 
     // The fixture worker cannot start; the override still records its event.
@@ -304,27 +307,30 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
     let (_root, runtime) = super::review_run_option::open(ShipMode::Local, CONFIG, true);
     std::fs::write(runtime.paths().repo_root.join("tool.txt"), "fixture\n").unwrap();
     let workspace = runtime.paths().repo_root.to_string_lossy().into_owned();
-    let added = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Scheduled by tool", "description": "Fixture.",
-                "acceptance_criteria": ["Observable."], "complexity": "medium",
-                "context_files": ["file:tool.txt"],
-                "not_before": "2099-01-01T11:00:00+02:00", "model": "codex", "workspace": workspace,
-            }),
-        )
-        .expect("add a scheduled task");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Scheduled by tool", "description": "Fixture.",
+            "acceptance_criteria": ["Observable."], "complexity": "medium",
+            "context_files": ["file:tool.txt"],
+            "not_before": "2099-01-01T11:00:00+02:00", "model": "codex", "workspace": workspace,
+        }),
+    )
+    .expect("add a scheduled task");
     let id = added["id"].as_str().expect("added id").to_string();
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "status": "backlog", "model": "codex", "workspace": workspace}),
-        )
-        .expect("promote the task");
-    let shown = runtime
-        .run_tool("orbit.task.show", json!({"id": id}))
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": id, "status": "backlog", "model": "codex", "workspace": workspace}),
+    )
+    .expect("promote the task");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id}),
+    )
+    .unwrap();
     assert_eq!(shown["not_before"], FUTURE, "{shown}");
     assert_eq!(
         task::get_task(&runtime, &id).unwrap().not_before,
@@ -332,12 +338,12 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
     );
     assert!(excluded(&backlog(&runtime), &id).is_some());
 
-    let malformed = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "not_before": "next tuesday", "model": "codex", "workspace": workspace}),
-        )
-        .expect_err("a malformed time is refused");
+    let malformed = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": id, "not_before": "next tuesday", "model": "codex", "workspace": workspace}),
+    )
+    .expect_err("a malformed time is refused");
     assert!(
         matches!(&malformed, OrbitError::InvalidInput(message) if message.contains("`next tuesday`")),
         "{malformed:?}"
@@ -347,48 +353,51 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
         Some(at(FUTURE))
     );
 
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "not_before": PAST, "model": "codex", "workspace": workspace}),
-        )
-        .expect("move the schedule into the past");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": id, "not_before": PAST, "model": "codex", "workspace": workspace}),
+    )
+    .expect("move the schedule into the past");
     assert_eq!(admitted(&backlog(&runtime)), vec![id.clone()]);
 
     // MCP clients send null for fields they leave unset, so null keeps it.
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "title": "Renamed", "not_before": null, "model": "codex",
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": id, "title": "Renamed", "not_before": null, "model": "codex",
                 "workspace": workspace}),
-        )
-        .expect("null leaves the schedule");
+    )
+    .expect("null leaves the schedule");
     assert_eq!(
         task::get_task(&runtime, &id).unwrap().not_before,
         Some(at(PAST))
     );
-    runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": id, "not_before": "", "model": "codex", "workspace": workspace}),
-        )
-        .expect("an empty string clears the schedule");
+    orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": id, "not_before": "", "model": "codex", "workspace": workspace}),
+    )
+    .expect("an empty string clears the schedule");
     assert_eq!(task::get_task(&runtime, &id).unwrap().not_before, None);
-    let cleared = runtime
-        .run_tool("orbit.task.show", json!({"id": id}))
-        .unwrap();
+    let cleared = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": id}),
+    )
+    .unwrap();
     assert!(cleared.get("not_before").is_none(), "{cleared}");
 
-    let refused = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Badly scheduled", "description": "Fixture.",
-                "acceptance_criteria": ["Observable."], "complexity": "medium",
-                "not_before": "2099-13-01", "model": "codex", "workspace": workspace,
-            }),
-        )
-        .expect_err("a malformed time is refused on add");
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Badly scheduled", "description": "Fixture.",
+            "acceptance_criteria": ["Observable."], "complexity": "medium",
+            "not_before": "2099-13-01", "model": "codex", "workspace": workspace,
+        }),
+    )
+    .expect_err("a malformed time is refused on add");
     assert!(
         matches!(&refused, OrbitError::InvalidInput(message) if message.contains("`2099-13-01`")),
         "{refused:?}"

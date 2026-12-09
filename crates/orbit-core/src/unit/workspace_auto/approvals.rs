@@ -387,7 +387,7 @@ pub(super) fn approval_snapshot(
     }
     if !snapshot.candidates.is_empty()
         && pilots.iter().any(|pilot| pilot.git_object_link_escape)
-        && let Some(error) = runtime.git_protection_unresolved()
+        && let Some(error) = crate::runtime::git_protection_unresolved(runtime)
     {
         let detail = match error {
             OrbitError::GitObjectLinkEscape(_) => error.to_string(),

@@ -143,9 +143,11 @@ impl Fixture {
 
 /// The fixture's runtime over the roots under `root`.
 fn runtime_at(root: &Path) -> OrbitRuntime {
-    OrbitRuntime::from_roots(&root.join("home/.orbit"), &root.join("repo/.orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
+    orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&root.join("home/.orbit"), &root.join("repo/.orbit"))
+            .unwrap(),
+        crate::dispatch_admission::PressureProbe::calm(),
+    )
 }
 
 fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {

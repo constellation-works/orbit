@@ -35,7 +35,7 @@ pub(crate) fn task_host_os_wait_with_admitted_crew(
 ) -> Option<String> {
     match TaskOsRequirement::for_crew(&task.tags, task.crew.as_deref(), limits) {
         Ok(requirement) => {
-            if let Some(wait) = requirement.unsatisfied_reason(rt.host_os()) {
+            if let Some(wait) = requirement.unsatisfied_reason(crate::runtime::host_os(rt)) {
                 return Some(wait);
             }
         }
@@ -43,7 +43,7 @@ pub(crate) fn task_host_os_wait_with_admitted_crew(
     }
     if let Some(crew) = admitted_crew {
         return match TaskOsRequirement::for_crew(&task.tags, Some(crew), limits) {
-            Ok(requirement) => requirement.unsatisfied_reason(rt.host_os()),
+            Ok(requirement) => requirement.unsatisfied_reason(crate::runtime::host_os(rt)),
             Err(reason) => Some(reason),
         };
     }

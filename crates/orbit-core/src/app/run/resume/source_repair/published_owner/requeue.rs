@@ -12,7 +12,7 @@ use super::source_checks::{
 use super::{PRESERVED, PreservedPublication, PublishedResume};
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
-use crate::application::contracts::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
+use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 
 impl crate::app::run::TaskPort<'_> {
     /// The task's newest `task_pr_pipeline` run when it is a conclusively stopped

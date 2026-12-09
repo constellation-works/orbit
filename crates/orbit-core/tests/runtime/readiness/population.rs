@@ -114,9 +114,10 @@ fn fleet_readiness_batches_backlog_commit_lock_acquisitions() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     for index in 0..8 {
         add(
             &runtime,
@@ -148,7 +149,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     for index in 0..CLOSED {
         add(
             &runtime,
@@ -231,9 +232,10 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
     task::list_tasks(&runtime).unwrap();
     drop(runtime);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let reads = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(EnvelopeReads(Arc::clone(&reads)));
     let report =
@@ -297,7 +299,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let previous = add(
         &runtime,
         "previous parent",
@@ -336,9 +338,10 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
     std::fs::rename(restored, path).unwrap();
     drop(runtime);
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let report = readiness(&runtime, std::slice::from_ref(&epic)).unwrap();
     assert_eq!(entry(&report, &epic)["eligible"], false, "{report}");
     assert_eq!(
@@ -380,9 +383,10 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let done = add(
         &runtime,
         "finished candidate",
@@ -476,9 +480,10 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(PressureProbe::calm());
+    let runtime = orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+        PressureProbe::calm(),
+    );
     let done = add(
         &runtime,
         "finished candidate",

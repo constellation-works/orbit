@@ -159,7 +159,7 @@ fn fixture_runtime(root: &Path, config: &str, program: &Path) -> OrbitRuntime {
     std::fs::create_dir_all(&global).expect("global root");
     std::fs::create_dir_all(&workspace).expect("workspace root");
     std::fs::write(global.join("config.toml"), config).expect("fixture config");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
 
     let resource = claude_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);

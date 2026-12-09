@@ -25,10 +25,13 @@ fn runtime_on(os: HostOs) -> (TempDir, OrbitRuntime) {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_host_os(Some(os));
+    let runtime = orbit_core::runtime::with_host_os(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+            super::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some(os),
+    );
     (root, runtime)
 }
 
@@ -213,7 +216,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         "an untagged task ships as before"
     );
 
-    let mac_host = linux.clone().with_host_os(Some(HostOs::Macos));
+    let mac_host = orbit_core::runtime::with_host_os(linux.clone(), Some(HostOs::Macos));
     assert_eq!(
         admitted(&backlog(&mac_host)),
         vec![mac.id, either.id, anywhere.id]
@@ -235,12 +238,12 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
     assert_eq!(admitted(&backlog(&linux)), vec![queued.id.clone()]);
 
     for id in [&queued.id, &running.id] {
-        linux
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": id, "tags": ["ci-failure-sweep", "os:macos"], "model": "codex"}),
-            )
-            .expect("retag");
+        orbit_core::adapter::tool_execution::run_tool(
+            &linux,
+            "orbit.task.update",
+            json!({"id": id, "tags": ["ci-failure-sweep", "os:macos"], "model": "codex"}),
+        )
+        .expect("retag");
     }
 
     let next = backlog(&linux);
@@ -268,16 +271,16 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
 fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
     let (root, runtime) = runtime_on(HostOs::Linux);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
-    let add = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Typo", "description": "Fixture.", "tags": ["os:mac"],
-                "acceptance_criteria": ["Observable."], "complexity": "low", "model": "codex",
-                "workspace": workspace,
-            }),
-        )
-        .expect_err("os:mac is not an OS");
+    let add = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Typo", "description": "Fixture.", "tags": ["os:mac"],
+            "acceptance_criteria": ["Observable."], "complexity": "low", "model": "codex",
+            "workspace": workspace,
+        }),
+    )
+    .expect_err("os:mac is not an OS");
     assert!(
         matches!(&add, OrbitError::InvalidInput(message)
             if message.contains("`os:mac`") && message.contains("`os:macos`")),
@@ -289,13 +292,13 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
     );
 
     let valid = task(&runtime, "valid", &["os:linux"], TaskStatus::Backlog);
-    let update = runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": valid.id, "tags": ["os:linux", "os:osx"], "model": "codex",
+    let update = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": valid.id, "tags": ["os:linux", "os:osx"], "model": "codex",
                 "workspace": workspace}),
-        )
-        .expect_err("os:osx is not an OS");
+    )
+    .expect_err("os:osx is not an OS");
     assert!(
         matches!(&update, OrbitError::InvalidInput(message) if message.contains("`os:osx`")),
         "{update}"

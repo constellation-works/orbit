@@ -611,13 +611,16 @@ pub fn audit_policy_denial_stats(
     for event_type in V2_DENIAL_EVENT_TYPES {
         let mut offset = 0;
         loop {
-            let events = rt.list_v2_audit_events(V2AuditEventFilter {
-                since: since.copied(),
-                event_type: Some((*event_type).to_string()),
-                limit: Some(PAGE),
-                offset: Some(offset),
-                ..Default::default()
-            })?;
+            let events = crate::runtime::list_v2_audit_events(
+                rt,
+                V2AuditEventFilter {
+                    since: since.copied(),
+                    event_type: Some((*event_type).to_string()),
+                    limit: Some(PAGE),
+                    offset: Some(offset),
+                    ..Default::default()
+                },
+            )?;
             let fetched = events.len();
             for event in events {
                 let Ok(payload) = serde_json::from_str::<serde_json::Value>(&event.payload_json)

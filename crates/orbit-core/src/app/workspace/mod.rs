@@ -55,8 +55,8 @@ use crate::app::agent::{
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
 use crate::app::task::{TaskCandidateKey, TaskListFilter, TaskRow};
-use crate::application::seeding_policy::SeedingPolicyExclusions;
 use crate::unit::crew_pool::{self, TaskCrewBackfill};
+use crate::unit::seeding_policy::SeedingPolicyExclusions;
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 

@@ -6,7 +6,7 @@ use orbit_types::task::{
     TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 
-use crate::application::contracts::CreationCrewAssignment;
+use crate::app::task::CreationCrewAssignment;
 use crate::runtime::context::resolve_write_actor_label;
 
 pub(crate) use orbit_types::identity::is_automation_actor;

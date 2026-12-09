@@ -325,11 +325,14 @@ pub(crate) fn finalize_v2_pipeline_run(
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);
     }
-    rt.record_event(OrbitEvent::JobRunCompleted {
-        job_id: run.job_id.clone(),
-        run_id: run.run_id.clone(),
-        state: final_state.to_string(),
-    })
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunCompleted {
+            job_id: run.job_id.clone(),
+            run_id: run.run_id.clone(),
+            state: final_state.to_string(),
+        },
+    )
 }
 
 /// Reap a delivered run only after its terminal state is durable. Cleanup

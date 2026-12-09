@@ -13,7 +13,7 @@ use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::log_signature::{compiler_cause, compiler_diagnostic_set, error_signature};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::digest;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 

@@ -130,11 +130,13 @@ fn snapshot_durable(f: &Fixture, source_id: &str) -> Value {
 
 fn assert_inspect_refused_without_writes(f: &Fixture, case: &str, expected_substr: &str) {
     let before = snapshot_durable(f, &f.source.run_id);
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .expect_err(case)
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .expect_err(case)
+    .to_string();
     assert!(
         error.contains(expected_substr),
         "{case}: expected `{expected_substr}` in `{error}`"
@@ -204,28 +206,29 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
     );
 
     // Non-explicit operator shortcut (`orbit.task.resume_delivery`) must still refuse.
-    let shortcut_err = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.task.resume_delivery",
-            json!({
-                "id": f.task,
-                "run_id": f.source.run_id,
-                "diagnosis": "non-explicit shortcut must not adopt a base-only merge",
-            }),
-        )
-        .unwrap_err()
-        .to_string();
+    let shortcut_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        json!({
+            "id": f.task,
+            "run_id": f.source.run_id,
+            "diagnosis": "non-explicit shortcut must not adopt a base-only merge",
+        }),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         shortcut_err.contains("published branch lease drifted or disappeared"),
         "non-explicit delivery recovery must refuse base-only merge: {shortcut_err}"
     );
 
     // Explicit inspection authenticates M without moving the local branch.
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     let binding = &inspection["binding"];
     assert_eq!(
         git(
@@ -256,10 +259,12 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
 
     // Explicit submission admits a fresh review-only repair run.
     let submit_input = f.submit(binding.clone());
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", submit_input.clone())
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        submit_input.clone(),
+    )
+    .unwrap();
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["completion"], "review");
     f.wait(repair_id);
@@ -754,11 +759,13 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
         save_run(&f, &active);
 
         let before = snapshot_durable(&f, &f.source.run_id);
-        let err = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", submit.clone())
-            .unwrap_err()
-            .to_string();
+        let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            submit.clone(),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("active or unstopped delivery run"), "{err}");
         assert_eq!(snapshot_durable(&f, &f.source.run_id), before);
 
@@ -767,11 +774,13 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
         active.pid = None;
         active.finished_at = Some(Utc::now() + chrono::Duration::seconds(2));
         save_run(&f, &active);
-        let err = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", submit)
-            .unwrap_err()
-            .to_string();
+        let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            submit,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             err.contains("newer execution makes publication association ambiguous"),
             "{err}"
@@ -810,11 +819,13 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
         set_pr_head(&f, &m2);
 
         let before = snapshot_durable(&f, &f.source.run_id);
-        let err = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", submit)
-            .unwrap_err()
-            .to_string();
+        let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            submit,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("binding is stale"), "{err}");
         assert_eq!(snapshot_durable(&f, &f.source.run_id), before);
     }
@@ -1002,10 +1013,12 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     assert_eq!(binding["superseded"]["run_id"], held_successor.run_id);
 
     // Explicit submission admits a fresh review-only repair run.
-    let admitted = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(admitted["completion"], "review");

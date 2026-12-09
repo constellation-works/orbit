@@ -477,10 +477,12 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
                 super::support::json_ok(server.get(&format!("/api/decisions/{}?{ws}", request.id)));
             assert_eq!(
                 shown,
-                fixture
-                    .runtime
-                    .run_tool("orbit.decision.show", json!({"id": request.id}))
-                    .unwrap(),
+                orbit_core::adapter::tool_execution::run_tool(
+                    &fixture.runtime,
+                    "orbit.decision.show",
+                    json!({"id": request.id})
+                )
+                .unwrap(),
                 "the read route serves the show form"
             );
             assert_eq!(shown["state"], "open");

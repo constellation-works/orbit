@@ -38,10 +38,13 @@ fn throttled_runtime(root: &Path, extra: &str) -> OrbitRuntime {
     )
     .unwrap();
     let probe = PressureProbe::calm();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace)
-        .unwrap()
-        .with_host_resource_probe(probe.clone())
-        .with_host_os(Some(HostOs::Linux));
+    let runtime = orbit_core::runtime::with_host_os(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            probe.clone(),
+        ),
+        Some(HostOs::Linux),
+    );
     probe.sustain_memory(&runtime, 95.0);
     runtime
 }

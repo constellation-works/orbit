@@ -26,10 +26,10 @@ use crate::app::automation::SourceCache;
 use crate::app::resident;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
 use crate::app::task;
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
 use crate::unit::landing;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
+use crate::unit::store_opener::StoreOpener;
 
 /// What one sweep pass reads, and the clock and host probe it judges due work
 /// against. Production builds it with [`SweepContext::production`]; a test

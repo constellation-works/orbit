@@ -92,9 +92,10 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("history-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("history-fixture"),
+    );
     let note = json!({
         "summary": "Choose the delivery route",
         "operation_id": "secret-operation-id",
@@ -280,9 +281,10 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("task-show-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("task-show-fixture"),
+        );
         let run = JobRun {
             build: None,
             run_id: run_id.into(),
@@ -626,9 +628,10 @@ fn task_show_prints_blocked_guidance_on_cli_and_tool() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("show-guidance-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("show-guidance-fixture"),
+        );
         block_with_final_recovery(&runtime, &fixture.repo, &blocked, run_id);
     }
 
@@ -916,9 +919,10 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("retry-readout-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("retry-readout-fixture"),
+    );
     let note = json!({
         "head": "0123456789abcdef0123456789abcdef01234567",
         "pr_number": 7,
@@ -987,9 +991,10 @@ fn task_show_explains_latest_block() {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("block-readout-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("block-readout-fixture"),
+    );
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
@@ -1096,9 +1101,10 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("escalation-resume-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("escalation-resume-fixture"),
+    );
     let run_id = "jrun-escalated-failed";
     let now = Utc::now();
     let run = JobRun {
@@ -1324,9 +1330,10 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
             .iter()
             .copied(),
     );
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("requeue-pr-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("requeue-pr-fixture"),
+    );
     // The earlier run's pull request, still recorded after the requeue.
     let task = task::add_task(
         &runtime,

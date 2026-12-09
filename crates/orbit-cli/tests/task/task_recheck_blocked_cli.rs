@@ -4,7 +4,6 @@
 
 use isolated_cli_fixture::Fixture;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -26,9 +25,10 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
     let fixture = Fixture::new();
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
-    let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-        .unwrap()
-        .with_actor(ActorIdentity::human("isolated-recheck-fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+        ActorIdentity::human("isolated-recheck-fixture"),
+    );
     let marker = fixture._temp.path().join("launcher-executed");
     let launcher = fixture._temp.path().join("fixture-launcher");
     let escaped_marker = marker.to_string_lossy().replace('\'', "'\"'\"'");

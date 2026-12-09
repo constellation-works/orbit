@@ -4,7 +4,6 @@
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{DateTime, Utc};
 use orbit_common::test_env;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use std::fs;
@@ -1474,7 +1473,8 @@ fn routine_show_includes_automation_admitted_runs_and_cron_retries() {
 
     let workspace = workspace_id(&repo);
     let global_root = home.join(".orbit");
-    let runtime = OrbitRuntime::from_roots(&global_root, &repo.join(".orbit")).expect("runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global_root, &repo.join(".orbit")).expect("runtime");
     let database = rusqlite::Connection::open(global_root.join("orbit.db")).expect("host db");
 
     let seed_run = |run_id: &str, job_id: &str, state: &str, created_at: &str, trigger| {

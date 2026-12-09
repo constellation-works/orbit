@@ -122,7 +122,7 @@ fn caller_supplied_gate_never_spoofs_classification() {
         "{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.decision.answer gate=block_triage\"]\n"
     );
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
-    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
 
     let watched = fx.task("Reconcile the totals");
     let mandate = fx.mandate(&watched);

@@ -75,22 +75,20 @@ impl BoundLeaf {
         let run = pair.running_leaf(&drain, 1);
         let record = pair.admission(&run);
         let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                    owner_destination: record.destination.selector.clone(),
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id.clone(),
-                    execution: claim.executed_on.clone(),
-                    bound_run_id: run.clone(),
-                },
-                Arc::new(ToOwner(pair.wire.owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id.clone(),
+                owner_destination: record.destination.selector.clone(),
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id.clone(),
+                execution: claim.executed_on.clone(),
+                bound_run_id: run.clone(),
+            },
+            Arc::new(ToOwner(pair.wire.owner.clone())),
+        )
+        .unwrap();
         let job = pair.follower_jobs.get_job_run(&run).unwrap().unwrap();
         pair.follower_jobs
             .write_run_state(

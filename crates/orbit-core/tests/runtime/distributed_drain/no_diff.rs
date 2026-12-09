@@ -23,34 +23,28 @@ fn assert_settles_to_review(fixture: &CleanLeaf, handoff: &TaskHandoff, case: &s
 }
 
 fn add_regression_culprit(fixture: &CleanLeaf, title: &str, description: &str) -> String {
-    fixture
-        .pair
-        .wire
-        .owner
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": title, "description": description,
-                "complexity": "low", "model": "codex",
-                "workspace": fixture.pair.owner_repo.to_string_lossy(),
-            }),
-        )
-        .unwrap()["id"]
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.pair.wire.owner,
+        "orbit.task.add",
+        json!({
+            "title": title, "description": description,
+            "complexity": "low", "model": "codex",
+            "workspace": fixture.pair.owner_repo.to_string_lossy(),
+        }),
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string()
 }
 
 fn unfiled_findings(fixture: &CleanLeaf) -> Value {
-    let attached = fixture
-        .pair
-        .wire
-        .owner
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({"id": fixture.task, "path": "unfiled-findings.json"}),
-        )
-        .expect("the handoff attaches the unfiled findings");
+    let attached = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.pair.wire.owner,
+        "orbit.task.artifact.get",
+        json!({"id": fixture.task, "path": "unfiled-findings.json"}),
+    )
+    .expect("the handoff attaches the unfiled findings");
     serde_json::from_str(attached["content"].as_str().unwrap()).unwrap()
 }
 
@@ -112,27 +106,26 @@ fn a_follower_claims_no_diff_expected_work_files_findings_and_completes_without_
         "{owner_task:#}"
     );
 
-    let filed = fixture
-        .bound
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Finding from the review chore",
-                "description": "Found while reviewing the crate.",
-                "complexity": "low", "model": "codex",
-                "relations": [{"type": "spawned_from", "target": fixture.task}],
-            }),
-        )
-        .expect("a claimed no-diff leaf files a finding on the owner");
+    let filed = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.bound,
+        "orbit.task.add",
+        json!({
+            "title": "Finding from the review chore",
+            "description": "Found while reviewing the crate.",
+            "complexity": "low", "model": "codex",
+            "relations": [{"type": "spawned_from", "target": fixture.task}],
+        }),
+    )
+    .expect("a claimed no-diff leaf files a finding on the owner");
     let id = filed["id"].as_str().expect("the new task's id");
     let prefix = |id: &str| id.split('-').next().unwrap().to_string();
     assert_eq!(prefix(id), prefix(&fixture.task), "owner prefix: {filed}");
-    let stored = fixture
-        .pair
-        .wire
-        .owner
-        .run_tool("orbit.task.show", json!({"id": id}))
-        .expect("the owner holds the filed task");
+    let stored = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.pair.wire.owner,
+        "orbit.task.show",
+        json!({"id": id}),
+    )
+    .expect("the owner holds the filed task");
     assert_eq!(stored["id"], id, "{stored}");
 
     let handoff = fixture.run_clean_pipeline("task_claimed_pr_pipeline");
@@ -553,7 +546,8 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
                {"type": "regression_from", "target": culprit}])
     };
     let file = |culprit: &str| {
-        fixture.bound.run_tool(
+        orbit_core::adapter::tool_execution::run_tool(
+            &fixture.bound,
             "orbit.task.add",
             json!({
                 "title": "Finding from the delivery review",
@@ -570,7 +564,9 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
         fixture.pair.owner_task(id)["relations"],
         relations(&culprit)
     );
-    let binding = fixture.bound.worker_invocation().unwrap().clone();
+    let binding = orbit_core::runtime::worker_invocation(&fixture.bound)
+        .unwrap()
+        .clone();
     assert!(
         task::get_task_comments(&owner, id)
             .unwrap()
@@ -1033,7 +1029,9 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
             .unwrap()
             .is_some()
     );
-    let mut binding = fixture.bound.worker_invocation().unwrap().clone();
+    let mut binding = orbit_core::runtime::worker_invocation(&fixture.bound)
+        .unwrap()
+        .clone();
     binding.claim_id = "another-claim".into();
     let error = ToOwner(fixture.pair.wire.owner.clone())
         .call(
@@ -1508,9 +1506,9 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
         red.command()
     );
     let mut pair = Pair::with_owner_host(&config, "", &[None], |owner| {
-        owner.with_host_os(Some(HostOs::Linux))
+        orbit_core::runtime::with_host_os(owner, Some(HostOs::Linux))
     });
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let task = &pair.tasks[0];
     let owner_base = prepare_clean_owner(&pair, task);
     let drain = pair.run_drain();
@@ -1857,12 +1855,8 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
             .expect_err("a cut base never confirms known red")
             .to_string()
     };
-    let owner = fixture
-        .pair
-        .wire
-        .owner
-        .clone()
-        .with_claim_known_red_budget(budget);
+    let owner =
+        orbit_core::runtime::with_claim_known_red_budget(fixture.pair.wire.owner.clone(), budget);
     let error = with_supervision_clock(
         move || Instant::now() + clock_offset.get(),
         || with_supervisor_seam(seam, || settle(&owner)),
@@ -1893,11 +1887,17 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
     )
     .unwrap();
     for _ in 0..2 {
-        let reopened =
-            OrbitRuntime::from_roots(&owner.paths().global_dir, &owner.paths().orbit_dir)
-                .unwrap()
-                .with_automation_machine_identity(Some(OWNER.to_string()))
-                .with_claim_known_red_budget(budget);
+        let reopened = orbit_core::runtime::with_claim_known_red_budget(
+            orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::from_roots(
+                    &owner.paths().global_dir,
+                    &owner.paths().orbit_dir,
+                )
+                .unwrap(),
+                Some(OWNER.to_string()),
+            ),
+            budget,
+        );
         assert_eq!(settle(&reopened), error);
         assert_eq!(red.runs(), leaf_runs + 1, "settle retries reuse the cut");
     }

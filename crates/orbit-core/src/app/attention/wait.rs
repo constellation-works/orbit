@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::wait_grant::AttentionWaitScope;
 use crate::Core;
-use crate::application::contracts::ToolInvocationPort;
+use crate::app::tool_call::ToolInvocationPort;
 
 /// Default and minimum gap between polls, in seconds.
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 15;

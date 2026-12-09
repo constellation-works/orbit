@@ -24,7 +24,7 @@ fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, std::path::PathBuf) {
     std::fs::create_dir_all(&global_root).expect("create global root");
     std::fs::create_dir_all(&workspace_root).expect("create workspace root");
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime, repo_root)
 }
 
@@ -101,7 +101,7 @@ fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
 /// the finalizer, which detached resume fixtures must wait for.
 #[test]
 fn terminal_run_publication_precedes_coupled_task_cleanup() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &terminal_run_publication_precedes_coupled_task_cleanup,
     )) {
         return;

@@ -60,7 +60,8 @@ impl FrameLimitFixture {
         let global_root = tmp.path().join("global");
         let repo = tmp.path().join("ws_frame_limit");
         let runtime = Arc::new(
-            FixtureRuntime::from_roots(&global_root, &repo.join(".orbit")).expect("runtime"),
+            orbit_core::composition::from_roots(&global_root, &repo.join(".orbit"))
+                .expect("runtime"),
         );
         let socket_path = tmp.path().join(socket_name);
         let listener = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind");
@@ -1204,7 +1205,7 @@ fn token_renewal_obeys_current_scope_and_workspace_policy() {
         },
     );
     let restricted =
-        Arc::new(FixtureRuntime::from_roots(&root.join("global"), &workspace).unwrap());
+        Arc::new(orbit_core::composition::from_roots(&root.join("global"), &workspace).unwrap());
     let path = root.join("restricted.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     // SAFETY: geteuid has no preconditions.
@@ -1290,8 +1291,9 @@ fn token_renews_and_releases_only_its_own_principals_leases() {
     std::fs::create_dir_all(&workspace_root).unwrap();
     std::fs::write(repo_root.join("src/x.rs"), "pub fn x() {}\n").unwrap();
     super::lease::enable_leases(&workspace_root);
-    let runtime =
-        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+    let runtime = Arc::new(
+        orbit_core::composition::from_roots(&global_root, &workspace_root).expect("runtime"),
+    );
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
 
     let socket_path = tmp.path().join("intake.sock");

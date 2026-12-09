@@ -129,10 +129,11 @@ fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
 }
 
 fn refused_inspection(f: &Fixture, case: &str) -> String {
-    match f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-    {
+    match orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    ) {
         Ok(inspection) => panic!("{case}: inspection was accepted: {inspection}"),
         Err(error) => error.to_string(),
     }
@@ -163,10 +164,12 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
         binding["superseded"]["run_id"], second.run_id,
         "the current binding names the acknowledged chain"
     );
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.submit(binding),
+    )
+    .unwrap();
     assert_eq!(result["retry_source_run_id"], f.source.run_id);
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);

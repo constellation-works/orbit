@@ -204,7 +204,9 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         },
     )
     .expect("deploy the shipped jobs and activities");
-    let binding = owner.bound(&next).worker_invocation().cloned().unwrap();
+    let binding = orbit_core::runtime::worker_invocation(&owner.bound(&next))
+        .cloned()
+        .unwrap();
     let refusals = [
         ("an unbound worker", owner.pair.follower.clone()),
         (

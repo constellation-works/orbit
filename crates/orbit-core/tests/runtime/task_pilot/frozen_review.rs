@@ -22,20 +22,19 @@ use super::*;
 const NAME: &str = "frozen-review";
 
 fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinition {
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": NAME,
-                "schedule": {"deliveries_landed": {
-                    "branch": "main", "owner_machine": "fixture-machine", "threshold": 1,
-                    "max_wait_minutes": 10, "coverage": "landed_code_review_v1", "retries": 1,
-                }},
-                "template": {"title": "Review landed deliveries"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": NAME,
+            "schedule": {"deliveries_landed": {
+                "branch": "main", "owner_machine": "fixture-machine", "threshold": 1,
+                "max_wait_minutes": 10, "coverage": "landed_code_review_v1", "retries": 1,
+            }},
+            "template": {"title": "Review landed deliveries"},
+        }),
+    )
+    .unwrap();
     orbit_core::app::auto_task::auto_task_toggle(&workspace.runtime, NAME, true).unwrap();
     orbit_core::app::auto_task::auto_task_show(&workspace.runtime, NAME)
         .unwrap()

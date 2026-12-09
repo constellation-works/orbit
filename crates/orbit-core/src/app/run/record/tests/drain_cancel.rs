@@ -28,10 +28,10 @@ use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::record::action::CancellationRequest;
 use crate::app::run::record::state_write::set_run_state_write_hook;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskRecords;
-use crate::application::contracts::EngineHostPort;
-use crate::application::run_isolated_test;
-use crate::application::test_support::{admission_receipt, admission_request};
+use crate::composition::tests::fixture::{admission_receipt, admission_request};
+use crate::runtime::run_isolated_test;
 use crate::task_params_test_support::task_create_params;
 
 /// State at the owner transport boundary: a received Release removes the
@@ -91,8 +91,7 @@ fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control
     }
     for worker_wins in [false, true] {
         let (_root, runtime) = test_runtime();
-        let run =
-            running_run_without_state(&runtime, crate::application::contracts::PULL_DRAIN_JOB);
+        let run = running_run_without_state(&runtime, crate::app::run::PULL_DRAIN_JOB);
         let checkpoint = worker_wins.then(|| worker_checkpoint(&runtime, &run));
         let reached = std::rc::Rc::new(std::cell::Cell::new(false));
         let worker = runtime.clone();
@@ -168,8 +167,7 @@ fn graceful_cancel_initialization_refuses_concurrent_terminalization() {
     for terminal in [JobRunState::Success, JobRunState::Failed] {
         for worker_wins in [false, true] {
             let (_root, runtime) = test_runtime();
-            let run =
-                running_run_without_state(&runtime, crate::application::contracts::PULL_DRAIN_JOB);
+            let run = running_run_without_state(&runtime, crate::app::run::PULL_DRAIN_JOB);
             let checkpoint = worker_wins.then(|| worker_checkpoint(&runtime, &run));
             let worker = runtime.clone();
             let run_id = run.run_id.clone();
@@ -539,7 +537,7 @@ fn forced_pull_cancel_releases_admissions_persisted_during_stop_and_keeps_inheri
     }
     let (_root, runtime) = test_runtime();
     let owner = Arc::new(Owner::default());
-    let runtime = runtime.with_drain_owner_transport(owner.clone());
+    let runtime = crate::runtime::with_drain_owner_transport(runtime, owner.clone());
     let previous = drain(
         &runtime,
         "workspace_pull_pipeline",
@@ -620,7 +618,7 @@ fn forced_pull_cancel_stops_a_late_launch_without_touching_another_live_drains_a
     }
     let (_root, runtime) = test_runtime();
     let owner = Arc::new(Owner::default());
-    let runtime = runtime.with_drain_owner_transport(owner.clone());
+    let runtime = crate::runtime::with_drain_owner_transport(runtime, owner.clone());
     let selected = drain(
         &runtime,
         "workspace_pull_pipeline",
@@ -819,7 +817,7 @@ fn forced_pull_cancel_applies_the_operators_block_choice_to_a_stopped_leaf_and_a
     }
     let (_root, runtime) = test_runtime();
     let owner = Arc::new(Owner::default());
-    let runtime = runtime.with_drain_owner_transport(owner.clone());
+    let runtime = crate::runtime::with_drain_owner_transport(runtime, owner.clone());
 
     for (block_task, expected) in [(false, TaskStatus::Backlog), (true, TaskStatus::Blocked)] {
         let selected = drain(

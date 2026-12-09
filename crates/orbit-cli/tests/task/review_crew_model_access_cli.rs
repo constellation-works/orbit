@@ -135,7 +135,10 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
     // Not evidence: a different host's run, a claimed follower's leaf, a
     // success, a refusal past the window, and another provider account.
     seed_access(
-        &open_runtime(&fixture).with_automation_machine_identity(Some("hm_other_host".into())),
+        &orbit_core::runtime::with_automation_machine_identity(
+            open_runtime(&fixture),
+            Some("hm_other_host".into()),
+        ),
         TASK_LOCAL_PIPELINE_JOB,
         &access,
         true,

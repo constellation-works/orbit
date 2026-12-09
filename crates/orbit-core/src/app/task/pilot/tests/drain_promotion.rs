@@ -16,8 +16,8 @@ use super::super::drain_promotion::held_classification;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
@@ -675,7 +675,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
 
 #[test]
 fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
-    if crate::application::run_isolated_test(
+    if crate::runtime::run_isolated_test(
         "app::task::pilot::tests::drain_promotion::prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay",
     ) {
         return;
@@ -745,8 +745,9 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
             lock_hook::set(Some(Box::new(move |point| {
                 if point == Point::Discovered && !changed {
                     changed = true;
-                    let writer = OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir)
-                        .expect("writer");
+                    let writer =
+                        crate::composition::from_roots(&paths.global_dir, &paths.orbit_dir)
+                            .expect("writer");
                     if deleted {
                         writer
                             .stores()
@@ -886,7 +887,7 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
 
 #[test]
 fn completed_prerequisite_lost_before_approval_still_holds() {
-    if crate::application::run_isolated_test(
+    if crate::runtime::run_isolated_test(
         "app::task::pilot::tests::drain_promotion::completed_prerequisite_lost_before_approval_still_holds",
     ) {
         return;

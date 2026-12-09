@@ -1,6 +1,5 @@
 //! Bounded session observability through the runtime's public event boundary.
 
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::event_bus::SESSION_EVENT_CAPACITY;
 use orbit_types::record::OrbitEvent;
 
@@ -11,17 +10,19 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
     ) {
         return;
     }
-    let runtime = OrbitRuntime::in_memory().expect("build runtime");
+    let runtime = orbit_core::composition::in_memory().expect("build runtime");
     let reader = runtime.clone();
     assert!(reader.list_session_events(usize::MAX).unwrap().is_empty());
 
     let total = SESSION_EVENT_CAPACITY * 3 + 17;
     for id in 1..=total {
-        runtime
-            .record_event(OrbitEvent::ToolExecuted {
+        orbit_core::runtime::record_event(
+            &runtime,
+            OrbitEvent::ToolExecuted {
                 name: format!("fixture.tool.{id}"),
-            })
-            .expect("record session event");
+            },
+        )
+        .expect("record session event");
         if [
             SESSION_EVENT_CAPACITY - 1,
             SESSION_EVENT_CAPACITY,

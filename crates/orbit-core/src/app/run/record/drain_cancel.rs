@@ -49,8 +49,8 @@ use super::owner::{
 use super::state_write::RunStateCreation;
 use super::types::{JobRunCancelOutcome, JobRunCancelResult, UnstoppedChild, UnstoppedLeaf};
 use crate::OrbitRuntime;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::{JobDrainPort, JobPullSettlementPort};
-use crate::application::contracts::PULL_DRAIN_JOB;
 
 const GRACEFUL_CANCEL_AUDIT: &str = "pipeline.run.cancel.graceful_requested";
 
@@ -310,16 +310,19 @@ pub(crate) fn complete_graceful_drain_cancel(
         run.state,
     )?;
     super::action::mark_cancelled_pipeline_state(rt, &cancelled)?;
-    rt.record_event(OrbitEvent::JobRunCancelled {
-        job_id: run.job_id.clone(),
-        run_id: run_id.to_string(),
-        previous_state: Some(run.state.to_string()),
-        final_state: Some(JobRunState::Cancelled.to_string()),
-        actor: Some(actor.to_string()),
-        source: Some(source.to_string()),
-        signal_attempted: Some(false),
-        signal_outcome: None,
-    })?;
+    crate::runtime::record_event(
+        rt,
+        OrbitEvent::JobRunCancelled {
+            job_id: run.job_id.clone(),
+            run_id: run_id.to_string(),
+            previous_state: Some(run.state.to_string()),
+            final_state: Some(JobRunState::Cancelled.to_string()),
+            actor: Some(actor.to_string()),
+            source: Some(source.to_string()),
+            signal_attempted: Some(false),
+            signal_outcome: None,
+        },
+    )?;
     super::action::record_cancellation_completion(
         rt,
         &cancelled,

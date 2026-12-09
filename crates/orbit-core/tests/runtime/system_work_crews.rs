@@ -95,7 +95,7 @@ fn fixture_with(config: &str) -> Fixture {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -236,8 +236,9 @@ fn an_activity_pool_draw_is_frozen_per_run_and_skips_disabled_and_limited_crews(
 
     // A crew at a provider limit is skipped while another member is left,
     // and the recorded draw says so.
-    fx.runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        &fx.runtime,
+        &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
             model: None,
@@ -253,8 +254,9 @@ fn an_activity_pool_draw_is_frozen_per_run_and_skips_disabled_and_limited_crews(
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let limited = fx.run("task_pilot_pipeline");
     assert_eq!(
         fx.model_for(json!({"job_run_id": limited, "crew_config_key": LOW})),
@@ -505,8 +507,9 @@ fn activity_draws_record_pressure_without_changing_filters_or_frozen_choices() {
 
 /// Puts `provider` at its five-hour limit on this host.
 fn exhaust(fx: &Fixture, provider: &str) {
-    fx.runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        &fx.runtime,
+        &ProviderLimitObservation {
             provider: provider.into(),
             account: None,
             model: None,
@@ -522,8 +525,9 @@ fn exhaust(fx: &Fixture, provider: &str) {
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 fn a_final_recovery_draw_skips_a_crew_at_a_provider_limit_and_keeps_its_frozen_draw() {

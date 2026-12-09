@@ -55,10 +55,8 @@ use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::app::task::{CrewPools, TaskCrewPoolPort, TaskExperimentPort};
-use crate::application::contracts::{
-    CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted,
-};
 use crate::runtime::run::task_coupling::provider_hold::{base_backoff, same_provider};
 use crate::runtime::run_input::non_empty;
 

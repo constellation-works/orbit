@@ -13,11 +13,11 @@ use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::TaskAddParams;
 use crate::app::task::params::TaskRecordUpdateParams;
 use crate::app::task::records::TaskRecords;
 use crate::app::task::transient_infra::PRESERVATION_FAULT;
-use crate::application::contracts::EngineHostPort;
 
 const SECRET_PASSWORD: &str = "supersecretpassword";
 const SECRET_TOKEN: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";

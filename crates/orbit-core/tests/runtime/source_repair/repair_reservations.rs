@@ -77,10 +77,8 @@ fn pull_repair(f: &Fixture) -> orbit_core::unit::distributed::TaskPullResponse {
 
 fn published_repair_drop(use_pull: bool) {
     let mut f = Fixture::drained();
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(OpenPublication));
+    f.runtime =
+        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(OpenPublication));
     std::fs::write(f.repo.join("logging.txt"), "CI repair\n").unwrap();
     git(&f.repo, &["add", "logging.txt"]);
     git(&f.repo, &["commit", "-qm", "CI repair"]);
@@ -215,10 +213,8 @@ fn published_repair_drop(use_pull: bool) {
 fn refused_unpublished_repair_releases_after_worktree_restoration() {
     for discard in [false, true] {
         let mut f = Fixture::drained();
-        f.runtime = f
-            .runtime
-            .clone()
-            .with_task_pr_forge(Arc::new(OpenPublication));
+        f.runtime =
+            orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(OpenPublication));
         // The agent-exit widening precedes scope-record validation. A refused
         // commit has no repair checkpoint or repair publication to clean up.
         let candidate =

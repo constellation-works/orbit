@@ -28,6 +28,7 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::RetainedCandidate;
+use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::final_recovery::wait::RecoveryWaitMaintenance;
 use crate::app::task::final_recovery::{
@@ -37,7 +38,6 @@ use crate::app::task::final_recovery::{
     apply_final_recovery, final_recovery_revision, final_recovery_revision_after,
 };
 use crate::app::task::{TaskDispatchPort, TaskPublicationPort, TaskRunReadPort};
-use crate::application::contracts::RetryKey;
 
 /// Why the backstop does not run on this runtime, if it does not.
 pub fn blocked_task_recovery_disabled_reason(rt: &OrbitRuntime) -> Option<String> {

@@ -149,7 +149,7 @@ impl Fixture {
             .to_string(),
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
@@ -783,22 +783,23 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
                 Some(DeliveryRefusal::HeadChanged.error_code())
             );
         }
-        let started = fx
-            .runtime
-            .list_v2_audit_events(orbit_store::V2AuditEventFilter {
+        let started = orbit_core::runtime::list_v2_audit_events(
+            &fx.runtime,
+            orbit_store::V2AuditEventFilter {
                 workspace_id: fx.runtime.workspace_id().unwrap(),
                 run_id: Some(resumed.run_id.clone()),
                 event_type: Some("step.started".into()),
                 ..Default::default()
-            })
-            .unwrap()
-            .into_iter()
-            .map(|row| {
-                serde_json::from_str::<V2AuditEvent>(&row.payload_json)
-                    .unwrap()
-                    .kind
-            })
-            .collect::<Vec<_>>();
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            serde_json::from_str::<V2AuditEvent>(&row.payload_json)
+                .unwrap()
+                .kind
+        })
+        .collect::<Vec<_>>();
         assert!(
             matches!(
                 started.as_slice(),

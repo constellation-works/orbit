@@ -85,14 +85,12 @@ fn assert_owner_eligible(pair: &Pair, predecessor: &str) {
             .contains(&json!(pair.tasks[0])),
         "{selected}"
     );
-    let summary = pair
-        .wire
-        .owner
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": predecessor, "field": "execution_summary"}),
-        )
-        .unwrap();
+    let summary = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.show",
+        json!({"id": predecessor, "field": "execution_summary"}),
+    )
+    .unwrap();
     assert_eq!(
         summary, "Cursor: 2026-10-20T07:40:00Z",
         "the owner retains authorized predecessor reads"

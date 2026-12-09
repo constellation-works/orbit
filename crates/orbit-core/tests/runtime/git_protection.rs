@@ -3,7 +3,6 @@
 #![allow(missing_docs)]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 
@@ -51,8 +50,9 @@ fn git_protection_tolerates_object_store_leftovers_and_refuses_outside_aliases()
             .join("repo");
         let workspace = repo_root.join(".orbit");
         std::fs::create_dir_all(&workspace).expect("workspace root");
-        let runtime = OrbitRuntime::from_roots(&root.path().join("home/.orbit"), &workspace)
-            .expect("build runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&root.path().join("home/.orbit"), &workspace)
+                .expect("build runtime");
         let git = repo_root.join(".git");
         let objects = git.join("objects");
         for directory in ["61", "ab", "pack"] {

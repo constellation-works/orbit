@@ -22,7 +22,7 @@ fn readiness_counts_live_agents_by_activity() {
         },
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&root, &root).unwrap();
+    let runtime = orbit_core::composition::from_roots(&root, &root).unwrap();
 
     let idle =
         orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(1), 1, &[])

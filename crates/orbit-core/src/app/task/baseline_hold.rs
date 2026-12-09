@@ -50,8 +50,8 @@ use super::final_recovery::wait::RecoveryWaitMaintenance;
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskDispatchPort, TaskRecords};
-use crate::application::contracts::EngineHostPort;
 
 /// The job a clock tick dispatches to check holds whose base moved to a tip
 /// with no recorded result; at most one run per workspace is live.

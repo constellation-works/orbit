@@ -267,13 +267,20 @@ fn build(
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(global, workspace)
-        .unwrap()
-        .with_host_resource_probe(probe.clone())
-        .with_host_load_proc_root(proc_root.to_path_buf());
+    let runtime = orbit_core::runtime::with_host_load_proc_root(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(global, workspace).unwrap(),
+            probe.clone(),
+        ),
+        proc_root.to_path_buf(),
+    );
     match guard {
         Some((max_wait_minutes, stuck_passes)) => {
-            runtime.with_auto_concurrency_head_guard(max_wait_minutes, stuck_passes)
+            orbit_core::runtime::with_auto_concurrency_head_guard(
+                runtime,
+                max_wait_minutes,
+                stuck_passes,
+            )
         }
         None => runtime,
     }
@@ -319,7 +326,7 @@ fn frictions(runtime: &OrbitRuntime) -> Vec<FrictionRecord> {
     FrictionStore::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
-        runtime.data_root().join("frictions"),
+        orbit_core::runtime::data_root(runtime).join("frictions"),
     )
     .unwrap()
     .list(&FrictionListFilter::default())

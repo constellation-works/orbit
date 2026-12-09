@@ -69,7 +69,8 @@ impl Harness {
             config.replace("{DIR}", &root.display().to_string()),
         )
         .expect("write workspace config");
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
         seed_codex_executor(&runtime, &program);
         Self { dir, runtime }
     }

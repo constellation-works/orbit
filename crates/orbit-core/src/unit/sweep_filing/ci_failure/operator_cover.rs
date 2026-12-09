@@ -14,7 +14,7 @@ use super::identity::CiTaskIdentities;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{full_revision, landed_task_commit};
 

@@ -719,10 +719,13 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
 }
 
 fn runtime_at(global: &Path, orbit_dir: &Path) -> OrbitRuntime {
-    OrbitRuntime::from_roots(global, orbit_dir)
-        .unwrap()
-        .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
-        .with_automation_machine_identity(Some("fixture-machine".into()))
+    orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(global, orbit_dir).unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some("fixture-machine".into()),
+    )
 }
 
 /// The owner record ref of the namespace `pin` lives in.
@@ -827,16 +830,15 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
             .contains_key(&task.id)
     );
     let holder = workspace.hold(&[&task.id]);
-    workspace
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": task.id, "model": "codex", "plan": "Inspect the changed README.md material.",
-                "comment": "An edit during a pilot must not start duplicate work.",
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id, "model": "codex", "plan": "Inspect the changed README.md material.",
+            "comment": "An edit during a pilot must not start duplicate work.",
+        }),
+    )
+    .unwrap();
     let suppressed = evaluate_routine(
         &workspace.runtime,
         &routine,

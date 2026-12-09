@@ -569,12 +569,9 @@ fn follower_internal_transport_reconciles_lost_admission_and_fences_claims() {
     // so the agent cannot launch the host channel itself.
     use orbit_core::test_support::fixture_engine::RunLifecycle;
 
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &owner.home.join(".orbit"),
-        &owner.work.join(".orbit"),
-    )
-    .unwrap()
-    .with_worker_invocation(
+    let runtime = orbit_core::runtime::with_worker_invocation(
+        orbit_core::composition::from_roots(&owner.home.join(".orbit"), &owner.work.join(".orbit"))
+            .unwrap(),
         orbit_types::tool::WorkerInvocation {
             execution: orbit_types::task::ExecutionLocation {
                 machine_id: machine.into(),

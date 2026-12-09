@@ -18,17 +18,16 @@ use super::*;
 fn labelled_claims_go_only_to_a_follower_that_carries_every_label() {
     // The owner carries `gpu`, so the requirement is servable at write.
     let mut pair = Pair::with_owner(2, |owner| {
-        owner.with_machine_labels(vec!["gpu".to_string()])
+        orbit_core::runtime::with_machine_labels(owner, vec!["gpu".to_string()])
     });
     let (labelled, plain) = (pair.tasks[0].clone(), pair.tasks[1].clone());
-    pair.wire
-        .owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": labelled, "requires_labels": ["gpu"], "model": "codex"}),
-        )
-        .expect("label owner task");
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.update",
+        json!({"id": labelled, "requires_labels": ["gpu"], "model": "codex"}),
+    )
+    .expect("label owner task");
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
 
     let drain = pair.start_drain();
     let leaf = pair.running_leaf(&drain, 1);
@@ -65,10 +64,8 @@ fn labelled_claims_go_only_to_a_follower_that_carries_every_label() {
         "{wait:?}"
     );
 
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_machine_labels(vec!["gpu".to_string()]);
+    pair.follower =
+        orbit_core::runtime::with_machine_labels(pair.follower.clone(), vec!["gpu".to_string()]);
     let labelled_drain = pair.start_drain();
     let labelled_leaf = pair.running_leaf(&labelled_drain, 1);
     assert_eq!(pair.claimed_task(&labelled_leaf), labelled);
@@ -84,21 +81,22 @@ fn labelled_claims_go_only_to_a_follower_that_carries_every_label() {
 /// handed the task, so admission needs every label, never any one of them.
 fn a_follower_carrying_one_of_two_required_labels_is_not_handed_the_task() {
     let mut pair = Pair::with_owner(2, |owner| {
-        owner.with_machine_labels(vec!["gpu".to_string(), "xcode".to_string()])
+        orbit_core::runtime::with_machine_labels(
+            owner,
+            vec!["gpu".to_string(), "xcode".to_string()],
+        )
     });
     let (labelled, plain) = (pair.tasks[0].clone(), pair.tasks[1].clone());
-    pair.wire
-        .owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": labelled, "requires_labels": ["gpu", "xcode"], "model": "codex"}),
-        )
-        .expect("label owner task");
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(HostOs::Linux))
-        .with_machine_labels(vec!["gpu".to_string()]);
+    orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.task.update",
+        json!({"id": labelled, "requires_labels": ["gpu", "xcode"], "model": "codex"}),
+    )
+    .expect("label owner task");
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux)),
+        vec!["gpu".to_string()],
+    );
 
     let drain = pair.start_drain();
     let leaf = pair.running_leaf(&drain, 1);
@@ -136,10 +134,10 @@ fn a_follower_carrying_one_of_two_required_labels_is_not_handed_the_task() {
         "the idle pass names the label the follower lacks: {wait:?}"
     );
 
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_machine_labels(vec!["gpu".to_string(), "xcode".to_string()]);
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        pair.follower.clone(),
+        vec!["gpu".to_string(), "xcode".to_string()],
+    );
     let full_drain = pair.start_drain();
     let full_leaf = pair.running_leaf(&full_drain, 1);
     assert_eq!(pair.claimed_task(&full_leaf), labelled);
@@ -231,10 +229,8 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
 /// Readiness, dispatch and pull must name the intersection and keep ownership.
 fn grants_and_labels_require_the_owner_to_carry_every_label() {
     let mut pair = Pair::new(0);
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_machine_labels(vec!["gpu".to_string()]);
+    pair.follower =
+        orbit_core::runtime::with_machine_labels(pair.follower.clone(), vec!["gpu".to_string()]);
     let drain = pair.start_drain();
     assert_eq!(pair.pass(&drain)["admitted"], 0);
     let owner = &pair.wire.owner;
@@ -256,9 +252,12 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     )
     .unwrap();
 
-    let shown = owner
-        .run_tool("orbit.task.show", json!({"id": task}))
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.show",
+        json!({"id": task}),
+    )
+    .unwrap();
     let wait = shown["placement_wait"]
         .as_str()
         .expect("the owner cannot satisfy both constraints");
@@ -317,11 +316,14 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
         .unwrap();
     assert_eq!(held["reason"], wait, "{receipt}");
 
-    let matching_owner = owner.clone().with_machine_labels(vec!["gpu".to_string()]);
+    let matching_owner =
+        orbit_core::runtime::with_machine_labels(owner.clone(), vec!["gpu".to_string()]);
     assert!(
-        matching_owner
-            .task_placement_wait(&task::get_task(owner, &task).unwrap())
-            .is_none()
+        orbit_core::unit::host_label::task_placement_wait(
+            &matching_owner,
+            &task::get_task(owner, &task).unwrap()
+        )
+        .is_none()
     );
     let eligible = orbit_core::test_support::EngineHost::new(&matching_owner)
         .run_deterministic(
@@ -391,21 +393,29 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
         "[workflow.tag_requires_labels]\n\" UI \" = [\" FIXTURE-BACKEND \", \"fixture-backend\"]\n",
         "",
         &[None],
-        |owner| owner.with_machine_labels(vec!["fixture-backend".into(), "image-export".into()]),
+        |owner| {
+            orbit_core::runtime::with_machine_labels(
+                owner,
+                vec!["fixture-backend".into(), "image-export".into()],
+            )
+        },
     );
     let ui = pair.tasks[0].clone();
-    pair.wire.owner.run_tool(
+    orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
         "orbit.task.update",
         json!({"id": ui, "tags": ["UI"], "requires_labels": ["image-export"], "model": "codex"}),
-    ).unwrap();
+    )
+    .unwrap();
     let kit_home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     super::super::host_ui_routing::write_kit(kit_home.path(), true);
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(HostOs::Macos))
-        .with_browser_kit_home(kit_home.path())
-        .with_machine_labels(vec!["image-export".into()]);
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        orbit_core::runtime::with_browser_kit_home(
+            orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos)),
+            kit_home.path(),
+        ),
+        vec!["image-export".into()],
+    );
     let drain = pair.start_drain();
     let idle = pair.pass(&drain);
     assert_eq!(
@@ -427,12 +437,10 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
     assert_eq!(wait.reason.as_deref(), Some("host_labels_missing"));
     assert!(wait.detail.as_deref().unwrap().contains("fixture-backend"));
 
-    let plain_owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_browser_kit_home(kit_home.path())
-        .with_machine_labels(vec!["image-export".into()]);
+    let plain_owner = orbit_core::runtime::with_machine_labels(
+        orbit_core::runtime::with_browser_kit_home(pair.wire.owner.clone(), kit_home.path()),
+        vec!["image-export".into()],
+    );
     let discovered = orbit_core::test_support::EngineHost::new(&plain_owner)
         .run_deterministic(
             "list_backlog_tasks",
@@ -446,9 +454,12 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
         "{discovered}"
     );
     assert_eq!(discovered["excluded"][0]["reason"], "host_labels_missing");
-    let shown = plain_owner
-        .run_tool("orbit.task.show", json!({"id": ui}))
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &plain_owner,
+        "orbit.task.show",
+        json!({"id": ui}),
+    )
+    .unwrap();
     assert!(
         shown["placement_wait"]
             .as_str()
@@ -458,20 +469,20 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
     assert_eq!(shown["requires_labels"], json!(["image-export"]));
 
     // The tag rule adds requirements; it cannot erase the task's own label.
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_machine_labels(vec!["fixture-backend".into()]);
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        pair.follower.clone(),
+        vec!["fixture-backend".into()],
+    );
     let still_waiting = pair.pass(&drain);
     assert_eq!(still_waiting["admitted"], 0, "{still_waiting}");
     assert!(!pair.owner_has_claim_for_task(&ui));
 
     // Capability, not OS, decides: the same Mac worker may claim it after
     // the operator verifies its fixture runtime and declares the label.
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_machine_labels(vec!["fixture-backend".into(), "image-export".into()]);
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        pair.follower.clone(),
+        vec!["fixture-backend".into(), "image-export".into()],
+    );
     let ready_drain = pair.start_drain();
     let leaf = pair.running_leaf(&ready_drain, 1);
     assert_eq!(pair.claimed_task(&leaf), ui);
@@ -495,40 +506,39 @@ fn tag_derived_labels_judge_follower_readiness_evidence() {
         "",
         &[None, None],
         |owner| {
-            owner
-                .with_host_os(Some(HostOs::Macos))
-                .with_machine_labels(vec!["image-export".into(), "visual-fixture".into()])
+            orbit_core::runtime::with_machine_labels(
+                orbit_core::runtime::with_host_os(owner, Some(HostOs::Macos)),
+                vec!["image-export".into(), "visual-fixture".into()],
+            )
         },
     );
     for ui in pair.tasks.clone() {
-        pair.wire
-            .owner
-            .run_tool(
-                "orbit.task.update",
-                json!({
-                    "id": ui,
-                    "tags": ["ui", "os:macos"],
-                    "requires_labels": ["image-export"],
-                    "model": "codex",
-                }),
-            )
-            .expect("the macOS owner carries every label the task requires");
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.update",
+            json!({
+                "id": ui,
+                "tags": ["ui", "os:macos"],
+                "requires_labels": ["image-export"],
+                "model": "codex",
+            }),
+        )
+        .expect("the macOS owner carries every label the task requires");
     }
     // The owner reads readiness as a Linux host, so its OS excludes the tasks.
-    let linux_owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_host_os(Some(HostOs::Linux))
-        .with_machine_labels(vec!["image-export".into()]);
+    let linux_owner = orbit_core::runtime::with_machine_labels(
+        orbit_core::runtime::with_host_os(pair.wire.owner.clone(), Some(HostOs::Linux)),
+        vec!["image-export".into()],
+    );
     let kit_home = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     super::super::host_ui_routing::write_kit(kit_home.path(), true);
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_os(Some(HostOs::Macos))
-        .with_browser_kit_home(kit_home.path())
-        .with_machine_labels(vec!["image-export".into()]);
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        orbit_core::runtime::with_browser_kit_home(
+            orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos)),
+            kit_home.path(),
+        ),
+        vec!["image-export".into()],
+    );
     let readiness_row = |task: &str| -> Value {
         let ready = orbit_core::unit::workspace_auto::workspace_auto_readiness(
             &linux_owner,
@@ -571,10 +581,10 @@ fn tag_derived_labels_judge_follower_readiness_evidence() {
 
     // Declaring the tag-derived label claims one task; the other stays in
     // backlog for readiness to read against the now-compatible follower.
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_machine_labels(vec!["image-export".into(), "visual-fixture".into()]);
+    pair.follower = orbit_core::runtime::with_machine_labels(
+        pair.follower.clone(),
+        vec!["image-export".into(), "visual-fixture".into()],
+    );
     let claiming = pair.start_drain();
     let leaf = pair.running_leaf(&claiming, 1);
     let claimed = pair.claimed_task(&leaf);

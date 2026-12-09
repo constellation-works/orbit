@@ -66,7 +66,8 @@ fn install_exec_plugin(
     )
     .expect("write plugin manifest");
 
-    let runtime = OrbitRuntime::from_roots(global_root, workspace_root).expect("runtime");
+    let runtime =
+        orbit_core::composition::from_roots(global_root, workspace_root).expect("runtime");
     install_plugin(
         &runtime,
         root.to_str().expect("utf8 source"),

@@ -107,7 +107,7 @@ pub(crate) fn pull_refill(
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
-    let snapshot = runtime.admission_policy_snapshot();
+    let snapshot = crate::runtime::admission_policy_snapshot(runtime);
     let runtime = &snapshot;
     let refill = RefillInput::parse(action, input)?;
     // One clock reading for the whole pass: the breaker it checks before each

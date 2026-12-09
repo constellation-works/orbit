@@ -31,7 +31,7 @@ impl ShipSubmissionReceipt {
     /// Canonical workflow alias.
     #[must_use]
     pub const fn workflow(&self) -> &'static str {
-        crate::application::workflow::SHIP_WORKFLOW_ALIAS
+        crate::app::run::SHIP_WORKFLOW_ALIAS
     }
 
     /// Submission warnings in display order.
@@ -85,10 +85,7 @@ pub fn ship_submission_receipt(
         review: crate::app::port::JobReview(rt)
             .captured_review_admission(&invoke.run_id)?
             .as_ref()
-            .map_or(
-                Value::Null,
-                crate::application::contracts::review_layer_json,
-            ),
+            .map_or(Value::Null, crate::app::run::review_layer_json),
         profile,
         notices: crate::app::run::pipeline::notices::submission_notices(
             rt,

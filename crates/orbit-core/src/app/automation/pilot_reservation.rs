@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use super::preparation::active_task_pilot_preparations;
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
-use crate::application::contracts::PilotTaskReservation;
+use crate::app::task::PilotTaskReservation;
 
 const RESERVATIONS_FILE: &str = "task-pilot-reservations.json";
 const SCHEMA_VERSION: u32 = 1;

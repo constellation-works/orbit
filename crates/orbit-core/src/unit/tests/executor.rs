@@ -3,7 +3,7 @@ use orbit_store::{ExecutorDefDir, FileStore};
 use orbit_types::timestamp::UtcTimestamp;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 
-use crate::application::executor::seed_default_executors_for_platform;
+use crate::unit::executor::seed_default_executors_for_platform;
 
 const LINUX: &str = "linux";
 

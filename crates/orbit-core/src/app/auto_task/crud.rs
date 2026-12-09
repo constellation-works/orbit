@@ -484,7 +484,7 @@ pub fn auto_task_mint(rt: &OrbitRuntime, name: &str) -> Result<Task, OrbitError>
     rt.ensure_coordination_task_write_permitted()?;
     // A definition that still names pre-family tools is rewritten before
     // it mints [ORB-23552].
-    rt.heal_local_auto_task_tool_names_best_effort();
+    crate::migrate::tool_name::heal_local_auto_task_tool_names_best_effort(rt);
     // Fail closed before admission. This copy is not mint authority: a
     // concurrent delete can remove the file before the lock is held.
     let preloaded = require_local_auto_task(rt, name)?;

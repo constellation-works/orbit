@@ -1029,14 +1029,14 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
     const INVOCATIONS: usize = 600;
     let secret = format!("ghp_{}", "E".repeat(36));
     let workspace = McpWorkspace::init();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
     .expect("fixture runtime");
     let workspace_id = runtime.workspace_id().expect("workspace identity");
     let blobs = orbit_common::storage::blob_store::BlobStore::new(
-        runtime.data_root().join("state/audit/blobs"),
+        orbit_core::runtime::data_root(&runtime).join("state/audit/blobs"),
     );
     let long_stdout = blobs
         .write(format!("token {secret}\n{}\n", "x".repeat(8192)).as_bytes())
@@ -1258,7 +1258,7 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
 fn full_run_show_signals_incomplete_progress_past_the_lifecycle_window() {
     const RUN_ID: &str = "jrun-20261011-0000-lc";
     let workspace = McpWorkspace::init();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::composition::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )

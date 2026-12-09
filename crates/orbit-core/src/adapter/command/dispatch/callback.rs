@@ -14,9 +14,9 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants::verify_install_path;
+use crate::unit::store_opener::StoreOpener;
 
 thread_local! {
     static CALLBACK_PLUGIN_PROVENANCE: RefCell<Option<CallbackAttribution>> =

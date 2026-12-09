@@ -60,8 +60,8 @@ mod artifacts {
         )
         .expect("write traversing manifest");
 
-        let runtime =
-            OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build runtime");
+        let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+            .expect("build runtime");
         let error = remove_stale_definition_artifacts(&runtime)
             .expect_err("a traversing manifest key must be refused");
         assert!(
@@ -99,8 +99,8 @@ mod artifacts {
             std::os::unix::fs::symlink(&outside, &link).expect("create symlinked artifact");
             add_managed_manifest_entry(&auto_tasks_dir, "linked-auto-task", "outside content\n");
 
-            let runtime =
-                OrbitRuntime::from_roots(&global_root, &workspace_root).expect("rebuild runtime");
+            let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+                .expect("rebuild runtime");
             assert_eq!(
                 remove_stale_definition_artifacts(&runtime).expect("retire pass"),
                 0,
@@ -119,7 +119,6 @@ use orbit_config::ConfigSeed;
 use orbit_core::app::doctor::{inspect_definition_artifacts, remove_stale_definition_artifacts};
 use orbit_core::app::routine::RoutineSeedIdentity;
 use orbit_core::bootstrap::init::{InitOptions, InitResult, init_workspace_at_root};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::identity::lower_hex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -249,8 +248,8 @@ fn runtime_open_refreshes_and_retires_legacy_workspace_catalog_copies() {
 
     // The global stamp is already current: workspace convergence must not
     // depend on this open also upgrading the host-global catalogs.
-    let runtime =
-        OrbitRuntime::from_roots(&global, &workspace).expect("automatic upgrade on runtime open");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace)
+        .expect("automatic upgrade on runtime open");
     for (directory, name, edited_name) in [
         ("activities", "task_pilot", "agent_implement"),
         ("jobs", "task_pilot_pipeline", "task_pr_pipeline"),

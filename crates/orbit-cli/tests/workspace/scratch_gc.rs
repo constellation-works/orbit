@@ -149,7 +149,8 @@ impl Fixture {
     }
 
     fn runtime(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit")).unwrap()
+        orbit_core::composition::from_roots(&self.home.join(".orbit"), &self.work.join(".orbit"))
+            .unwrap()
     }
 
     fn db(&self) -> Connection {

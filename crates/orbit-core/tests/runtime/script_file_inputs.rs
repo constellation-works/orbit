@@ -83,7 +83,7 @@ printf '{{"brief":"%s","page":"%s","nested":"%s","ref":"%s","file_write":"%s","d
         ),
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     runtime
         .grant_script(
             "check",

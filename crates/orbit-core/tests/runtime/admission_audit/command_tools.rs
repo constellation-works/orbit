@@ -454,19 +454,19 @@ fn zero_timeout_is_refused_before_the_command_runs() {
 
 /// Call a tool through the audited MCP dispatch, as an operator session.
 fn audited_exec_refusal(runtime: &OrbitRuntime, input: Value) -> String {
-    let error = runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.command.exec",
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            ToolSessionContext {
-                effective_capabilities: [McpCapability::Operator].into(),
-                ..Default::default()
-            },
-        )
-        .expect_err("a zero deadline cannot be honoured");
+    let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.command.exec",
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .expect_err("a zero deadline cannot be honoured");
     invalid_input_message::<Value>(Err(error))
 }
 
@@ -763,17 +763,17 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
         ..ToolSessionContext::default()
     };
     let dispatch = |runtime: &OrbitRuntime, name: &str| {
-        runtime
-            .execute_tool_command_dispatch_with_session_context(
-                name,
-                json!({}),
-                None,
-                None,
-                ToolEntryPoint::Cli,
-                agent(),
-            )
-            .expect_err("a family:action name is not an executable tool")
-            .to_string()
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            runtime,
+            name,
+            json!({}),
+            None,
+            None,
+            ToolEntryPoint::Cli,
+            agent(),
+        )
+        .expect_err("a family:action name is not an executable tool")
+        .to_string()
     };
 
     // An agent caller copying the family:action spelling gets the family call.
@@ -809,16 +809,16 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
     let observed = run_tool_as_operator(&runtime, "orbit.run", observe_input())
         .expect("an operator observes the stored run through the family call");
     assert_eq!(observed["run_id"], json!(run.run_id), "{observed}");
-    let error = runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.run",
-            observe_input(),
-            None,
-            None,
-            ToolEntryPoint::Cli,
-            agent(),
-        )
-        .expect_err("the operator-only observe action stays refused for agents");
+    let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &runtime,
+        "orbit.run",
+        observe_input(),
+        None,
+        None,
+        ToolEntryPoint::Cli,
+        agent(),
+    )
+    .expect_err("the operator-only observe action stays refused for agents");
     assert!(
         matches!(error, OrbitError::CapabilityDenied(_)),
         "an agent's observe is a typed authorization refusal: {error:?}"
@@ -856,8 +856,9 @@ fn tool_run_keeps_the_generic_refusal_for_unknown_names() {
     let _env = unmanaged_tool_env_guard();
     let (_root, runtime, _repo_root) = test_runtime();
     for name in ["orbit.run:bogus", "orbit.nonexistent:list"] {
-        let error = runtime
-            .execute_tool_command_dispatch_with_session_context(
+        let error =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &runtime,
                 name,
                 json!({}),
                 None,

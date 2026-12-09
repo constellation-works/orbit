@@ -44,9 +44,11 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         ])
         .assert()
         .success();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let mut ids = Vec::new();
     for title in ["heavy candidate", "small candidate", "fitting candidate"] {
         let path = format!("{}.rs", ids.len());
@@ -521,9 +523,11 @@ fn drain_pass_counters_reach_run_show_and_accuracy_limiters_without_writes() {
         return;
     }
     let fixture = Fixture::init();
-    let runtime =
-        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-            .unwrap();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
     let id = "jrun-cli-drain-pass-counters";
     let workspace_id = fixture.workspace_id();
     let now = chrono::Utc::now();

@@ -4,7 +4,7 @@ use orbit_types::workflow::ExperimentActivityOverlay;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::tag_instructions::{TagInstructionExperimentPort, TagInstructionFailure};
+use crate::unit::tag_instruction::{TagInstructionExperimentPort, TagInstructionFailure};
 
 pub(crate) struct TagInstructionPort<'a>(pub(crate) &'a OrbitRuntime);
 

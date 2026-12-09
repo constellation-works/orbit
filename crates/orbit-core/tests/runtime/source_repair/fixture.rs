@@ -293,29 +293,33 @@ impl Fixture {
         let yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr_pipeline\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - {id: worktree, target: 'activity:worktree_setup'}\n    - {id: commit, target: 'activity:git_commit'}\n    - {id: prepare_branch, target: 'activity:pr_prepare'}\n    - {id: sync_base, target: 'activity:git_rebase'}\n    - {id: push, target: 'activity:git_push'}\n    - {id: pr_open, target: 'activity:pr_open'}\n    - {id: resume_candidate, target: 'activity:candidate_resume'}\n    - {id: complete_pr, target: 'activity:pr_complete'}\n";
         std::fs::write(jobs.join("task_pr_pipeline.yaml"), yaml).unwrap();
         crate::fixture_template::seed_store(&global);
-        let runtime = if drained {
-            OrbitRuntime::from_roots_with_binding(
-                &global,
-                &repo.join(".orbit"),
-                WorkspaceRuntimeBinding {
-                    logical_workspace_id: "ws_published".into(),
-                    task_partition_id: "ws_published".into(),
-                    owner_machine_id: None,
-                    checkout_role: None,
-                    repo_root: repo.clone(),
-                    ship_mode: ShipMode::Pr,
-                    base_branch: Some("main".into()),
-                },
-            )
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
-        } else {
-            OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap()
-        }
-        .with_automation_execution_location(Some(ExecutionLocation {
-            machine_id: "hm_fixture".into(),
-            machine_name: None,
-        }));
+        let runtime = orbit_core::runtime::with_automation_execution_location(
+            if drained {
+                orbit_core::runtime::with_host_resource_probe(
+                    orbit_core::composition::from_roots_with_binding(
+                        &global,
+                        &repo.join(".orbit"),
+                        WorkspaceRuntimeBinding {
+                            logical_workspace_id: "ws_published".into(),
+                            task_partition_id: "ws_published".into(),
+                            owner_machine_id: None,
+                            checkout_role: None,
+                            repo_root: repo.clone(),
+                            ship_mode: ShipMode::Pr,
+                            base_branch: Some("main".into()),
+                        },
+                    )
+                    .unwrap(),
+                    crate::dispatch_admission::PressureProbe::calm(),
+                )
+            } else {
+                orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap()
+            },
+            Some(ExecutionLocation {
+                machine_id: "hm_fixture".into(),
+                machine_name: None,
+            }),
+        );
         let task = task::add_task(
             &runtime,
             TaskAddParams {
@@ -530,13 +534,17 @@ impl Fixture {
             1,
         );
         std::fs::write(&config, text).unwrap();
-        self.runtime =
-            OrbitRuntime::from_roots(&self._root.path().join("global"), &self.repo.join(".orbit"))
-                .unwrap()
-                .with_automation_execution_location(Some(ExecutionLocation {
-                    machine_id: "hm_fixture".into(),
-                    machine_name: None,
-                }));
+        self.runtime = orbit_core::runtime::with_automation_execution_location(
+            orbit_core::composition::from_roots(
+                &self._root.path().join("global"),
+                &self.repo.join(".orbit"),
+            )
+            .unwrap(),
+            Some(ExecutionLocation {
+                machine_id: "hm_fixture".into(),
+                machine_name: None,
+            }),
+        );
     }
 
     /// Replace only isolated fixture evidence, including deliberately inconsistent refs.
@@ -665,9 +673,12 @@ impl Fixture {
     }
 
     pub(super) fn inspect(&self) -> Value {
-        self.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", self.request("inspect"))
-            .unwrap()["binding"]
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &self.runtime,
+            "orbit.workflow.run.resume",
+            self.request("inspect"),
+        )
+        .unwrap()["binding"]
             .clone()
     }
 

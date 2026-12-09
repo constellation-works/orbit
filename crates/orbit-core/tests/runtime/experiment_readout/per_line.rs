@@ -28,7 +28,7 @@ fn open_runtime() -> (tempfile::TempDir, OrbitRuntime) {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     (root, runtime)
 }
 

@@ -54,7 +54,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::create_dir_all(lint_source.parent().unwrap()).unwrap();
     std::fs::write(&lint_source, "// lint\n").unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     for (class, token) in NON_REPOSITORY_TOKENS {
         let findings = lint_description(&runtime, &format!("Reads {token} for the task."));
@@ -243,7 +243,7 @@ fn lint_expands_brace_members_before_checking_paths() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "// fixture\n").unwrap();
     }
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     for description in [
         "Edits `crates/x/{a,b}.rs`.",
@@ -293,7 +293,7 @@ fn lint_distinguishes_created_and_example_paths_from_existing_references() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
     for description in [
         "Move `crates/x/source.rs` to `api/runs/{failure,lineage,tasks}.rs`.",

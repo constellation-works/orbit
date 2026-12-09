@@ -1240,7 +1240,6 @@ def get_file(path):
             "module_parts": crate_module_parts(path),
             "suffixes": None,
             "named_path_data": None,
-            "inherent_candidates": None,
         }
         file_cache[path] = entry
     return entry
@@ -1445,186 +1444,6 @@ def run_super_chains_into(args, out, err):
     return 1 if failed else 0
 
 
-def inherent_visibility(toks, i, parts):
-    """The module path an item's `pub` restriction names, or None if private."""
-    while i > 0 and toks[i - 1][0] in ("async", "const", "unsafe"):
-        i -= 1
-    if i > 0 and toks[i - 1][0] == "pub":
-        return []
-    if i > 0 and toks[i - 1][0] == ")":
-        j = i - 1
-        while j > 0 and toks[j][0] != "(":
-            j -= 1
-        if j > 0 and toks[j - 1][0] == "pub":
-            inner = [t for t, _ in toks[j + 1:i - 1] if t != "::"]
-            if inner == ["crate"]:
-                return []
-            if inner == ["super"]:
-                return parts[:-1]
-            if inner[:1] == ["in"]:
-                restriction = inner[1:]
-                if restriction[:1] == ["crate"]:
-                    return restriction[1:]
-                if restriction[:1] == ["self"]:
-                    return parts + restriction[1:]
-                if restriction[:1] == ["super"]:
-                    scope = parts
-                    while restriction[:1] == ["super"]:
-                        scope = scope[:-1]
-                        restriction = restriction[1:]
-                    return scope + restriction
-    return None
-
-
-def qualified_type(toks, end):
-    """The type that the `::` after `toks[end]` qualifies, or None.
-
-    `Type::` and `<Type>::` (or `<path::Type>::`) name the type; `<Type>` is
-    the qualified-self form. A turbofish (`Vec::<T>::`) names `Vec`, not `T`.
-    """
-    if end < 0:
-        return None
-    if toks[end][0] != ">":
-        return toks[end][0]
-    k = end - 1
-    if k < 0 or not identifier.fullmatch(toks[k][0]):
-        return None
-    name = toks[k][0]
-    while k >= 2 and toks[k - 1][0] == "::" and identifier.fullmatch(toks[k - 2][0]):
-        k -= 2
-    if k >= 1 and toks[k - 1][0] == "<" and not (k >= 2 and toks[k - 2][0] == "::"):
-        return name
-    return None
-
-
-def orbit_runtime_methods(top_root, defs_root, def_prefix):
-    key = (top_root, defs_root, def_prefix)
-    cached = orbit_runtime_methods_cache.get(key)
-    if cached is not None:
-        return cached
-    methods = []
-    for path, rel in production_files(top_root, defs_root):
-        parts = [*def_prefix, *rel.with_suffix("").parts]
-        if parts[-1] == "mod":
-            parts.pop()
-        toks = get_file(path)["tokens_split"]
-        i = 0
-        while i < len(toks):
-            t = toks[i][0]
-            j = i + 1
-            if t == "impl":
-                if j + 1 < len(toks) and toks[j][0] == "crate" and toks[j + 1][0] == "::":
-                    j += 2
-                if j + 1 < len(toks) and toks[j][0] == "OrbitRuntime" and toks[j + 1][0] == "{":
-                    depth = 0
-                    k = j + 1
-                    while k < len(toks):
-                        tk = toks[k][0]
-                        if tk == "{":
-                            depth += 1
-                        elif tk == "}":
-                            depth -= 1
-                            if depth == 0:
-                                break
-                        elif tk == "fn" and depth == 1 and k + 1 < len(toks):
-                            scope = inherent_visibility(toks, k, parts)
-                            if scope is not None:
-                                methods.append((toks[k + 1][0], scope))
-                        k += 1
-                    i = k
-            i += 1
-    orbit_runtime_methods_cache[key] = methods
-    return methods
-
-
-def get_inherent_candidates(entry):
-    cached = entry["inherent_candidates"]
-    if cached is not None:
-        return cached
-    toks = entry["tokens_split"]
-    candidates = []
-    for i, (t, start) in enumerate(toks):
-        if i + 1 >= len(toks) or i == 0 or toks[i - 1][0] == "fn":
-            continue
-        nxt = toks[i + 1][0]
-        if nxt != "(" and not (nxt == "::" and i + 2 < len(toks) and toks[i + 2][0] == "<"):
-            continue
-        prev = toks[i - 1][0]
-        if prev != "." and not (prev == "::" and qualified_type(toks, i - 2) in ("OrbitRuntime", "Self")):
-            continue
-        candidates.append((t, start))
-    entry["inherent_candidates"] = candidates
-    return candidates
-
-
-def run_inherent_calls_into(args, out, err):
-    app = pathlib.Path(args[0])
-    module = args[1]
-    upper = args[2].split("|")
-    allowed = re.compile(args[3]) if len(args) > 3 and args[3] else None
-    exempt = [p for p in (args[4].split("|") if len(args) > 4 and args[4] else [])]
-    defs_root = pathlib.Path(args[5]) if len(args) > 5 and args[5] else app
-    crate_src = None
-    for parent in (defs_root, *defs_root.parents):
-        if parent == repo_root_path or not parent.is_relative_to(repo_root_path):
-            break
-        if parent.name == "src":
-            crate_src = parent
-            break
-    def_prefix = tuple(defs_root.relative_to(crate_src).parts) if crate_src else tuple(
-        defs_root.relative_to(app.parent).parts
-    )
-    scopes_by_name = {}
-    for top in upper:
-        top_root = defs_root / top
-        if not top_root.exists() and top != "" and (defs_root / f"{top}.rs").is_file():
-            top_root = defs_root / f"{top}.rs"
-        if not top_root.exists():
-            missing = defs_root / top if top else defs_root
-            print(f"dependency scan path missing: {missing}", file=err)
-            return 1
-        for fn_name, scope in orbit_runtime_methods(top_root, defs_root, def_prefix):
-            scopes_by_name.setdefault(fn_name, []).append(scope)
-    scan_root = app / module
-    if not scan_root.exists():
-        alt = scan_root.with_name(scan_root.name + ".rs") if scan_root.suffix == "" else None
-        if alt is not None and alt.is_file():
-            scan_root = alt
-        else:
-            print(f"dependency scan path missing: {app / module}", file=err)
-            return 1
-    failed = False
-    for path, rel in production_files(scan_root, app):
-        if any(str(rel).startswith(e) for e in exempt):
-            continue
-        entry = get_file(path)
-        lower_path = list(entry["module_parts"]) if entry["module_parts"] is not None else None
-        if lower_path is None:
-            lower_path = [app.name, *rel.with_suffix("").parts]
-            if lower_path[-1:] == ["mod"]:
-                lower_path.pop()
-        elif lower_path[-1:] in (["lib"], ["main"]):
-            lower_path.pop()
-        names = {
-            name for name, scopes in scopes_by_name.items()
-            if any(lower_path[:len(scope)] == scope for scope in scopes)
-        }
-        if not names:
-            continue
-        source = entry["source"]
-        lines = entry["lines"]
-        for t, start in get_inherent_candidates(entry):
-            if t not in names:
-                continue
-            number = source.count("\n", 0, start) + 1
-            hit = f"{rel}:{number}:{lines[number - 1]}"
-            if allowed and allowed.search(hit):
-                continue
-            print(f"{path}:{number}:{lines[number - 1]}", file=out)
-            failed = True
-    return 1 if failed else 0
-
-
 def raw_segment_name(token_text):
     return token_text.removeprefix("r#")
 
@@ -1708,7 +1527,6 @@ def run_module_paths_into(args, out, err):
 
 HANDLERS = {
     "super_chains_into": run_super_chains_into,
-    "inherent_calls_into": run_inherent_calls_into,
     "module_paths_into": run_module_paths_into,
 }
 
@@ -1795,36 +1613,22 @@ worker_call() {
   return "$rc"
 }
 
-# Within the application layer [ORB-17924]: constants and DTOs that several
-# modules share live in `application::contracts`, which imports none of the
-# application modules; `task` reaches the state scheduler only through its
-# `TaskAutomationPort`, and `job` reaches review admission only through its
-# `ReviewAdmissionHook`. Grouped `use crate::application::{…}` trees count too.
-app_src="$repo_root/crates/orbit-core/src/application"
-app_modules='task|task_bundle|automation|review|distributed|admission|workspace_auto|backlog_forecast|pull_drain|sweep_filing'
-contracts_higher="${app_modules/|pull_drain/}"
-
-# Print every `super::` path or use-tree in production code under application module
-# `$2` that climbs out of it to `application`, or past it to the crate root and back
-# down through `application`, and names one of the `|`-separated modules `$3`; exit
-# nonzero when one is found. With `$4` set to `crate-root`, `$1` is any layer under
+# Print every `super::` path or use-tree in production code under module `$2`
+# of the directory `$1` that climbs out of it and names one of the
+# `|`-separated modules `$3`; exit nonzero when one is found. With `$4` set to `crate-root`, `$1` is any layer under
 # the crate source and the modules are crate-root modules: a `super::` chain counts
 # when it climbs out to the crate root, and a `crate::` path or use-tree counts too
-# [ORB-22005]. Without it, `$1` is the application layer: a `super::` chain counts
-# when it climbs to `application`, and an absolute `crate::application::<module>`
-# path or use-tree counts too, however it is grouped (`use crate::{X,
-# application::<module>::Y}` or a nested `use crate::application::{a::{B},
-# <module>::C}`).
+# [ORB-22005]. Without it, `$1` is a layer directory: a `super::` chain counts
+# when it climbs to that layer, and an absolute `crate::<layer>::<module>`
+# path or use-tree counts too, however it is grouped.
 # With `$4` set to `named-path`, match the `|`-separated path prefixes `$3`
 # anywhere in code, including grouped trees, while preserving comments and
 # literals as non-dependencies. A single name matches that identifier alone.
 # In every mode a leading `super::` chain is resolved from the lexical module:
 # the file's path plus each enclosing inline `mod`. Two `super` segments
-# inside `mod nested` in `application/probe.rs` land on `application`, so
-# they do not match `crate::adapter`. The same chain at file depth, or one
-# more `super` inside that module, does. Likewise `super::super::tag_instructions` inside
-# `mod nested` in `application/task_bundle/probe.rs` stays within `application::task_bundle`, a
-# local path, while one more `super` there names `application::tag_instructions`.
+# inside `mod nested` in `unit/probe.rs` land on `unit`, so they do not match
+# `crate::adapter`. The same chain at file depth, or one more `super` inside
+# that module, does.
 # With `$5` set to `include-tests`, also scan sibling test modules.
 super_chains_into() {
   worker_call super_chains_into "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}"
@@ -1836,31 +1640,6 @@ super_chains_into() {
 # owner allowed to join resolved config, bootstrap, runtime construction, and
 # adapter registration.
 # Grouped `use crate::{adapter::…}` trees count as an import too.
-if ! super_chains_into "$repo_root/crates/orbit-core/src/application" "" 'crate::adapter' named-path; then
-  echo "forbidden orbit-core application-to-adapter import"
-  fail=1
-fi
-
-# Resolve relative use trees at each file's module depth: grouped and multiline
-# imports into higher modules count, while imports within contracts stay legal.
-if dependency_matches -n "crate::application::(${contracts_higher})\\b" \
-  "$app_src/contracts" -g '*.rs' ||
-  dependency_matches -n -U "crate::application::\\{[^}]*\\b(${contracts_higher})\\b" \
-    "$app_src/contracts" -g '*.rs' ||
-  ! super_chains_into "$app_src" contracts "$contracts_higher"; then
-  echo "orbit-core application contracts must not import the application modules"
-  fail=1
-fi
-if ! super_chains_into "$app_src" contracts 'crate::app::automation|crate::app::run|crate::app::task' named-path; then
-  echo "orbit-core application contracts must not name app::automation, app::run or app::task"
-  fail=1
-fi
-# [ORB-22623] Schedule display state keeps contracts below app::auto_task.
-if ! super_chains_into "$app_src" contracts 'crate::app::auto_task' named-path include-tests; then
-  echo "orbit-core application contracts must not name app::auto_task"
-  fail=1
-fi
-
 # Config path primitives are below alias and operation, which must not
 # depend on layered admission. The leaf may only use TOML and std.
 config_src="$repo_root/crates/orbit-config/src"
@@ -1959,58 +1738,28 @@ if dependency_matches -n '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space
   fail=1
 fi
 
-# Print every call in production code under application module `$2` (outside
-# the `|`-separated path prefixes `$5`, relative to `$1`) to an inherent
-# `OrbitRuntime` method that an `impl OrbitRuntime` block under one of the
-# `|`-separated higher modules `$3` defines with a visibility that reaches
-# `$2`; exit nonzero when one is found. The names are derived, so a new
-# inherent method is covered without being listed. A call whose
-# `<path>:<line>:<text>` matches the regex `$4` is a named exact-line
-# allowance for a same-named method on another type (a store read).
-# `$6` (default `$1`) is the directory `$3` is relative to, when the defining
-# modules are not application modules: `$3` empty means all of it [ORB-22004].
-# An entry of `$3` may name one source file rather than a module directory, and
-# `$1` may be another layer under the crate source [ORB-22005].
-inherent_calls_into() {
-  worker_call inherent_calls_into "$1" "$2" "$3" "$4" "$5" "${6:-}"
-}
-
-# [ORB-22004] The `crate::adapter` grep above cannot see an inherent `OrbitRuntime`
-# method, which carries no import. The adapter defines those on `impl OrbitRuntime`
-# blocks; application reaches them only through the ports the adapter implements
-# (`ToolInvocationPort`, `PullTransportPort`). The names are derived from the
-# adapter's blocks, so a new adapter method is covered without being listed.
-if ! inherent_calls_into "$app_src" "" "" '' '' "$repo_root/crates/orbit-core/src/adapter"; then
-  echo "orbit-core application must not call inherent OrbitRuntime methods defined under adapter; reach them through an application-owned port [ORB-22004]"
+# [ORB-22005] Composition is the only joiner, so the adapter names neither
+# bootstrap nor composition. Their operations are functions, reachable only by
+# the paths this check refuses.
+core_src="$repo_root/crates/orbit-core/src"
+if ! super_chains_into "$core_src/adapter" "" 'bootstrap|composition' crate-root; then
+  echo "orbit-core adapter must not name bootstrap or composition; reach them through an app-owned port [ORB-22005]"
   fail=1
 fi
 
-# [ORB-22005] Composition is the only joiner, and `bootstrap -> application`
-# stays because bootstrap seeds through application-owned definitions, so
-# neither application nor the adapter may name bootstrap or composition or call
-# an inherent `OrbitRuntime` method either defines. Request-time task bundle
-# operations live in `application::task_bundle`, which the adapter calls
-# directly [ORB-24534].
-# The names are derived from the `impl OrbitRuntime` blocks under `composition/`
-# and under `bootstrap/`. Exact lines allowed: the `#[cfg(test)]` fixture that
-# opens a runtime.
-core_src="$repo_root/crates/orbit-core/src"
-joiner_upcall_allowed='^test_support\.rs:[0-9]+:.*OrbitRuntime::from_roots\('
-for layer in application adapter; do
-  if ! super_chains_into "$core_src/$layer" "" 'bootstrap|composition' crate-root ||
-    ! inherent_calls_into "$core_src/$layer" "" 'composition|bootstrap' \
-      "$joiner_upcall_allowed" '' "$core_src"; then
-    echo "orbit-core ${layer} must not name bootstrap or composition or call their inherent OrbitRuntime methods; reach them through an application-owned port [ORB-22005]"
+# Units and migrations sit below the adapter and the joiners: they name none
+# of them and reach them only through a port the lower module owns.
+for layer in unit migrate; do
+  if ! super_chains_into "$core_src/$layer" "" 'adapter|bootstrap|composition' crate-root; then
+    echo "orbit-core ${layer} must not name adapter, bootstrap or composition; reach them through a port the ${layer} module owns"
     fail=1
   fi
 done
 
-# Runtime is the lowest core layer. It must not name higher layers or call
-# their inherent runtime methods.
-if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|composition|unit' crate-root ||
-  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation|crate::app::run|crate::app::task' named-path ||
-  ! inherent_calls_into "$core_src/runtime" "" 'application|adapter|app/run' '' '' "$core_src"; then
-  echo "orbit-core runtime must not name higher layers, including app::run and app::task, or call application, adapter or app::run inherent OrbitRuntime methods"
+# Runtime is the lowest core layer. It must not name a higher layer.
+if ! super_chains_into "$core_src/runtime" "" 'adapter|bootstrap|composition|migrate|unit' crate-root ||
+  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation|crate::app::run|crate::app::task' named-path; then
+  echo "orbit-core runtime must not name higher layers, including app::run and app::task"
   fail=1
 fi
 
@@ -2031,7 +1780,7 @@ done
 
 # [ORB-31629] The host and doctor apps name the browser kit through `orbit-exec`.
 # `crate::bootstrap::browser_kit` is a `test-support` fixture alias, so a production
-# path through it is the reversed `application -> bootstrap` edge. Only that path is
+# path through it is the reversed `app -> bootstrap` edge. Only that path is
 # checked here: their other `crate::bootstrap` and `crate::composition` imports are
 # outside this change.
 for kit_app in host doctor; do
@@ -2051,12 +1800,11 @@ if ! super_chains_into "$core_src" "app/skill" 'crate::bootstrap' named-path; th
   fail=1
 fi
 
-# These moved application subjects still reach adapters or the joiners only
-# through application-owned ports.
+# These apps and units reach adapters or the joiners only through ports they
+# own.
 for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run "${task_flows[@]}"; do
-  if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
-    ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '^app/run/lock_holders\.rs:[0-9]+:.*runtime\.run_tool\("orbit\.task\.locks",' '' "$core_src"; then
-    echo "orbit-core ${moved_subject//\//::} must reach adapters, bootstrap and composition through application-owned ports"
+  if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path; then
+    echo "orbit-core ${moved_subject//\//::} must reach adapters, bootstrap and composition through ports it owns"
     fail=1
   fi
 done
@@ -2065,9 +1813,8 @@ done
 # `Source` Git reader only through `task::TaskAutomationPort` and
 # `task::SourceGit`, with no allowlist. The scheduler lives in
 # `app::automation`, which implements the port on `TaskPort` bound in
-# `app::port`; a path naming `app::automation` is the reintroduced edge. A call
-# to an inherent `OrbitRuntime` method that automation defines is the same
-# edge by name [ORB-22035]. The task flow loop below checks both.
+# `app::port`; a path naming `app::automation` is the reintroduced edge
+# [ORB-22035]. The task flow loop below checks it.
 
 # [ORB-17936] `task` is the lowest of the ten modules above contracts. It
 # reaches `job`, `app::review`, `unit::distributed`,
@@ -2078,10 +1825,9 @@ done
 # bound in `app::port`. The lower-module guard below refuses any
 # `app::review` path. Task never names `unit::distributed` or
 # `unit::pull_drain`; the higher-unit path guard below rejects them. A
-# path, a grouped tree, a `super::` chain that climbs out of `task` into one of
-# them, or a call to an inherent method they define is a reintroduced edge
-# [ORB-17972], [ORB-22003]. The names are derived from their
-# `impl OrbitRuntime` blocks, so port methods use distinct names. `tag_instructions` sits outside the module order but above `task`
+# path, a grouped tree or a `super::` chain that climbs out of `task` into one
+# of them is a reintroduced edge [ORB-17972], [ORB-22003]. `tag_instruction`
+# sits outside the module order but above `task`
 # [ORB-22289]: task reads commit-pinned files through its own
 # `task::base_revision`, never through it. `unit::backlog_forecast` is
 # above `unit::workspace_auto` and task has no port to it [ORB-22287]; it is
@@ -2123,31 +1869,26 @@ done
 # into the adapter for the tool host's task parsers and JSON projections, the
 # hub registry executor and the shell attention wait. Those now live in `app/`
 # (`app/task/{input,json}.rs`, `app/workspace/register/hub_registry.rs`,
-# `app/attention/wait.rs`), so none of the four may import `adapter` or call an
-# inherent `OrbitRuntime` method the adapter defines.
+# `app/attention/wait.rs`), so none of the four may import `adapter`.
 for adapter_free_app in task auto_task workspace attention; do
   if [[ ! -d "$core_src/app/$adapter_free_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$adapter_free_app" >&2
     exit 1
   fi
-  if ! super_chains_into "$core_src/app" "$adapter_free_app" 'crate::adapter' named-path ||
-    ! inherent_calls_into "$core_src/app" "$adapter_free_app" 'adapter' '' '' "$core_src"; then
-    echo "orbit-core app::${adapter_free_app} must not import adapter or call its inherent OrbitRuntime methods"
+  if ! super_chains_into "$core_src/app" "$adapter_free_app" 'crate::adapter' named-path; then
+    echo "orbit-core app::${adapter_free_app} must not import adapter"
     fail=1
   fi
 done
 
 # Task flows keep the lower-module rules: none names a module above task,
 # whether `tag_instructions`, `app::automation`, `app::run`, `app::agent`,
-# `app::codebase`, `app::resident`, `app::notice` or `app::search`, or calls an inherent method that
-# `tag_instructions`, `app::automation` or `app::review` defines. The adjacent
+# `app::codebase`, `app::resident`, `app::notice` or `app::search`. The adjacent
 # surface dispatch files may name higher apps.
-task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|app::notice|app::search'
+task_flow_higher='crate::unit::tag_instruction|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|app::notice|app::search'
 for task_flow in "${task_flows[@]}"; do
-  if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path ||
-    ! inherent_calls_into "$core_src" "$task_flow" \
-      'application/tag_instructions|app/automation|app/review' '' '' "$core_src"; then
-    echo "orbit-core ${task_flow//\//::} must reach the apps above task through task's ports bound in app::port, must not name tag_instructions, and must not call their inherent methods"
+  if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path; then
+    echo "orbit-core ${task_flow//\//::} must reach the apps above task through task's ports bound in app::port, and must not name tag_instructions"
     fail=1
   fi
 done
@@ -2197,27 +1938,24 @@ done
 # the lower-module guard below refuses any `app::review` path. The job name
 # and filing tags
 # it shares with `review` and `sweep_filing` are contracts. A path, a grouped
-# tree, a `super::` chain out of `job` into any of them, or a call to an
-# inherent method they define (derived from their `impl OrbitRuntime`
-# blocks [ORB-22003]) is a reintroduced edge. Their free functions are
-# reachable only by the paths these checks refuse. `app::experiment` sits above
+# tree or a `super::` chain out of `job` into any of them is a reintroduced
+# edge [ORB-22003]. Their functions are reachable only by the paths these
+# checks refuse. `app::experiment` sits above
 # `job` [ORB-23015]: crew admission, fresh claim routing, claimed-leaf crew
 # installation and claimed-leaf capture validation reach it through
 # `CrewPoolExperimentPort` and `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
 for job_consumer in unit/crew_pool app/run; do
-  if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
-    ! inherent_calls_into "$core_src" "$job_consumer" app/automation '' '' ||
-    ! super_chains_into "$core_src" "$job_consumer" 'crate::app::automation' named-path; then
+  if ! super_chains_into "$core_src" "$job_consumer" 'crate::app::automation' named-path; then
     echo "orbit-core ${job_consumer//\//::} must reach review and automation through job ports"
     fail=1
   fi
 done
 
-# Lower application modules reach `app::review` only through the ports they
+# Lower modules reach `app::review` only through the ports they
 # own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
 # `app::review` implements on adapters bound in app::port.
-for lower_module in application/contracts "${task_flows[@]}" unit/crew_pool app/run; do
+for lower_module in "${task_flows[@]}" unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::app::review' named-path; then
     echo "orbit-core ${lower_module//\//::} must not name app::review; use lower-owned ports bound in app::port"
     fail=1
@@ -2241,38 +1979,27 @@ fi
 # backlog listing takes the live leaves' tasks through
 # `task::TaskWorkspaceAutoPort`. The distributed mutation gate is a contract.
 # A path, a grouped tree, a `super::` chain into a higher module, or a call
-# to the inherent methods and functions those ports wrap is a reintroduced
-# edge.
+# to the functions those ports wrap is a reintroduced edge.
 
-# Fail when production code under application module `$1` names one of the
-# `|`-separated higher application modules `$2` (empty for none) or calls one
-# of the `|`-separated inherent methods and functions `$3` (empty for none).
-# The higher-unit path guard below checks `unit::distributed`.
+# Fail when production code under module `$1` calls one of the `|`-separated
+# functions `$2` those ports wrap.
 guard_upper_layer() {
-  local module="$1" higher="$2" calls="$3" source_root="${4:-$app_src}"
-  if { [[ -n "$higher" ]] && dependency_matches -n "crate::application::(${higher})\\b" \
-    "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
-    { [[ -n "$higher" ]] && dependency_matches -n -U "crate::application::\\{[^}]*\\b(${higher})\\b" \
-      "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
-    { [[ -n "$calls" ]] && dependency_matches -n "\\b(${calls})\\s*(::<[^>]*>)?\\s*\\(" \
-      "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
-    { [[ -n "$higher" ]] && ! super_chains_into "$source_root" "$module" "$higher"; }; then
-    echo "orbit-core ${module} must reach ${higher:+${higher//|/, }, }unit::distributed only through ports the lower module owns"
+  local module="$1" calls="$2"
+  if dependency_matches -n "\\b(${calls})\\s*(::<[^>]*>)?\\s*\\(" \
+    "$core_src/$module" -g '*.rs' -g '!**/tests/**'; then
+    echo "orbit-core ${module} must reach unit::distributed only through ports the lower module owns"
     fail=1
   fi
 }
-guard_upper_layer app/automation '' \
-  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_claims' \
-  "$core_src"
-guard_upper_layer app/review '' \
-  'admission_claims|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
-  "$core_src"
+guard_upper_layer app/automation \
+  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_claims'
+guard_upper_layer app/review \
+  'admission_claims|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id'
 
 # The moved pull drain still reaches the adapter through PullTransportPort and
 # takes its runtime from its caller.
-if ! super_chains_into "$core_src" unit/pull_drain 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
-  ! inherent_calls_into "$core_src" unit/pull_drain 'adapter|bootstrap|composition' '' ''; then
-  echo "orbit-core unit::pull_drain must not name adapter, bootstrap or composition or call their inherent OrbitRuntime methods"
+if ! super_chains_into "$core_src" unit/pull_drain 'crate::adapter|crate::bootstrap|crate::composition' named-path; then
+  echo "orbit-core unit::pull_drain must not name adapter, bootstrap or composition"
   fail=1
 fi
 
@@ -2283,12 +2010,12 @@ if ! super_chains_into "$core_src" unit/distributed 'crate::unit::pull_drain|cra
   fail=1
 fi
 
-# Only the lower-owned ports reach the moved units from application code.
+# Only the lower-owned ports reach the higher units from the lower modules.
 # The drain, pull settlement and admission adapters are bound in app::port.
 # Existing run commands query or dispatch the higher drain units directly.
 # The app root also re-exports the distributed command types for surfaces.
 run_drain_commands='app/run/dashboard.rs|app/run/dashboard_drain.rs|app/run/drain.rs|app/run/inspection.rs|app/run/mod.rs|app/run/read.rs|app/run/show.rs|app/run/submission.rs'
-for lower_module in application/contracts "${task_flows[@]}" unit/crew_pool app/run; do
+for lower_module in "${task_flows[@]}" unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path '' "$run_drain_commands"; then
     echo "orbit-core ${lower_module//\//::} must reach higher units through ports the lower module owns"
     fail=1
@@ -2303,7 +2030,7 @@ fi
 
 # Crew pools sit between task and run. Task still reaches crew selection
 # through TaskJobPort, whose job adapter delegates to unit::crew_pool.
-for lower_module in application/contracts "${task_flows[@]}"; do
+for lower_module in "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::crew_pool' named-path; then
     echo "orbit-core ${lower_module//\//::} must not name unit::crew_pool; task uses TaskJobPort"
     fail=1
@@ -2374,14 +2101,13 @@ fi
 # app::experiment reads tasks, runs, claim receipts, tag instructions and agent
 # facts. Lower modules that need experiment operations use their own ports
 # bound in app::port. Agent facts have no dependency on experiment.
-if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
-  ! inherent_calls_into "$core_src/app" experiment 'adapter|bootstrap|composition' '' '' "$core_src"; then
-  echo "orbit-core app::experiment must not name adapter, bootstrap or composition or call their inherent OrbitRuntime methods"
+if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstrap|crate::composition' named-path; then
+  echo "orbit-core app::experiment must not name adapter, bootstrap or composition"
   fail=1
 fi
 
 experiment_path='crate::app::experiment'
-for experiment_consumer in "${task_flows[@]}" application/tag_instructions.rs unit/crew_pool unit/distributed app/run; do
+for experiment_consumer in "${task_flows[@]}" unit/tag_instruction.rs unit/crew_pool unit/distributed app/run; do
   if ! super_chains_into "$core_src" "$experiment_consumer" "$experiment_path" named-path '' app/run/dashboard.rs; then
     echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
@@ -2427,10 +2153,6 @@ if [[ ! -d "$core_src/app/routine" ]]; then
   echo "dependency scan path missing: $core_src/app/routine" >&2
   fail=1
 fi
-if ! super_chains_into "$app_src" contracts 'crate::app::routine' named-path include-tests; then
-  echo "orbit-core contracts must not name app::routine; use lower-owned contracts"
-  fail=1
-fi
 if ! super_chains_into "$core_src/app" automation 'crate::app::routine' named-path; then
   echo "orbit-core app::automation must not name app::routine; use lower-owned contracts"
   fail=1
@@ -2444,19 +2166,23 @@ if ! super_chains_into "$core_src/app" resident 'crate::app::routine' named-path
   fail=1
 fi
 
-# [ORB-31022] The declared app order (docs/architecture/orbit-core.md, App
-# order) lists the apps each app and frame module names. Production code names
-# only those, and a row lists none it no longer names; a missing page, section
-# or app directory fails closed. A listed edge that points up the order stays
-# allowed and is counted by check-architecture-ratchet.py; the targeted
-# prohibitions above still apply.
-app_order_status=0
-app_order_output="$(python3 "$repo_root/scripts/app_order.py" check-names --root "$repo_root")" ||
-  app_order_status=$?
-if [[ "$app_order_status" -ne 0 ]]; then
-  printf '%s\n' "${app_order_output:-app order: check-names exited $app_order_status}"
-  fail=1
-fi
+# [ORB-31022] The declared order (docs/architecture/orbit-core.md, App order)
+# places every app, frame module and unit, lowest first. It is a plain import
+# rule: production code under one names no app or unit above it, and a leaf
+# app names no app. An operation is a function in its owner's module, so a
+# call into a higher module carries a path this rule reads. The table also
+# lists the apps each app and frame module names: production code names only
+# those, and a row lists none it no longer names. A missing page, section or
+# app directory fails closed. The targeted prohibitions above still apply.
+for app_order_check in check-order check-names; do
+  app_order_status=0
+  app_order_output="$(python3 "$repo_root/scripts/app_order.py" "$app_order_check" --root "$repo_root")" ||
+    app_order_status=$?
+  if [[ "$app_order_status" -ne 0 ]]; then
+    printf '%s\n' "${app_order_output:-app order: $app_order_check exited $app_order_status}"
+    fail=1
+  fi
+done
 
 # Selective-review retirement removed review's risk-model freeze and its
 # codebase dependency. Keep that direction closed: review has no
@@ -2495,17 +2221,6 @@ if dependency_matches -n 'crate::unit::backlog_forecast\b' \
     "$core_src/app/codebase" -g '*.rs' -g '!**/tests/**' ||
   ! super_chains_into "$core_src/app" codebase 'crate::unit::backlog_forecast' named-path; then
   echo "orbit-core app::codebase must not name unit::backlog_forecast"
-  fail=1
-fi
-
-shared_contracts='DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED|PULL_DRAIN_JOB|DrainClaimedLeaf|ClaimedLeafStage|HostProviderHold|ESCALATION_TRIAGE_JOB|FINDING_VERIFICATION_JOB|DrainEntryPoint|PullSettlementEntry|PullSettlementOutcome|SUPERSEDED_BY_SOURCE|PilotFingerprints|review_layer_json|CreationCrewAssignment|CrewCandidate|InspectionPool|PURPOSE_SOURCE_PREFIX|PROVIDER_LIMIT_REASSIGNMENT_PREFIX|auto_task_minted|automatic_crew_source|RetryKey|LOCAL_ROUTE_JOB|CI_FAILURE_TAG|DEPENDABOT_TAG|CODE_SCANNING_TAG|RECONCILIATION_FOLLOW_UP_TAG_PREFIX|PublishedDelivery|PrecedentAssistState|PrecedentAssistOutcomeSource|PrecedentAssistOutcome|PrecedentAssistDemotion|PrecedentAssistEnd|PrecedentAssistEnablement|ClockSettings|DEFAULT_CLOCK_CADENCE_SECONDS|LAUNCHD_LABEL|SYSTEMD_UNIT|load_clock_settings|save_clock_settings|ScheduleDisplayState'
-if dependency_matches -n "\\b(const|enum|struct|fn) (${shared_contracts})\\b" \
-  "$repo_root/crates/orbit-core/src" -g '*.rs' -g "!**/application/contracts/**" ||
-  dependency_matches -n "\\b(${app_modules})(::[a-z_]+)*::(${shared_contracts})\\b" \
-    "$repo_root/crates" -g '*.rs' ||
-  dependency_matches -n -U "\\b(${app_modules})(::[a-z_]+)*::\\{[^}]*\\b(${shared_contracts})\\b" \
-    "$repo_root/crates" -g '*.rs'; then
-  echo "shared application contracts are defined and imported only at application::contracts"
   fail=1
 fi
 
@@ -2615,9 +2330,7 @@ done
 
 for retired_path in \
   "$repo_root/crates/orbit-core/src/command" \
-  "$core_src/application/review" \
-  "$core_src/application/automation" \
-  "$core_src/application/job" \
+  "$core_src/application" \
   "$repo_root/crates/orbit-runtime/src/orbit_tool_host" \
   "$repo_root/crates/orbit-runtime/src/engine/runtime_host.rs"; do
   if [[ -e "$retired_path" ]]; then

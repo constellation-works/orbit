@@ -26,9 +26,9 @@ use serde_json::json;
 use super::TaskRecordUpdateParams;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::FINDING_VERIFICATION_JOB;
+use crate::app::task::InspectionPool;
 use crate::app::task::{TaskCrewPoolPort, TaskRecords};
-use crate::application::contracts::FINDING_VERIFICATION_JOB;
-use crate::application::contracts::InspectionPool;
 
 /// The actor every verdict write is attributed to.
 pub(crate) const FINDING_VERIFICATION_ACTOR: &str = "finding-verification";

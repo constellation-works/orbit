@@ -171,15 +171,14 @@ fn desktop_reviews_current_native_publication_after_discard() {
     }
     published_owner::save_run(&f, &f.source);
     // The same stored run is not authority for a task bound to another host.
-    let other_host = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f.runtime.global_root(),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_other".into(),
-        machine_name: None,
-    }));
+    let other_host = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f.runtime.global_root(), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_other".into(),
+            machine_name: None,
+        }),
+    );
     let foreign = task::desktop_task_snapshot(&other_host, &f.task, &operator()).unwrap();
     assert!(foreign.reviewed_head.is_none(), "{foreign:?}");
     assert!(!foreign.actions.complete.enabled);
@@ -338,15 +337,14 @@ fn same_pr_task_link_uses_authenticated_target() {
         std::fs::read_to_string(&config).unwrap()
     );
     std::fs::write(&config, configured).unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f.runtime.global_root(),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f.runtime.global_root(), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
@@ -380,13 +378,12 @@ fn same_pr_task_link_uses_authenticated_target() {
         upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text("pr-sections.json", r#"{"sections":{"Rollback":"Revert this bounded change."}}"#)],
         ..Default::default()
     }, None, Some("codex".into())).unwrap();
-    let admitted = f
-        .runtime
-        .run_tool_as_human(
-            "orbit.workflow.run.resume",
-            published_owner::rework_request(&f),
-        )
-        .unwrap();
+    let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        published_owner::rework_request(&f),
+    )
+    .unwrap();
     let run_id = admitted["run_id"].as_str().unwrap();
     super::generations::publish_and_stop(&f, run_id, 1, false);
     let refreshed = std::fs::read_to_string(f._root.path().join("pr-body")).unwrap();

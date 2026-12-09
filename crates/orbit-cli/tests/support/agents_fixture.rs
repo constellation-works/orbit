@@ -49,9 +49,10 @@ impl AgentsFixture {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, &workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("agents-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap(),
+            ActorIdentity::human("agents-fixture"),
+        );
         let workspace = runtime.workspace_id().unwrap();
         Self {
             fixture,
@@ -67,7 +68,7 @@ impl AgentsFixture {
                 .iter()
                 .copied(),
         );
-        OrbitRuntime::from_roots(&self.fixture.root, &self.workspace_root).unwrap()
+        orbit_core::composition::from_roots(&self.fixture.root, &self.workspace_root).unwrap()
     }
 
     pub(crate) fn add_task(&self, seed: &SeedRun<'_>) -> String {

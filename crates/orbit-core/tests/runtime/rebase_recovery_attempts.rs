@@ -44,7 +44,7 @@ fn fixture() -> Fixture {
     let repo = root.path().join("repo");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
@@ -180,7 +180,7 @@ fn a_resumed_run_certifies_its_second_recovery_of_one_step_scenario() {
 
     // Authority outlives the process.
     let restarted =
-        OrbitRuntime::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
+        orbit_core::composition::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
     assert!(
         orbit_core::test_support::EngineHost::new(&restarted)
             .verify_rebase_recovery(&fixture.run, STEP, &recovery_b)
@@ -278,7 +278,7 @@ fn the_host_reports_each_reserved_attempt_and_certifies_a_chase_as_the_newest_sc
     assert_eq!(reserved(&fixture.runtime, STEP), expected);
     assert!(reserved(&fixture.runtime, "complete_pr").is_empty());
     let restarted =
-        OrbitRuntime::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
+        orbit_core::composition::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
     assert_eq!(reserved(&restarted, STEP), expected);
 }
 
@@ -368,7 +368,7 @@ fn fresh_preparation_certificates_bind_all_observations_across_restart_scenario(
         }),
     );
     let restarted =
-        OrbitRuntime::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
+        orbit_core::composition::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
     assert!(
         orbit_core::test_support::EngineHost::new(&restarted)
             .verify_rebase_recovery(&fixture.run, "prepare_branch", &initial)

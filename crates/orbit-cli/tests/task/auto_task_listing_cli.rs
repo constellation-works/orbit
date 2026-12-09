@@ -111,9 +111,12 @@ fn listing_reports_last_fire_outcomes_from_scheduler_cursors() {
     )
     .unwrap();
 
-    let rows = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let fired = named(&rows, "fired");
     assert_eq!(
         fired["last_fire"],
@@ -203,9 +206,12 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     )
     .unwrap();
 
-    let rows = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     assert!(
         named(&rows, CONSUMER)["last_fire"].is_null(),
         "a delivery definition that has not fired ignores its stale time cursor: {rows}"
@@ -279,9 +285,12 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     assert_ne!(minted_id, stale_task.id.to_string());
     let minted = task::get_task(&runtime, &minted_id).unwrap();
 
-    let rows = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let consumer = named(&rows, CONSUMER);
     assert_eq!(
         consumer["last_fire"],
@@ -311,9 +320,12 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     let retry_at = active.retry_after.unwrap();
     assert!(retry_at > now);
     let closed = task::get_task(&runtime, &minted_id).unwrap();
-    let rows = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     assert_eq!(
         named(&rows, CONSUMER)["last_fire"],
         json!({
@@ -340,9 +352,12 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         .unwrap();
     assert_ne!(retry_id, minted_id);
     let retry = task::get_task(&runtime, &retry_id).unwrap();
-    let rows = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let rows = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     assert_eq!(
         named(&rows, CONSUMER)["last_fire"],
         json!({
@@ -404,9 +419,12 @@ fn every_listing_reports_a_delivery_definition_owned_elsewhere_as_skipped() {
     );
 
     let runtime = open_runtime(&fixture);
-    let plain = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let plain = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let listed = named(&plain, CONSUMER);
     assert_eq!(listed["skipped_reason"], reason, "{listed}");
     assert_eq!(listed["effective_enabled"], true, "{listed}");
@@ -495,9 +513,12 @@ fn bounded_listing_marks_unprojectable_rows_unavailable_without_failing() {
     assert!(delivery["next_due"].is_null(), "{delivery}");
     assert!(delivery["skip_reason"].is_null(), "{delivery}");
     // Plain MCP and CLI records read the same effective state and skip decision.
-    let plain = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let plain = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let records = fixture.json(&["auto-task", "list", "--format", "json"]);
     for rows in [&plain, &records] {
         let delivery = named(rows, CONSUMER);
@@ -556,10 +577,13 @@ fn bounded_listing_reports_malformed_definition() {
     assert_eq!(page["load_errors_total"], 1);
     assert_eq!(page["load_errors_truncated"], false);
     assert!(
-        runtime
-            .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-            .unwrap()
-            .is_array()
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &runtime,
+            "orbit.auto_task",
+            json!({"action": "list"})
+        )
+        .unwrap()
+        .is_array()
     );
 
     // More failures than the response budget do not change the catalog page.
@@ -687,9 +711,12 @@ fn listing_profiles_preserve_documents_and_bounded_text() {
             .unwrap(),
         );
     }
-    let plain = runtime
-        .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
-        .unwrap();
+    let plain = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
     let cli = fixture.json(&["auto-task", "list", "--format", "json"]);
     let bounded = bounded(&fixture);
     for definition in definitions {

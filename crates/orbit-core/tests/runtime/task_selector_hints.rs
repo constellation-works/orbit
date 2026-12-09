@@ -14,7 +14,8 @@ fn test_runtime() -> (TempDir, OrbitRuntime, String) {
     let workspace = repo.join(".orbit");
     std::fs::create_dir_all(&global).expect("create global root");
     std::fs::create_dir_all(&workspace).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build test runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("build test runtime");
     (root, runtime, repo.to_string_lossy().into_owned())
 }
 
@@ -33,52 +34,57 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         return;
     }
     let (_root, runtime, workspace) = test_runtime();
-    let added = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Selector hint fixture",
-                "description": "Exercise task selector validation.",
-                "complexity": "low",
-                "workspace": workspace.clone(),
-                "model": "codex"
-            }),
-        )
-        .expect("seed a task through the task API");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Selector hint fixture",
+            "description": "Exercise task selector validation.",
+            "complexity": "low",
+            "workspace": workspace.clone(),
+            "model": "codex"
+        }),
+    )
+    .expect("seed a task through the task API");
     let id = added["id"].as_str().expect("task id");
 
     let final_validation_error = format!(
         "unknown field selector `final_validation_commands`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. Read `final_validation_commands` only from the injected execution envelope as `task.final_validation_commands`; it is absent when empty and is not an `orbit.task.show` field."
     );
-    let shown = invalid_input_message(runtime.run_tool(
+    let shown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["final_validation_commands"], "model": "codex"}),
     ));
     assert_eq!(shown, final_validation_error);
 
-    let listed = invalid_input_message(runtime.run_tool(
+    let listed = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.list",
         json!({"fields": ["final_validation_commands"], "model": "codex"}),
     ));
     assert_eq!(listed, shown, "list uses the same shared selector message");
 
-    let added_with_invalid_projection = invalid_input_message(runtime.run_tool(
-        "orbit.task.add",
-        json!({
-            "title": "Invalid projection",
-            "description": "The invalid selector is rejected before a write.",
-            "complexity": "low",
-            "workspace": workspace.clone(),
-            "fields": ["final_validation_commands"],
-            "model": "codex"
-        }),
-    ));
+    let added_with_invalid_projection =
+        invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Invalid projection",
+                "description": "The invalid selector is rejected before a write.",
+                "complexity": "low",
+                "workspace": workspace.clone(),
+                "fields": ["final_validation_commands"],
+                "model": "codex"
+            }),
+        ));
     assert_eq!(
         added_with_invalid_projection, shown,
         "add uses the same shared selector message"
     );
 
-    let blocked_by = invalid_input_message(runtime.run_tool(
+    let blocked_by = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["blocked_by"], "model": "codex"}),
     ));
@@ -144,7 +150,8 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
     ];
     for (selector, recovery) in selector_hints {
-        let shown = invalid_input_message(runtime.run_tool(
+        let shown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
             "orbit.task.show",
             json!({"id": id, "fields": [selector], "model": "codex"}),
         ));
@@ -178,7 +185,8 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
     ];
     for (selector, recovery) in list_selector_hints {
-        let listed = invalid_input_message(runtime.run_tool(
+        let listed = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
             "orbit.task.list",
             json!({"fields": [selector], "model": "codex"}),
         ));
@@ -197,13 +205,14 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         );
     }
 
-    let tasks_before = runtime
-        .run_tool(
-            "orbit.task.list",
-            json!({"fields": ["id"], "model": "codex"}),
-        )
-        .expect("list tasks before the refused add");
-    let added_with_warnings = invalid_input_message(runtime.run_tool(
+    let tasks_before = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.list",
+        json!({"fields": ["id"], "model": "codex"}),
+    )
+    .expect("list tasks before the refused add");
+    let added_with_warnings = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Warnings projection",
@@ -226,15 +235,16 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             .any(|field| field == "warnings"),
         "warnings stays out of the projection vocabulary"
     );
-    let tasks_after = runtime
-        .run_tool(
-            "orbit.task.list",
-            json!({"fields": ["id"], "model": "codex"}),
-        )
-        .expect("list tasks after the refused add");
+    let tasks_after = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.list",
+        json!({"fields": ["id"], "model": "codex"}),
+    )
+    .expect("list tasks after the refused add");
     assert_eq!(tasks_before, tasks_after, "the refused add creates no task");
 
-    let unknown = invalid_input_message(runtime.run_tool(
+    let unknown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["not_a_task_field"], "model": "codex"}),
     ));
@@ -254,18 +264,18 @@ fn task_write_and_show_refusals_name_valid_values() {
         return;
     }
     let (_root, runtime, workspace) = test_runtime();
-    let added = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({
-                "title": "Value refusal fixture",
-                "description": "Exercise task value validation.",
-                "complexity": "low",
-                "workspace": workspace.clone(),
-                "model": "codex"
-            }),
-        )
-        .expect("seed a task through the task API");
+    let added = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Value refusal fixture",
+            "description": "Exercise task value validation.",
+            "complexity": "low",
+            "workspace": workspace.clone(),
+            "model": "codex"
+        }),
+    )
+    .expect("seed a task through the task API");
     let id = added["id"].as_str().expect("task id");
 
     for (tool, input, valid_values) in [
@@ -304,14 +314,17 @@ fn task_write_and_show_refusals_name_valid_values() {
             "valid complexities: low, medium, hard, xhard",
         ),
     ] {
-        let message = invalid_input_message(runtime.run_tool(tool, input));
+        let message = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+            &runtime, tool, input,
+        ));
         assert!(
             message.contains(valid_values),
             "{tool} refusal must name {valid_values}: {message}"
         );
     }
 
-    let unsupported_view = invalid_input_message(runtime.run_tool(
+    let unsupported_view = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "view": "summary", "model": "codex"}),
     ));

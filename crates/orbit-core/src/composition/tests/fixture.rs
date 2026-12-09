@@ -81,7 +81,7 @@ pub(crate) fn runtime_with_workspace_config(
     if let Some(config_toml) = config_toml {
         std::fs::write(workspace.join("config.toml"), config_toml).expect("write workspace config");
     }
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let repo_root = root.path().join("repo");
     (root, runtime, repo_root)
 }

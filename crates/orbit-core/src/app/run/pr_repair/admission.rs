@@ -24,7 +24,7 @@ use serde_json::json;
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, complexity_crews_key, random_crew_ticket};
 
@@ -417,7 +417,7 @@ pub(crate) fn admit_ci_rerun(
                 &auth,
                 handoff_id,
                 plan,
-                rt.pr_config().ci_infrastructure_retry,
+                crate::runtime::pr_config(rt).ci_infrastructure_retry,
                 now_ms,
             );
     }
@@ -436,7 +436,7 @@ pub(crate) fn admit_ci_rerun(
         let admitted = decide_ci_rerun_with_policy(
             &task::get_task_history(rt, primary)?,
             plan,
-            rt.pr_config().ci_infrastructure_retry,
+            crate::runtime::pr_config(rt).ci_infrastructure_retry,
             now_ms,
         );
         if matches!(admitted, CiRerunAdmission::Reserved) {

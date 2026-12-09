@@ -36,7 +36,7 @@ impl Fixture {
             "[workflow.standing_drain]\nenabled = true\nmax_failed_resubmits = 3\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
@@ -96,9 +96,9 @@ impl Fixture {
             effective_capabilities: [McpCapability::Operator].into(),
             ..Default::default()
         };
-        let response = self
-            .runtime
-            .execute_tool_command_dispatch_with_session_context(
+        let response =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &self.runtime,
                 "orbit.attention",
                 json!({"kind": "drain_breaker_open"}),
                 None,

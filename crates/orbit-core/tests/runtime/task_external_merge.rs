@@ -250,13 +250,12 @@ fn a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_
     );
     fx.merge(54, &live_run, BOT, &fx.base.clone());
     // A manual start beside another claim is refused; settlement must not depend on it.
-    let refused = fx
-        .runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": merged, "status": "in-progress", "model": "codex"}),
-        )
-        .expect_err("a start beside another task's claim is refused");
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.update",
+        json!({"id": merged, "status": "in-progress", "model": "codex"}),
+    )
+    .expect_err("a start beside another task's claim is refused");
     assert!(
         refused
             .to_string()

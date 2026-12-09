@@ -197,7 +197,7 @@ fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, 
             })?;
             // A task that still stores pre-family tool names is rewritten on
             // detection; admission below reads either form [ORB-23552].
-            runtime.heal_task_tool_names(&task);
+            crate::migrate::tool_name::heal_task_tool_names(runtime, &task);
             Ok(task)
         })
         .collect()

@@ -203,7 +203,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         payload["warnings"] = json!(warnings);
     }
     if empty {
-        let unindexed = runtime.unindexed_task_bundle_count()?;
+        let unindexed = crate::migrate::task_bundle::unindexed_task_bundle_count(runtime)?;
         if unindexed > 0 {
             payload["unindexed_bundle_count"] = json!(unindexed);
         }

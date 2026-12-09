@@ -236,13 +236,20 @@ class ArchitectureMapGateTests(unittest.TestCase):
                            ("notice", "//! Tier: composing. Names: task.\n")):
             (app / name).mkdir(exist_ok=True)
             (app / name / "mod.rs").write_text(
-                f"//! The {name} app.\n//!\n{line}\nmod flow;\n", encoding="utf-8")
+                f"//! The {name} app.\n//!\n{line}\nmod flow;\n{self.ENTRY_POINTS}",
+                encoding="utf-8")
         (self.root / "docs/architecture/orbit-core.md").write_text(
             "# orbit-core\n\n## App order\n\n| App | Tier | Names |\n|---|---|---|\n"
             + "".join(f"| `{name}` | {tier} | {names} |\n" for name, tier, names in rows),
             encoding="utf-8",
         )
         return app
+
+    ENTRY_POINTS = (
+        "\npub enum Command {}\n\npub enum Outcome {}\n\n"
+        "pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {\n"
+        "    flow::run(core, command)\n}\n"
+    )
 
     APP_ORDER_ROWS = (
         ("exec", "frame", "—"),
@@ -260,7 +267,49 @@ class ArchitectureMapGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # A long Tier line may wrap onto the next `//!` line.
         (app / "notice/mod.rs").write_text(
-            "//! The notice app.\n//!\n//! Tier: composing.\n//! Names: task.\n", encoding="utf-8")
+            "//! The notice app.\n//!\n//! Tier: composing.\n//! Names: task.\n"
+            + self.ENTRY_POINTS, encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def reject_missing_entry_point(self, declaration, label):
+        app = self.write_app_order(self.APP_ORDER_ROWS)
+        mod_rs = app / "notice/mod.rs"
+        text = mod_rs.read_text(encoding="utf-8")
+        self.assertIn(declaration, text)
+        # A comment that mentions the entry point does not expose it.
+        mod_rs.write_text(text.replace(declaration, f"// {declaration}"), encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"crates/orbit-core/src/app/notice/mod.rs: app `notice` must expose {label}, "
+                      "or be named in ENTRY_POINT_EXEMPT_APPS with its reason", result.stderr)
+        self.assertNotIn("app `task` must expose", result.stderr)
+
+    def test_rejects_app_without_command(self):
+        self.reject_missing_entry_point("pub enum Command {}", "`Command`")
+
+    def test_rejects_app_without_outcome(self):
+        self.reject_missing_entry_point("pub enum Outcome {}", "`Outcome`")
+
+    def test_rejects_app_without_public_exec(self):
+        self.reject_missing_entry_point("pub fn exec(", "a public `exec`")
+        # A crate-private `exec` is not the public entry.
+        app = self.write_app_order(self.APP_ORDER_ROWS)
+        mod_rs = app / "notice/mod.rs"
+        mod_rs.write_text(
+            mod_rs.read_text(encoding="utf-8").replace("pub fn exec(", "pub(crate) fn exec("),
+            encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("app `notice` must expose a public `exec`", result.stderr)
+
+    def test_exempt_app_needs_no_entry_point(self):
+        rows = list(self.APP_ORDER_ROWS)
+        rows.insert(5, ("inventory", "leaf", "—"))
+        app = self.write_app_order(rows)
+        (app / "inventory").mkdir()
+        (app / "inventory/mod.rs").write_text(
+            "//! Tier: leaf. Names: none.\n//!\n//! The inventory app.\n", encoding="utf-8")
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -277,7 +326,8 @@ class ArchitectureMapGateTests(unittest.TestCase):
         rows.insert(6, ("run", "core", "—"))
         app = self.write_app_order(rows)
         (app / "run").mkdir()
-        (app / "run/mod.rs").write_text("//! Run.\n//! Tier: core. Names: none.\n", encoding="utf-8")
+        (app / "run/mod.rs").write_text(
+            "//! Run.\n//! Tier: core. Names: none.\n" + self.ENTRY_POINTS, encoding="utf-8")
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("crates/orbit-core/src/app/notice/mod.rs:3: Tier line differs from its row in "

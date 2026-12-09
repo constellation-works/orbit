@@ -115,7 +115,7 @@ pub(crate) fn classify_workspace_auto_tasks(
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
-    let snapshot = runtime.admission_policy_snapshot();
+    let snapshot = crate::runtime::admission_policy_snapshot(runtime);
     let runtime = &snapshot;
     match admission_pass(runtime, action, input) {
         Ok(output) => Ok(output),

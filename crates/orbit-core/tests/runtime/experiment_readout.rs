@@ -38,7 +38,7 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
     )
     .unwrap();
 
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -204,7 +204,7 @@ fn expired_readout_requires_a_primary_comparison_interval() {
             "[experiments]\nenabled = true\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let actor = ExperimentActor {
             actor: "readout-test".into(),
             reason: None,
@@ -357,7 +357,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -672,7 +672,7 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             "[experiments]\nenabled = true\n",
         )
         .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let actor = ExperimentActor {
             actor: "readout-test".into(),
             reason: None,
@@ -784,7 +784,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -968,7 +968,7 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -1065,7 +1065,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -1197,7 +1197,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -1347,7 +1347,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -1529,7 +1529,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,
@@ -1708,7 +1708,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         "[experiments]\nenabled = true\n",
     )
     .unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let actor = ExperimentActor {
         actor: "readout-test".into(),
         reason: None,

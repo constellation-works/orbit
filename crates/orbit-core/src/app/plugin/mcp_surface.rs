@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use crate::application::store_opener::StoreOpener;
 use crate::runtime::plugin::{build_witness, cache, discovery, grants};
+use crate::unit::store_opener::StoreOpener;
 
 /// One coherent plugin surface, including workspace visibility ownership.
 pub struct HostPluginMcpSurface {

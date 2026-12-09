@@ -967,10 +967,12 @@ pub(crate) fn baselined_delivery_consumer(
         .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
     assert!(roots.shared_root.starts_with(fixture._temp.path()));
-    let runtime = orbit_cmd::test_support::open_resolved_roots(roots)
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap()
-        .with_actor(ActorIdentity::human("fixture"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_cmd::test_support::open_resolved_roots(roots)
+            .map(orbit_core::composition::Opening::into_runtime)
+            .unwrap(),
+        ActorIdentity::human("fixture"),
+    );
     let definition =
         orbit_core::app::auto_task::auto_task_show(&runtime, "fixture-delivery-consumer")
             .unwrap()

@@ -17,7 +17,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use orbit_core::test_support::fixture_core;
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
@@ -70,7 +70,7 @@ fn codebase_file_rollup_rank_runs_on_blocking_pool_on_memo_hit() {
         .expect("constrained runtime");
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(30), async {
-            let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
+            let runtime = Arc::new(orbit_core::composition::in_memory().expect("build runtime"));
             let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
 
             // Cold file-rollup analytics: a scan miss that also locks the miss

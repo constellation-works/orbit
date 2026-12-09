@@ -53,9 +53,7 @@ fn edit_requirements(workspace: &Workspace, task: &Task, field: &str) {
     } else {
         json!(["Changed acceptance criterion."])
     };
-    workspace
-        .runtime
-        .run_tool("orbit.task.update", input)
+    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
         .unwrap();
     let selected = workspace.action("list_backlog_tasks", json!({}));
     assert_eq!(selected["task_ids"], json!([]), "{selected}");
@@ -518,9 +516,7 @@ fn selected_for_repilot(workspace: &Workspace, task: &Task) -> bool {
 fn update_as(workspace: &Workspace, task: &Task, field: &str, value: Value) {
     let mut input = json!({"id": task.id, "model": "codex", "allow_missing_context": true});
     input[field] = value;
-    workspace
-        .runtime
-        .run_tool("orbit.task.update", input)
+    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
         .unwrap();
 }
 
@@ -679,9 +675,9 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
         effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
         ..Default::default()
     };
-    let response = workspace
-        .runtime
-        .execute_tool_command_dispatch_with_session_context(
+    let response =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &workspace.runtime,
             "orbit.attention",
             json!({"kind": ["pilot_warning", "pilot_hold"]}),
             None,

@@ -53,7 +53,7 @@ fn runtime_at_config(root: &Path, config: &str) -> OrbitRuntime {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), config).unwrap();
-    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
 /// The resolved tools of one shipped activity, through its own declared
@@ -217,17 +217,17 @@ fn call(
     input: Value,
     session: &ToolSessionContext,
 ) -> Result<Value, String> {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session.clone(),
-        )
-        .map(|outcome| outcome.value)
-        .map_err(|error| error.to_string())
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        tool,
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session.clone(),
+    )
+    .map(|outcome| outcome.value)
+    .map_err(|error| error.to_string())
 }
 
 fn refused(result: Result<Value, String>, code: &str) {
@@ -531,15 +531,17 @@ fn linked_task_done_closes_the_notice_and_frees_its_key() {
     let runtime = runtime_at(root.path());
     let operator = session(McpCapability::Operator);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
-    let update = |input: Value| runtime.run_tool("orbit.task.update", input).unwrap();
-    let task = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({"title": "Fix shard 2", "description": "Fixture fix.",
+    let update = |input: Value| {
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input).unwrap()
+    };
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({"title": "Fix shard 2", "description": "Fixture fix.",
                    "acceptance_criteria": ["Shard 2 is green."], "complexity": "low",
                    "workspace": workspace, "type": "bug", "model": "codex"}),
-        )
-        .unwrap()["id"]
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -600,14 +602,14 @@ fn updated_task_links_control_notice_closure() {
     let operator = session(McpCapability::Operator);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let add = |title: &str| {
-        runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({"title": title, "description": "Fixture fix.",
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.task.add",
+            json!({"title": title, "description": "Fixture fix.",
             "acceptance_criteria": ["Fixed."], "complexity": "low", "workspace": workspace,
             "type": "bug", "model": "codex"}),
-            )
-            .unwrap()["id"]
+        )
+        .unwrap()["id"]
             .as_str()
             .unwrap()
             .to_string()
@@ -619,7 +621,8 @@ fn updated_task_links_control_notice_closure() {
             json!({"id": task, "status": "in_progress", "model": "codex"}),
             json!({"id": task, "status": "review", "execution_summary": "Fixed.", "model": "codex"}),
         ] {
-            runtime.run_tool("orbit.task.update", input).unwrap();
+            orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input)
+                .unwrap();
         }
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
@@ -850,14 +853,14 @@ fn close_preserves_corroboration_committed_after_close_read() {
     assert_close_kept_corroboration(&shown, &corroborated, &revision);
 
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
-    let task = runtime
-        .run_tool(
-            "orbit.task.add",
-            json!({"title": "Replace the shelf", "description": "Fixture fix.",
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.add",
+        json!({"title": "Replace the shelf", "description": "Fixture fix.",
                    "acceptance_criteria": ["Shelf replaced."], "complexity": "low",
                    "workspace": workspace, "type": "bug", "model": "codex"}),
-        )
-        .unwrap()["id"]
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -878,7 +881,8 @@ fn close_preserves_corroboration_committed_after_close_read() {
         json!({"id": task, "status": "in_progress", "model": "codex"}),
         json!({"id": task, "status": "review", "execution_summary": "Replaced.", "model": "codex"}),
     ] {
-        runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.update", input)
+            .unwrap();
     }
     let seen = Rc::new(RefCell::new(None));
     let seen_hook = Rc::clone(&seen);
@@ -1019,7 +1023,7 @@ fn runtime_at_roots_config(global: &Path, orbit: &Path, config: &str) -> OrbitRu
     std::fs::create_dir_all(global).unwrap();
     std::fs::create_dir_all(orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), config).unwrap();
-    OrbitRuntime::from_roots(global, orbit).unwrap()
+    orbit_core::composition::from_roots(global, orbit).unwrap()
 }
 
 fn attention_notice_config() -> String {
@@ -1113,7 +1117,7 @@ fn attention_lists_notices_under_a_registry_id_that_differs_from_the_store_id() 
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&orbit).unwrap();
         std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-        OrbitRuntime::from_roots_with_binding(
+        orbit_core::composition::from_roots_with_binding(
             &global,
             &orbit,
             orbit_core::runtime::WorkspaceRuntimeBinding {
@@ -1226,15 +1230,17 @@ fn cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick() {
     // Complete the linked task in the other workspace before the notice
     // exists, so no transition writer can materialize the closure.
     let other_root = root.path().join("other-ws").to_string_lossy().into_owned();
-    let update = |input: Value| other.run_tool("orbit.task.update", input).unwrap();
-    let task = other
-        .run_tool(
-            "orbit.task.add",
-            json!({"title": "Fix in other workspace", "description": "Fixture fix.",
+    let update = |input: Value| {
+        orbit_core::adapter::tool_execution::run_tool(&other, "orbit.task.update", input).unwrap()
+    };
+    let task = orbit_core::adapter::tool_execution::run_tool(
+        &other,
+        "orbit.task.add",
+        json!({"title": "Fix in other workspace", "description": "Fixture fix.",
                    "acceptance_criteria": ["Fixed."], "complexity": "low",
                    "workspace": other_root, "type": "bug", "model": "codex"}),
-        )
-        .unwrap()["id"]
+    )
+    .unwrap()["id"]
         .as_str()
         .unwrap()
         .to_string();

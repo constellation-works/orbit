@@ -30,7 +30,7 @@ use super::purpose::{
 use super::task_type::{task_type_pool_route, type_assignment_candidates, type_pool_candidates};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::{CrewCandidate, INSPECTION_CREW_UNAVAILABLE, InspectionPool};
+use crate::app::task::{CrewCandidate, INSPECTION_CREW_UNAVAILABLE, InspectionPool};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
 

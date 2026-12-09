@@ -40,7 +40,7 @@ pub(crate) fn crew_runs_on_host(
 ) -> bool {
     match executor_host_os(&crew.assignment.provider, declared) {
         None => true,
-        Some(hosts) => rt.host_os().is_some_and(|host| hosts.contains(&host)),
+        Some(hosts) => crate::runtime::host_os(rt).is_some_and(|host| hosts.contains(&host)),
     }
 }
 

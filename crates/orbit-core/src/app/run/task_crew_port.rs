@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::TaskPort;
 use crate::app::task::TaskCrewPoolPort;
-use crate::application::contracts::{
+use crate::app::task::{
     AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
 };
 use crate::unit::crew_pool::{

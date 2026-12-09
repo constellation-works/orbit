@@ -94,7 +94,8 @@ fn shared_file_tasks<const N: usize>(fixture: &Fixture, titles: [&str; N]) -> [S
 
 /// Run the `orbit.codebase` tool with `input` and unwrap its payload.
 fn codebase_tool(fixture: &Fixture, input: Value) -> Value {
-    fixture.runtime.run_tool("orbit.codebase", input).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(&fixture.runtime, "orbit.codebase", input)
+        .unwrap()
 }
 
 /// The count of tasks per block cause, an actor-attributed cause as `cause:actor`.
@@ -293,13 +294,12 @@ analytics_test!(
             assert_eq!(request(&waiter)["reserved"], false);
         }
         assert_eq!(request(&leaver)["reserved"], false);
-        fixture
-            .runtime
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": leaver, "status": "archived"}),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.task.update",
+            json!({"id": leaver, "status": "archived"}),
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .run_deterministic(
                 "release_locks",
@@ -322,10 +322,12 @@ analytics_test!(
         };
         let waiter_denials = denied_at(&waiter);
         assert_eq!(waiter_denials.len(), 3);
-        let locks = fixture
-            .runtime
-            .run_tool("orbit.task.locks", json!({}))
-            .unwrap();
+        let locks = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
+            "orbit.task.locks",
+            json!({}),
+        )
+        .unwrap();
         let granted_at = items(&locks["by_reservation"])
             .iter()
             .find(|reservation| reservation["reservation_id"] == admitted["reservation_id"])
@@ -1335,7 +1337,8 @@ analytics_test!(
             json!({"action": "show", "path": "src", "rollup": "dir", "min_support": 1 }),
         );
         assert_eq!(by_dir["path"], "src/");
-        let unknown = fixture.runtime.run_tool(
+        let unknown = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
             "orbit.codebase",
             json!({"action": "show", "path": "src/absent.rs", "min_support": 1 }),
         );
@@ -1702,10 +1705,12 @@ prefixes = ["crates/orbit-store/"]
             if let Some(layer) = layer {
                 query["layer"] = json!(layer);
             }
-            let detail = fixture
-                .runtime
-                .run_tool("orbit.codebase.show", query.clone())
-                .unwrap();
+            let detail = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.codebase.show",
+                query.clone(),
+            )
+            .unwrap();
             let trace: Vec<Value> = fs::read_to_string(&trace_path)
                 .unwrap()
                 .lines()
@@ -1732,10 +1737,12 @@ prefixes = ["crates/orbit-store/"]
                 "history-only Show must not observe delivery for receipt-less done tasks: {trace:?}"
             );
             query.as_object_mut().unwrap().remove("path");
-            let analytics = fixture
-                .runtime
-                .run_tool("orbit.codebase.analytics", query)
-                .unwrap();
+            let analytics = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.codebase.analytics",
+                query,
+            )
+            .unwrap();
             let standing = &detail["rankings"]["regressions"];
             let ranked = row(&analytics["regressions"], area).unwrap();
             for count in ["numerator", "denominator"] {
@@ -1900,7 +1907,8 @@ prefixes = ["crates/orbit-store/"]
             let bad = codebase_get(&server, endpoint, &format!("path={area}&layer=frontend"));
             assert_eq!(bad.status(), 400, "an unknown layer is refused");
         }
-        let bad = fixture.runtime.run_tool(
+        let bad = orbit_core::adapter::tool_execution::run_tool(
+            &fixture.runtime,
             "orbit.codebase",
             json!({"action": "analytics", "escape": "missed" }),
         );

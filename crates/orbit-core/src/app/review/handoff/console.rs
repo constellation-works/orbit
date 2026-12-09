@@ -15,10 +15,10 @@ use super::console_json::{
 };
 use super::inspection::{ClaimFacts, ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims};
 use crate::OrbitRuntime;
+use crate::app::review::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
+use crate::app::review::operator_input;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
-use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
-use crate::application::operator_input;
 
 // ---------------------------------------------------------------------------
 // Owner operator console [ORB-12516]

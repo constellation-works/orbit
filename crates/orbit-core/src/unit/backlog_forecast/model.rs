@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 use super::outcomes::{AwayWait, Episode, EpisodeOutcome, Follow, MAX_ATTEMPTS, ReturnCurve};
 use super::review_modes::ReviewMode;
-use crate::application::statistics::SplitMix64;
 use crate::unit::admission::BacklogTaskExclusion;
+use crate::unit::statistics::SplitMix64;
 
 /// Bumped whenever the sampling or simulation changes what a stored
 /// forecast means, so calibration can tell versions apart. 4: review-mode

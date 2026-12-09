@@ -13,13 +13,13 @@ use std::sync::{Arc, Mutex};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
 use crate::git_test_support::run as run_git;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use crate::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
@@ -62,11 +62,11 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     let repo = root.path().join("repo");
     let (commit, _) = repository(&repo);
     let forge = Arc::new(RecoveryForge::default());
-    let runtime = runtime.with_task_pr_forge(forge.clone());
+    let runtime = crate::runtime::with_task_pr_forge(runtime, forge.clone());
     let frictions = FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        crate::runtime::data_root(&runtime).join("frictions"),
     )
     .expect("friction store");
 
@@ -165,12 +165,12 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         );
         let history = task::get_task_history(&runtime, &task.id).expect("history after recovery");
         if expected_status == TaskStatus::Done {
-            runtime
-                .run_tool(
-                    "orbit.friction.update",
-                    json!({"id": friction, "status": "open"}),
-                )
-                .expect("human reopens target");
+            crate::adapter::tool_execution::run_tool(
+                &runtime,
+                "orbit.friction.update",
+                json!({"id": friction, "status": "open"}),
+            )
+            .expect("human reopens target");
         }
         assert_eq!(apply(&runtime, &request, output), outcome);
         assert_eq!(decision_comment(&runtime, &task.id), comment);
@@ -205,7 +205,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let frictions = FrictionStore::open(
         runtime.sqlite_store().expect("store"),
         runtime.workspace_id().expect("workspace id"),
-        runtime.data_root().join("frictions"),
+        crate::runtime::data_root(&runtime).join("frictions"),
     )
     .expect("friction store");
     let add = || {

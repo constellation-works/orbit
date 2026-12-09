@@ -41,6 +41,10 @@ mod selection_checkpoint;
 mod task_type;
 mod write_back;
 
+mod experiment_pool;
+mod filing_tags;
+mod host_provider_hold;
+
 pub(crate) use activity::{
     complexity_pool_activity_crew, final_recovery_crew, purpose_activity_crew,
     task_pilot_provider_withhold,
@@ -66,7 +70,12 @@ pub(crate) use draw::{
     complexity_crews_key, complexity_of_crews_key, draw_crew_pool, random_crew_ticket,
     seeded_crew_ticket,
 };
+pub(crate) use experiment_pool::ExperimentCrewPool;
+pub(crate) use filing_tags::{
+    CI_FAILURE_TAG, CODE_SCANNING_TAG, DEPENDABOT_TAG, RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
+};
 pub(crate) use host_os_wait::{task_host_os_wait, task_host_os_wait_with_admitted_crew};
+pub(crate) use host_provider_hold::{HostProviderHold, canonical_provider};
 pub(crate) use model_refusal::{
     AdmissionModelAccessPass, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew,
     pass_workspace_muse_model_refusals, workspace_muse_model_refusals,

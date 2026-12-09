@@ -13,7 +13,7 @@ use crate::app::agent::score::{
     Denominator, Occurrence, REVIEW_MIN_SUPPORT, RowInput, Stat, Tally, Term, number, sample_units,
 };
 use crate::app::agent::{AgentFacts, AgentRole, ExecutionScope, WindowBounds};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 pub(super) const TERMS: &[Term] = &[
     Term {

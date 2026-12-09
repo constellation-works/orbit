@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::performance::{counted, tier};
 use crate::app::agent::fact::{Attempt, TaskFacts};
 use crate::app::agent::{AgentFacts, CREW_UNKNOWN, ExecutionScope, WindowBounds};
-use crate::application::statistics;
+use crate::unit::statistics;
 
 /// Days after completion a regression link is looked for, and the follow-up
 /// a task needs before it counts.

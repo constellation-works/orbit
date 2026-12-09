@@ -783,8 +783,6 @@ printf '{{"ok":true,"output":{{"result":"%s"}}}}\n' "$result"
 }
 
 #[cfg(target_os = "linux")]
-use orbit_core::runtime::OrbitRuntime;
-#[cfg(target_os = "linux")]
 use orbit_core::test_support::fixture_engine::{PluginBrokerRun, RunLifecycle};
 #[cfg(target_os = "linux")]
 use orbit_tools::plugin::BrokeredCaller;
@@ -990,7 +988,8 @@ fn sandbox_fixture() {
         );
     }
     let global = home.join(".orbit");
-    let runtime = OrbitRuntime::from_roots(&global, &work.join(".orbit")).expect("host runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &work.join(".orbit")).expect("host runtime");
     let run = PluginBrokerRun {
         run_id: "broker-real-run".to_string(),
         job_run_id: Some("broker-real-run".to_string()),

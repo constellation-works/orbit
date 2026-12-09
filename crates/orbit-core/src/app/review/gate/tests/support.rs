@@ -18,9 +18,9 @@ use crate::app::review::gate::review_gate_admit;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::seed_default_jobs;
 use crate::app::task;
+use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::application::contracts::EngineHostPort;
-use crate::application::test_support::runtime_with_workspace_config;
+use crate::composition::tests::fixture::runtime_with_workspace_config;
 
 /// Workspace config with a before-PR reviewer crew distinct from the
 /// implementer; tests append further `[review]` keys.
@@ -49,7 +49,7 @@ impl Gated {
         let workspace = self.fixture.repo.join(".orbit");
         fs::write(workspace.join("config.toml"), config_toml).expect("rewrite config");
         self.fixture.runtime =
-            OrbitRuntime::from_roots(&self.fixture.runtime.global_root(), &workspace)
+            crate::composition::from_roots(&self.fixture.runtime.global_root(), &workspace)
                 .expect("reopen runtime");
     }
 

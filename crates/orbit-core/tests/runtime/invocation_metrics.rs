@@ -55,7 +55,7 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
             .output()
             .expect("initialize disposable fixture checkout");
         assert!(git.status.success(), "fixture git init: {git:?}");
-        OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime")
+        orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime")
     };
     let a = open("a");
     let b = open("b");
@@ -105,10 +105,13 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     record(&b, &[], 20);
     record(&b, std::slice::from_ref(&a_task), 30);
     assert_eq!(
-        a.invocation_records(InvocationQuery {
-            limit: 100,
-            ..Default::default()
-        })
+        orbit_core::runtime::invocation_records(
+            &a,
+            InvocationQuery {
+                limit: 100,
+                ..Default::default()
+            }
+        )
         .expect("shared host invocation listing")
         .len(),
         5,
@@ -175,7 +178,8 @@ fn linked_token_total_excludes_taskless_invocations() {
         .output()
         .expect("initialize disposable fixture checkout");
     assert!(git.status.success(), "fixture git init: {git:?}");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime");
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -223,7 +227,8 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
         .output()
         .expect("initialize disposable fixture checkout");
     assert!(git.status.success(), "fixture git init: {git:?}");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("open workspace runtime");
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -273,12 +278,14 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
         "a positive-token invocation keeps its derived cost"
     );
 
-    let records = runtime
-        .invocation_records(InvocationQuery {
+    let records = orbit_core::runtime::invocation_records(
+        &runtime,
+        InvocationQuery {
             limit: 100,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let zero = records
         .iter()
         .find(|r| r.input_tokens == 0 && r.output_tokens == 0)

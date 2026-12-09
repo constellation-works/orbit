@@ -11,7 +11,7 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus, task_id_prefix};
 use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 
-use crate::application::contracts::EngineHostPort;
+use crate::app::task::EngineHostPort;
 use crate::{OrbitError, OrbitRuntime};
 
 /// Inspect declared reclaimable paths without reconciling or writing state.

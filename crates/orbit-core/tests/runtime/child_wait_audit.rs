@@ -146,9 +146,10 @@ impl Fixture {
         // via an atomic write that recreates parent directories. It has
         // no join handle, so it could recreate the tree after teardown.
         // An injected probe keeps the monitor unsampled in the background.
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            crate::dispatch_admission::PressureProbe::calm(),
+        );
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
@@ -208,9 +209,11 @@ impl Fixture {
                 self.own_worker(&child).unwrap();
                 // A second runtime on the same roots, as a worker opens.
                 // Same no-background-sampler rule as `Fixture::new`.
-                let runtime = OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-                    .unwrap()
-                    .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
+                let runtime = orbit_core::runtime::with_host_resource_probe(
+                    orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit"))
+                        .unwrap(),
+                    crate::dispatch_admission::PressureProbe::calm(),
+                );
                 settle(&runtime, &child);
                 prepared.send(()).unwrap();
                 child

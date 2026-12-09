@@ -65,7 +65,7 @@ use super::drain::{
 };
 use crate::OrbitRuntime;
 use crate::app::gc;
-use crate::application::contracts::{PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome};
+use crate::app::run::{PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome};
 use crate::unit::distributed::{PendingPullSettlements, is_owner_transport_failure};
 
 /// Why a settle-only pass releases unlaunched work no live drain carries.

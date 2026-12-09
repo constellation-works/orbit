@@ -70,7 +70,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     let forge = Arc::new(MergeForge {
         merged: Mutex::new(None),
     });
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
     assert_eq!(fx.status(&task), "blocked");
 
@@ -225,9 +225,12 @@ fn run_blocks(fx: &Fixture, task: &str, base_red_head: Option<&str>, storage: Ba
 
 fn green_fixture(head: &str) -> Fixture {
     let mut fx = fixture();
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(Arc::new(GreenForge {
-        head: head.to_string(),
-    }));
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        Arc::new(GreenForge {
+            head: head.to_string(),
+        }),
+    );
     fx
 }
 

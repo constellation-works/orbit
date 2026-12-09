@@ -52,7 +52,7 @@ pub(super) fn fixture_with_config(config: &str) -> Fixture {
     if !config.is_empty() {
         std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
     }
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     Fixture {
         _root: root,
         _git_ceiling: git_ceiling,
@@ -66,28 +66,28 @@ pub(super) fn fixture_with_config(config: &str) -> Fixture {
 impl Fixture {
     /// A runtime acting for a named human, over the same roots.
     pub(super) fn human(&self) -> OrbitRuntime {
-        OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
-            .unwrap()
-            .with_actor(ActorIdentity::human("human:operator"))
+        orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        )
     }
 
     pub(super) fn task(&self, tags: &[&str]) -> String {
-        let task = self
-            .runtime
-            .run_tool(
-                "orbit.task.add",
-                json!({
-                    "title": "Recover an escalated block",
-                    "description": "Blocked-task triage fixture task.",
-                    "acceptance_criteria": ["Recovered."],
-                    "complexity": "low",
-                    "type": "chore",
-                    "tags": tags,
-                    "workspace": self.repo.to_string_lossy(),
-                    "model": "codex"
-                }),
-            )
-            .unwrap();
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Recover an escalated block",
+                "description": "Blocked-task triage fixture task.",
+                "acceptance_criteria": ["Recovered."],
+                "complexity": "low",
+                "type": "chore",
+                "tags": tags,
+                "workspace": self.repo.to_string_lossy(),
+                "model": "codex"
+            }),
+        )
+        .unwrap();
         let id = task["id"].as_str().unwrap().to_string();
         self.update(json!({"id": id, "plan": "1. Do it."}));
         self.update(json!({"id": id, "status": "backlog"}));
@@ -96,7 +96,8 @@ impl Fixture {
 
     pub(super) fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        self.runtime.run_tool("orbit.task.update", input).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     pub(super) fn next_run(&self) -> String {
@@ -152,9 +153,12 @@ impl Fixture {
     }
 
     pub(super) fn show(&self, task: &str) -> Value {
-        self.runtime
-            .run_tool("orbit.task.show", json!({ "id": task }))
-            .unwrap()
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.runtime,
+            "orbit.task.show",
+            json!({ "id": task }),
+        )
+        .unwrap()
     }
 }
 
@@ -287,9 +291,7 @@ impl TaskPrForge for RerunForge {
 /// The fixture with `forge` installed.
 pub(super) fn fixture_with_forge(forge: &RerunForge) -> Fixture {
     let mut fx = fixture();
-    fx.runtime = fx
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    fx.runtime =
+        orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), Arc::new(forge.clone()));
     fx
 }

@@ -53,7 +53,9 @@ impl OwnerCoordinator for ToOwner {
         session.caller_machine_id = Some(FOLLOWER.to_string());
         session.transport = Some(McpTransport::SshMcp);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
-        self.0.execute_owner_coordination(name, input, session)
+        orbit_core::adapter::tool_execution::execute_owner_coordination(
+            &self.0, name, input, session,
+        )
     }
 }
 
@@ -155,22 +157,20 @@ impl ReviewedLeaf {
 
         let record = pair.admission(&leaf);
         let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
-        let bound = pair
-            .follower
-            .clone()
-            .with_worker_invocation(
-                WorkerInvocation {
-                    owner_machine_id: OWNER.into(),
-                    owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                    owner_destination: record.destination.selector.clone(),
-                    task_id: claim.task_id.clone(),
-                    claim_id: claim.claim_id.clone(),
-                    execution: claim.executed_on.clone(),
-                    bound_run_id: leaf.clone(),
-                },
-                Arc::new(ToOwner(pair.wire.owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            pair.follower.clone(),
+            WorkerInvocation {
+                owner_machine_id: OWNER.into(),
+                owner_workspace_id: record.destination.owner_workspace_id.clone(),
+                owner_destination: record.destination.selector.clone(),
+                task_id: claim.task_id.clone(),
+                claim_id: claim.claim_id.clone(),
+                execution: claim.executed_on.clone(),
+                bound_run_id: leaf.clone(),
+            },
+            Arc::new(ToOwner(pair.wire.owner.clone())),
+        )
+        .unwrap();
         // What `task_claimed_pr_pipeline` passes both gate steps, with the
         // run the dispatcher injects.
         let gate_input = json!({
@@ -267,17 +267,17 @@ impl ReviewedLeaf {
             .join(REVIEW_REPORT_ARTIFACT);
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, serde_json::to_vec(report).unwrap()).unwrap();
-        self.bound
-            .run_tool(
-                "orbit.task.artifact.put",
-                json!({
-                    "id": self.task,
-                    "model": "codex",
-                    "path": REVIEW_REPORT_ARTIFACT,
-                    "source_path": source,
-                }),
-            )
-            .expect("the reviewer's report reaches the owner");
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.bound,
+            "orbit.task.artifact.put",
+            json!({
+                "id": self.task,
+                "model": "codex",
+                "path": REVIEW_REPORT_ARTIFACT,
+                "source_path": source,
+            }),
+        )
+        .expect("the reviewer's report reaches the owner");
     }
 
     /// The handoff `claim_handoff` builds from the settled `evidence` for
@@ -461,12 +461,12 @@ impl ReviewedLeaf {
     /// The reviewer's manifest read, through the leaf's binding as its tool
     /// call is.
     pub(super) fn read_manifest(&self) -> Result<Value, String> {
-        self.bound
-            .run_tool(
-                "orbit.task.artifact.get",
-                json!({"id": self.task, "path": REVIEW_MANIFEST_ARTIFACT}),
-            )
-            .map_err(|error| error.to_string())
+        orbit_core::adapter::tool_execution::run_tool(
+            &self.bound,
+            "orbit.task.artifact.get",
+            json!({"id": self.task, "path": REVIEW_MANIFEST_ARTIFACT}),
+        )
+        .map_err(|error| error.to_string())
     }
 
     /// The reviewer, started in the leaf and not yet finished, as the
@@ -1265,12 +1265,18 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
         let put = json!({
             "id": leaf.task, "path": REVIEW_REPORT_ARTIFACT, "source_path": source,
         });
-        leaf.bound
-            .run_tool("orbit.task.artifact.put", put.clone())
-            .expect("the active claim writes its report");
-        leaf.bound
-            .run_tool("orbit.task.artifact.put", put.clone())
-            .expect("the active claim can reconcile its report replay");
+        orbit_core::adapter::tool_execution::run_tool(
+            &leaf.bound,
+            "orbit.task.artifact.put",
+            put.clone(),
+        )
+        .expect("the active claim writes its report");
+        orbit_core::adapter::tool_execution::run_tool(
+            &leaf.bound,
+            "orbit.task.artifact.put",
+            put.clone(),
+        )
+        .expect("the active claim can reconcile its report replay");
 
         if case == "expired" {
             // The reservation window has really closed, yet the owner never
@@ -1288,9 +1294,12 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
                 Some(pinned.as_slice()),
                 "{read}"
             );
-            leaf.bound
-                .run_tool("orbit.task.artifact.put", put.clone())
-                .expect("an elapsed reservation leaves the claim writing");
+            orbit_core::adapter::tool_execution::run_tool(
+                &leaf.bound,
+                "orbit.task.artifact.put",
+                put.clone(),
+            )
+            .expect("an elapsed reservation leaves the claim writing");
         }
 
         settle(&leaf);
@@ -1299,11 +1308,13 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             .read_manifest()
             .expect_err("a settled claim reads nothing");
         assert!(refused.contains("stale_claim"), "{case}: {refused}");
-        let put = leaf
-            .bound
-            .run_tool("orbit.task.artifact.put", put)
-            .expect_err("a settled claim writes nothing")
-            .to_string();
+        let put = orbit_core::adapter::tool_execution::run_tool(
+            &leaf.bound,
+            "orbit.task.artifact.put",
+            put,
+        )
+        .expect_err("a settled claim writes nothing")
+        .to_string();
         assert!(put.contains("stale_claim"), "{case}: {put}");
         assert_eq!(
             leaf.owner_evidence(&attempt_id),
@@ -1338,29 +1349,26 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             let record = leaf.pair.admission(&next);
             let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
             assert_eq!(claim.task_id, leaf.task, "the same task is claimed again");
-            let current = leaf
-                .pair
-                .follower
-                .clone()
-                .with_worker_invocation(
-                    WorkerInvocation {
-                        owner_machine_id: OWNER.into(),
-                        owner_workspace_id: record.destination.owner_workspace_id.clone(),
-                        owner_destination: record.destination.selector.clone(),
-                        task_id: claim.task_id.clone(),
-                        claim_id: claim.claim_id.clone(),
-                        execution: claim.executed_on.clone(),
-                        bound_run_id: next.clone(),
-                    },
-                    Arc::new(ToOwner(leaf.pair.wire.owner.clone())),
-                )
-                .unwrap();
-            current
-                .run_tool(
-                    "orbit.task.artifact.get",
-                    json!({"id": leaf.task, "path": REVIEW_MANIFEST_ARTIFACT}),
-                )
-                .expect("the current claim reads");
+            let current = orbit_core::runtime::with_worker_invocation(
+                leaf.pair.follower.clone(),
+                WorkerInvocation {
+                    owner_machine_id: OWNER.into(),
+                    owner_workspace_id: record.destination.owner_workspace_id.clone(),
+                    owner_destination: record.destination.selector.clone(),
+                    task_id: claim.task_id.clone(),
+                    claim_id: claim.claim_id.clone(),
+                    execution: claim.executed_on.clone(),
+                    bound_run_id: next.clone(),
+                },
+                Arc::new(ToOwner(leaf.pair.wire.owner.clone())),
+            )
+            .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &current,
+                "orbit.task.artifact.get",
+                json!({"id": leaf.task, "path": REVIEW_MANIFEST_ARTIFACT}),
+            )
+            .expect("the current claim reads");
             let superseded = leaf
                 .read_manifest()
                 .expect_err("a superseded claim reads nothing");

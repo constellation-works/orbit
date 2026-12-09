@@ -55,8 +55,8 @@ use std::time::Instant;
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};
 use crate::OrbitRuntime;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
-use crate::application::contracts::PULL_DRAIN_JOB;
 
 /// The drain run-input key holding the owner's validation gates as its probe
 /// reported them at submission, or `null` when an older owner reported none.
@@ -382,7 +382,7 @@ pub fn submit_workspace_pull_run(
     ensure_distributed_mutation_available("orbit.workflow.auto --pull")?;
     // Operator input that needs no owner is checked before the probe, so a
     // typo costs no network round trip.
-    crate::application::workflow::validate_drain_window(request.for_seconds)?;
+    crate::app::run::validate_drain_window(request.for_seconds)?;
     if request.max_active_leaf_runs == Some(0) {
         return Err(OrbitError::InvalidInput(
             "--concurrency must be at least 1".into(),

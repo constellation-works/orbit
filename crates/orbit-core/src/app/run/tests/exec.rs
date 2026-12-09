@@ -12,7 +12,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::super::exec::{V2JobRunResult, V2RunFinalizationOptions};
-use crate::OrbitRuntime;
 
 #[derive(Clone, Copy, Debug)]
 enum SummaryFault {
@@ -22,7 +21,7 @@ enum SummaryFault {
 
 #[test]
 fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &held_and_unsuccessful_runs_finalize_despite_summary_store_faults,
     )) {
         return;
@@ -38,7 +37,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 let workspace = root.path().join("repo/.orbit");
                 std::fs::create_dir_all(&global).unwrap();
                 std::fs::create_dir_all(&workspace).unwrap();
-                let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+                let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
                 let started = Utc::now();
                 let input = json!({});
                 let run = runtime
@@ -230,7 +229,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
 /// which no crate-root fixture can stand up.
 #[test]
 fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &a_claimed_leaf_provider_limit_holds_and_records_a_deferral,
     )) {
         return;
@@ -245,7 +244,7 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             let workspace = root.path().join("repo/.orbit");
             std::fs::create_dir_all(&global).unwrap();
             std::fs::create_dir_all(&workspace).unwrap();
-            let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+            let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
             let started = Utc::now();
             let input = json!({});
             let run = runtime
@@ -333,7 +332,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
 
     use super::super::exec::audit_terminal_outcome;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &code_only_hold_is_audited_held_and_finalizes_held,
     )) {
         return;
@@ -369,7 +368,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
     let started = Utc::now();
     let input = json!({});
     let run = runtime
@@ -422,7 +421,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     use orbit_engine::V2AuditWriter;
     use orbit_types::workflow::activity_job::V2AuditEventKind;
 
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &detached_worker_persists_unrecognized_audit_step_outcomes_as_failed,
     )) {
         return;
@@ -432,7 +431,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let runtime = crate::composition::from_roots(&global, &workspace).unwrap();
     let started = Utc::now();
     let input = json!({});
     let run = runtime

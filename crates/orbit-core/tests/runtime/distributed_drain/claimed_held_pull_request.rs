@@ -148,7 +148,7 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
         ),
         "",
     );
-    leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Linux));
+    leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Linux));
     leaf.gate_input["before_landing"] = json!(true);
     let (root, origin) = publish_origin(&leaf);
 
@@ -298,7 +298,7 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
             ),
             "",
         );
-        leaf.bound = leaf.bound.clone().with_host_os(Some(HostOs::Linux));
+        leaf.bound = orbit_core::runtime::with_host_os(leaf.bound.clone(), Some(HostOs::Linux));
         leaf.gate_input["before_landing"] = json!(true);
         let (_, origin) = publish_origin(&leaf);
         let repo = leaf.pair.follower_repo.clone();

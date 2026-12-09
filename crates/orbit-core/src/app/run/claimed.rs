@@ -58,7 +58,7 @@ impl ClaimedLeaf {
 pub(crate) fn local_validation_gates(rt: &OrbitRuntime) -> ValidationGates {
     ValidationGates {
         required_validation_commands: rt.workflow_required_validation_commands().to_vec(),
-        baseline_commands: rt.review_baseline_commands().to_vec(),
+        baseline_commands: crate::runtime::review_baseline_commands(rt).to_vec(),
         light_delivery_paths: Some(rt.workflow_light_delivery_paths().to_vec()),
         review_skip_tags: Some(rt.review_skip_profiles()),
     }

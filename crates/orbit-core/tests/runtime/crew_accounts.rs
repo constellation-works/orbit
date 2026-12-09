@@ -190,9 +190,10 @@ fn a_credits_run_holds_only_its_failing_subscription_activity() {
 
 fn mixed_account_auth_failure(run_crew: &str, account: Option<&str>, excluded: &[&str]) {
     let mut fx = fixture(&workspace(""));
-    fx.runtime = fx
-        .runtime
-        .with_automation_machine_identity(Some("hm_this_host".into()));
+    fx.runtime = orbit_core::runtime::with_automation_machine_identity(
+        fx.runtime,
+        Some("hm_this_host".into()),
+    );
     let task = fx.task(run_crew);
     let run = fx.admit(&task, run_crew);
     let failure = provider_failure_text(
@@ -315,8 +316,7 @@ fn a_hold_stored_before_accounts_were_named_applies_as_written() {
 fn a_default_login_reading_does_not_limit_a_crew_account() {
     let fx = fixture(&workspace(""));
     let task = fx.tagged_task(&[], None).id;
-    fx.runtime
-        .record_provider_limit(&exhausted(None, "opus-credits"))
+    orbit_core::runtime::record_provider_limit(&fx.runtime, &exhausted(None, "opus-credits"))
         .unwrap();
     let view = task::provider_limits_view(&fx.runtime, Utc::now());
     for crew in ["opus", "sonnet"] {
@@ -332,9 +332,11 @@ fn a_default_login_reading_does_not_limit_a_crew_account() {
         "the pool draw skips the limited subscription crew"
     );
 
-    fx.runtime
-        .record_provider_limit(&exhausted(Some("opus-credits"), "opus-credits"))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &fx.runtime,
+        &exhausted(Some("opus-credits"), "opus-credits"),
+    )
+    .unwrap();
     let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let credits = view
         .crew("opus-credits")
@@ -426,8 +428,9 @@ env = ["ANTHROPIC_API_KEY=CREDITS_CLAUDE_KEY"]
         "[workflow]\ndefault_crew = \"fable\"\n",
     );
     let now = Utc::now();
-    fx.runtime
-        .record_provider_limit(&ProviderLimitObservation {
+    orbit_core::runtime::record_provider_limit(
+        &fx.runtime,
+        &ProviderLimitObservation {
             provider: "claude".into(),
             account: None,
             model: None,
@@ -443,8 +446,9 @@ env = ["ANTHROPIC_API_KEY=CREDITS_CLAUDE_KEY"]
             run_id: None,
             crew: None,
             detail: String::new(),
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let status = |account: Option<&str>| {
         view.providers
@@ -523,11 +527,12 @@ fn scoped_weekly_windows_set_the_provider_pressure() {
         crew: None,
         detail: String::new(),
     };
-    fx.runtime
-        .record_provider_limit(&weekly("gemini", "gemini-weekly", 10.0))
-        .unwrap();
-    fx.runtime
-        .record_provider_limit(&weekly("claude", "3p-weekly", 80.0))
+    orbit_core::runtime::record_provider_limit(
+        &fx.runtime,
+        &weekly("gemini", "gemini-weekly", 10.0),
+    )
+    .unwrap();
+    orbit_core::runtime::record_provider_limit(&fx.runtime, &weekly("claude", "3p-weekly", 80.0))
         .unwrap();
     let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let bar = view

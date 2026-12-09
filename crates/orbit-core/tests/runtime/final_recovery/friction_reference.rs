@@ -42,17 +42,16 @@ fn apply(fixture: &Fixture, task: &str, decision: &Value) -> FinalRecoveryOutcom
 }
 
 fn add_friction(runtime: &OrbitRuntime, body: &str) -> Value {
-    runtime
-        .run_tool(
-            "orbit.friction.add",
-            json!({"body": body, "model": "codex"}),
-        )
-        .unwrap()
+    orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.friction.add",
+        json!({"body": body, "model": "codex"}),
+    )
+    .unwrap()
 }
 
 fn friction_count(runtime: &OrbitRuntime) -> usize {
-    runtime
-        .run_tool("orbit.friction.list", json!({}))
+    orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.friction.list", json!({}))
         .unwrap()
         .as_array()
         .unwrap()
@@ -130,7 +129,8 @@ fn another_workspaces_canonical_reference_reads_like_a_missing_one() {
         other_repo.join(".orbit/config.toml"),
     )
     .unwrap();
-    let other = OrbitRuntime::from_roots(&fixture.global, &other_repo.join(".orbit")).unwrap();
+    let other =
+        orbit_core::composition::from_roots(&fixture.global, &other_repo.join(".orbit")).unwrap();
     assert_ne!(
         other.workspace_id().unwrap(),
         fixture.runtime.workspace_id().unwrap()
@@ -156,9 +156,12 @@ fn another_workspaces_canonical_reference_reads_like_a_missing_one() {
     // Neither workspace gained or lost a report, and the foreign one is untouched.
     assert_eq!(friction_count(&fixture.runtime), 1);
     assert_eq!(friction_count(&other), 1);
-    let after = other
-        .run_tool("orbit.friction.show", json!({"id": foreign["id"]}))
-        .unwrap();
+    let after = orbit_core::adapter::tool_execution::run_tool(
+        &other,
+        "orbit.friction.show",
+        json!({"id": foreign["id"]}),
+    )
+    .unwrap();
     assert_eq!(after["status"], foreign["status"]);
     assert_eq!(after["body"], foreign["body"]);
     assert_eq!(after["updated_at"], foreign["updated_at"]);
@@ -180,10 +183,12 @@ fn a_new_report_is_still_filed_against_the_task() {
         "{outcome:?}"
     );
     assert_eq!(fixture.status(&task), "blocked");
-    let reports = fixture
-        .runtime
-        .run_tool("orbit.friction.list", json!({}))
-        .unwrap();
+    let reports = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.friction.list",
+        json!({}),
+    )
+    .unwrap();
     let [report] = reports.as_array().unwrap().as_slice() else {
         panic!("one report is filed: {reports}");
     };

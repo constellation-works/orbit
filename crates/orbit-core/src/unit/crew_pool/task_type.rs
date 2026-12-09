@@ -16,7 +16,7 @@ use super::candidate::pool_member_candidates;
 use super::candidate_assignment::task_crew_source;
 use super::pool::PoolHost;
 use crate::OrbitRuntime;
-use crate::application::contracts::CrewCandidate;
+use crate::app::task::CrewCandidate;
 
 /// The type pool a task routes to: its classified type and its tier.
 #[derive(Debug, Clone, PartialEq, Eq)]

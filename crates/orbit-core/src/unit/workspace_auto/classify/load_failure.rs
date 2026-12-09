@@ -165,8 +165,9 @@ fn audit_records_started_step(
     action: &str,
     run_id: &str,
 ) -> Result<bool, PassError> {
-    let rows = runtime
-        .list_v2_audit_events(V2AuditEventFilter {
+    let rows = crate::runtime::list_v2_audit_events(
+        runtime,
+        V2AuditEventFilter {
             run_id: Some(run_id.to_string()),
             source: Some("v2_envelope".to_string()),
             event_type: Some(STARTED_STEP_EVENT_TYPE.to_string()),
@@ -174,8 +175,9 @@ fn audit_records_started_step(
             limit: Some(1),
             oldest_first: true,
             ..Default::default()
-        })
-        .map_err(|error| PassError::store(action, "read leaf audit for load hold", error))?;
+        },
+    )
+    .map_err(|error| PassError::store(action, "read leaf audit for load hold", error))?;
     Ok(rows
         .iter()
         .any(|row| payload_names_started_step(&row.payload_json)))

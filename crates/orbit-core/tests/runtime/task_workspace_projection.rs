@@ -17,13 +17,14 @@ fn test_runtime() -> (TempDir, OrbitRuntime) {
     let workspace = root.path().join("repo").join(".orbit");
     std::fs::create_dir_all(&global).expect("create global root");
     std::fs::create_dir_all(&workspace).expect("create workspace root");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build test runtime");
+    let runtime =
+        orbit_core::composition::from_roots(&global, &workspace).expect("build test runtime");
     (root, runtime)
 }
 
 fn project(runtime: &OrbitRuntime, tool: &str, mut input: Value) -> Value {
     input["workspace"] = json!(runtime.paths().repo_root.to_string_lossy());
-    runtime.run_tool(tool, input).expect("project workspace")
+    orbit_core::adapter::tool_execution::run_tool(runtime, tool, input).expect("project workspace")
 }
 
 fn full_cli_show(runtime: &OrbitRuntime, id: &str) -> Shown {
@@ -81,9 +82,10 @@ fn workspace_projection_uses_the_identity_recorded_at_open() {
     let registry = orbit_registry::workspace_registry::registry_path_for(&runtime.global_root());
     assert!(!registry.exists(), "no workspaces.json exists to reload");
     let identity = json!({"id": "ws_opened", "name": "opened"});
-    let opened = runtime
-        .clone()
-        .with_opened_registered_workspace(Some(("ws_opened".into(), "opened".into())));
+    let opened = orbit_core::runtime::with_opened_registered_workspace(
+        runtime.clone(),
+        Some(("ws_opened".into(), "opened".into())),
+    );
     let added = project(
         &opened,
         "orbit.task.add",
@@ -110,7 +112,7 @@ fn workspace_projection_uses_the_identity_recorded_at_open() {
     );
     assert_eq!(updated["workspace"], identity);
 
-    let miss = runtime.with_opened_registered_workspace(None);
+    let miss = orbit_core::runtime::with_opened_registered_workspace(runtime, None);
     let shown = project(
         &miss,
         "orbit.task.show",
@@ -144,9 +146,10 @@ fn full_cli_task_show_uses_the_identity_recorded_at_open() {
         orbit_registry::workspace_registry::registry_path_for(&runtime.global_root());
 
     save_workspace_registry(&runtime, "ws_opened", "opened");
-    let opened = runtime
-        .clone()
-        .with_opened_registered_workspace(Some(("ws_opened".into(), "opened".into())));
+    let opened = orbit_core::runtime::with_opened_registered_workspace(
+        runtime.clone(),
+        Some(("ws_opened".into(), "opened".into())),
+    );
 
     save_workspace_registry(&runtime, "ws_opened", "renamed");
     assert_eq!(
@@ -162,7 +165,7 @@ fn full_cli_task_show_uses_the_identity_recorded_at_open() {
         "an unavailable registry after open must not erase the command's identity"
     );
 
-    let recorded_miss = runtime.with_opened_registered_workspace(None);
+    let recorded_miss = orbit_core::runtime::with_opened_registered_workspace(runtime, None);
     save_workspace_registry(&recorded_miss, "ws_later", "registered-later");
     assert_eq!(
         full_cli_show(&recorded_miss, &id).workspace,

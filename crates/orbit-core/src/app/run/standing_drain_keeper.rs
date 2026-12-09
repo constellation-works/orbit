@@ -45,8 +45,8 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::run::AutoDrainRequest;
+use crate::app::run::CompletionPolicy;
 use crate::app::task;
-use crate::application::workflow::CompletionPolicy;
 
 /// The keeper's identity: the routine name its drains' trigger records and
 /// the actor its submissions and audit events carry.

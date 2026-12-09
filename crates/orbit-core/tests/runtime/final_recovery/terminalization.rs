@@ -280,10 +280,12 @@ fn fail_pipeline_with(
         !result.as_ref().is_ok_and(|outcome| outcome.success),
         "the implementation step failed: {result:?}"
     );
-    let before = fixture
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": task}))
-        .unwrap();
+    let before = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({"id": task}),
+    )
+    .unwrap();
     let now = Utc::now();
     orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .complete_job_run_step(
@@ -397,10 +399,12 @@ fn a_requeue_survives_failed_run_terminalization_even_if_the_outcome_write_fails
                     "backlog",
                     "the run failure must preserve its requeue decision [ORB-13994]: {job}, lose_outcome={lose_outcome}"
                 );
-                let after = fixture
-                    .runtime
-                    .run_tool("orbit.task.show", json!({"id": task}))
-                    .unwrap();
+                let after = orbit_core::adapter::tool_execution::run_tool(
+                    &fixture.runtime,
+                    "orbit.task.show",
+                    json!({"id": task}),
+                )
+                .unwrap();
                 for field in ["status", "history", "comments", "updated_at", "job_run_id"] {
                     assert_eq!(after[field], before[field], "cleanup changed {field}");
                 }
@@ -516,10 +520,12 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
                 TaskStatus::InProgress,
             );
             assert_eq!(fixture.status(&task), status, "{job}: {kind}, {completion}");
-            let after = fixture
-                .runtime
-                .run_tool("orbit.task.show", json!({"id": task}))
-                .unwrap();
+            let after = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.task.show",
+                json!({"id": task}),
+            )
+            .unwrap();
             for field in ["status", "history", "comments", "updated_at"] {
                 assert_eq!(
                     after[field], before[field],
@@ -557,18 +563,17 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     )
     .unwrap();
     let task_id = task.id;
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.auto_task.add",
-            json!({
-                "name": "proposal-target",
-                "description": "before",
-                "schedule": {"every_minutes": 60},
-                "template": {"title": "Proposal target"},
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": "proposal-target",
+            "description": "before",
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Proposal target"},
+        }),
+    )
+    .unwrap();
     let source = fixture.repo.join(".orbit/tmp/proposal.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(
@@ -581,18 +586,17 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
         .to_string(),
     )
     .unwrap();
-    fixture
-        .runtime
-        .run_tool(
-            "orbit.task.artifact.put",
-            json!({
-                "id": task_id,
-                "model": "codex",
-                "path": "mutation-proposals/describe.json",
-                "source_path": source,
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.artifact.put",
+        json!({
+            "id": task_id,
+            "model": "codex",
+            "path": "mutation-proposals/describe.json",
+            "source_path": source,
+        }),
+    )
+    .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
         orbit_core::app::task::update_task_with_identity(
             &fixture.runtime,
@@ -607,12 +611,10 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
         .unwrap();
     }
     orbit_core::app::task::force_update_task_with_identity(
-        &fixture
-            .runtime
-            .clone()
-            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                "human:operator",
-            )),
+        &orbit_core::runtime::with_actor(
+            fixture.runtime.clone(),
+            orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+        ),
         &task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -652,10 +654,12 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
         "a settled terminal refusal does not run the failure activity"
     );
     assert_eq!(fixture.status(&task_id), "done");
-    let shown = fixture
-        .runtime
-        .run_tool("orbit.task.show", json!({"id": task_id}))
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({"id": task_id}),
+    )
+    .unwrap();
     let comments = shown["comments"].as_array().unwrap();
     assert!(
         comments.iter().any(|comment| {

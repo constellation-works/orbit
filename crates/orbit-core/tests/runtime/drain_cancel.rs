@@ -5,7 +5,6 @@ use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::app::run::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -31,7 +30,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
         let workspace = root.path().join("repo/.orbit");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),

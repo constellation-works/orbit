@@ -98,7 +98,7 @@ fn native_provider_usage_events_are_visible_in_readiness_and_weekly_pressure() {
         observation.window = Some(window.into());
         observation.window_minutes = Some(10080);
         observation.model = scope.map(str::to_string);
-        runtime.record_provider_limit(&observation).unwrap();
+        orbit_core::runtime::record_provider_limit(&runtime, &observation).unwrap();
         let readiness = fixture.json(&["run", "readiness", "--json"]);
         let limit = readiness["provider_limits"]
             .as_array()
@@ -179,12 +179,16 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     let reading_host = runtime.automation_machine_identity().unwrap();
     // Claude past the default 90% threshold, Codex well below it; Gemini
     // reports no usage at all.
-    runtime
-        .record_provider_limit(&reading("claude", 93.0, Duration::hours(2)))
-        .unwrap();
-    runtime
-        .record_provider_limit(&reading("codex", 40.0, Duration::hours(3)))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &runtime,
+        &reading("claude", 93.0, Duration::hours(2)),
+    )
+    .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &runtime,
+        &reading("codex", 40.0, Duration::hours(3)),
+    )
+    .unwrap();
     let task = task::add_task(
         &runtime,
         TaskAddParams {
@@ -437,14 +441,14 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         // Deliberately not named seven_day: duration defines the weekly window.
         weekly("codex", "secondary", 0.0, Duration::days(7)),
     ] {
-        runtime.record_provider_limit(&observation).unwrap();
+        orbit_core::runtime::record_provider_limit(&runtime, &observation).unwrap();
     }
     let mut opus = weekly("claude", "seven_day_opus", 95.0, Duration::days(6));
     opus.model = Some("opus".into());
-    runtime.record_provider_limit(&opus).unwrap();
+    orbit_core::runtime::record_provider_limit(&runtime, &opus).unwrap();
     let mut credits = weekly("claude", "seven_day", 50.0, Duration::days(7));
     credits.account = Some("credits".into());
-    runtime.record_provider_limit(&credits).unwrap();
+    orbit_core::runtime::record_provider_limit(&runtime, &credits).unwrap();
     for account in ["error", "lapsed", "no-reset", "overage"] {
         let mut observation = weekly("claude", "seven_day", 90.0, Duration::hours(1));
         observation.account = Some(account.into());
@@ -455,7 +459,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
             "overage" => observation.gating = false,
             _ => unreachable!(),
         }
-        runtime.record_provider_limit(&observation).unwrap();
+        orbit_core::runtime::record_provider_limit(&runtime, &observation).unwrap();
     }
     let readiness = fixture.json(&["run", "readiness", "--json"]);
     let account = |provider: &str, account: Option<&str>| {
@@ -519,9 +523,11 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         "the neutral budget case must exercise a real ledger reading"
     );
     // Replacing only the five-hour usage cannot change weekly pressure.
-    runtime
-        .record_provider_limit(&reading("claude", 5.0, Duration::hours(2)))
-        .unwrap();
+    orbit_core::runtime::record_provider_limit(
+        &runtime,
+        &reading("claude", 5.0, Duration::hours(2)),
+    )
+    .unwrap();
     let changed = fixture.json(&["run", "readiness", "--json"]);
     for (old, new) in readiness["crew_pressures"]
         .as_array()

@@ -7,7 +7,6 @@
 
 use orbit_automation::review::certificate_acceptable;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME};
 use orbit_types::workflow::{
@@ -197,7 +196,8 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
     // The host restarts before settling.
     let workspace = fixture.repo.join(".orbit");
     fixture.runtime =
-        OrbitRuntime::from_roots(&fixture._root.path().join("global"), &workspace).unwrap();
+        orbit_core::composition::from_roots(&fixture._root.path().join("global"), &workspace)
+            .unwrap();
 
     fixture
         .settle()
@@ -244,7 +244,8 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
         replacement,
         "the current report is still the replacement; nothing was rewritten"
     );
-    let refused = fixture.runtime.run_tool(
+    let refused = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
         "orbit.task.artifact.put",
         json!({
             "id": fixture.task_id, "model": "codex",
@@ -308,7 +309,8 @@ fn first_replacement_imports_a_legacy_report_without_a_history_sidecar() {
     fixture.put_report(&replacement);
     let workspace = fixture.repo.join(".orbit");
     fixture.runtime =
-        OrbitRuntime::from_roots(&fixture._root.path().join("global"), &workspace).unwrap();
+        orbit_core::composition::from_roots(&fixture._root.path().join("global"), &workspace)
+            .unwrap();
 
     fixture
         .settle()
@@ -468,7 +470,8 @@ fn owner_required_commands_are_bound_at_admission_and_rechecked_by_consumers() {
     .unwrap();
     let workspace = fixture.repo.join(".orbit");
     fixture.runtime =
-        OrbitRuntime::from_roots(&fixture._root.path().join("global"), &workspace).unwrap();
+        orbit_core::composition::from_roots(&fixture._root.path().join("global"), &workspace)
+            .unwrap();
 
     fixture
         .settle()

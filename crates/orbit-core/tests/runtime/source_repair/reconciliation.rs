@@ -52,10 +52,12 @@ fn append(f: &Fixture, event: &str, value: Value) {
 /// Its shape is exactly the old post-reservation lifecycle failure.
 fn legacy(f: &Fixture, missing: &str) -> (Value, Value) {
     plan(f, missing);
-    let inspection = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     let request = super::inline_publication::rework(f);
     let payload = &request["source_repair"];
     let record = SourceRepairAdmission {
@@ -85,10 +87,12 @@ fn legacy(f: &Fixture, missing: &str) -> (Value, Value) {
 }
 
 fn reconcile(f: &Fixture, original: &Value) -> Value {
-    let inspected = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     let mut request = super::inline_publication::rework(f);
     request["source_repair"]["action"] = json!("reconcile");
     request["source_repair"]["reservation_digest"] =
@@ -106,11 +110,13 @@ fn snapshot(f: &Fixture) -> Value {
 
 fn refuse(f: &Fixture, input: Value, case: &str) -> String {
     let before = snapshot(f);
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", input)
-        .unwrap_err()
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        input,
+    )
+    .unwrap_err()
+    .to_string();
     assert_eq!(
         snapshot(f),
         before,
@@ -166,9 +172,12 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
         let results = std::thread::scope(|scope| {
             let submit = || {
                 barrier.wait();
-                f.runtime
-                    .run_tool_as_human("orbit.workflow.run.resume", request.clone())
-                    .unwrap()
+                orbit_core::adapter::tool_execution::run_tool_as_human(
+                    &f.runtime,
+                    "orbit.workflow.run.resume",
+                    request.clone(),
+                )
+                .unwrap()
             };
             let a = scope.spawn(submit);
             let b = scope.spawn(submit);
@@ -177,10 +186,12 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
         assert_eq!(results.0["run_id"], results.1["run_id"]);
         let id = results.0["run_id"].as_str().unwrap();
         f.wait(id);
-        let again = f
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", request)
-            .unwrap();
+        let again = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap();
         assert_eq!(again["run_id"], id);
         assert_eq!(
             std::fs::read_to_string(&worker_starts).unwrap(),
@@ -266,10 +277,12 @@ fn reconciliation_lost_spawn_answer_does_not_admit_twice() {
     orbit_core::test_support::install_substitute_pipeline_worker([missing
         .to_string_lossy()
         .into_owned()]);
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", request.clone())
-        .unwrap_err();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request.clone(),
+    )
+    .unwrap_err();
     assert!(
         error.to_string().contains("spawn pipeline worker"),
         "{error}"
@@ -279,15 +292,20 @@ fn reconciliation_lost_spawn_answer_does_not_admit_twice() {
         .len();
     let worker_starts = f._root.path().join("unexpected-replay-worker");
     count_worker_starts(&worker_starts);
-    let result = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", request.clone())
-        .unwrap();
+    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        request.clone(),
+    )
+    .unwrap();
     assert_eq!(result["replayed"], true);
     assert_eq!(
-        f.runtime
-            .run_tool_as_human("orbit.workflow.run.resume", request)
-            .unwrap()["run_id"],
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            request
+        )
+        .unwrap()["run_id"],
         result["run_id"]
     );
     assert_eq!(
@@ -384,31 +402,36 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
     plan(&f, "Repair the observed defect");
     let request = reconcile(&f, &original);
     let before = snapshot(&f);
-    let other = f
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:another-operator",
-        ));
+    let other = orbit_core::runtime::with_actor(
+        f.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::human("human:another-operator"),
+    );
     assert!(
-        other
-            .run_tool_as_human("orbit.workflow.run.resume", request.clone())
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &other,
+            "orbit.workflow.run.resume",
+            request.clone()
+        )
+        .is_err()
     );
     assert_eq!(snapshot(&f), before);
-    let agent = f
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::agent("codex"));
+    let agent = orbit_core::runtime::with_actor(
+        f.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::agent("codex"),
+    );
     assert!(
-        agent
-            .run_tool_as_human("orbit.workflow.run.resume", request.clone())
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &agent,
+            "orbit.workflow.run.resume",
+            request.clone()
+        )
+        .is_err()
     );
     assert_eq!(snapshot(&f), before);
     {
         use orbit_types::tool::{McpCapability, ToolSessionContext};
-        let result = f.runtime.execute_tool_command_with_session_context(
+        let result = orbit_core::adapter::command::execute_tool_command_with_session_context(
+            &f.runtime,
             "orbit.workflow.run.resume",
             request.clone(),
             None,
@@ -458,17 +481,21 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
             super::published_owner::save_run(&f, &run);
         }
     }
-    let foreign = f.runtime.clone().with_automation_execution_location(Some(
-        orbit_types::task::ExecutionLocation {
+    let foreign = orbit_core::runtime::with_automation_execution_location(
+        f.runtime.clone(),
+        Some(orbit_types::task::ExecutionLocation {
             machine_id: "hm_foreign".into(),
             machine_name: None,
-        },
-    ));
+        }),
+    );
     let before = snapshot(&f);
     assert!(
-        foreign
-            .run_tool_as_human("orbit.workflow.run.resume", request.clone())
-            .is_err()
+        orbit_core::adapter::tool_execution::run_tool_as_human(
+            &foreign,
+            "orbit.workflow.run.resume",
+            request.clone()
+        )
+        .is_err()
     );
     assert_eq!(
         snapshot(&f),
@@ -482,15 +509,14 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
         original_config.replace("before_landing = false", "before_landing = true"),
     )
     .unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-    )
-    .unwrap()
-    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-        machine_id: "hm_fixture".into(),
-        machine_name: None,
-    }));
+    f.runtime = orbit_core::runtime::with_automation_execution_location(
+        orbit_core::composition::from_roots(&f._root.path().join("global"), &f.repo.join(".orbit"))
+            .unwrap(),
+        Some(orbit_types::task::ExecutionLocation {
+            machine_id: "hm_fixture".into(),
+            machine_name: None,
+        }),
+    );
     refuse(&f, request, "current policy drift");
 }
 

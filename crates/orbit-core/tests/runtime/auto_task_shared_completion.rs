@@ -38,7 +38,7 @@ pub(super) struct ContractFixture {
 
 impl ContractFixture {
     pub(super) fn new() -> Self {
-        let runtime = OrbitRuntime::in_memory().unwrap();
+        let runtime = orbit_core::composition::in_memory().unwrap();
         git(&runtime, &["init", "-q"]);
         let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
         git(&runtime, &["symbolic-ref", "HEAD", &branch]);

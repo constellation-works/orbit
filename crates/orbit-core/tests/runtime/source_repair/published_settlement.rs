@@ -46,12 +46,13 @@ fn runtime_with_merge(
     merge: Option<MergedPullRequest>,
     before_read: Option<Box<dyn FnOnce() + Send>>,
 ) -> OrbitRuntime {
-    f.runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(MergeObserver {
+    orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(MergeObserver {
             merge,
             before_read: Mutex::new(before_read),
-        }))
+        }),
+    )
 }
 
 fn requeued_publisher() -> Fixture {
@@ -237,9 +238,13 @@ fn requeued_publication_keeps_its_lifecycle_and_completion_guards() {
         let merge = external_merge(&f);
         match case {
             "spec" => {
-                f.runtime.run_tool("orbit.task.update", json!({
-                    "id":f.task,"description":"Changed after requeue"
-                })).unwrap();
+                let input = json!({"id":f.task,"description":"Changed after requeue"});
+                orbit_core::adapter::tool_execution::run_tool(
+                    &f.runtime,
+                    "orbit.task.update",
+                    input,
+                )
+                .unwrap();
             }
             "discard" => append_history(&f, CANDIDATE_DISCARDED_EVENT, None),
             "successor" | "live run" => {
@@ -418,24 +423,26 @@ fn settlement_refuses_a_task_in_another_workspace() {
         "other",
     )
     .unwrap();
-    let other = OrbitRuntime::from_roots_with_binding(
-        &f._root.path().join("global"),
-        &f.repo.join(".orbit"),
-        WorkspaceRuntimeBinding {
-            logical_workspace_id: "ws_other".into(),
-            task_partition_id: f.runtime.workspace_id().unwrap(),
-            owner_machine_id: None,
-            checkout_role: None,
-            repo_root: f.repo.clone(),
-            ship_mode: ShipMode::Pr,
-            base_branch: Some("main".into()),
-        },
-    )
-    .unwrap()
-    .with_task_pr_forge(Arc::new(MergeObserver {
-        merge: Some(merge),
-        before_read: Mutex::new(None),
-    }));
+    let other = orbit_core::runtime::with_task_pr_forge(
+        orbit_core::composition::from_roots_with_binding(
+            &f._root.path().join("global"),
+            &f.repo.join(".orbit"),
+            WorkspaceRuntimeBinding {
+                logical_workspace_id: "ws_other".into(),
+                task_partition_id: f.runtime.workspace_id().unwrap(),
+                owner_machine_id: None,
+                checkout_role: None,
+                repo_root: f.repo.clone(),
+                ship_mode: ShipMode::Pr,
+                base_branch: Some("main".into()),
+            },
+        )
+        .unwrap(),
+        Arc::new(MergeObserver {
+            merge: Some(merge),
+            before_read: Mutex::new(None),
+        }),
+    );
     assert!(task::settle_externally_merged_task(&other, &f.task).is_err());
     assert_eq!(
         task::get_task(&f.runtime, &f.task).unwrap().status,

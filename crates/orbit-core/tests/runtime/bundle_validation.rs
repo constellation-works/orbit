@@ -16,7 +16,7 @@ fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).expect("global orbit dir");
     std::fs::create_dir_all(&workspace).expect("workspace orbit dir");
-    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
     (root, runtime)
 }
 

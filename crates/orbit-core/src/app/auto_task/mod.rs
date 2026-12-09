@@ -104,6 +104,8 @@ mod step_observation;
 
 mod toggle;
 
+mod schedule_display;
+
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_types::workflow::AutoTaskSchedule;
@@ -124,6 +126,7 @@ pub(crate) use job_step::{
     admit_step, checkpoint_branch, checkpoint_step_record, observe_step, park_run,
 };
 pub(crate) use retired::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask, retire_replaced_auto_tasks};
+pub use schedule_display::ScheduleDisplayState;
 pub(crate) use scheduler::run_auto_task_scheduler_with_cache;
 pub(crate) use setting::{
     AUTO_TASK_ASSET_KIND, bundled_run_failure_definition, classify_bundled_file,

@@ -12,9 +12,9 @@ use super::drift::task_snapshot_drift;
 use super::history::{material_change_detail, status_only_fingerprint};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::SUPERSEDED_BY_SOURCE;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::legacy_decision;
-use crate::application::contracts::SUPERSEDED_BY_SOURCE;
 
 pub(in super::super) fn stale_task(task_id: &str, reason: &str, detail: &str) -> Value {
     json!({

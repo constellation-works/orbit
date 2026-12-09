@@ -18,7 +18,7 @@ use super::correction::{self, Correction, ScriptCorrection};
 use super::model::{self, Delivery, Draw, Item, Script};
 use super::outcomes::{AwayWait, Episode};
 use super::schedule::HORIZON_HOURS;
-use crate::application::statistics::SplitMix64;
+use crate::unit::statistics::SplitMix64;
 
 /// Count an isolated test fixture's server substitutes for
 /// [`MAX_GENERATED`]. Only dev-dependency builds with `test-support`

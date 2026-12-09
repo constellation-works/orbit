@@ -4,7 +4,7 @@ use orbit_types::workflow::activity_job::Provider;
 use std::ffi::OsStr;
 
 use crate::OrbitRuntime;
-use crate::application::executor::{declared_image_input, declared_inspection_args};
+use crate::unit::executor::{declared_image_input, declared_inspection_args};
 
 /// Map a v2 provider name to the CLI executor that dispatches it. Env-var
 /// overrides (`ORBIT_V2_CLI_<PROVIDER>`) let smokes substitute a fixture

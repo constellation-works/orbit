@@ -245,18 +245,17 @@ fn review(
 
 /// The ordinary transitions an operator takes from `blocked` back to review.
 fn back_to_review(owner: &OrbitRuntime, task: &str, summary: Option<&str>) {
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": task, "status": "in-progress", "model": "codex"}),
-        )
-        .expect("resume");
+    orbit_core::adapter::tool_execution::run_tool(
+        owner,
+        "orbit.task.update",
+        json!({"id": task, "status": "in-progress", "model": "codex"}),
+    )
+    .expect("resume");
     let mut update = json!({"id": task, "status": "review", "model": "codex"});
     if let Some(summary) = summary {
         update["execution_summary"] = json!(summary);
     }
-    owner
-        .run_tool("orbit.task.update", update)
+    orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.update", update)
         .expect("back to review");
 }
 
@@ -539,11 +538,14 @@ impl Delivery {
             },
         )
         .expect("seed the shipped reconciliation job and activities");
-        let owner = calm_host(
-            OrbitRuntime::from_roots(&pair.wire.owner.global_root(), &repo.join(".orbit"))
-                .unwrap()
-                .with_automation_machine_identity(Some(OWNER.into())),
-        );
+        let owner = calm_host(orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(
+                &pair.wire.owner.global_root(),
+                &repo.join(".orbit"),
+            )
+            .unwrap(),
+            Some(OWNER.into()),
+        ));
         // The real dispatcher runs the reviewer on the configured crew; only
         // the provider's answer is fixed: the report in `review.json`, naming
         // the reconciliation its prompt carries.
@@ -724,14 +726,14 @@ impl Delivery {
     /// over the same roots reads the new file.
     fn reconfigured(&self, config: &str) -> OrbitRuntime {
         std::fs::write(self.repo.join(".orbit/config.toml"), config).unwrap();
-        calm_host(
-            OrbitRuntime::from_roots(
+        calm_host(orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(
                 &self.pair.wire.owner.global_root(),
                 &self.repo.join(".orbit"),
             )
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.into())),
-        )
+            .unwrap(),
+            Some(OWNER.into()),
+        ))
     }
 
     /// Call the reconciliation tool as an operator session of `owner`.
@@ -1283,16 +1285,15 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
         recorded["commands"][0]["command"], "~/bin/verify.sh",
         "public reconciliation reports redact the private HOME path"
     );
-    let head_log = delivery
-        .owner
-        .run_tool(
-            "orbit.task.artifact.get",
-            json!({
-                "id": delivery.task,
-                "path": recorded["commands"][0]["head"]["log"]["path"],
-            }),
-        )
-        .expect("read the redacted reconciliation validation report");
+    let head_log = orbit_core::adapter::tool_execution::run_tool(
+        &delivery.owner,
+        "orbit.task.artifact.get",
+        json!({
+            "id": delivery.task,
+            "path": recorded["commands"][0]["head"]["log"]["path"],
+        }),
+    )
+    .expect("read the redacted reconciliation validation report");
     let head_log = head_log["content"]
         .as_str()
         .expect("text validation report");

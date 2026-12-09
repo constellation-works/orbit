@@ -57,8 +57,22 @@ pub(in super::super) fn invoke_and_wait(
         runtime,
         action,
         input,
-        |args| runtime.run_tool_with_context("orbit.pipeline.invoke", args, invoke_context),
-        |args| runtime.run_tool_with_context("orbit.pipeline.wait", args, wait_context),
+        |args| {
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                "orbit.pipeline.invoke",
+                args,
+                invoke_context,
+            )
+        },
+        |args| {
+            crate::adapter::tool_execution::run_tool_with_context(
+                runtime,
+                "orbit.pipeline.wait",
+                args,
+                wait_context,
+            )
+        },
     )
 }
 
@@ -448,24 +462,24 @@ pub(in super::super) fn invoke_detached(
         parent_step_id.clone(),
         false,
     )?;
-    let invoke_output = runtime
-        .run_tool_with_context(
-            "orbit.pipeline.invoke",
-            invoke_args(&job_name, input),
-            invoke_context,
-        )
-        .map_err(|err| {
-            let message = format!("pipeline.invoke failed: {err}");
-            child_dispatch::record_dispatch_failure(
-                runtime,
-                action,
-                parent_run_id.as_deref(),
-                parent_step_id.as_deref(),
-                &job_name,
-                &message,
-            );
-            DispatchError::action_failed(action, message)
-        })?;
+    let invoke_output = crate::adapter::tool_execution::run_tool_with_context(
+        runtime,
+        "orbit.pipeline.invoke",
+        invoke_args(&job_name, input),
+        invoke_context,
+    )
+    .map_err(|err| {
+        let message = format!("pipeline.invoke failed: {err}");
+        child_dispatch::record_dispatch_failure(
+            runtime,
+            action,
+            parent_run_id.as_deref(),
+            parent_step_id.as_deref(),
+            &job_name,
+            &message,
+        );
+        DispatchError::action_failed(action, message)
+    })?;
     if invoke_output_skipped(&invoke_output) {
         return Ok(invoke_output);
     }

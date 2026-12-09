@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::{HostDependents, PullDrainDependent, PullDrains, ReplicaDependent};
 use crate::app::run::JobRunListParams;
-use crate::application::contracts::PULL_DRAIN_JOB;
+use crate::app::run::PULL_DRAIN_JOB;
 
 impl HostDependents {
     pub fn is_empty(&self) -> bool {

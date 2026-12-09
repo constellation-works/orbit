@@ -1,8 +1,8 @@
 //! Pull admission: cancel-state reads, owner negotiation, the failure breaker, the crew window, `os:` tag routing, host throttling and local/claim exclusion.
 
+use orbit_core::app::run::DrainEntryPoint;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::application::contracts::DrainEntryPoint;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::pending_pull_settlements;
@@ -154,9 +154,10 @@ fn pull_admission_preserves_execution_machine_name() {
             machine_id: FOLLOWER.into(),
             machine_name: name.map(ToOwned::to_owned),
         };
-        pair.follower = pair
-            .follower
-            .with_automation_execution_location(Some(location.clone()));
+        pair.follower = orbit_core::runtime::with_automation_execution_location(
+            pair.follower,
+            Some(location.clone()),
+        );
         let drain = pair.run_drain();
         // The existing lost-bind-reply fixture stops after real admission and
         // insertion, before this non-worker test binary would launch a leaf.
@@ -468,11 +469,16 @@ fn owner_pull_admits_empty_context_without_locks_and_claims_no_diff_work() {
 /// owner probe included — reaches the job catalog and stops there.
 fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
     let pair = Pair::new(1);
-    let follower = OrbitRuntime::in_memory()
-        .expect("replica runtime")
-        .with_automation_machine_identity(Some(FOLLOWER.into()))
-        .with_coordination_write_owner(Some(OWNER.into()))
-        .with_drain_owner_transport(pair.wire.clone());
+    let follower = orbit_core::runtime::with_drain_owner_transport(
+        orbit_core::runtime::with_coordination_write_owner(
+            orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::in_memory().expect("replica runtime"),
+                Some(FOLLOWER.into()),
+            ),
+            Some(OWNER.into()),
+        ),
+        pair.wire.clone(),
+    );
     assert!(follower.workflow_required_validation_commands().is_empty());
     assert!(follower.required_validation_note().is_some());
     let logical = follower
@@ -751,16 +757,20 @@ fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
         },
     )
     .unwrap();
-    pair.follower = calm_host(
-        OrbitRuntime::from_roots(
-            &pair.follower.global_root(),
-            &pair.follower_repo.join(".orbit"),
-        )
-        .unwrap()
-        .with_automation_machine_identity(Some(FOLLOWER.into()))
-        .with_coordination_write_owner(Some(OWNER.into()))
-        .with_drain_owner_transport(pair.wire.clone()),
-    );
+    pair.follower = calm_host(orbit_core::runtime::with_drain_owner_transport(
+        orbit_core::runtime::with_coordination_write_owner(
+            orbit_core::runtime::with_automation_machine_identity(
+                orbit_core::composition::from_roots(
+                    &pair.follower.global_root(),
+                    &pair.follower_repo.join(".orbit"),
+                )
+                .unwrap(),
+                Some(FOLLOWER.into()),
+            ),
+            Some(OWNER.into()),
+        ),
+        pair.wire.clone(),
+    ));
     let job =
         orbit_core::app::run::show_job_catalog_entry(&pair.follower, "workspace_pull_pipeline")
             .unwrap();
@@ -1253,9 +1263,14 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
                 .unwrap();
                 let task =
                     orbit_core::app::auto_task::auto_task_mint(owner, &definition.name).unwrap();
-                owner.run_tool("orbit.task.update", json!({
-                    "id": task.id, "plan": "1. Implement the requirement.", "model": "codex",
-                })).unwrap();
+                orbit_core::adapter::tool_execution::run_tool(
+                    owner,
+                    "orbit.task.update",
+                    json!({
+                        "id": task.id, "plan": "1. Implement the requirement.", "model": "codex",
+                    }),
+                )
+                .unwrap();
                 // Minted implementation tasks await approval. Approve this one
                 // so owner-local backlog dispatch sees the requirement.
                 task::update_task_as_human(
@@ -1327,7 +1342,8 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
         );
         assert_eq!(pair.owner_status(task), "backlog");
         assert_eq!(pair.owner_task(task)["required_tools"], json!([tool]));
-        let mutation = owner.run_tool(
+        let mutation = orbit_core::adapter::tool_execution::run_tool(
+            owner,
             "orbit.task.update",
             json!({
                 "id": task, "required_tools": [], "model": "codex",
@@ -1463,15 +1479,14 @@ fn a_follower_is_handed_only_tasks_its_os_satisfies() {
         (&mac, json!(["os:macos"])),
         (&either, json!(["os:linux", "os:macos"])),
     ] {
-        pair.wire
-            .owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": task, "tags": tags, "model": "codex"}),
-            )
-            .expect("tag owner task");
+        orbit_core::adapter::tool_execution::run_tool(
+            &pair.wire.owner,
+            "orbit.task.update",
+            json!({"id": task, "tags": tags, "model": "codex"}),
+        )
+        .expect("tag owner task");
     }
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Linux));
     let drain = pair.start_drain();
 
     for _ in 0..2 {
@@ -1511,7 +1526,7 @@ fn a_follower_is_handed_only_tasks_its_os_satisfies() {
         "{idle:#?}"
     );
 
-    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(HostOs::Macos));
     let mac_drain = pair.start_drain();
     pair.pass(&mac_drain);
     assert_eq!(claimed(&pair), BTreeSet::from([mac, either, anywhere]));
@@ -1894,10 +1909,8 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
 fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
     let mut pair = Pair::new(2);
     let probe = crate::dispatch_admission::PressureProbe::calm();
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_resource_probe(probe.clone());
+    pair.follower =
+        orbit_core::runtime::with_host_resource_probe(pair.follower.clone(), probe.clone());
     let drain = pair.start_drain();
 
     // A launched candidate fails and its settlement reply is lost, so
@@ -1959,13 +1972,13 @@ fn a_throttled_pull_drain_keeps_settling_and_pulls_again_below_resume() {
 fn a_pull_claim_is_gated_by_the_follower_host_never_the_owner() {
     let owner_probe = crate::dispatch_admission::PressureProbe::calm();
     let mut pair = Pair::with_owner(2, |owner| {
-        owner.with_host_resource_probe(owner_probe.clone())
+        orbit_core::runtime::with_host_resource_probe(owner, owner_probe.clone())
     });
     let follower_probe = crate::dispatch_admission::PressureProbe::calm();
-    pair.follower = pair
-        .follower
-        .clone()
-        .with_host_resource_probe(follower_probe.clone());
+    pair.follower = orbit_core::runtime::with_host_resource_probe(
+        pair.follower.clone(),
+        follower_probe.clone(),
+    );
     let drain = pair.start_drain();
 
     owner_probe.sustain(&pair.wire.owner, |probe| probe.cpu(Some(231.0)));
@@ -2238,20 +2251,20 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
         },
     )
     .expect("seed shipped gate job and activities");
-    let owner = calm_host(
-        OrbitRuntime::from_roots(&owner.global_root(), &pair.owner_repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.into())),
-    );
+    let owner = calm_host(orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&owner.global_root(), &pair.owner_repo.join(".orbit"))
+            .unwrap(),
+        Some(OWNER.into()),
+    ));
     let gate_job =
         orbit_core::app::run::show_job_catalog_entry(&owner, "task_gate_pipeline").unwrap();
     let dependent = backlog_task(&owner, &pair.owner_repo, "src/dependent.rs", None);
-    owner
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": dependent, "dependencies": [claimed], "model": "codex"}),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner,
+        "orbit.task.update",
+        json!({"id": dependent, "dependencies": [claimed], "model": "codex"}),
+    )
+    .unwrap();
     // Fake only the loop's monotonic clock and sleeper. Real shipped actions,
     // reservation conflicts, deferral audit and child admission still execute.
     for (budget, interval, iterations, sleeps) in [
@@ -2367,7 +2380,9 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
         .unwrap();
         assert_eq!(legacy, json!({"deferred": false, "reservation": {}}));
     }
-    let locks = owner.run_tool("orbit.task.locks", json!({})).unwrap();
+    let locks =
+        orbit_core::adapter::tool_execution::run_tool(&owner, "orbit.task.locks", json!({}))
+            .unwrap();
     assert!(
         locks["by_reservation"]
             .as_array()
@@ -2651,13 +2666,12 @@ fn a_shutdown_inside_the_hold_horizon_refuses_pull_claims_and_one_beyond_it_requ
         source: "fixture".into(),
     };
     let install = |pair: &mut Pair, minutes: i64| {
-        pair.follower = pair
-            .follower
-            .clone()
-            .with_host_shutdown_hold_minutes(30)
-            .with_host_signal_probe(Arc::new(
+        pair.follower = orbit_core::runtime::with_host_signal_probe(
+            orbit_core::runtime::with_host_shutdown_hold_minutes(pair.follower.clone(), 30),
+            Arc::new(
                 orbit_core::runtime::host_signal::FixedHostSignals::scheduled(schedule(minutes)),
-            ));
+            ),
+        );
     };
 
     install(&mut pair, 30);
@@ -2699,7 +2713,7 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
         let repo = root.path().join(name);
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         (
-            OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
             repo,
         )
     };
@@ -2730,15 +2744,18 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
     }
 
     let dependent = backlog_task(&owner_a, &repo_a, "src/main.rs", None);
-    owner_a
-        .run_tool(
-            "orbit.task.update",
-            json!({"id": dependent, "dependencies": [prerequisite], "model": "codex"}),
-        )
-        .expect("cross-workspace dependency is accepted at update time");
-    let shown = owner_a
-        .run_tool("orbit.task.show", json!({"id": dependent}))
-        .expect("show dependent");
+    orbit_core::adapter::tool_execution::run_tool(
+        &owner_a,
+        "orbit.task.update",
+        json!({"id": dependent, "dependencies": [prerequisite], "model": "codex"}),
+    )
+    .expect("cross-workspace dependency is accepted at update time");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &owner_a,
+        "orbit.task.show",
+        json!({"id": dependent}),
+    )
+    .expect("show dependent");
     assert_eq!(
         shown["resolved_dependencies"],
         json!([format!("{prerequisite} [done]")]),
@@ -2968,11 +2985,11 @@ fn second_owner_workspace(pair: &Pair) -> (OrbitRuntime, PathBuf) {
     std::fs::create_dir_all(&repo).unwrap();
     git_boundary().write(&repo.join(".git"));
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    let owner_b = calm_host(
-        OrbitRuntime::from_roots(&pair.wire.owner.global_root(), &repo.join(".orbit"))
-            .expect("second owner runtime")
-            .with_automation_machine_identity(Some(OWNER.to_string())),
-    );
+    let owner_b = calm_host(orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&pair.wire.owner.global_root(), &repo.join(".orbit"))
+            .expect("second owner runtime"),
+        Some(OWNER.to_string()),
+    ));
     assert_ne!(
         owner_b.workspace_id().unwrap(),
         pair.wire.owner.workspace_id().unwrap()

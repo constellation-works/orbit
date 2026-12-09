@@ -59,7 +59,7 @@ impl Fixture {
             )).unwrap();
         }
         crate::fixture_template::seed_store(&global);
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let task = |title: &str| {
             task::add_task(
                 &runtime,
@@ -229,7 +229,8 @@ fn newest_delivery_uses_submitted_task_bindings() {
 #[test]
 fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation() {
     let fixture = Fixture::new();
-    let refusal = fixture.runtime.run_tool(
+    let refusal = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
         "orbit.task.show",
         json!({
             "id": fixture.task,
@@ -253,13 +254,12 @@ fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation(
         1,
         Some(json!({"task_ids": [fixture.task]})),
     );
-    let shown = fixture
-        .runtime
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": fixture.task, "field": "delivery", "model": "codex"}),
-        )
-        .expect("the delivery-only projection returns its observation");
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &fixture.runtime,
+        "orbit.task.show",
+        json!({"id": fixture.task, "field": "delivery", "model": "codex"}),
+    )
+    .expect("the delivery-only projection returns its observation");
     assert_eq!(shown["run_id"], "selected");
 }
 
@@ -453,13 +453,12 @@ fn repository_identity_failure_and_single_read_cache() {
     let broken_repo = broken._root.path().join("repo");
     let backup = break_git_checkout(&broken_repo);
     let before = orbit_core::test_support::delivery_repository_reads();
-    let shown = broken
-        .runtime
-        .run_tool(
-            "orbit.task.show",
-            json!({"id": broken.task, "field": "delivery", "model": "codex"}),
-        )
-        .unwrap();
+    let shown = orbit_core::adapter::tool_execution::run_tool(
+        &broken.runtime,
+        "orbit.task.show",
+        json!({"id": broken.task, "field": "delivery", "model": "codex"}),
+    )
+    .unwrap();
     assert_eq!(
         orbit_core::test_support::delivery_repository_reads() - before,
         1

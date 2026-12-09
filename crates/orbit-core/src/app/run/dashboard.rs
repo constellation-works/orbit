@@ -23,7 +23,6 @@ use crate::app::run::ScriptGrantOverview;
 use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::TerminalTaskDates;
 use crate::app::task::{self, DecisionListProfile, DecisionListQuery};
-use crate::application::change_watch::RunStateStamp;
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::runtime::engine::{FirstImplementEdits, OrchestratorInvocationMetrics};
@@ -31,6 +30,7 @@ use crate::runtime::host_resource::HostResourceMonitor;
 use crate::runtime::host_resource::forecast::HostCapacity;
 use crate::runtime::host_resource::profile::ProfileSet;
 use crate::runtime::run::cost::InvocationSpend;
+use crate::unit::change_watch::RunStateStamp;
 
 /// Define dashboard read commands: each is a constructor on the `Command`
 /// whose result it names, running `$body` over the bound runtime.
@@ -82,16 +82,16 @@ dashboard_reads! {
         |rt| rt.first_implement_edits(since);
     /// One page of version-2 audit events.
     audit_events(filter: V2AuditEventFilter) -> Vec<V2AuditEventRow> = "audit-events",
-        |rt| rt.list_v2_audit_events(filter);
+        |rt| crate::runtime::list_v2_audit_events(rt, filter);
     /// A run's audit steps, one per attempt.
     audit_step_attempts(run_id: &'a str) -> Vec<RunAuditStep> = "audit-step-attempts",
         |rt| rt.collect_run_audit_step_attempts(run_id);
     /// The change stamp of every run updated since `since`.
     state_stamps(since: DateTime<Utc>) -> Vec<RunStateStamp> = "state-stamps",
-        |rt| rt.run_state_stamps(since);
+        |rt| crate::unit::change_watch::run_state_stamps(rt, since);
     /// One run's change stamp.
     state_stamp(run_id: &'a str) -> Option<RunStateStamp> = "state-stamp",
-        |rt| rt.run_state_stamp(run_id);
+        |rt| crate::unit::change_watch::run_state_stamp(rt, run_id);
 }
 
 dashboard_reads! {
@@ -159,7 +159,7 @@ dashboard_reads! {
         |rt| task::decision_request_shown(rt, id, task_hint);
     /// The directory holding the audit trail's blobs.
     audit_blob_root() -> PathBuf = "audit-blob-root",
-        |rt| Ok(rt.data_root().join("state").join("audit").join("blobs"));
+        |rt| Ok(crate::runtime::data_root(rt).join("state").join("audit").join("blobs"));
     /// When each terminal task reached its terminal status.
     task_terminal_dates(since: Option<DateTime<Utc>>) -> TerminalTaskDates = "task-terminal-dates",
         |rt| task::task_terminal_dates(rt, since);
@@ -240,7 +240,7 @@ dashboard_reads! {
         };
     /// The change stamp of each task.
     task_change_stamps() -> Arc<Vec<TaskChangeStamp>> = "task-change-stamps",
-        |rt| rt.task_change_stamps();
+        |rt| crate::unit::change_watch::task_change_stamps(rt);
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
         |rt| rt.active_task_reservation_keys();

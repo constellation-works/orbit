@@ -61,7 +61,7 @@ impl Harness {
     }
 
     fn with_sandbox(body: &str, sandbox: Option<ExecutorSandboxKind>) -> Self {
-        let runtime = OrbitRuntime::in_memory().expect("build runtime");
+        let runtime = orbit_core::composition::in_memory().expect("build runtime");
         Self::with_runtime(body, sandbox, runtime, None)
     }
 
@@ -543,7 +543,7 @@ fn runtime_with_pass(dir: &Path, pass: &str) -> OrbitRuntime {
         format!("[execution.env]\npass = {pass}\n"),
     )
     .expect("fixture config");
-    OrbitRuntime::from_roots(&global, &workspace).expect("build runtime")
+    orbit_core::composition::from_roots(&global, &workspace).expect("build runtime")
 }
 
 #[test]
@@ -925,7 +925,7 @@ fn shipped_executor_is_sandboxed_and_missing_binary_is_stable() {
     assert_eq!(resource.spec.command.as_deref(), Some("muse"));
 
     let dir = tempfile::tempdir().expect("missing-binary tempdir");
-    let runtime = OrbitRuntime::in_memory().expect("runtime");
+    let runtime = orbit_core::composition::in_memory().expect("runtime");
     let missing = dir.path().join("missing/muse");
     seed_muse_executor(&runtime, &missing, None);
     let harness = Harness {
@@ -968,7 +968,8 @@ fn implement_deadline_uses_the_shipped_budget_or_workspace_override() {
             )
             .expect("workspace timeout override");
         }
-        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("isolated runtime");
+        let runtime =
+            orbit_core::composition::from_roots(&global, &workspace).expect("isolated runtime");
         let harness = Harness::with_runtime(&success_body(), None, runtime, Some(dir));
         let outcome = try_dispatch_activity(&harness, spec(declared), "agent_implement")
             .expect("dispatch implementation");

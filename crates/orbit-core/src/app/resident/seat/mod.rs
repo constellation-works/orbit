@@ -361,7 +361,7 @@ impl ResidentSeats<'_> {
         let Some(resolved) = targets.into_iter().next() else {
             return Ok(None);
         };
-        let opened = OrbitRuntime::from_kernel(catalog.open(&resolved)?);
+        let opened = crate::runtime::from_kernel(catalog.open(&resolved)?);
         if opened.role().is_replica() {
             return Err(OrbitError::PolicyDenied(format!(
                 "seat `{target}` is a replica checkout; run seat commands on its owner host"

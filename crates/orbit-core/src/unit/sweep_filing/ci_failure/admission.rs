@@ -17,7 +17,7 @@ use crate::app::task::pilot::{
 use crate::app::task::{
     CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest, PromotionDecision,
 };
-use crate::application::contracts::CI_FAILURE_TAG;
+use crate::unit::crew_pool::CI_FAILURE_TAG;
 
 pub(crate) fn assess_ci_sweep_admission(
     request: CiSweepAdmissionRequest<'_>,

@@ -48,7 +48,7 @@ model = "grok-model"
     )
     .expect("write crew config");
     let runtime =
-        OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
+        crate::composition::from_roots(&global_root, &workspace_root).expect("build test runtime");
     (root, runtime)
 }
 
@@ -76,7 +76,7 @@ fn draw(runtime: &OrbitRuntime, input: &Value, ticket: u64) -> Result<String, Or
 
 #[test]
 fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &final_recovery_crew_is_drawn_once_and_frozen_for_the_run,
     )) {
         return;
@@ -134,7 +134,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
 
 #[test]
 fn final_recovery_crew_draw_honours_the_run_allowlist() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &final_recovery_crew_draw_honours_the_run_allowlist,
     )) {
         return;
@@ -157,7 +157,7 @@ fn final_recovery_crew_draw_honours_the_run_allowlist() {
 
 #[test]
 fn empty_final_recovery_pool_refuses_to_draw() {
-    if crate::application::run_isolated_test(std::any::type_name_of_val(
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &empty_final_recovery_pool_refuses_to_draw,
     )) {
         return;

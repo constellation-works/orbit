@@ -189,7 +189,7 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
    builds its prompt (`crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/preparation.rs:35`)
    and appends the `Pilot notes` section (`preparation.rs:164-177`).
 3. That section comes from `OrbitRuntime::pilot_notes_for_activity`
-   (`crates/orbit-core/src/application/tag_instructions.rs:70-85`). It reads the owner's
+   (`crates/orbit-core/src/unit/tag_instruction.rs:70-85`). It reads the owner's
    `[workflow.pilot_notes]` table and each committed file at the pilot input's
    `source_revision`. A leaf's config and files never reach it.
 4. `apply` (`task_pilot_pipeline.yaml:220-221`) writes the assessment (§4).

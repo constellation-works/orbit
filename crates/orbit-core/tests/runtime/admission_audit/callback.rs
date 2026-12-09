@@ -165,9 +165,15 @@ fn dispatch_entry(
         "orbit.task.list" => json!({ "limit": 10 }),
         other => panic!("dispatch fixture does not cover {other}"),
     };
-    orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture())
-        .execute_tool_command_dispatch(tool, input, None, None, entry_point)
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch(
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()),
+        tool,
+        input,
+        None,
+        None,
+        entry_point,
+    )
+    .map(|outcome| outcome.value)
 }
 
 fn dispatch_cli(runtime: &OrbitRuntime, tool: &str) -> Result<serde_json::Value, OrbitError> {
@@ -344,7 +350,7 @@ fn env_guard() -> orbit_common::test_env::ScopedEnv {
 
 fn fresh_runtime() -> OrbitRuntime {
     let _ = orbit_core::adapter::command::take_tool_audit_recorded();
-    OrbitRuntime::in_memory().expect("build in-memory runtime")
+    orbit_core::composition::in_memory().expect("build in-memory runtime")
 }
 
 // Related boundary scenarios share the isolated table fixture.

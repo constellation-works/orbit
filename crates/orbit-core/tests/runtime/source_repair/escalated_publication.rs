@@ -103,10 +103,7 @@ pub(super) fn green_forge(f: &mut Fixture) -> ChecksForge {
         unreported_required_checks: Vec::new(),
         requires_status_checks: Some(true),
     })));
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(forge.clone()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     forge
 }
 
@@ -150,10 +147,12 @@ fn an_escalated_publication_with_green_checks_is_requeued_onto_its_pull_request(
         task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Blocked
     );
-    let repair = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-        .unwrap();
+    let repair = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        f.request("inspect"),
+    )
+    .unwrap();
     assert_eq!(repair["binding"]["head_sha"], f.head);
     assert!(repair["policy_digest"].is_string());
     green_forge(&mut f);
@@ -191,10 +190,10 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
         ),
     )
     .unwrap();
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())),
+    );
     let answer = json!({"data":{"repository":{"pullRequest":{
         "number":17, "state":"OPEN", "headRefName":f.branch, "headRefOid":f.head,
         "baseRefName":"main", "baseRef":{"branchProtectionRule":null},
@@ -401,11 +400,13 @@ fn a_resume_whose_worktree_is_gone_is_refused_before_the_task_moves() {
     let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
     let history =
         serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
-    let error = f
-        .runtime
-        .run_tool_as_human("orbit.workflow.run.resume", json!({"id": f.source.run_id}))
-        .unwrap_err()
-        .to_string();
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        json!({"id": f.source.run_id}),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("no longer exists"), "{error}");
     assert!(error.contains("orbit task requeue"), "{error}");
     assert_eq!(
@@ -668,11 +669,10 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
             .as_object_mut()
             .unwrap()
             .extend(edit.as_object().unwrap().clone());
-        let error = f
-            .runtime
-            .run_tool("orbit.task.update", input)
-            .expect_err("combined edit and backlog move was accepted")
-            .to_string();
+        let error =
+            orbit_core::adapter::tool_execution::run_tool(&f.runtime, "orbit.task.update", input)
+                .expect_err("combined edit and backlog move was accepted")
+                .to_string();
         assert!(error.contains("specification changed"), "{edit}: {error}");
         assert!(error.contains("--discard-candidate"), "{edit}: {error}");
         assert_eq!(
@@ -715,16 +715,16 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
     // when the update restates the stored text.
     let f = succeeded_review();
     let stored = task::get_task(&f.runtime, &f.task).unwrap();
-    f.runtime
-        .run_tool(
-            "orbit.task.update",
-            json!({
-                "id": f.task, "workspace": f.repo, "status": "backlog", "model": "claude",
-                "description": stored.description,
-                "acceptance_criteria": stored.acceptance_criteria,
-            }),
-        )
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({
+            "id": f.task, "workspace": f.repo, "status": "backlog", "model": "claude",
+            "description": stored.description,
+            "acceptance_criteria": stored.acceptance_criteria,
+        }),
+    )
+    .unwrap();
     assert_eq!(preserved(&f), 1);
     assert_next_run_resumes_the_published_candidate(&f);
 }
@@ -746,10 +746,10 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
         ),
     )
     .unwrap();
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())),
+    );
 
     let rollup_graphql = |rule: Value, nodes: Value| {
         json!({"data":{"repository":{"pullRequest":{
@@ -831,10 +831,10 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
         ),
     )
     .unwrap();
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())),
+    );
     let node = |name: &str| {
         json!({"__typename":"CheckRun", "name":name, "status":"COMPLETED",
             "conclusion":"SUCCESS", "isRequired":true})
@@ -926,10 +926,10 @@ fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() 
         ),
     )
     .unwrap();
-    f.runtime = f
-        .runtime
-        .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())),
+    );
     let node = |name: &str| {
         json!({"__typename":"CheckRun", "name":name, "status":"COMPLETED",
             "conclusion":"SUCCESS", "isRequired":true})
@@ -1075,10 +1075,12 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             reader.line
         );
 
-        let inspected = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
-            .unwrap();
+        let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            fixture.request("inspect"),
+        )
+        .unwrap();
         let digest = inspected["policy_digest"]
             .as_str()
             .expect("Success inspect returns policy_digest")
@@ -1086,11 +1088,13 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         assert!(!digest.is_empty());
 
         let missing_rework = fixture.submit(inspected["binding"].clone());
-        let submit_err = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", missing_rework)
-            .unwrap_err()
-            .to_string();
+        let submit_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            missing_rework,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(submit_err.contains("unmet_acceptance"), "{submit_err}");
 
         let mut with_rework = fixture.submit(inspected["binding"].clone());
@@ -1099,10 +1103,12 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         with_rework["source_repair"]["unmet_acceptance"] =
             json!("PR #17 conflicts with base main on the published head.");
         with_rework["source_repair"]["policy_digest"] = json!(digest);
-        let admitted = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", with_rework)
-            .unwrap();
+        let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            with_rework,
+        )
+        .unwrap();
         assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
         assert_eq!(
             task::get_task(&fixture.runtime, &fixture.task)
@@ -1143,11 +1149,13 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             );
         }
 
-        let inspect_err = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
-            .unwrap_err()
-            .to_string();
+        let inspect_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            fixture.request("inspect"),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             inspect_err.contains("task status does not allow source repair"),
             "{inspect_err}"
@@ -1178,18 +1186,19 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             "Review refusal must not suggest blocked-only requeue: {error}"
         );
 
-        let inspected = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
-            .unwrap();
+        let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            fixture.request("inspect"),
+        )
+        .unwrap();
         assert!(inspected["policy_digest"].is_null(), "{inspected}");
-        let admitted = fixture
-            .runtime
-            .run_tool_as_human(
-                "orbit.workflow.run.resume",
-                fixture.submit(inspected["binding"].clone()),
-            )
-            .unwrap();
+        let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            fixture.submit(inspected["binding"].clone()),
+        )
+        .unwrap();
         assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
         assert_eq!(
             task::get_task(&fixture.runtime, &fixture.task)
@@ -1217,11 +1226,13 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             !error.contains("action `inspect`"),
             "Cancelled/Blocked must not instruct unavailable inspect/submit: {error}"
         );
-        let inspect_err = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
-            .unwrap_err()
-            .to_string();
+        let inspect_err = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            fixture.request("inspect"),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             inspect_err.contains("task status does not allow source repair"),
             "{inspect_err}"
@@ -1243,10 +1254,12 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             "unexpected Failed/Blocked conflict refusal: {error}"
         );
 
-        let inspected = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
-            .unwrap();
+        let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            fixture.request("inspect"),
+        )
+        .unwrap();
         let digest = inspected["policy_digest"]
             .as_str()
             .expect("kept-inline Failed inspect returns policy_digest")
@@ -1255,10 +1268,12 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
         with_rework["source_repair"]["unmet_acceptance"] =
             json!("PR #17 conflicts with base main on the published head.");
         with_rework["source_repair"]["policy_digest"] = json!(digest);
-        let admitted = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", with_rework)
-            .unwrap();
+        let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            with_rework,
+        )
+        .unwrap();
         assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
         assert_eq!(
             task::get_task(&fixture.runtime, &fixture.task)
@@ -1287,10 +1302,12 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
 
         let mut request = fixture.request("inspect");
         request["source_repair"]["adopt_retained_edits"] = json!(true);
-        let inspected = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", request)
-            .unwrap();
+        let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap();
         assert_eq!(inspected["binding"]["head_sha"], fixture.head);
         assert_eq!(
             inspected["binding"]["retained_patch"]["base_sha"],
@@ -1327,11 +1344,13 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
 
         let mut request = fixture.request("inspect");
         request["source_repair"]["adopt_retained_edits"] = json!(true);
-        let inspect_error = fixture
-            .runtime
-            .run_tool_as_human("orbit.workflow.run.resume", request)
-            .unwrap_err()
-            .to_string();
+        let inspect_error = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &fixture.runtime,
+            "orbit.workflow.run.resume",
+            request,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             inspect_error.contains("untracked path untracked.txt"),
             "the advised adopting inspection would fail on the untracked path: {inspect_error}"

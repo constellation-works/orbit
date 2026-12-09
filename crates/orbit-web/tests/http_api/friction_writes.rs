@@ -206,7 +206,7 @@ fn shared_reads_scope_before_paging_and_counting() {
                 )
                 .unwrap();
             }
-            let taxonomy_dir = fixture.runtime.data_root().join("frictions");
+            let taxonomy_dir = orbit_core::runtime::data_root(&fixture.runtime).join("frictions");
             std::fs::create_dir_all(&taxonomy_dir).unwrap();
             std::fs::write(taxonomy_dir.join("tags.yaml"), "tags: [checkout-flake]\n").unwrap();
             let payload = json!({
@@ -214,22 +214,26 @@ fn shared_reads_scope_before_paging_and_counting() {
                 "model": "codex",
                 "tags": ["checkout-flake", "workspace:reporting-other"]
             });
-            let first = fixture
-                .runtime
-                .run_tool("orbit.friction.add", payload.clone())
-                .unwrap();
-            let duplicate = fixture
-                .runtime
-                .run_tool("orbit.friction.add", payload)
-                .unwrap();
-            let remote = other
-                .run_tool(
-                    "orbit.friction.add",
-                    json!({
-                        "body": "Another report", "model": "codex",
-                    }),
-                )
-                .unwrap();
+            let first = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.friction.add",
+                payload.clone(),
+            )
+            .unwrap();
+            let duplicate = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.friction.add",
+                payload,
+            )
+            .unwrap();
+            let remote = orbit_core::adapter::tool_execution::run_tool(
+                &other,
+                "orbit.friction.add",
+                json!({
+                    "body": "Another report", "model": "codex",
+                }),
+            )
+            .unwrap();
             assert_ne!(first["canonical_id"], duplicate["canonical_id"]);
             assert_eq!(
                 first["applicable_workspace_ids"],
@@ -315,24 +319,25 @@ fn shared_reads_scope_before_paging_and_counting() {
             assert_eq!(search["results"][0]["canonical_id"], remote["canonical_id"]);
 
             let id = first["canonical_id"].as_str().unwrap();
-            fixture
-                .runtime
-                .run_tool(
-                    "orbit.friction.update",
-                    json!({
-                        "id": id, "tags": ["tooling"], "status": "triaged"
-                    }),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.friction.update",
+                json!({
+                    "id": id, "tags": ["tooling"], "status": "triaged"
+                }),
+            )
+            .unwrap();
             let filtered = json_ok(server.get(&format!("{shared}&applies_to=ws_reporting_other")));
             assert_eq!(filtered["stats"]["total"], 1);
             let refreshed = json_ok(server.get(&format!("/api/frictions/stats{WORKSPACE}")));
             assert_eq!(refreshed["triaged"], 1, "{refreshed}");
             let legacy = format!("ws_http_fixture:{}", first["id"].as_str().unwrap());
-            fixture
-                .runtime
-                .run_tool("orbit.friction.resolve", json!({"id": legacy}))
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.friction.resolve",
+                json!({"id": legacy}),
+            )
+            .unwrap();
             let refreshed = json_ok(server.get(&format!("/api/frictions/stats{WORKSPACE}")));
             assert_eq!(refreshed["resolved"], 1, "{refreshed}");
             drop(server);
@@ -392,10 +397,14 @@ fn first_shared_reads_import_each_admitted_legacy_partition() {
                 let other = add_workspace(&fixture, "ws_legacy_peer", "legacy-peer");
                 seed_legacy_report(
                     &fixture.global,
-                    &fixture.runtime.data_root(),
+                    &orbit_core::runtime::data_root(&fixture.runtime),
                     "Local legacy",
                 );
-                seed_legacy_report(&fixture.global, &other.data_root(), "Peer legacy");
+                seed_legacy_report(
+                    &fixture.global,
+                    &orbit_core::runtime::data_root(&other),
+                    "Peer legacy",
+                );
                 drop(other);
 
                 let server = fixture.server(true);
@@ -461,7 +470,7 @@ fn shared_reads_over_an_unimported_partition_report_incomplete_coverage() {
             let fixture = Fixture::new();
             seed_legacy_report(
                 &fixture.global,
-                &fixture.runtime.data_root(),
+                &orbit_core::runtime::data_root(&fixture.runtime),
                 "Local legacy",
             );
             let db = fixture.global.join("orbit.db");
@@ -547,25 +556,24 @@ fn origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout() {
                 .unwrap();
             }
 
-            let local_friction = fixture
-                .runtime
-                .run_tool(
-                    "orbit.friction.add",
-                    json!({"body": "Local origin report", "model": "codex"}),
-                )
-                .unwrap();
-            let healthy_friction = healthy
-                .run_tool(
-                    "orbit.friction.add",
-                    json!({"body": "Healthy peer origin report", "model": "codex"}),
-                )
-                .unwrap();
-            let _broken_friction = broken
-                .run_tool(
-                    "orbit.friction.add",
-                    json!({"body": "Broken peer origin report", "model": "codex"}),
-                )
-                .unwrap();
+            let local_friction = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.friction.add",
+                json!({"body": "Local origin report", "model": "codex"}),
+            )
+            .unwrap();
+            let healthy_friction = orbit_core::adapter::tool_execution::run_tool(
+                &healthy,
+                "orbit.friction.add",
+                json!({"body": "Healthy peer origin report", "model": "codex"}),
+            )
+            .unwrap();
+            let _broken_friction = orbit_core::adapter::tool_execution::run_tool(
+                &broken,
+                "orbit.friction.add",
+                json!({"body": "Broken peer origin report", "model": "codex"}),
+            )
+            .unwrap();
             drop(healthy);
             drop(broken);
 
@@ -760,13 +768,12 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             )
             .unwrap();
 
-            fixture
-                .runtime
-                .run_tool(
-                    "orbit.friction.add",
-                    json!({"body": "HTTP period report", "model": "codex"}),
-                )
-                .unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.friction.add",
+                json!({"body": "HTTP period report", "model": "codex"}),
+            )
+            .unwrap();
 
             let month = chrono::Utc::now().format("%Y-%m").to_string();
             let stats_url = format!("/api/frictions/stats{WORKSPACE}&month={month}");

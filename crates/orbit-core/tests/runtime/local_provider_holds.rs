@@ -9,7 +9,6 @@ use orbit_core::app::run::ReliabilityWindow;
 use orbit_core::app::run::{JobRunListParams, job_run_to_json};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -35,7 +34,8 @@ fn muse_model_refusal_routes_the_requeued_task_around_its_recorded_pool_assignme
     if let Ok(run) = std::env::var("ORBIT_TEST_MUSE_MODEL_ACCESS_RUN") {
         let global = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_GLOBAL").unwrap();
         let workspace = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_WORKSPACE").unwrap();
-        let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref()).unwrap();
+        let runtime =
+            orbit_core::composition::from_roots(global.as_ref(), workspace.as_ref()).unwrap();
         orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
@@ -216,10 +216,11 @@ model = "muse-spark-1.3"
         "muse-wonder-full-1.0\n"
     );
 
-    let different_host =
-        OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_machine_identity(Some("hm_model_access_fixture".into()));
+    let different_host = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
+            .unwrap(),
+        Some("hm_model_access_fixture".into()),
+    );
     let backlog = orbit_core::test_support::EngineHost::new(&different_host)
         .run_deterministic(
             "list_backlog_tasks",
@@ -326,9 +327,10 @@ fn muse_model_refusal_shares_across_automatic_implementation_tasks() {
         let global = std::env::var_os("ORBIT_TEST_MUSE_SHARED_ACCESS_GLOBAL").unwrap();
         let workspace = std::env::var_os("ORBIT_TEST_MUSE_SHARED_ACCESS_WORKSPACE").unwrap();
         let host = std::env::var("ORBIT_TEST_MUSE_SHARED_ACCESS_HOST").unwrap();
-        let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref())
-            .unwrap()
-            .with_automation_machine_identity(Some(host));
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots(global.as_ref(), workspace.as_ref()).unwrap(),
+            Some(host),
+        );
         orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
@@ -548,9 +550,11 @@ model = "muse-spark-1.3"
     );
 
     // Different host, different account, and explicit task pin are unaffected.
-    let other_host = OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
-        .unwrap()
-        .with_automation_machine_identity(Some("hm_local_shared_model_access_other".into()));
+    let other_host = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
+            .unwrap(),
+        Some("hm_local_shared_model_access_other".into()),
+    );
     let other_backlog = orbit_core::test_support::EngineHost::new(&other_host)
         .run_deterministic(
             "list_backlog_tasks",

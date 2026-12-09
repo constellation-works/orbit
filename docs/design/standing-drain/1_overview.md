@@ -24,7 +24,7 @@ The standing drain is an opt-in keeper that submits a new owner drain when the n
 Bearing: owner-side work reaches the task pipeline by two routes. The owner drain is the
 `workspace_auto_pipeline` run that an operator starts with `orbit run auto --for <window>` from the
 CLI or the dashboard (at most 24 h, `MAX_DRAIN_WINDOW_SECONDS` in
-`crates/orbit-core/src/application/workflow.rs`). A live drain can be lengthened
+`crates/orbit-core/src/app/run/workflow_rule.rs`). A live drain can be lengthened
 (`orbit run extend`), it re-reads the configured crew pools while it runs (ORB-25866,
 1510e55ff0; ORB-25893, 1e1a8dbb07), it gives usage-limited crews weight 0 instead of ending,
 and it can survive a binary swap (`drain-adopt-v1`, and the clock's upgrade resume in

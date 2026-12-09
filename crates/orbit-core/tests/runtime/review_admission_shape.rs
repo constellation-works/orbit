@@ -6,7 +6,6 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_engine::RunLifecycle;
@@ -257,7 +256,8 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
         )
         .unwrap();
         fixture.runtime =
-            OrbitRuntime::from_roots(&fixture._root.path().join("global"), &workspace).unwrap();
+            orbit_core::composition::from_roots(&fixture._root.path().join("global"), &workspace)
+                .unwrap();
         assert!(!fixture.runtime.operation_policy().review_before_pr.value);
         assert!(
             !fixture

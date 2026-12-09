@@ -2,7 +2,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{
@@ -39,9 +38,10 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let add = |title: &str, status: TaskStatus, relations: Vec<TaskRelation>| {
             orbit_core::app::task::add_task(
                 &runtime,
@@ -263,9 +263,10 @@ fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let task = orbit_core::app::task::add_task(
             &runtime,
             TaskAddParams {
@@ -556,9 +557,10 @@ fn run_coupling_pairs_analytics(
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         for (index, (first, second, _, _)) in pairs.iter().enumerate() {
             let task = orbit_core::app::task::add_task(
                 &runtime,
@@ -724,9 +726,10 @@ fn codebase_related_cli_reports_landed_markdown_partner() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         orbit_core::app::task::add_task(
             &runtime,
             TaskAddParams {
@@ -856,9 +859,10 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let started = now - chrono::Duration::minutes(10);
         let run = JobRun {
             build: None,
@@ -1072,9 +1076,10 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
                 .iter()
                 .copied(),
         );
-        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
-            .unwrap()
-            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("codebase-fixture"),
+        );
         let task = orbit_core::app::task::add_task(
             &runtime,
             TaskAddParams {

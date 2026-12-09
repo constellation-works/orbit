@@ -163,10 +163,13 @@ impl Fixture {
         }
         let forge = FakeForge::default();
         let probe = super::dispatch_admission::PressureProbe::calm();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_task_pr_forge(Arc::new(forge.clone()))
-            .with_host_resource_probe(probe.clone());
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::runtime::with_task_pr_forge(
+                orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+                Arc::new(forge.clone()),
+            ),
+            probe.clone(),
+        );
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),

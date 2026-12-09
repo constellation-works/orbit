@@ -15,7 +15,7 @@ run remained alive for about 113 minutes.
 
 The command responsible was not in the compiler-cache operator script. It was
 a now-removed owner-process fixture formerly in
-`crates/orbit-core/src/application/tests/job_pipeline.rs`:
+`crates/orbit-core/src/app/run/tests/job_pipeline.rs`:
 
 ```sh
 while [ ! -f "$ORBIT_TEST_OWNER_RELEASE" ]; do sleep 0.01; done

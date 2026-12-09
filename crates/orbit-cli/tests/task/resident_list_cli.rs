@@ -6,7 +6,6 @@ use orbit_core::app::resident::{
     ResidentShiftKeeperDecision, run_resident_shift_keeper_tick_in_tz_for_test,
     with_next_keeper_rights_grant_failure,
 };
-use orbit_core::runtime::OrbitRuntime;
 
 use crate::isolated_cli_fixture::Fixture;
 
@@ -31,7 +30,7 @@ fn fixture_after(tick: Tick) -> Fixture {
 /// `now` falls in.
 fn fixture_after_at(tick: Tick, now: DateTime<Utc>) -> Fixture {
     let fixture = Fixture::new();
-    let runtime = OrbitRuntime::from_roots(&fixture.root, &fixture.root).unwrap();
+    let runtime = orbit_core::composition::from_roots(&fixture.root, &fixture.root).unwrap();
     let seat = runtime.workspace_id().unwrap();
 
     let day_start = now.with_hour(0).unwrap().with_minute(0).unwrap();
@@ -91,7 +90,7 @@ fn fixture_after_at(tick: Tick, now: DateTime<Utc>) -> Fixture {
         .assert()
         .success();
 
-    let runtime = OrbitRuntime::from_roots(&fixture.root, &fixture.root).unwrap();
+    let runtime = orbit_core::composition::from_roots(&fixture.root, &fixture.root).unwrap();
     let core = orbit_core::composition::core_for_command(runtime);
     let ticked = match tick {
         Tick::GrantFails => with_next_keeper_rights_grant_failure(|| {

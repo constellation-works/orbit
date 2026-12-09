@@ -147,17 +147,17 @@ fn session(capability: McpCapability) -> ToolSessionContext {
 }
 
 fn call(runtime: &OrbitRuntime, input: Value, session: &ToolSessionContext) -> Value {
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.attention",
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session.clone(),
-        )
-        .map(|outcome| outcome.value)
-        .unwrap_or_else(|error| panic!("attention call failed: {error}"))
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        runtime,
+        "orbit.attention",
+        input,
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session.clone(),
+    )
+    .map(|outcome| outcome.value)
+    .unwrap_or_else(|error| panic!("attention call failed: {error}"))
 }
 
 fn journal_state(runtime: &OrbitRuntime, journal_id: &str) -> Option<String> {
@@ -187,7 +187,7 @@ fn attention_does_not_recover_a_pending_task_commit() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
 
     let task = task::add_task(
@@ -414,7 +414,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
 
     let task = task::add_task(
@@ -534,7 +534,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&orbit).unwrap();
         std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+        let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
         let operator = session(McpCapability::Operator);
         let workspace_id = runtime.workspace_id().unwrap();
 
@@ -647,7 +647,7 @@ fn run_stuck_respects_declared_windows_and_progress() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
     let jobs = runtime.stores().jobs();
     let now = Utc::now();
@@ -1077,9 +1077,10 @@ fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &orbit)
-        .unwrap()
-        .with_automation_machine_identity(Some(ATTENTION_HOST.into()));
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::composition::from_roots(&global, &orbit).unwrap(),
+        Some(ATTENTION_HOST.into()),
+    );
     (root, runtime)
 }
 
@@ -1189,9 +1190,10 @@ fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
     let open = add_named_task(&runtime, "Open on the shared store", TaskStatus::Backlog);
     let done_run = fail_run(&runtime, Some(&done));
     let open_run = fail_run(&runtime, Some(&open));
-    let replica = runtime
-        .clone()
-        .with_coordination_write_owner(Some("hm_owner".into()));
+    let replica = orbit_core::runtime::with_coordination_write_owner(
+        runtime.clone(),
+        Some("hm_owner".into()),
+    );
 
     let response = call(&replica, json!({"kind": "run_failed"}), &operator);
     let items = response["items"].as_array().unwrap();
@@ -1211,7 +1213,8 @@ fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
 
     // A failed run that names no task does not, by itself, degrade the kind.
     let (_taskless_root, taskless) = attention_runtime();
-    let taskless = taskless.with_coordination_write_owner(Some("hm_owner".into()));
+    let taskless =
+        orbit_core::runtime::with_coordination_write_owner(taskless, Some("hm_owner".into()));
     let bare = fail_run(&taskless, None);
     let response = call(&taskless, json!({"kind": "run_failed"}), &operator);
     let item = run_item(&response, &bare);
@@ -1481,7 +1484,8 @@ fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
         LocalPullPhase::Launched,
         "pull-launched",
     );
-    let replica = runtime.with_coordination_write_owner(Some("hm_owner".into()));
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(runtime, Some("hm_owner".into()));
 
     let response = call(&replica, json!({"kind": "run_failed"}), &operator);
     assert_eq!(response["items"].as_array().unwrap().len(), 2, "{response}");
@@ -2313,9 +2317,10 @@ fn stale_owner_base_attention_keeps_older_unresolved_base_when_another_is_crowde
     );
 
     // Replica behavior stays intact under crowded history.
-    let replica = runtime
-        .clone()
-        .with_coordination_write_owner(Some("hm_owner".into()));
+    let replica = orbit_core::runtime::with_coordination_write_owner(
+        runtime.clone(),
+        Some("hm_owner".into()),
+    );
     let mut aggregator = operator.clone();
     aggregator.mcp_client_name = Some("orbit-federated-mux".into());
     let candidate = call(

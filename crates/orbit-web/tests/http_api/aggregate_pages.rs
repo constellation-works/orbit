@@ -22,9 +22,10 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         format!("schema_version: 1\nworkspace_id: ws_{name}\n"),
     )
     .expect("write workspace identity");
-    let runtime = OrbitRuntime::from_roots(global_root, &orbit_dir)
-        .expect("build runtime")
-        .with_actor(ActorIdentity::human("human"));
+    let runtime = orbit_core::runtime::with_actor(
+        orbit_core::composition::from_roots(global_root, &orbit_dir).expect("build runtime"),
+        ActorIdentity::human("human"),
+    );
     task::add_task(
         &runtime,
         TaskAddParams {
@@ -118,10 +119,11 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             enable_preparation_routine(&bravo_repo);
             write_registry(&global, &[("alpha", &alpha_repo), ("bravo", &bravo_repo)]);
-            let alpha = OrbitRuntime::from_roots(&global, &alpha_orbit).unwrap();
-            let bravo = OrbitRuntime::from_roots(&global, &bravo_orbit)
-                .unwrap()
-                .with_actor(ActorIdentity::human("fixture"));
+            let alpha = orbit_core::composition::from_roots(&global, &alpha_orbit).unwrap();
+            let bravo = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &bravo_orbit).unwrap(),
+                ActorIdentity::human("fixture"),
+            );
             std::fs::write(bravo_repo.join("ready.rs"), "fixture").unwrap();
             task::add_task(
                 &bravo,
@@ -264,7 +266,7 @@ fn fleet_drains_preserves_hosts_health_for_ten_workspaces() {
                 .map(|(name, (_, repo))| (name.as_str(), repo.as_path()))
                 .collect::<Vec<_>>();
             write_registry(&global, &bindings);
-            let runtime = OrbitRuntime::from_roots(&global, &roots[0].0).unwrap();
+            let runtime = orbit_core::composition::from_roots(&global, &roots[0].0).unwrap();
             let drain = seed_run(
                 &runtime,
                 "jrun-health-drain",
@@ -367,12 +369,14 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
             let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             write_registry(&global, &[("alpha", &alpha_repo), ("bravo", &bravo_repo)]);
-            let alpha = OrbitRuntime::from_roots(&global, &alpha_orbit)
-                .unwrap()
-                .with_actor(ActorIdentity::human("fixture"));
-            let bravo = OrbitRuntime::from_roots(&global, &bravo_orbit)
-                .unwrap()
-                .with_actor(ActorIdentity::human("fixture"));
+            let alpha = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &alpha_orbit).unwrap(),
+                ActorIdentity::human("fixture"),
+            );
+            let bravo = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &bravo_orbit).unwrap(),
+                ActorIdentity::human("fixture"),
+            );
             let ready_task = |title: &str, repo: &Path, dependencies| {
                 let file = format!("{}.rs", title.replace(' ', "_"));
                 std::fs::write(repo.join(&file), "fixture").unwrap();
@@ -709,8 +713,8 @@ fn check_aggregate_job_runs_pages(measure_latency: bool) {
         .map(|(name, repo)| (*name, repo.as_path()))
         .collect::<Vec<_>>();
     write_registry(&global_root, &bindings);
-    let alpha =
-        OrbitRuntime::from_roots(&global_root, &repos[0].join(".orbit")).expect("alpha runtime");
+    let alpha = orbit_core::composition::from_roots(&global_root, &repos[0].join(".orbit"))
+        .expect("alpha runtime");
     let store = alpha.sqlite_store().expect("store");
     {
         let connection = store.connection();
@@ -814,8 +818,10 @@ fn aggregate_job_runs_total_sums_every_workspace_independent_of_page_size() {
             // runs below are read as stored rather than reconciled on open.
             assert_eq!(page("state=active&limit=1")["total"], 0);
 
-            let alpha = OrbitRuntime::from_roots(&global_root, &alpha_orbit).expect("alpha");
-            let bravo = OrbitRuntime::from_roots(&global_root, &bravo_orbit).expect("bravo");
+            let alpha =
+                orbit_core::composition::from_roots(&global_root, &alpha_orbit).expect("alpha");
+            let bravo =
+                orbit_core::composition::from_roots(&global_root, &bravo_orbit).expect("bravo");
             for (runtime, prefix, active) in [(&alpha, "a", 3), (&bravo, "b", 2)] {
                 for index in 0..active {
                     let state = if index == 0 {
@@ -872,8 +878,8 @@ fn aggregate_failed_runs_over_thirteen_workspaces_keep_total_order_and_unavailab
             let mut bindings = Vec::new();
             for (index, name) in names.iter().enumerate() {
                 let (orbit_dir, repo_root) = seed_workspace(&global_root, tmp.path(), name);
-                let runtime =
-                    OrbitRuntime::from_roots(&global_root, &orbit_dir).expect("workspace runtime");
+                let runtime = orbit_core::composition::from_roots(&global_root, &orbit_dir)
+                    .expect("workspace runtime");
                 for (slot, state) in [
                     (0_i64, JobRunState::Failed),
                     (1, JobRunState::Timeout),
@@ -956,9 +962,11 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
             std::fs::create_dir_all(&global_root).expect("create global root");
             let (alpha_orbit, alpha_repo) = seed_workspace(&global_root, tmp.path(), "alpha");
             let (_bravo_orbit, bravo_repo) = seed_workspace(&global_root, tmp.path(), "bravo");
-            let alpha = OrbitRuntime::from_roots(&global_root, &alpha_orbit)
-                .expect("alpha runtime")
-                .with_actor(ActorIdentity::human("human"));
+            let alpha = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global_root, &alpha_orbit)
+                    .expect("alpha runtime"),
+                ActorIdentity::human("human"),
+            );
             for title in ["alpha newer", "alpha newest"] {
                 task::add_task(
                     &alpha,
@@ -970,8 +978,9 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
                 )
                 .expect("add task");
             }
-            let bravo = OrbitRuntime::from_roots(&global_root, &bravo_repo.join(".orbit"))
-                .expect("bravo runtime");
+            let bravo =
+                orbit_core::composition::from_roots(&global_root, &bravo_repo.join(".orbit"))
+                    .expect("bravo runtime");
             let off_page = [&alpha, &bravo].map(|runtime| {
                 let tasks = task::list_tasks(runtime).expect("list tasks");
                 let seeded = tasks.iter().find(|task| task.description == "seed");
@@ -1063,9 +1072,10 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
             .unwrap();
             let mut ids = Vec::new();
             for orbit_dir in [&alpha_orbit, &bravo_orbit] {
-                let runtime = OrbitRuntime::from_roots(&global, orbit_dir)
-                    .expect("runtime")
-                    .with_actor(ActorIdentity::human("human"));
+                let runtime = orbit_core::runtime::with_actor(
+                    orbit_core::composition::from_roots(&global, orbit_dir).expect("runtime"),
+                    ActorIdentity::human("human"),
+                );
                 let task = task::add_task(
                     &runtime,
                     TaskAddParams {
@@ -1241,9 +1251,10 @@ fn task_detail_under_all_resolves_the_owning_workspace() {
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             let add = |orbit_dir: &Path, title: &str, status: TaskStatus| {
                 task::add_task(
-                    &OrbitRuntime::from_roots(&global, orbit_dir)
-                        .expect("runtime")
-                        .with_actor(ActorIdentity::human("human")),
+                    &orbit_core::runtime::with_actor(
+                        orbit_core::composition::from_roots(&global, orbit_dir).expect("runtime"),
+                        ActorIdentity::human("human"),
+                    ),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),
@@ -1418,12 +1429,14 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     .find(|checkout| checkout.workspace_id == workspace_id)
                     .expect("checkout");
                 task::add_task(
-                    &orbit_cmd::test_support::open_registered_checkout(
-                        &global, workspace, checkout,
-                    )
-                    .map(orbit_core::composition::Opening::into_runtime)
-                    .expect("open registered checkout")
-                    .with_actor(ActorIdentity::human("human")),
+                    &orbit_core::runtime::with_actor(
+                        orbit_cmd::test_support::open_registered_checkout(
+                            &global, workspace, checkout,
+                        )
+                        .map(orbit_core::composition::Opening::into_runtime)
+                        .expect("open registered checkout"),
+                        ActorIdentity::human("human"),
+                    ),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),

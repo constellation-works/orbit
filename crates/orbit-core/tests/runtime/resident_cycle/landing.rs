@@ -171,7 +171,7 @@ impl TaskPrForge for LandingForge {
 /// A cycle fixture on `forge`, with a live cycle holding `rights`. Returns the
 /// assignment and the cycle's run.
 fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (String, String) {
-    fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
+    fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
     let watched = fx.task("Watched");
     let mandate = fx.mandate(&watched);
     if !rights.is_empty() {
@@ -212,24 +212,24 @@ fn land(fx: &Fixture, task: &str) -> Result<Value, String> {
 
 fn landing_reply(fx: &Fixture, task: &str) -> Result<Value, OrbitError> {
     let env = orbit_common::Env::capture();
-    fx.runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: "orbit.workflow",
-                input: json!({
-                    "action": "land",
-                    "task_id": task,
-                    "workspace": fx.runtime.workspace_id().unwrap(),
-                    "model": "codex",
-                }),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: session(McpCapability::Agent),
-            },
-        )
-        .map(|outcome| outcome.value)
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
+        &fx.runtime,
+        &env,
+        orbit_core::adapter::command::ToolCommandCall {
+            name: "orbit.workflow",
+            input: json!({
+                "action": "land",
+                "task_id": task,
+                "workspace": fx.runtime.workspace_id().unwrap(),
+                "model": "codex",
+            }),
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Mcp,
+            session_context: session(McpCapability::Agent),
+        },
+    )
+    .map(|outcome| outcome.value)
 }
 
 fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {

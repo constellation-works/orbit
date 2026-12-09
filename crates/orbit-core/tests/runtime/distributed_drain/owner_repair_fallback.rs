@@ -63,8 +63,8 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             return unbound;
         }
         let partition = unbound.workspace_id().unwrap();
-        calm_host(
-            OrbitRuntime::from_roots_with_binding(
+        calm_host(orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::composition::from_roots_with_binding(
                 &unbound.global_root(),
                 &unbound.paths().repo_root.join(".orbit"),
                 orbit_core::runtime::WorkspaceRuntimeBinding {
@@ -77,9 +77,9 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
                     base_branch: Some("main".into()),
                 },
             )
-            .unwrap()
-            .with_automation_machine_identity(Some(OWNER.into())),
-        )
+            .unwrap(),
+            Some(OWNER.into()),
+        ))
     });
     let task = pair.tasks[0].clone();
     let follower_drain = pair.run_drain();
@@ -89,11 +89,8 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
     let settled = pair.pass(&follower_drain);
     assert!(settled["error"].is_null(), "{settled}");
     let itself = to_itself(&pair.wire.owner);
-    let owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_drain_owner_transport(itself.clone());
+    let owner =
+        orbit_core::runtime::with_drain_owner_transport(pair.wire.owner.clone(), itself.clone());
     launchable_providers(&owner);
     let handoff_id = orbit_core::app::review::accepted_task_handoff(&owner, &delivered.claim_id)
         .unwrap()
@@ -172,12 +169,12 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
     let mut held_workers = Vec::new();
     if busy {
         let unrelated = backlog_task(&owner, &pair.owner_repo, "src/unrelated.rs", None);
-        owner
-            .run_tool(
-                "orbit.task.update",
-                json!({"id": unrelated, "status": "in-progress", "model": "codex"}),
-            )
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &owner,
+            "orbit.task.update",
+            json!({"id": unrelated, "status": "in-progress", "model": "codex"}),
+        )
+        .unwrap();
         held_workers.push(hold_owner_leaf(&owner, &unrelated));
         assert_eq!(owner_jobs.drain_leaf_occupancy().unwrap().occupied, 1);
     }
@@ -414,22 +411,26 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             execution: claimed.executed_on.clone(),
             bound_run_id: leaf.into(),
         };
-        let bound = owner
-            .clone()
-            .with_worker_invocation(
-                binding.clone(),
-                Arc::new(RepairOwnerCoordinator(owner.clone())),
-            )
-            .unwrap();
+        let bound = orbit_core::runtime::with_worker_invocation(
+            owner.clone(),
+            binding.clone(),
+            Arc::new(RepairOwnerCoordinator(owner.clone())),
+        )
+        .unwrap();
         let source = owner
             .paths()
             .repo_root
             .join(".orbit/tmp/repair-context.txt");
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "owner evidence").unwrap();
-        bound.run_tool("orbit.task.artifact.put", json!({
-            "id": task, "path": "repair-context.txt", "source_path": source, "model": "codex"
-        })).unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            &bound,
+            "orbit.task.artifact.put",
+            json!({
+                "id": task, "path": "repair-context.txt", "source_path": source, "model": "codex"
+            }),
+        )
+        .unwrap();
         assert_eq!(task::get_task(&bound, &task).unwrap().id, task);
         assert_eq!(
             task::get_task_artifact(&bound, &task, "repair-context.txt")
@@ -438,7 +439,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
                 .content,
             b"owner evidence"
         );
-        bound.run_tool("orbit.task.update", json!({
+        orbit_core::adapter::tool_execution::run_tool(&bound, "orbit.task.update", json!({
             "id": task, "execution_summary": "repair advanced through owner coordination", "model": "codex"
         })).unwrap();
         assert_eq!(
@@ -447,10 +448,12 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         );
         let mut wrong = binding;
         wrong.owner_workspace_id = "ws_catalog_owner".into();
-        let wrong = owner
-            .clone()
-            .with_worker_invocation(wrong, Arc::new(RepairOwnerCoordinator(owner.clone())))
-            .unwrap();
+        let wrong = orbit_core::runtime::with_worker_invocation(
+            owner.clone(),
+            wrong,
+            Arc::new(RepairOwnerCoordinator(owner.clone())),
+        )
+        .unwrap();
         assert!(
             task::get_task(&wrong, &task)
                 .unwrap_err()
@@ -489,7 +492,9 @@ impl OwnerCoordinator for RepairOwnerCoordinator {
         session.caller_machine_id = Some(binding.execution.machine_id);
         session.transport = Some(McpTransport::SshMcp);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
-        self.0.execute_owner_coordination(name, input, session)
+        orbit_core::adapter::tool_execution::execute_owner_coordination(
+            &self.0, name, input, session,
+        )
     }
 }
 
@@ -527,11 +532,10 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
     let settled = pair.pass(&follower_drain);
     assert!(settled["error"].is_null(), "{settled}");
 
-    let broken_owner = pair
-        .wire
-        .owner
-        .clone()
-        .with_drain_owner_transport(Arc::new(SelfSshRoutingFailure));
+    let broken_owner = orbit_core::runtime::with_drain_owner_transport(
+        pair.wire.owner.clone(),
+        Arc::new(SelfSshRoutingFailure),
+    );
     launchable_providers(&broken_owner);
     let handoff_id =
         orbit_core::app::review::accepted_task_handoff(&broken_owner, &delivered.claim_id)
