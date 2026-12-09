@@ -13,8 +13,9 @@ spec:
     drop the pipeline state of terminal runs older than the run window, delete
     applied task commit journal rows older than 14 days (keeping each task's
     newest applied row), and prune stored backlog forecasts older than 90 days
-    except each workspace's newest 60. Deletes run in batches of short write
-    transactions; VACUUM is left to the operator.
+    except each workspace's newest 60 and its newest 60 forecasts at least 90
+    days old per model version 9 and later. Deletes run in batches of short
+    write transactions; VACUUM is left to the operator.
   input_schema_json:
     type: object
   output_schema_json:

@@ -76,6 +76,10 @@ correction read the newest stored rows and the 90-day observation window
 behind them, and a workspace idle past the cutoff still keeps its newest
 rows, so calibration keeps working on the retained window.
 
+Each workspace also keeps its newest 60 rows per model version (9 and later) at
+least 90 days old: the mature samples calibration scores, which the newest 60
+rows alone stop covering once younger rows fill them.
+
 Auto-concurrency profiles and forecast accuracy keep working on those rows;
 older raw samples are lost. Durable lock-denial facts and commit outcomes
 preserve Lock contention and succeeded implement_one durations after pruning;

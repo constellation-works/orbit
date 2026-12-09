@@ -154,7 +154,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit gc tmp` | This checkout's scratch contents (`.orbit/tmp/`), when no job runs are active. |
 | `orbit gc deployments` | Deployment directories, executable backups and store backups beyond the newest `--keep <n>` (default 2) of each. |
 | `orbit gc audit` | Audit rows older than `retention.audit_days`. |
-| `orbit gc runs` | Pipeline state of terminal runs older than `retention.runs_days` (the run and step rows stay), plus stored backlog forecasts older than 90 days except each workspace's newest 60. |
+| `orbit gc runs` | Pipeline state of terminal runs older than `retention.runs_days` (the run and step rows stay), plus stored backlog forecasts older than 90 days except each workspace's newest 60 and its newest 60 forecasts at least 90 days old per model version 9 and later. |
 | `orbit gc journal` | Applied task commit journal rows older than 14 days, except each task's newest. |
 
 ### Jobs and tools
