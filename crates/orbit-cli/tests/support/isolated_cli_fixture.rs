@@ -20,6 +20,10 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub(crate) fn new() -> Self {
+        Self::new_with_workspace_args(&[], true)
+    }
+
+    pub(crate) fn new_with_workspace_args(workspace_args: &[&str], seed_task: bool) -> Self {
         let temp = tempdir().unwrap();
         let home = temp.path().join("home");
         let repo = temp.path().join("repo");
@@ -50,7 +54,11 @@ impl Fixture {
             .assert()
             .success();
         fixture
-            .command(&["workspace", "init", "--name", "audit-qa"])
+            .command(&{
+                let mut args = vec!["workspace", "init", "--name", "audit-qa"];
+                args.extend_from_slice(workspace_args);
+                args
+            })
             .assert()
             .success();
         // `orbit init` derives `workflow.default_crew` from the agent CLIs on this
@@ -58,17 +66,19 @@ impl Fixture {
         // worker-launching test behaves the same everywhere; a test that checks
         // host-derived crew selection builds its own home instead of this fixture.
         crate::fixture_crew::configure_sol(&fixture.root);
-        fixture.json(&[
-            "task",
-            "add",
-            "--title",
-            "Audit fixture",
-            "--complexity",
-            "low",
-            "--acceptance-criteria",
-            "Persist audit evidence",
-            "--json",
-        ]);
+        if seed_task {
+            fixture.json(&[
+                "task",
+                "add",
+                "--title",
+                "Audit fixture",
+                "--complexity",
+                "low",
+                "--acceptance-criteria",
+                "Persist audit evidence",
+                "--json",
+            ]);
+        }
         fixture
     }
 
