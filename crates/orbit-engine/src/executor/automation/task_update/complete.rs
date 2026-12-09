@@ -85,14 +85,19 @@ pub(in crate::executor::automation) fn complete_tasks<
         // The latest delivery's unresolved criteria survive candidate reuse
         // by a fresh run, which may skip implementation and create no new
         // owed record. Keep the task in review until they are recorded met.
-        if !host.outstanding_owed_criteria(task_id, None)?.is_empty() {
+        let owed = !host.outstanding_owed_criteria(task_id, None)?.is_empty();
+        if owed {
             owed_task_ids.push(task_id.clone());
-            continue;
         }
         // The implementer's own report that a criterion is unmet or partly
-        // met is a person's decision, not the run's: hold the task.
-        if let Some(reason) = unmet_criteria_hold(host, task_id)? {
+        // met is a person's decision, not the run's: hold the task. An owed
+        // task is checked too, so the hold stays on record beside it.
+        let unmet = unmet_criteria_hold(host, task_id)?;
+        let held = unmet.is_some();
+        if let Some(reason) = unmet {
             unmet_holds.push((task_id.clone(), reason));
+        }
+        if owed || held {
             continue;
         }
         planned.push(task);

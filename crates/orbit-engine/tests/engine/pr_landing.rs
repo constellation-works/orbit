@@ -1519,6 +1519,55 @@ fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox:
     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
 }
 
+/// A batch merge keeps a task in review that owes a post-deploy criterion and
+/// carries an unmet-criteria report, recording the hold once.
+fn a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion(sandbox: &Path) {
+    use orbit_types::workflow::{UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT};
+    let (fx, host) = fx_host(sandbox);
+    approve_batch(&fx, &host);
+    locked(&host.owed_criteria).insert(TASK_ID.to_string(), vec![0]);
+    locked(&host.history)
+        .entry(TASK_ID.to_string())
+        .or_default()
+        .push(
+            TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT).with_note(
+                Some(
+                    concat!(
+                        r#"{"run_id":"impl-run","criteria":"#,
+                        r#"[{"criterion":2,"status":"partial","reason":"two hosts unread"}]}"#,
+                    )
+                    .to_string(),
+                ),
+            ),
+        );
+    let merged = action_ok(&host, "git_merge", &batch_merge_input(&fx));
+    assert_eq!(merged, json!({"merged": true, "strategy": "squash"}));
+    assert_ne!(fx.remote_tip(BASE), fx.base_sha, "the remote base advanced");
+    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+    let held: Vec<_> = host
+        .history(TASK_ID)
+        .into_iter()
+        .filter(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT)
+        .collect();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert!(
+        held[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("criterion 2 partial")
+    );
+    let comments = host.comments(TASK_ID);
+    assert_eq!(
+        comments
+            .iter()
+            .filter(|comment| comment.message.contains("criterion 2 partial"))
+            .count(),
+        1,
+        "{comments:?}"
+    );
+}
+
 /// Opens the fixture's candidate and hands it to review, returning how many `gh` calls publication made so completion's own calls can be isolated.
 fn open_for_completion(fx: &Fixture, host: &DeliveryHost) -> usize {
     action_ok(host, "pr_open", &fx.open_input(&fx.candidate, &fx.base_sha));
@@ -6008,7 +6057,12 @@ test_groups! {
     review_fix_revalidation => [a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merges, a_failed_review_revalidation_rejects_and_preserves_both_commits, a_red_base_during_pr_revalidation_holds_the_task],
     review_repair_leases => [a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease, a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes],
     claimed_validation_failures => [identityless_diagnostics_hold_only_for_matching_completed_runs, a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs, a_claimed_candidate_that_cannot_reach_the_network_fails_transient, a_required_command_red_on_the_base_holds_the_task_without_a_pr],
-    claimed_publication_and_merge_pins => [a_pr_claim_validates_before_publication_and_pins_after_it, a_pr_merge_batch_lands_the_checked_head_at_its_pin, a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check],
+    claimed_publication_and_merge_pins => [
+        a_pr_claim_validates_before_publication_and_pins_after_it,
+        a_pr_merge_batch_lands_the_checked_head_at_its_pin,
+        a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check,
+        a_pr_merge_batch_records_the_unmet_hold_beside_an_owed_criterion,
+    ],
     supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],
     network_retry_and_cached_base => [
         a_network_flake_is_rerun_before_the_candidate_is_judged,

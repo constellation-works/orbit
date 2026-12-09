@@ -350,7 +350,10 @@ pub(super) fn merge_batch_pr<
     for task in &batch_tasks {
         let mut completes = task.status == TaskStatus::Review
             && host.outstanding_owed_criteria(&task.id, None)?.is_empty();
-        if completes && let Some(reason) = unmet_criteria_hold(host, &task.id)? {
+        // A task still owing a post-deploy criterion records the hold too.
+        if task.status == TaskStatus::Review
+            && let Some(reason) = unmet_criteria_hold(host, &task.id)?
+        {
             record_unmet_criteria_hold(host, &task.id, batch_id, &reason)?;
             completes = false;
         }
