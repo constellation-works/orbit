@@ -361,6 +361,111 @@ fn gpt_5_6_sol_prices_the_august_21_cut_without_an_unpriced_gap() {
     }
 }
 
+// Reviewer decision (2026-12-08) [ORB-33998]: the $4/$20 promotion is available
+// at least through 2026-11-21, so its open period ends at 2026-11-22T00:00:00Z.
+// From that instant the standard $5/$30 rates apply, and the 272,001-token
+// prompt tier moves to $10/$45 at the same boundary.
+#[test]
+fn gpt_5_6_sol_moves_to_standard_rates_at_the_november_22_cutoff() {
+    let cutoff: DateTime<Utc> = "2026-11-22T00:00:00Z".parse().unwrap();
+    let before_cutoff = cutoff - chrono::Duration::seconds(1);
+    let after_cutoff: DateTime<Utc> = "2026-12-07T12:00:00Z".parse().unwrap();
+    let mixed = TokenUsage {
+        input: 100_000,
+        cache_read: 20_000,
+        cache_create: 30_000,
+        cache_create_1h: 40_000,
+        output: 5_000,
+    };
+    // (usage, promotional rates before the cutoff, standard rates from it)
+    let cases = [
+        (
+            TokenUsage {
+                input: 1_000_000,
+                ..Default::default()
+            },
+            4.0,
+            5.0,
+        ),
+        (
+            TokenUsage {
+                input: 1_000_000,
+                cache_read: 1_000_000,
+                ..Default::default()
+            },
+            0.4,
+            0.5,
+        ),
+        (
+            TokenUsage {
+                input: 1_000_000,
+                cache_create: 1_000_000,
+                ..Default::default()
+            },
+            5.0,
+            6.25,
+        ),
+        (
+            TokenUsage {
+                output: 1_000_000,
+                ..Default::default()
+            },
+            20.0,
+            30.0,
+        ),
+        (mixed.clone(), 0.498, 0.6475),
+    ];
+    // Each case is a complete stream in which no request reached the 272,001
+    // tier, so the tier cannot apply to its million-token totals.
+    for (usage, promotional, standard) in &cases {
+        assert_cost(
+            derive_cost_usd("gpt-5.6-sol", before_cutoff, usage, Some(&[])),
+            *promotional,
+            &format!("gpt-5.6-sol one second before the cutoff for {usage:?}"),
+        );
+        for at in [cutoff, after_cutoff] {
+            assert_cost(
+                derive_cost_usd("gpt-5.6-sol", at, usage, Some(&[])),
+                *standard,
+                &format!("gpt-5.6-sol at {at} for {usage:?}"),
+            );
+        }
+    }
+    // The 272,001-token tier keeps its boundary: a one-request run of exactly
+    // 272,001 prompt tokens prices at the October tier before the cutoff and at
+    // the standard long-context tier from it, while 272,000 stays short context.
+    let long = TokenUsage {
+        input: 272_001,
+        output: 1_000,
+        ..Default::default()
+    };
+    let short = TokenUsage {
+        input: 272_000,
+        output: 1_000,
+        ..Default::default()
+    };
+    assert_cost(
+        derive_cost_usd(
+            "gpt-5.6-sol",
+            before_cutoff,
+            &long,
+            Some(std::slice::from_ref(&long)),
+        ),
+        2.206_008,
+        "a 272,001-token gpt-5.6-sol request before the cutoff prices at the October tier",
+    );
+    assert_cost(
+        derive_cost_usd("gpt-5.6-sol", cutoff, &long, Some(std::slice::from_ref(&long))),
+        2.765_01,
+        "a 272,001-token gpt-5.6-sol request at the cutoff prices at the $10/$45 tier",
+    );
+    assert_cost(
+        derive_cost_usd("gpt-5.6-sol", cutoff, &short, Some(std::slice::from_ref(&short))),
+        1.39,
+        "a 272,000-token gpt-5.6-sol request at the cutoff stays at standard short-context rates",
+    );
+}
+
 // [ORB-25508] GPT-6.2 Astra launched 2026-11-17 at the published Standard
 // rates ($8 input / $0.40 cached / $10 cache writes / $40 output per million;
 // long-context $16 / $0.80 / $20 / $60 over 272K). The previous gpt-6-astra
