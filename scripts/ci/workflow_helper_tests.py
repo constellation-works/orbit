@@ -254,12 +254,27 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
         workflows = [self.document, yaml.safe_load(
             (ROOT / ".github/workflows/desktop.yml").read_text())]
         expressions = []
-        pattern = re.compile(r"\$\(test -f (scripts/[^ ]+) && echo (?:\./)?[^ ]+ \|\| echo (?:\./)?(scripts/[^)]+)\)")
+        candidate_pattern = re.compile(r"\$\([^)]*test -f[^)]*\)")
+        branch_pattern = re.compile(
+            r"\$\(\s*test -f (?P<tested>scripts/[^ )]+)\s*&&\s*echo "
+            r"(?P<grouped>(?:\./)?scripts/[^ )]+)\s*\|\|\s*echo "
+            r"(?P<flat>(?:\./)?scripts/[^ )]+)\s*\)"
+        )
         for document in workflows:
             for job in document["jobs"].values():
                 for step in job.get("steps", []):
-                    for match in pattern.finditer(step.get("run", "")):
-                        expressions.append((match.group(), match.group(1), match.group(2)))
+                    for match in candidate_pattern.finditer(step.get("run", "")):
+                        expression = match.group()
+                        branches = branch_pattern.fullmatch(expression)
+                        self.assertIsNotNone(branches, expression)
+                        tested = branches.group("tested")
+                        grouped = branches.group("grouped").removeprefix("./")
+                        flat = branches.group("flat").removeprefix("./")
+                        expected_flat = f"scripts/{Path(tested).name}"
+                        with self.subTest(expression=expression):
+                            self.assertEqual(grouped, tested)
+                            self.assertEqual(flat, expected_flat)
+                        expressions.append((expression, grouped, expected_flat))
         expected = {"ci-guardrails.sh", "compiler-cache.sh", "cpu-utilisation.sh",
                     "test-desktop-advisories.py", "cargo-deny.sh"}
         self.assertEqual({Path(grouped).name for _, grouped, _ in expressions}, expected)
@@ -270,8 +285,8 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
             root = Path(directory)
             for layout in ("flat", "grouped"):
                 head = root / layout
-                for _, grouped, flat in expressions:
-                    path = head / (flat if layout == "flat" else grouped)
+                for _, grouped, expected_flat in expressions:
+                    path = head / (expected_flat if layout == "flat" else grouped)
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text("#!/usr/bin/env python3\nimport sys\nprint(__file__, *sys.argv[1:])\n")
                     path.chmod(0o755)
@@ -286,13 +301,13 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
                 git("add", "scripts")
                 git("commit", "-qm", layout + " candidate head")
                 git("checkout", "--detach", "-q")
-                for expression, grouped, flat in expressions:
+                for expression, grouped, expected_flat in expressions:
                     with self.subTest(layout=layout, script=grouped):
                         result = self_test_hang.run(
                             ["bash", "-e", "-c", expression + " candidate-argument"],
                             step="candidate workflow entrypoint", cwd=head,
                             text=True, capture_output=True, check=True)
-                        selected = flat if layout == "flat" else grouped
+                        selected = expected_flat if layout == "flat" else grouped
                         invoked, argument = result.stdout.strip().rsplit(" ", 1)
                         self.assertEqual(Path(invoked).resolve(), (head / selected).resolve())
                         self.assertEqual(argument, "candidate-argument")
