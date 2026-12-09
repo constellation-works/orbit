@@ -17,7 +17,7 @@ use orbit_common::process::ancestry::{ProcessStartKey, process_start_key};
 use orbit_common::security::token;
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 /// The broker root, relative to the global root.
@@ -56,9 +56,7 @@ impl RunSocketDir {
 
         create_broker_root(&root)?;
         sweep_orphaned_in(&broker_root);
-        fs::DirBuilder::new()
-            .mode(DIR_MODE)
-            .create(&dir)
+        orbit_common::fs::io::create_private_dir(&dir)
             .map_err(|error| path_error("create plugin broker run directory", &dir, error))?;
         let created = Self { dir, socket };
         if let Some(owner) = process_start_key(std::process::id()) {
