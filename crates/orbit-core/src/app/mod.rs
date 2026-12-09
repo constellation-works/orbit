@@ -14,8 +14,9 @@
 //! `task`, `tool`, `update` and `workspace` are apps; `host`, `inventory` and
 //! `update` open no workspace, so they have no `exec` and their surfaces call
 //! them directly. `drain` builds run commands, which surfaces pass to `run::exec`.
-//! The other subjects still live in `application/` and are reached through
-//! `OrbitRuntime`.
+//! Every other subject is a unit under `unit/`, shared subsystems that apps
+//! call through the exports of their `mod.rs`. Operations take
+//! `rt: &OrbitRuntime` as a parameter; `OrbitRuntime` has no inherent methods.
 
 pub mod agent;
 
