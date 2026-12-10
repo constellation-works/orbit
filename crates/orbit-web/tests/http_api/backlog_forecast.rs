@@ -1565,6 +1565,80 @@ fn arrivals_on_with_no_recorded_arrivals_keeps_the_no_arrivals_forecast() {
     );
 }
 
+#[test]
+fn arrivals_without_regression_followups_preserve_timestamps_in_both_critical_paths() {
+    isolated(
+        "backlog_forecast::arrivals_without_regression_followups_preserve_timestamps_in_both_critical_paths",
+        || {
+            let fixture = Fixture::new();
+            let history_at = Utc::now() - Duration::days(10);
+            for _ in 0..5 {
+                let donor = completed_work(&fixture, history_at, TaskComplexity::Medium, 4);
+                super::backlog_rework::edit_task(&fixture, &donor, |task| {
+                    task.tags.push("no-diff-expected".into());
+                });
+            }
+            for _ in 0..42 {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: "Recent filing".into(),
+                        status: Some(TaskStatus::Done),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            }
+            let first = backlog_task(&fixture, "Chain A", &[], &["no-diff-expected"], &[]);
+            let _second = backlog_task(&fixture, "Chain B", &[], &["no-diff-expected"], &[&first]);
+
+            let server = fixture.server(false);
+            let off = json_ok(server.get(&format!("{ENDPOINT}&concurrency=4&refresh=1")));
+            let on = json_ok(server.get(&format!("{ENDPOINT}&concurrency=4&arrivals=on")));
+
+            assert_eq!(
+                off["forecast"]["critical_path_hours"],
+                json!({"p50": 8.0, "p90": 8.0})
+            );
+            assert_eq!(
+                off["forecast"]["critical_path_without_filing_hours"],
+                json!({"p50": 8.0, "p90": 8.0})
+            );
+
+            let forecast = &on["forecast"];
+            assert_eq!(
+                forecast["wait_hours"]["regression_detection"],
+                json!({"p50": 0.0, "p90": 0.0}),
+                "{forecast}"
+            );
+            for rank in ["p50", "p90"] {
+                let path = forecast["critical_path_hours"][rank].as_f64().unwrap();
+                let unfiled = forecast["critical_path_without_filing_hours"][rank]
+                    .as_f64()
+                    .unwrap();
+                assert!(
+                    path > 8.0,
+                    "ordinary arrival timestamps must extend critical path past initial 8h at {rank}: {forecast}"
+                );
+                assert_eq!(
+                    unfiled, path,
+                    "ordinary arrival timestamps must stay in critical_path_without_filing_hours at {rank}: {forecast}"
+                );
+            }
+            let baseline = &forecast["pre_regression_baseline"];
+            assert_eq!(
+                baseline["critical_path_without_filing_hours"], baseline["critical_path_hours"],
+                "{baseline}"
+            );
+            assert_eq!(
+                baseline["wait_hours"]["regression_detection"],
+                json!({"p50": 0.0, "p90": 0.0}),
+                "{baseline}"
+            );
+        },
+    );
+}
+
 /// A completed delivery of `hours` with provider cost equal to those hours.
 pub(super) fn completed_work(
     fixture: &Fixture,

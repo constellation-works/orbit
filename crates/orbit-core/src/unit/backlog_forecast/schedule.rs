@@ -137,8 +137,9 @@ pub(super) struct Run {
     /// truncated, or without hours to draw.
     pub(super) drained: Option<f64>,
     pub(super) critical_path: Option<f64>,
-    /// The same path with every follow-up filed the moment its origin
-    /// finishes: the drain's own chain, without regression detection lag.
+    /// The same path with every regression-origin follow-up filed the moment
+    /// its origin finishes (while keeping ordinary arrival timestamps);
+    /// removing filing lag can change which chain is longest.
     pub(super) critical_path_unfiled: Option<f64>,
     /// Summed task-hours filed regression follow-ups waited to be filed
     /// after their origins finished.
@@ -280,10 +281,11 @@ fn wait_slot(wait: ForecastWait) -> usize {
         .unwrap_or(0)
 }
 
-/// The longest path through each task's attempts, return waits and the
-/// hours a regression follow-up waits to be filed, ignoring contention; and
-/// the same path without those filing hours. A task that never finishes ends
-/// its path unresolved, and so does everything behind it.
+/// The longest path through each task's attempts, return waits, arrival
+/// timestamps and the hours a regression follow-up waits to be filed,
+/// ignoring contention; and the same path with regression-origin filing lag
+/// removed. A task that never finishes ends its path unresolved, and so does
+/// everything behind it.
 fn critical_path(
     scenario: &Scenario<'_>,
     scripts: &[Script],
@@ -305,21 +307,30 @@ fn critical_path(
         } else {
             scenario.admission.scheduled_deadline(index).unwrap_or(0.0)
         };
-        let lag = if index >= scenario.initial {
-            scenario.generated[index - scenario.initial].lag
+        let (arrival_lag, filing_lag) = if index >= scenario.initial {
+            let node = &scenario.generated[index - scenario.initial];
+            if node.origin.is_some() {
+                (0.0, node.lag)
+            } else {
+                (node.lag, 0.0)
+            }
         } else {
-            0.0
+            (0.0, 0.0)
         };
-        longest[index] = before
-            .zip(scripts[index].finish_hours())
-            .map(|(a, b)| a.max(earliest) + b + lag);
-        // Lag is added after the dependency maximum, so the unfiled path is
-        // the same recurrence with it left out.
+        longest[index] =
+            before
+                .zip(scripts[index].finish_hours())
+                .map(|(prior_hours, task_hours)| {
+                    prior_hours.max(earliest) + task_hours + arrival_lag + filing_lag
+                });
+        // Only regression-origin filing lag is removed here; ordinary arrival
+        // timestamps stay in both recurrences, and removing filing lag can
+        // change which chain is longest.
         let before_unfiled = scenario.edges[index]
             .iter()
             .fold(0.0f64, |most, dep| most.max(unfiled[*dep]));
         if let Some(finish) = scripts[index].finish_hours() {
-            unfiled[index] = before_unfiled.max(earliest) + finish;
+            unfiled[index] = before_unfiled.max(earliest) + finish + arrival_lag;
         }
         overall = overall.max(longest[index]?);
         overall_unfiled = overall_unfiled.max(unfiled[index]);

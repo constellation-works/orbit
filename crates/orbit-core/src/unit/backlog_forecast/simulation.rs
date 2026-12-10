@@ -87,7 +87,7 @@ struct Outcome {
     tokens: Vec<Option<f64>>,
     usd: Vec<Option<f64>>,
     critical_path: Vec<Option<f64>>,
-    /// The critical path without regression follow-up filing hours.
+    /// The critical path with regression-origin filing lag removed.
     critical_path_unfiled: Vec<Option<f64>>,
     /// Summed task-hours follow-ups waited to be filed.
     detection_waits: Vec<Option<f64>>,
