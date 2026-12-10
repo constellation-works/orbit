@@ -63,8 +63,10 @@ returns.
     `unstopped_leaves`, and fails the command. The MCP stop
     (`orbit.workflow` action `auto`, `mode: "stop"`) takes the same `force`.
   - `run auto --stop --json`, the MCP stop and the dashboard's stop return one
-    result: `outcome`, `pull_settlements`, and per coordinator its `run_id`,
-    `job_id`, `outcome`, `remaining_children` (`run_id`, `job_name`, `phase`,
+    result: `outcome`, `drain_intent` (`intent`, `previous_intent` and
+    `changed`; once a hand action recorded one, also `by`, `source`, `at` and
+    `reason`), `pull_settlements`, and per coordinator its `run_id`, `job_id`,
+    `outcome`, `remaining_children` (`run_id`, `job_name`, `phase`,
     `child_status`) and `forced_runs`.
     Prefer `--stop`, which ends nothing.
   - The OS clock sweep retries any
