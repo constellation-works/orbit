@@ -224,7 +224,7 @@ Stop all older Orbit processes before installing the upgraded binary, then open 
 
 ## Trim old history from the store
 
-Store retention can remove old history from `orbit.db`. `retention.audit_days` and `retention.runs_days` default to 60 and 30 days. They define eligibility but do not delete data by themselves. See [runtime configuration](../config/13-operations.md#housekeeping) for the retention settings.
+Store retention can remove old history from `orbit.db`. `retention.audit_days` and `retention.runs_days` default to 60 and 30 days. They define eligibility but do not delete data by themselves. See [runtime configuration](../config/13-operations.md#configure-store-retention) for the retention settings.
 
 A longer runs window retains more terminal run state than the default. Values below 30, including the `--older-than-days` override, are refused. Reliability > Pipeline echo dedupe and forecast-accuracy per-drain limiter shares still read 30 days of run state. Audit retention can stay at 60.
 

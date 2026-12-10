@@ -1,114 +1,255 @@
+---
+type: context
+summary: "Operational settings and fixed limits: store retention, worktree reclamation, CI retries, residents, consensus lists, failing-job warnings, fleet notices, the GitHub run-log cache and the security alert sweep."
+created_date: 2026-12-10
+reader: "an operator configuring housekeeping, residents, consensus or CI retries, or checking fixed operational limits"
+question: "what operational settings can I change, and what limits are fixed?"
+---
+
 # Operational settings and limits
 
-Housekeeping, failing-job warnings, fixed limits, the security sweep and resident consensus.
+This page lists the operational settings you can change in `config.toml` and the fixed limits Orbit enforces for housekeeping, failing-job warnings, fleet notices, the GitHub run-log cache, the security alert sweep and resident consensus.
 
-## Other sections
+A *workspace* is a repository registered with Orbit. A *crew* is a named provider and model; see [Crews and crew selection](06-crews.md). *Admission* is when a drain (`orbit run auto`) or `orbit run ship` takes a task and starts a run. A *routine* or *auto-task* is scheduled work Orbit starts for you.
 
-The remaining keys, grouped as `orbit config show` groups them.
+A *resident* is a long-running agent mandate that oversees a workspace in scheduled shifts. A *decision request* is a hold waiting on a human or peer verdict. A *fleet notice* is a shared operational message visible across the workspace or host.
 
-### Housekeeping
+**On this page**
+
+- [Configure store retention](#configure-store-retention)
+- [Reclaim worktrees and set task IDs, seeding and decision notices](#reclaim-worktrees-and-set-task-ids-seeding-and-decision-notices)
+- [Retry CI infrastructure failures and auto-archive sweep tasks](#retry-ci-infrastructure-failures-and-auto-archive-sweep-tasks)
+- [Configure resident seats and default rights](#configure-resident-seats-and-default-rights)
+- [Control resident actions with consensus lists](#control-resident-actions-with-consensus-lists)
+- [Check fixed housekeeping bounds and log rotation](#check-fixed-housekeeping-bounds-and-log-rotation)
+- [Read failing-job warnings](#read-failing-job-warnings)
+- [Check fleet notice limits](#check-fleet-notice-limits)
+- [Check GitHub run-log cache limits](#check-github-run-log-cache-limits)
+- [Configure and understand the security alert sweep](#configure-and-understand-the-security-alert-sweep)
+
+<a id="other-sections"></a>
+<a id="housekeeping"></a>
+
+## Configure store retention
+
+Store retention controls how long audit rows and terminal run state stay in the host SQLite store before garbage collection (`orbit gc`) may drop them.
+
+```toml
+[retention]
+audit_days = 60
+runs_days = 30
+```
+
+| Key | Default | Allowed | What it sets |
+|---|---|---|---|
+| `retention.audit_days` | `60` | `1..=36500` days | Days `orbit gc audit` keeps audit rows before they become reclaimable |
+| `retention.runs_days` | `30` | `30..=36500` days | Days after a terminal run finishes before `orbit gc runs` may drop its pipeline state |
+
+Nothing is deleted until you run `orbit gc audit --confirm`, run `orbit gc runs --confirm`, or enable the opt-in `store-gc` routine.
+
+### What `orbit gc audit` reclaims
+
+Rows older than `retention.audit_days` become reclaimable across four groups:
+
+- Host-wide command audit rows.
+- This workspace's run audit rows.
+- Unregistered workspaces' run audit rows.
+- Unreferenced audit blobs.
+
+Another registered workspace keeps its own retention window.
+
+| Surface | After audit rows are pruned |
+|---|---|
+| Health > Events, Incidents, Denials, `orbit audit`, diagnostics friction view | Raw history older than the cutoff is gone, with no rollups |
+| Lock contention | Keeps durable denial facts alongside reservation history |
+| Cost, task-store Codebase rankings, friction stats, auto-concurrency profiles, forecast accuracy | Keep working |
+
+### What `orbit gc runs` reclaims
+
+`retention.runs_days` sets the age at which a finished run's raw pipeline checkpoints may be dropped. `--older-than-days` enforces the same 30-day minimum.
+
+- The 30-day floor protects Reliability > Pipeline echo dedupe and forecast-accuracy per-drain limiter shares.
+- Existing global or workspace files below 30 load with an effective value of `30` and a warning, without rewriting the file.
+- Repair an old file with `orbit config set retention.runs_days 30` (add `--global` for the global file). New writes below 30 are refused.
+- The 30-day default can reclaim more terminal state than a longer configured window.
+
+| Data | What `orbit gc runs` does |
+|---|---|
+| Raw pipeline checkpoints past the cutoff | Dropped for terminal runs in this workspace and unregistered workspace IDs |
+| Run rows, steps, summaries and commit outcomes | Kept; `implement_one` duration (`outcome=succeeded`), run history, Cost, Codebase rankings and friction stats keep working |
+| Held and non-terminal runs | Kept |
+
+The same `orbit gc runs` pass also prunes two forecast and resource tables on fixed cutoffs that `retention.runs_days` does not change.
+
+### Fixed resource-history and forecast windows
+
+| Table | Cutoff | Rows kept at any age | Scope |
+|---|---|---|---|
+| Run and host resource minutes | 30 days | Newest 200 deliveries per workspace, work class and complexity; host minutes from the oldest kept forecast onward | Host-wide |
+| Admission forecasts | 30 days | Newest 10,000 admission forecasts | Host-wide |
+| Stored backlog forecasts (`backlog_forecasts`) | 90 days | Newest 60 rows per workspace, plus newest 60 mature rows (at least 90 days old) per model version 9 and later | This workspace and unregistered IDs |
+
+Auto-concurrency profiles and forecast accuracy keep working on the kept resource-history and admission-forecast rows. Older raw samples outside those sets are lost.
+
+`backlog_forecasts` is a separate table from admission forecasts. Its mature rows are the samples calibration scores.
+
+### How store retention batches and locks
+
+Store retention avoids holding long SQLite write locks while pruning large histories.
+
+- Resource-history candidates are selected once on a read connection, including the deliveries kept for each profile key and crew model. History ranking holds no writer lock.
+- Candidates are deleted by key in batches of at most 1,000 rows, yielding 20 ms between batches.
+- Audit, run-state, resource-history and journal write batches retry SQLite busy or locked failures within a one-minute contention window per batch.
+- Each retry releases its transaction and connection lock before a 20 ms pause. An in-flight SQLite busy wait can finish after that window; other errors and longer contention fail the pass.
+- The blob-reference scan stops at each table's initial maximum rowid. Pending markers and a 24-hour blob grace protect concurrent publications.
+- Freed database pages remain available for reuse. Retention does not run `VACUUM`.
+
+## Reclaim worktrees and set task IDs, seeding and decision notices
+
+These keys control worktree cleanup, local task numbering, shipped automation defaults and decision-channel notices.
 
 | Key | Default | What it does |
 |---|---|---|
-| `tasks.id_start` | unset | Forward-only floor for this machine's task-ID allocator, raised on every runtime build and never lowered, so machines can hold disjoint ranges. For the first seed prefer `orbit workspace init --task-id-start N`. See [task migration](../design/task-migration/1_overview.md). |
-| `workflow.ci_infrastructure_signatures` | `[]` | **Advanced.** Log-line prefixes a failed CI job prints when infrastructure, not the change, failed, such as `["ci-download: outcome=failed class=transient"]` for a download helper that spent its retries. A line the job emitted must start with the entry, so a run step's script text or a test quoting the line does not match. A match is treated like a network failure: a completion, landing or review watcher reruns failed jobs within `workflow.ci_infrastructure_retry` below, starts no repair agent and records an exhausted-budget hold in review if they keep failing, and the CI failure sweep lists the job under `infrastructure` instead of filing a task. The sweep itself reruns nothing, so a failed landing-branch run stays red until a rerun or a newer push. Declare only failures a rerun can clear: no repair agent runs for a match. Empty declares none, and failures take their usual route. |
-| `workflow.ci_infrastructure_retry.max_attempts` | `3` | **Advanced.** Total failed-jobs reruns for a PR head whose complete authenticated failure set is logged infrastructure/transient (0..=10; `0` disables this recovery). Reservations count across completion/landing/watch restarts and workflow runs on that head, including unknown send outcomes; an unchanged provider attempt is never resent. Candidate failures, including a candidate sibling beside a transient failure, are excluded. Flaky failures, conclusion-only cancellation/timeout sets, and a failure whose log is only a `ci-await` timeout retain their existing single rerun. Once exhausted, `ci_infrastructure_retry_exhausted` in `orbit task show` history shows `classification=transient` and `attempts=<n>`. The hold reason includes the configured `limit=<n>`, and no repair agent runs. A new head has its own budget. |
-| `workflow.ci_infrastructure_retry.backoff_seconds` | `60` | **Advanced.** Initial delay between infrastructure reruns (1..=3600 seconds), doubled after each reservation: by default the first rerun is immediate, then waits are 60 and 120 seconds. The existing watch/completion deadline is never extended. The retry records `ci_infrastructure_retry_backoff` when admission returns a backoff. Backoff uses durable reservation timestamps and avoids re-reading completed-job logs or authenticating another rerun while it is owed. Provider throttling uses the existing recorded GitHub read deferral and spends no rerun attempt. A passing retry resumes the existing landing/completion or review observation, preserving its merge authority. The CI failure sweep itself never reruns jobs. |
-| `workflow.ci_infrastructure_retry.handoff_steps` | `[]` | **Advanced.** Failed-step name patterns of CI dependency handoffs: steps that await or download another job's output, such as `["Download nextest archive", "Await the *"]`. Each pattern matches the whole step name, case-sensitively; `*` matches any characters. When every failed job on a PR head failed in exactly one step, as the provider's job listing reports it, and that step matches, the set is transient from the step names alone: no job log is read, so a truncated or unreadable log cannot make it unclassified or inconclusive. It reruns failed jobs within `workflow.ci_infrastructure_retry.max_attempts` with the same backoff, starts no repair agent, and records the same `ci_infrastructure_retry_exhausted` hold when the budget is spent. A failed job in any other step, a job with several failed steps, or failed jobs in more than one workflow run leave the set to its usual classification; cancelled or timed-out jobs keep their own conclusion route. Empty declares none. |
-| `workflow.ci_sweep_resolution_runs` | `2` | **Advanced.** Consecutive completed runs (0..=10) in which each job named by a CI-sweep repair must succeed before admission archives it as resolved elsewhere. The latest sweep must see the newest run of each affected workflow on the integration tip. Earlier runs in the streak may be on earlier commits of the same branch. Only distinct branch-event runs newer than the failure count. Pending runs, skipped or missing jobs, and missing evidence interrupt the streak. The archive comment records the sweep, base commit and passing jobs. Set `0` to disable automatic archival. |
-| `retention.audit_days` | `60` | Days `orbit gc audit` keeps audit rows (1..=36500). Older host-wide command audit, this workspace's run audit, unregistered workspace run audit, and unreferenced audit blobs become reclaimable. Another registered workspace keeps its own window. Health > Events, Incidents, Denials, `orbit audit` and the diagnostics friction view lose raw history older than the cutoff, with no rollups. Lock contention keeps durable denial facts alongside reservation history; Cost, task-store Codebase rankings, friction stats, auto-concurrency profiles and forecast accuracy keep working. Nothing is deleted until `orbit gc audit --confirm` or the opt-in `store-gc` routine runs. |
-| `retention.runs_days` | `30` | Days after a terminal run finishes before `orbit gc runs` may drop its pipeline state (30..=36500); `--older-than-days` has the same minimum. The 30-day floor preserves Reliability > Pipeline echo dedupe and forecast-accuracy per-drain limiter shares. Existing global or workspace files with a value below 30 load with an effective value of 30 and a warning, without rewriting the file; repair it with `orbit config set retention.runs_days 30` (add `--global` for the global file). New writes below 30 are refused. Run rows, steps, summaries and commit outcomes stay, so implement_one duration with outcome=succeeded, run history, Cost, task-store Codebase rankings and friction stats keep working; raw pipeline checkpoints older than the cutoff are lost. Held and non-terminal runs stay. The pass includes unregistered workspace ids and separately prunes run/host resource minutes and admission forecasts older than 30 days, whatever this window, except rows kept at any age by count: each workspace, work class and complexity's newest 200 deliveries, the newest 10,000 forecasts, and host minutes from the oldest kept forecast onward. Auto-concurrency profiles and forecast accuracy keep working on those rows; older raw samples outside them are lost. The 30-day default can reclaim more terminal state than a longer configured window. The same `orbit gc runs` pass also prunes stored backlog forecasts (`backlog_forecasts`, a different table from admission forecasts) on a fixed 90-day cutoff that `retention.runs_days` does not change, except each workspace's newest 60 rows, kept at any age, and its newest 60 rows per model version (9 and later) at least 90 days old, the mature samples calibration scores; it covers this workspace and unregistered ids. |
-| `worktree.reclaim` | `["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]` | **Advanced.** Relative rebuildable path globs reclaimed in kept terminal worktrees; an explicit list replaces earlier layers, `[]` disables. `*` stays within a component; a whole-component `**` spans components. Absolute, parent or root-matching patterns fail load. Registration, worker, symlink, confinement and Git content gates protect candidates and tracked files. See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md). |
-| `worktree.reclaim_below_free_mib` | unset | **Advanced.** Also reclaim during admission while free space beneath the state directory is below this, oldest terminal worktrees first; active runs stay protected. |
-| `seeding.routines` | `all` | Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems. See [below](14-extensions.md#seeding--which-shipped-defaults-a-workspace-carries). |
-| `seeding.auto_tasks` | `all` | Which shipped default auto-tasks this workspace seeds: `"all"`, `"none"` or a list of names. See [below](14-extensions.md#seeding--which-shipped-defaults-a-workspace-carries). |
-| `decision_channel.enabled` | `false` | Raise decision requests for work held on a human decision. |
-| `decision_channel.notice_after` | `60m` | How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it. A duration such as `60m`, or `off` to observe none. |
-| `resident.default_rights` | `[]` | Rights from `ResidentRight` (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`, `archive_superseded`) a keeper-opened resident shift starts with. `auto_task` authorizes definition add/update calls (not an immediate task mint) in covered workspaces when the cycle activity's tool policy admits them; both default to leader approval. Empty leaves shifts observe-only. Adding a right, or writing one into a config file that does not hold it yet (even when the global file already supplies it), applies at once only from a native human terminal (`ORBIT_OPERATOR=1`, outside agent context); any other caller raises a `resident_authority` decision request and leaves config unchanged until the human answers. Narrowing applies immediately for any caller that may write config. |
-| `resident.seats` | `{}` | Standing resident seats: a table mapping owned workspace names to accepted crew references (including effort suffixes such as `sol@high`). Refuses workspaces this host does not own and crew references Orbit does not accept. |
-| `resident.shift_start` | `"07:00"` | Local 24-hour time of day (`HH:MM`) the first seat in workspace-name order starts its shift. Each following seat starts one hour later. |
-| `resident.keeper.enabled` | `false` | Whether the owner clock opens standing resident shifts for configured seats. Off by default; reads and writes nothing until enabled. |
+| `tasks.id_start` | unset | Forward-only floor for this machine's task-ID allocator; raised on every runtime build and never lowered |
+| `worktree.reclaim` | `["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]` | **Advanced.** Relative rebuildable path globs reclaimed in kept terminal worktrees; `[]` disables |
+| `worktree.reclaim_below_free_mib` | unset | **Advanced.** Reclaim terminal worktrees during admission while free space under the state directory is below this MiB value |
+| `seeding.routines` | `"all"` | Shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems |
+| `seeding.auto_tasks` | `"all"` | Shipped default auto-tasks this workspace seeds: `"all"`, `"none"` or a list of names |
+| `decision_channel.enabled` | `false` | Raise decision requests for work held on a human decision |
+| `decision_channel.notice_after` | `"60m"` | How long a non-operator warn notice stands before a `notice_standing` state routine observes it |
 
-Store retention selects resource-history candidates once on a read connection,
-including the deliveries kept for each profile key and crew model. It deletes
-those candidates by key in batches of at most 1,000 rows, yielding 20 ms between
-batches; history ranking holds no writer lock. Audit, run-state, resource-history
-and journal write batches retry SQLite busy/locked failures within a one-minute
-contention window per batch, releasing their transaction and connection lock
-before each 20 ms retry pause. An in-flight SQLite busy wait can finish after
-that window; other errors and contention that outlasts it still fail the pass.
-The blob-reference scan stops at each table's initial maximum rowid, while
-pending markers and the 24-hour blob grace protect concurrent publications. Freed database pages remain
-available for reuse; retention does not run `VACUUM`.
+### Task ID floor
 
-Several housekeeping bounds are fixed [ORB-22808]; their former keys are now ordinary unknown settings ([validation and errors](15-validation.md#validation-and-errors)):
+Setting `tasks.id_start` lets separate machines hold disjoint task-ID ranges. For the first seed, prefer `orbit workspace init --task-id-start N`. See [task migration](../design/task-migration/1_overview.md).
 
-- **CI failure suppression.** A CI sweep finding archived or rejected without `covered_by` suppresses recurrences of its evidenced cause for 6 hours from that status event. An archive that admission made as resolved elsewhere (see `workflow.ci_sweep_resolution_runs`) does not suppress recurrences of its cause, so the cause files again. A recurrence whose retained diagnostic differs files again. One whose cause cannot be established stays held: within the window for a plain archive, and with no expiry under a cover. An explicit task or GitHub PR cover holds that cause while open, or until its landed commit is observed in the failing checkout; if it fails to hold, later completed repairs still own duplicates or defer older failures until their landing is tested.
-- **Automation stalls.** A delivery-automation consumer that sits on a stuck deferral (`history_diverged`, `repository_changed`, `provider_identity_missing`, `state_missing`) for 60 minutes logs a warning and files one deduped friction. Transient backpressure never escalates. See [auto-tasks](../../plugin/skills/orbit-setup/references/auto-tasks-authoring.md). (`automation.stall_window_minutes`)
-- **Operational log.** The active `orbit.jsonl` rolls past 100 MiB, its archives are pruned oldest first past a 500 MiB total, and `orbit.jsonl` and `orbit-agent.jsonl` archives older than 7 days are deleted.
-- **Commit journal.** `orbit gc journal` may delete a task commit's journal row 14 days after it is applied, for this workspace and unregistered ids. Recovery replays only prepared and committed rows; these, aborted rows and each task's newest applied row stay. Older raw transition diagnostics are lost; published task history, Codebase rankings, friction stats, Cost, auto-concurrency profiles and forecast accuracy keep working. `orbit gc journal --confirm` applies the sweep immediately; when enabled, the daily `store-gc` routine applies the same sweep with its fixed 14-day window. (`retention.journal_days`)
-- **Store size.** `orbit doctor` warns when the host store file is larger than 1 GiB and this workspace has no enabled `store-gc` routine. The check stays ok under the threshold or while the routine is enabled.
-- **Parked worktrees.** Worktree GC removes a terminal run's worktree serving a task parked in `someday` once the task has stayed parked for 336 hours (14 days), counted from that status change. A live worker, an unsettled claim or a Git worktree lock keeps it, and a clean worktree whose run branch holds commits no other ref reaches and `origin` lacks stays with its branch (`skipped:unpublished_commits`). See [parked tasks](../runbooks/RB-24-worktree-reclaim.md#worktrees-of-parked-tasks). (`worktree.parked_reclaim_after_hours`)
+### Worktree reclamation rules
 
-### `[jobs]` — failing-job warning
+- An explicit `worktree.reclaim` list replaces earlier config layers rather than appending to them.
+- `*` stays within one path component, and a whole-component `**` spans components.
+- Absolute, parent (`..`) or root-matching patterns fail config load.
+- Registration, worker, symlink, confinement and Git content gates protect candidates and tracked files.
+- When `worktree.reclaim_below_free_mib` triggers during admission, Orbit reclaims the oldest terminal worktrees first and keeps active runs protected.
 
-A job's failure streak is its newest finished runs in a row whose state is `failed` or `interrupted`, counted back to the first `success`. Operator cancels, designed holds (`held`), timeouts and skipped runs are neither failures nor successes: they neither extend nor break a streak. The run-failure-patterns pass also counts a `cancelled` run with a non-null `error_code` as a failure, and the streak never reads those runs, so the two counts can differ. The streak is read from the newest 100 finished runs of the job, and a streak that fills that window reads "at least 100".
+See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md).
 
-When a job's streak reaches 5, the dashboard's Jobs › Catalogue row shows a "Failing: N in a row since <day>" badge with the latest error, whether the streak's runs failed with the same error, and a link to the latest failed run. Errors are compared for the newest 25 runs of the streak only: "same error ×N" means every run was read and matched, "same error in latest 25" means older runs were not read, "errors vary" means two read runs differ, and "error unknown" means a read run recorded no error. The payloads carry this as `error_agreement` (`same`, `partial`, `different` or `unknown`) and `errors_inspected`; `same_error` is true only for `same`. The Jobs navigation item shows a count of failing jobs, counting only the manual-runnable jobs the Catalogue shows; delivery and other non-runnable jobs' streaks do not count toward that badge. Below the threshold nothing is shown. `GET /api/jobs` reports each job's streak whatever the threshold; `GET /api/jobs/failure-streaks` returns the manual-runnable jobs at or above it.
+### Seeding and decision-channel notices
 
-The warning is display only: it never pauses, disables or changes a job, and it sends no notification outside the dashboard.
+- Full seeding rules and preset behavior are under [Choose which shipped defaults a workspace seeds](14-extensions.md#choose-which-shipped-defaults-a-workspace-seeds).
+- `decision_channel.notice_after` accepts a duration from `1m` to `30d` (such as `60m`), or `"off"` to observe none.
 
-The threshold is fixed [ORB-22808]; `jobs.failure_streak_warn` is now an ordinary unknown setting.
+## Retry CI infrastructure failures and auto-archive sweep tasks
 
-Agent relay output goes to `orbit-agent.jsonl` with its own 200 MiB archive budget and 50 MiB active-file limit, so it cannot consume the operational budget; each feed is pruned by its own size and age limits. A full agent queue blocks the relay instead of dropping lines. The operational feed can still drop a line when its queue is full. The dashboard and `orbit log tail` merge both active feeds. Full rotation runs in long-lived processes (`orbit mcp serve`, `orbit clock tick`/`orbit sweep`, `orbit web serve`); short-lived commands only roll an oversized active file.
+These advanced `[workflow]` keys tell Orbit when a failed CI job is an infrastructure error to rerun, and when passing base runs resolve a CI-sweep repair task.
 
-### Fleet notices — fixed limits
+```toml
+[workflow]
+ci_infrastructure_signatures = ["ci-download: outcome=failed class=transient"]
+ci_sweep_resolution_runs = 2
 
-Fleet notices have no settings [ORB-22808]. Their limits are fixed:
+[workflow.ci_infrastructure_retry]
+max_attempts = 3
+backoff_seconds = 60
+handoff_steps = ["Download nextest archive", "Await the *"]
+```
 
-- **Expiry.** A post that names none lasts 72 hours (warn, incident), 12 (maintenance) or 168 (info). The longest expiry is 720 hours for an operator, 168/168/72/168 for an orchestrator, and 24 for a managed agent, which is also an agent notice's default. A resident cycle's warn lasts 72 hours from each post (at most 168), and its status line twice the mandate's heartbeat; the line Orbit leaves for a paused, taken-over or stopped mandate lasts 168 hours.
-- **Size.** Titles up to 120 characters, bodies up to 4096 UTF-8 bytes, at most 8 evidence references.
-- **Open notices.** 20 per workspace, 10 global per owner host, 2 per managed task, and 10 open
-  non-status notices per resident mandate. Its mandatory status line is exempt from the
-  per-mandate count but still counts toward the workspace limit.
-- **Post rates.** 5 per managed task in 24 hours, corroborations included; 30 per orchestrator crew per hour; 30 per resident mandate per hour.
-- **Retention.** Closed and expired notices stay listable for 30 days, then are purged.
-- **Agents and briefs.** Managed agents always may post and close their own notices through their bound task. An opted-in activity's prompt quotes at most 5 open notices (warn notices and residents' status lines are excluded), each body cut to 600 characters; a notice read that takes over 2000 ms gives an `unavailable` brief instead of delaying dispatch.
+| Key | Default | Allowed | What it sets |
+|---|---|---|---|
+| `workflow.ci_infrastructure_signatures` | `[]` | Line prefixes | **Advanced.** Log-line prefixes emitted by failed CI jobs when infrastructure, not the change, failed |
+| `workflow.ci_infrastructure_retry.max_attempts` | `3` | `0..=10` | **Advanced.** Total failed-job reruns for one PR head whose authenticated failure set is infrastructure or transient (`0` disables) |
+| `workflow.ci_infrastructure_retry.backoff_seconds` | `60` | `1..=3600` seconds | **Advanced.** Initial delay between infrastructure reruns, doubled after each reservation |
+| `workflow.ci_infrastructure_retry.handoff_steps` | `[]` | Step patterns (`*` wildcard) | **Advanced.** Failed-step name patterns for CI dependency handoffs (awaiting or downloading another job's output) |
+| `workflow.ci_sweep_resolution_runs` | `2` | `0..=10` | **Advanced.** Consecutive passing base runs before admission archives a CI-sweep repair (`0` disables) |
 
-The former `notice.*` keys are now ordinary unknown settings: a `[notice]` table warns as unknown and has no effect ([validation and errors](15-validation.md#validation-and-errors)).
+### Match infrastructure log signatures
 
-### GitHub run-log cache — fixed limits
+A log line emitted by the job must start with an entry in `workflow.ci_infrastructure_signatures`. A run step's script text or a test quoting that line does not match.
 
-`github.run.logs` keeps the log of a completed job or run on the host, so paging one log in byte or line windows (or by step) downloads it once instead of once per window. It has no settings; its limits are fixed:
+- Declare only failures a rerun can clear: no repair agent runs for a match.
+- Empty declares none, so failures take their usual route.
+- A completion, landing or review watcher treats a match like a network failure. It reruns failed jobs within `workflow.ci_infrastructure_retry`, starts no repair agent, and records an exhausted-budget hold in review if they keep failing.
+- The CI failure sweep lists a matching job under `infrastructure` instead of filing a task.
+- The CI failure sweep never reruns jobs itself. A failed landing-branch run stays red until a rerun or a newer push.
 
-- **Location.** `<Orbit data root>/state/github-run-logs/` (`$ORBIT_ROOT` when set, else `~/.orbit`), a `0700` directory of `0600` files, each written through a staging file and renamed into place, so a partial download is never read as an entry. Every agent sandbox masks the directory, so an agent reads a cached log only through the tool's bounded, redacted response.
-- **Redacted before storing.** Before any byte of a log is written, staging files included, every span the response redactor would rewrite is overwritten with `*` bytes of the same length, so byte and line coordinates stay those of the log GitHub served. A log whose secret the redactor finds only across lines is not cached. Every read of a completed log, the one that fills the cache included, renders from that masked copy, so a cold and a warm read return the same output. Earlier releases stored unredacted logs in `cache/github-run-logs/`; Orbit never reads that directory and removes it when the cache is next opened or an agent sandbox is prepared.
-- **Job-scoped reads (`job` given).** Keyed on the host and repository GitHub resolves for the job (taken from the status answer's `url`, never from the request's `repo` text or `{owner}/{repo}` placeholders), run, job and scope. A completed job's log never changes, so a hit skips the download, but every read first makes one `gh api` request under the caller's current credential and checkout. A hit is served only when that request succeeds and reports the job completed for this run; only then is a missed log kept.
-- **Run-scoped reads.** Keyed on the resolved host and repository, run, run attempt and scope. Every read first asks GitHub for the run's status and attempt (one `gh api` request) and serves from the cache only when the run is completed at a cached attempt; on a miss, the download binds `--attempt` to that attempt and re-checks the completed attempt afterwards before storing, so a rerun never writes bytes under an earlier attempt's key.
-- **Job-log fallback reads.** When the run-scoped read prints nothing, is refused as not yet complete, or fails because GitHub serves the run's log archive as an invalid zip, and `github.run.logs` recovers from a completed job's own log, that whole-job log is cached too, so a second window of the same job reuses the download and still reports the job and its `job_api_log` source. It is keyed on the resolved host and repository, run and job (not scope, which only picks which jobs are read) and apart from the run-scoped read's entry for the same job. Each fallback job read first makes the same `gh api` status request as a job-scoped read and caches the log only when it reports the job completed for this run; the selection, excerpt and redaction rules are those of an uncached fallback read.
-- **Access is never served from the cache.** A refused status request (lost access, a different repository, a different credential) falls through to the plain `gh` read, so the provider's own error is returned, never a cached log. Windows read under the same resolved repository and a credential that still has access share one download.
-- **Never cached.** A log of a job or run that is not completed, an empty log, a log over the 8 MiB source read limit, a log with a secret found only across lines, a read whose status request failed, and a status answer that names no host and repository. A failed status request or cache file falls back to the plain read; the cache never turns a read into an error.
-- **Bounds.** Entries older than 24 hours are not served. Successful stores best-effort prune expired entries and staging files, then oldest entries above 256 MiB. Publication and cleanup share one `0600` lock beside the cache directory; each store waits at most 2 seconds for that lock, regardless of cache contents. If it is unavailable, the store and cleanup are skipped, so the directory can temporarily exceed the size target. Cleanup preserves entries replaced since classification.
+### Retry budget and backoff
 
-### `[security_alert_sweep]` — security finding severity
+`workflow.ci_infrastructure_retry.max_attempts` bounds reruns per PR head. A new head gets a fresh budget.
 
-`dependabot_alert_sweep_pipeline` files Dependabot and Code scanning findings of `moderate` severity and above. Secret scanning findings are always filed. The floor is fixed [ORB-22808]; `security_alert_sweep.min_severity` is now an ordinary unknown setting ([validation and errors](15-validation.md#validation-and-errors)).
+- Reservations count across completion, landing and watch restarts and across workflow runs on that head, including unknown send outcomes. An unchanged provider attempt is never resent.
+- Candidate failures are excluded, including a candidate sibling beside a transient failure.
+- Flaky failures, conclusion-only cancellation or timeout sets, and a failure whose log is only a `ci-await` timeout keep their existing single rerun.
+- Once the budget is spent, `orbit task show` history records `ci_infrastructure_retry_exhausted` with `classification=transient` and `attempts=<n>`. The hold reason names `limit=<n>`, and no repair agent runs.
 
-A run's `min_severity` input (`low`, `moderate`, `high` or `critical`) overrides the floor: `orbit run job dependabot_alert_sweep_pipeline --input min_severity=critical` overrides one run. The file step records `min_severity`, `min_severity_source` (`input` or `built-in`; runs recorded before the floor was fixed may name `workspace` or `global`) and `excluded_below_min_severity`; `orbit run show <RUN_ID>` summarizes the filed count, floor and source, and excluded alert count and numbers, even when the sweep succeeded.
+By default (`backoff_seconds = 60`), the first rerun is immediate, then waits are 60 and 120 seconds.
 
-A Code scanning repair is confirmed with the repository's local CodeQL procedure on the owner host, so at filing the sweep asks the `codeql` CLI on the owner's [validation PATH](05-workflow-validation.md#workflowvalidation_env--the-toolchain-required-validation-runs-with) which rule ids its installed bundle offers (`codeql resolve queries` over each language's `security-and-quality` suite). A CodeQL alert whose rule the bundle lacks, or any CodeQL alert when no CLI answers, is still filed, but its repair task depends on one proposed prerequisite, `CodeQL bundle <hosted version> needed on <host>`, reused while it stays open; no drain admits the repair until that prerequisite is done. The sweep also files one open friction record per host and version pair naming both versions, which `orbit.attention` reports as `friction_untriaged`. The file step lists these under `codeql_bundle_prerequisites`. Rules the bundle offers file as before.
+- The existing watch or completion deadline is never extended.
+- When admission returns a backoff, Orbit records `ci_infrastructure_retry_backoff`.
+- Backoff uses durable reservation timestamps and avoids re-reading completed-job logs or authenticating another rerun while a wait is owed.
+- Provider throttling uses the recorded GitHub read deferral and spends no rerun attempt.
+- A passing retry resumes the existing landing, completion or review observation and preserves its merge authority.
 
-Code scanning repair briefs ask the executor to attach one `code-scanning-dispositions.json` task artifact with the `orbit.task.artifact:put` action before handoff. The report has `schema_version: 1` and a `dispositions` array with one entry per alert owned by the task. Each entry has a positive, unique `alert_number`, a `disposition` of `fixed`, `already-covered`, or `not-reproducible-in-source`, and an `evidence` string citing what the executor verified in source. An `already-covered` entry also names the full covering commit in `covering_revision`. A `fixed` entry may include that field if the covering commit is already known.
+### Classify dependency handoff steps without logs
 
-The sweep defers an uncovered alert in `awaiting_post_fix_scan` when its exact repository, ref, and alert number match a `fixed` or `already-covered` entry on a completed (`done`) repair, and authoritative delivery evidence proves that the fix landed on the same branch after the alert's analyzed commit. A reported covering revision must be the landed commit or its ancestor. The sweep records the alert, analyzed SHA, covering task, and landed SHA. New alerts, alerts from a scan containing the fix, and missing or contradictory evidence remain eligible. The sweep reads the legacy execution summary only when the artifact is absent. An unreadable or invalid report supplies no deferral evidence. If the task store rejects the entire bundle as corrupt, the sweep reports a retryable lookup error. Hosted rescans still determine whether the hosted alerts close.
+Each entry in `workflow.ci_infrastructure_retry.handoff_steps` matches the whole failed-step name, case-sensitively. `*` matches any characters. Empty declares none.
 
-### `[consensus]` — resident consensus lists
+When every failed job on a PR head failed in exactly one step (as reported by the provider's job listing) and that step matches a pattern:
 
-Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request. A seated `leader_approval` request waits for a peer verdict. A seated `quorum_approval` request in a group of at least three seats goes to every other seat. A split, a dissent under `all`, or two hours without a result sends the request and its tally to the operator. Operator-only and unseated requests go straight to the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
+- Orbit treats the failure set as transient from the step names alone.
+- No job log is read, so a truncated or unreadable log cannot make the set unclassified or inconclusive.
+- Orbit reruns the failed jobs within `max_attempts` using the same backoff, starts no repair agent, and records `ci_infrastructure_retry_exhausted` if the budget runs out.
 
-`[consensus.decisions]` maps tags to the same four lists. A seated cycle raises a tagged request with `orbit.decision` action `raise`, `gate = "consensus_decision"` and its own mandate task ID. Unknown tags are refused. `election` is built in, so no list may hold it: a config file that lists it fails to load, naming the file and entry, until that entry is removed. Elections are called with `answer = "elect"` on a disputed request. An empty tag list uses leader approval, and the strictest list applies when several tags are given. Readers can add tags to an open request. Core records no-approval decisions in the checkpoint and the resident digest.
+A failed job in any other step, a job with several failed steps, or failed jobs across more than one workflow run fall back to normal classification. Cancelled or timed-out jobs keep their own conclusion route.
 
-`orbit consensus show` prints the table in effect and marks each line `default` or `override`. `orbit consensus explain <operation> [name=value...]` prints the list for a call and the selector that decided it. Use `orbit consensus lead <seat>` from the operator terminal to name a leader for an active shift. Naming a leader also ends any open election. If the seat's shift is stopped, paused, taken over or past its deadline, naming is refused and any open election and the current lease stay as they were. A seat can dispute a peer settlement. If the call has not run, the request moves up one list. If it has run, the dispute is listed under `consensus_disputes` in `orbit resident digest`. A seat can also call an election that cites a disputed request. The winner holds the lease to the end of its shift, even against a seat named in `consensus.leader`. `orbit consensus stats` reports shadow agreement by model family. Reads do not have a list. For a read, the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
+### Auto-archive resolved CI-sweep repairs
+
+Before admission archives a CI-sweep repair task as resolved elsewhere, each job named by that repair must pass in `workflow.ci_sweep_resolution_runs` consecutive completed runs.
+
+- The latest sweep must observe the newest run of each affected workflow on the integration tip.
+- Earlier runs in the streak may sit on earlier commits of the same branch.
+- Only distinct branch-event runs newer than the failure count.
+- Pending runs, skipped or missing jobs, and missing evidence interrupt the streak.
+- The archive comment records the sweep, base commit and passing jobs.
+
+## Configure resident seats and default rights
+
+These keys configure standing resident shifts (seats), their local start schedule, the owner-clock keeper and the rights each keeper-opened shift starts with.
+
+```toml
+[resident]
+default_rights = []
+shift_start = "07:00"
+
+[resident.seats]
+orbit = "sol@high"
+
+[resident.keeper]
+enabled = false
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `resident.default_rights` | `[]` | Rights from `ResidentRight` a keeper-opened resident shift starts with; empty leaves shifts observe-only |
+| `resident.seats` | `{}` | Table mapping owned workspace names to accepted crew references (including effort suffixes such as `sol@high`) |
+| `resident.shift_start` | `"07:00"` | Local 24-hour time of day (`HH:MM`) when the first seat in workspace-name order starts; each later seat starts one hour later |
+| `resident.keeper.enabled` | `false` | Whether the owner clock opens standing resident shifts for configured seats; off reads and writes nothing |
+
+`resident.seats` refuses workspaces this host does not own and crew references Orbit does not accept.
+
+### Resident rights and authorization rules
+
+`resident.default_rights` accepts any of the 13 `ResidentRight` values:
+
+`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall` and `archive_superseded`.
+
+- `auto_task` authorizes definition add and update calls (not an immediate task mint) in covered workspaces when the cycle activity's tool policy admits them. Both `orbit.auto_task.add` and `orbit.auto_task.update` default to leader approval.
+- Adding a right, or writing one into a config file that does not hold it yet (even when the global file already supplies it), applies at once only from a native human terminal (`ORBIT_OPERATOR=1`, outside agent context).
+- Any other caller attempting to widen rights raises a `resident_authority` decision request and leaves config unchanged until the human answers.
+- Narrowing rights applies immediately for any caller allowed to write config.
+
+<a id="consensus--resident-consensus-lists"></a>
+
+## Control resident actions with consensus lists
+
+Consensus lists decide whether a resident write or tagged decision proceeds alone, waits for peer approval, or goes straight to the operator. See [resident consensus](../design/resident-consensus/2_design.md).
 
 ```toml
 [consensus]
@@ -124,18 +265,293 @@ quorum_approval = ["irreversible", "spend"]
 operator_only = ["authority"]
 ```
 
+Only the operator edits `[consensus]`, directly in `config.toml`. `orbit config set` does not write these keys.
+
 | Key | Default | What it does |
 |---|---|---|
-| `consensus.quorum` | `"majority"` | How many panel seats must agree on one option. `"majority"` requires more than half and `"all"` requires every voter. Orbit records the threshold when the panel opens. |
-| `consensus.leader` | `[]` | Seats preferred as leader, in order. A preferred seat can take the lease from a lower-ranked holder at cycle start, but not from an elected holder. |
-| `consensus.shadow` | `true` | In shadow mode, readers record verdicts or ballots and the operator decides. With shadow off, a leader verdict or a quorum settles the request. The leader has one hour and the panel has two; a dispute that moves an unrun settlement up a list extends its expiry to at least 72 hours after the latest dispute; a move onto the leader list also starts a new hour. Orbit records the mode when the request opens. |
-| `consensus.tools.<list>` | `[]` | Selectors whose calls land in `<list>`. A selector is an operation id, then optional `name=value` pairs matched against the call's named input; `*` matches any value the call sets. The operation must be a write in the catalogue `orbit consensus show` prints, and each name one of its inputs; anything else fails load naming the entry. A selector sits in one list. |
-| `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. A request with several tags uses the strictest list. `election` is built in and refused here, in either file. |
+| `consensus.quorum` | `"majority"` | Votes needed to settle a quorum panel: `"majority"` (more than half) or `"all"` (every voter). Recorded when the panel opens |
+| `consensus.leader` | `[]` | Preferred leader seats, in order. A preferred seat can take the lease from a lower-ranked holder at cycle start, not from an elected holder |
+| `consensus.shadow` | `true` | While true, peers record verdicts or ballots and the operator decides. While false, a leader verdict or quorum settles the request. Recorded when the request opens |
+| `consensus.tools.<list>` | `[]` | Selectors placed in `<list>`. Each selector sits in one list |
+| `consensus.decisions.<list>` | `[]` | Decision tags placed in `<list>`. Each tag sits in one list; `election` is built in and refused here |
 
-Across the global and workspace files, these lists layer by entry rather than replacing whole arrays. Duplicate selectors or decision tags within either file are refused. When the same selector or tag appears in both files, the later workspace layer's list assignment wins. All other entries from both files remain in their assigned lists.
+### How writes are classified and routed
 
-Every operation ships a default list. Catalog job invocation and run cancellation default to `no_approval`. The shipped selector `orbit.pipeline.invoke job_name=store_gc_pipeline` uses `leader_approval`. A call takes the most specific selector that matches it: more pairs beat fewer, an exact value beats `*`, a tie goes to the stricter list, and order in the file does not matter. An operation outside the catalogue, such as a plugin tool, needs leader approval. Reads are never classified.
+Orbit checks the mandate's rights before classifying a resident write into one of four lists. The cycle's action row (`consensus`) and log record the classification.
 
-**The floor** is `operator_only` whatever the lists say: granting or widening resident rights, a configuration write to a `consensus` key, changing credentials, and answering a `resident_authority` decision request. A selector that lists one of these under a weaker list loads with a warning, and `orbit consensus show` repeats it.
+| List | What happens |
+|---|---|
+| `no_approval` | Proceeds without a consensus hold (`orbit.resident.checkpoint` always proceeds without a hold) |
+| `leader_approval` | Returns `consensus_held`, opens a `consensus_call` request, and waits for a peer leader verdict when seated |
+| `quorum_approval` | Returns `consensus_held`, opens a `consensus_call` request, and goes to every other seat in a group of at least three seats |
+| `operator_only` | Returns `consensus_held`, opens a `consensus_call` request, and goes straight to the operator |
 
-Only the operator edits `[consensus]`, by editing `config.toml`: `orbit config set` does not write these keys.
+Unseated requests also go straight to the operator.
+
+### Deadlines, disputes and elections
+
+- The leader has one hour to record a verdict, and a quorum panel has two hours.
+- A split vote, any dissent under `quorum = "all"`, or two hours without a result sends the request and its tally to the operator.
+- A seat can dispute a peer settlement. If the call has not run, the request moves up one list and extends its expiry to at least 72 hours after the latest dispute; moving onto the leader list also starts a new hour.
+- If a disputed call already ran, the dispute appears under `consensus_disputes` in `orbit resident digest`.
+- A seat can call a leader election citing a disputed request with `answer = "elect"`. The winner holds the lease until the end of its shift, even against a seat named in `consensus.leader`.
+
+### Tagged resident decisions
+
+`[consensus.decisions]` maps decision tags to the same four lists.
+
+- A seated cycle raises a tagged request with `orbit.decision` action `raise`, `gate = "consensus_decision"` and its own mandate task ID.
+- Unknown tags are refused. An empty tag list uses `leader_approval`, and multiple tags use the strictest list.
+- Readers can add tags to an open request. Core records `no_approval` decisions in the checkpoint and the resident digest.
+- `election` is built in, so no list in either file may hold it. A config file listing `election` fails to load, naming the file and entry, until removed.
+
+### Selectors, defaults and layering
+
+A tool selector is an operation ID plus optional `name=value` pairs matched against the call's named input, where `*` matches any value the call sets.
+
+- The operation must be a write in the catalogue `orbit consensus show` prints, and each name must be one of its inputs. Anything else fails load naming the entry.
+- Across global and workspace files, `[consensus.tools]` and `[consensus.decisions]` layer by entry rather than replacing whole arrays.
+- Duplicate selectors or decision tags within either file are refused. When the same entry appears in both files, the workspace list wins; all other entries from both files remain.
+- Every catalogued write ships a default list. Catalog job invocation and run cancellation default to `no_approval`; `orbit.pipeline.invoke job_name=store_gc_pipeline`, `orbit.auto_task.add` and `orbit.auto_task.update` default to `leader_approval`.
+- An operation outside the catalogue (such as a plugin tool) needs `leader_approval`. Reads are never classified.
+- When multiple selectors match, the most specific wins: more pairs beat fewer, an exact value beats `*`, ties go to the stricter list, and file order does not matter.
+
+### The operator-only floor
+
+Some calls stay `operator_only` no matter what `[consensus]` lists say:
+
+- **Consensus-table floor:** granting or widening resident rights, a configuration write to a `consensus` key, and answering a `resident_authority` decision request. A selector placing any of these on a weaker list loads with a warning, repeated by `orbit consensus show`.
+- **Resident config floor:** when a resident calls `orbit.config.set`, Orbit always refuses writes to `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, and credential keys (`execution.env.login_auth` or any key with a segment containing `token`, `secret`, `credential`, `password` or `api_key`), whatever its rights or lists say.
+
+### Inspect consensus and name a leader
+
+| Command | What it does |
+|---|---|
+| `orbit consensus show` | Prints the effective table, marking each line `default` or `override`, plus any floor warnings |
+| `orbit consensus explain <operation> [name=value...]` | Prints the list and deciding selector; reads print `only reads, never classified` (`"list": null`, `"decided_by": "read"` in JSON) |
+| `orbit consensus lead <seat>` | Names a leader for an active shift from the operator terminal and ends any open election |
+| `orbit consensus stats` | Reports shadow agreement by model family |
+
+If `<seat>` has a stopped, paused, taken-over or expired shift, `orbit consensus lead` refuses and leaves any open election and the current lease unchanged.
+
+## Check fixed housekeeping bounds and log rotation
+
+These housekeeping bounds are fixed [ORB-22808]. Their former keys warn as unknown settings and have no effect; see [Unknown keys and tables](15-validation.md#unknown-keys-and-tables).
+
+| Area | Fixed bound | Former key |
+|---|---|---|
+| CI failure suppression | 6 hours after archive or rejection without `covered_by` | — |
+| Automation stalls | 60 minutes on a stuck deferral | `automation.stall_window_minutes` |
+| Operational log (`orbit.jsonl`) | 100 MiB active, 500 MiB archives, 7-day archive age | — |
+| Agent relay log (`orbit-agent.jsonl`) | 50 MiB active, 200 MiB archives, 7-day archive age | — |
+| Commit journal (`orbit gc journal`) | 14 days after a task commit is applied | `retention.journal_days` |
+| Host store size warning (`orbit doctor`) | 1 GiB without an enabled `store-gc` routine | — |
+| Parked worktrees (`someday`) | 336 hours (14 days) after parking | `worktree.parked_reclaim_after_hours` |
+
+### CI failure suppression
+
+- A CI sweep finding archived or rejected without `covered_by` suppresses recurrences of its evidenced cause for 6 hours from that status event.
+- An archive made by admission as resolved elsewhere (see `workflow.ci_sweep_resolution_runs`) does not suppress recurrences, so the cause files again.
+- A recurrence with a different retained diagnostic files again.
+- A recurrence whose cause cannot be established stays held: within the 6-hour window for a plain archive, and with no expiry under a cover.
+- An explicit task or GitHub PR cover holds that cause while open, or until its landed commit is observed in the failing checkout. If it fails to hold, later completed repairs still own duplicates or defer older failures until their landing is tested.
+
+### Automation stalls
+
+A delivery-automation consumer that sits on a stuck deferral for 60 minutes logs a warning and files one deduped friction. Stuck deferrals are `history_diverged`, `repository_changed`, `provider_identity_missing` and `state_missing`. Transient backpressure never escalates. See [auto-tasks](../../plugin/skills/orbit-setup/references/auto-tasks-authoring.md).
+
+### Operational and agent logs
+
+Operational logs (`orbit.jsonl`) and agent relay output (`orbit-agent.jsonl`) use separate byte budgets so agent output cannot evict operational logs.
+
+- Active `orbit.jsonl` rolls past 100 MiB, and its archives prune oldest first past 500 MiB total.
+- Active `orbit-agent.jsonl` rolls past 50 MiB, and its archives prune oldest first past 200 MiB total.
+- Archives older than 7 days are deleted from both feeds; each feed prunes by its own size and age limits.
+- A full agent queue blocks the relay instead of dropping lines. The operational feed can still drop a line when its queue is full.
+- The dashboard and `orbit log tail` merge both active feeds.
+- Full rotation runs in long-lived processes (`orbit mcp serve`, `orbit clock tick` / `orbit sweep`, `orbit web serve`). Short-lived commands only roll an oversized active file.
+
+### Commit journal and host store size
+
+- `orbit gc journal` may delete an applied task commit's journal row 14 days after it was applied, for this workspace and unregistered IDs.
+- Recovery replays only prepared and committed rows. Prepared, committed, aborted and each task's newest applied row stay.
+- Older raw transition diagnostics are lost, while published task history, Codebase rankings, friction stats, Cost, auto-concurrency profiles and forecast accuracy keep working.
+- `orbit gc journal --confirm` applies immediately. When enabled, the daily `store-gc` routine runs the same 14-day sweep.
+- `orbit doctor` warns when the host store file exceeds 1 GiB and this workspace has no enabled `store-gc` routine. The check stays ok under 1 GiB or while the routine is enabled.
+
+### Parked worktrees
+
+Worktree GC removes a terminal run's worktree serving a task parked in `someday` once the task has stayed parked for 336 hours (14 days) from that status change.
+
+- A live worker, an unsettled claim or a Git worktree lock keeps the worktree.
+- A clean worktree whose run branch holds commits no other ref reaches and `origin` lacks stays with its branch (`skipped:unpublished_commits`).
+
+See [parked tasks](../runbooks/RB-24-worktree-reclaim.md#worktrees-of-parked-tasks).
+
+<a id="jobs--failing-job-warning"></a>
+
+## Read failing-job warnings
+
+A job's failure streak is its newest finished runs in a row with state `failed` or `interrupted`, counted back to the first `success`. The warning threshold is fixed at 5 [ORB-22808]; `jobs.failure_streak_warn` is now an ordinary unknown setting.
+
+The warning is display only. It never pauses, disables or changes a job, and it sends no notification outside the dashboard.
+
+### How streaks are counted
+
+- Operator cancels, designed holds (`held`), timeouts and skipped runs are neither failures nor successes: they neither extend nor break a streak.
+- The run-failure-patterns pass also counts a `cancelled` run with a non-null `error_code` as a failure. The streak never reads those runs, so the two counts can differ.
+- The streak reads at most the newest 100 finished runs of the job. A streak that fills that window reads `at least 100`.
+
+### Dashboard badges and API payloads
+
+When a job's streak reaches 5, the dashboard's **Jobs › Catalogue** row shows a `Failing: N in a row since <day>` badge with the latest error, whether the streak shares one error, and a link to the latest failed run. Below 5, nothing is shown.
+
+Errors are compared across the newest 25 runs of the streak only. Payloads report `error_agreement`, `errors_inspected` and `same_error` (true only for `same`).
+
+| `error_agreement` | Dashboard text | Meaning |
+|---|---|---|
+| `same` | `same error ×N` | Every run in the streak was read and matched |
+| `partial` | `same error in latest 25` | All 25 read runs matched, but older runs were not read |
+| `different` | `errors vary` | At least two read runs had different errors |
+| `unknown` | `error unknown` | At least one read run recorded no error, with no difference seen |
+
+- The **Jobs** navigation item counts failing manual-runnable jobs shown in the Catalogue. Delivery and other non-runnable jobs do not count toward that badge.
+- `GET /api/jobs` reports each job's streak whatever the threshold.
+- `GET /api/jobs/failure-streaks` returns manual-runnable jobs at or above the threshold of 5.
+
+<a id="fleet-notices--fixed-limits"></a>
+
+## Check fleet notice limits
+
+Fleet notices have no configuration keys [ORB-22808]. Former `notice.*` keys or a `[notice]` table warn as unknown settings and have no effect; see [Unknown keys and tables](15-validation.md#unknown-keys-and-tables).
+
+### Expiry limits
+
+| Poster and notice kind | Default expiry | Maximum expiry |
+|---|---|---|
+| Operator (`warn`, `incident`) | 72 hours | 720 hours |
+| Operator (`maintenance`) | 12 hours | 720 hours |
+| Operator (`info`) | 168 hours | 720 hours |
+| Orchestrator (`warn`, `incident`) | 72 hours | 168 hours |
+| Orchestrator (`maintenance`) | 12 hours | 72 hours |
+| Orchestrator (`info`) | 168 hours | 168 hours |
+| Managed agent | 24 hours | 24 hours |
+| Resident cycle `warn` | 72 hours from each post | 168 hours |
+| Resident cycle status line | Twice the mandate's heartbeat | — |
+| Orbit line for a paused, taken-over or stopped mandate | 168 hours | — |
+
+### Size, count, rate and retention limits
+
+| Limit | Fixed value |
+|---|---|
+| Title length | Up to 120 characters |
+| Body size | Up to 4,096 UTF-8 bytes |
+| Evidence references | At most 8 |
+| Open notices per workspace | 20 |
+| Open global notices per owner host | 10 |
+| Open notices per managed task | 2 |
+| Open non-status notices per resident mandate | 10 (its mandatory status line is exempt here, but still counts toward the workspace limit) |
+| Post rate per managed task | 5 in 24 hours (corroborations included) |
+| Post rate per orchestrator crew | 30 per hour |
+| Post rate per resident mandate | 30 per hour |
+| Retention after close or expiry | Listable for 30 days, then purged |
+
+### Agent access and prompt briefs
+
+- Managed agents always may post and close their own notices through their bound task.
+- An opted-in activity's prompt quotes at most 5 open notices, excluding `warn` notices and residents' status lines, with each body cut to 600 characters.
+- A notice read that takes more than 2,000 ms yields an `unavailable` brief instead of delaying dispatch.
+
+<a id="github-run-log-cache--fixed-limits"></a>
+
+## Check GitHub run-log cache limits
+
+`github.run.logs` caches the log of a completed GitHub Actions job or run on the host so paging by byte window, line window or step downloads it once. It has no settings; all limits are fixed.
+
+### Storage and redaction
+
+- **Location:** `<Orbit data root>/state/github-run-logs/` (`$ORBIT_ROOT` when set, else `~/.orbit`), a `0700` directory holding `0600` files.
+- **Atomic writes:** each file is written through a staging file and renamed into place, so a partial download is never read as an entry.
+- **Sandbox isolation:** every agent sandbox masks the cache directory, so an agent reads a cached log only through the tool's bounded, redacted response.
+- **Redacted before storing:** before any byte is written (staging files included), every span the response redactor would rewrite is overwritten with `*` bytes of the same length. Byte and line coordinates stay identical to GitHub's log.
+- **Consistent reads:** every read of a completed log, including the read that fills the cache, renders from that masked copy so cold and warm reads match.
+- **Legacy cleanup:** earlier releases stored unredacted logs in `cache/github-run-logs/`. Orbit never reads that directory and removes it when the cache is next opened or an agent sandbox is prepared.
+
+### Cache keys and status checks
+
+Every read still checks GitHub first under the caller's current credential and checkout. Access is never served from the cache: a refused status request (lost access, a different repository or a different credential) falls through to the plain `gh` read and returns the provider's own error. Windows read under the same resolved repository and a valid credential share one download.
+
+| Read mode | Cache key | Verification before hit or store |
+|---|---|---|
+| Job-scoped (`job` given) | Resolved host and repo (from status answer's `url`, never request `repo` text or `{owner}/{repo}`), run, job, scope | One `gh api` status check must succeed and report the job completed for this run |
+| Run-scoped | Resolved host and repo, run, run attempt, scope | One `gh api` status and attempt check; miss binds `--attempt` and re-checks completed attempt before storing so a rerun never overwrites an earlier attempt |
+| Job-log fallback (`job_api_log`) | Resolved host and repo, run, job (not scope; separate from run-scoped entry) | Same `gh api` job status check; caches whole completed job log when run-scoped read is empty, incomplete or returns an invalid zip |
+
+Fallback reads keep the selection, excerpt and redaction rules of an uncached fallback read, and still report the job and its `job_api_log` source.
+
+### What is never cached and size bounds
+
+Orbit never caches any of the following:
+
+- A log of a job or run that is not completed.
+- An empty log, or a log over the 8 MiB source read limit.
+- A log with a secret the redactor finds only across lines.
+- A read whose status request failed, or a status answer naming no host and repository.
+
+A failed status request or cache file falls back to the plain read; the cache never turns a read into an error.
+
+- **Age and size limits:** entries older than 24 hours are not served. Successful stores best-effort prune expired entries and staging files, then oldest entries above 256 MiB.
+- **Locking:** publication and cleanup share one `0600` lock beside the cache directory. Each store waits at most 2 seconds regardless of cache contents; if unavailable, the store and cleanup are skipped, so the directory can temporarily exceed 256 MiB. Cleanup preserves entries replaced since classification.
+
+<a id="security_alert_sweep--security-finding-severity"></a>
+
+## Configure and understand the security alert sweep
+
+`dependabot_alert_sweep_pipeline` files Dependabot and Code scanning findings at `moderate` severity and above, and always files Secret scanning findings. The floor is fixed [ORB-22808]; `security_alert_sweep.min_severity` is now an ordinary unknown setting ([Unknown keys and tables](15-validation.md#unknown-keys-and-tables)).
+
+### Override severity for one run
+
+Pass the `min_severity` job input (`low`, `moderate`, `high` or `critical`) to override the floor for one run:
+
+```bash
+orbit run job dependabot_alert_sweep_pipeline --input min_severity=critical
+```
+
+- The file step records `min_severity`, `min_severity_source` (`input` or `built-in`; older runs before the floor was fixed may record `workspace` or `global`) and `excluded_below_min_severity`.
+- `orbit run show <RUN_ID>` summarizes the filed count, floor and source, and excluded alert count and numbers, even when the sweep succeeded.
+
+### Local CodeQL bundle checks
+
+Code scanning repairs are confirmed with the repository's local CodeQL procedure on the owner host. At filing, the sweep asks the `codeql` CLI on the owner's [validation PATH](05-workflow-validation.md#set-the-validation-environment) which rule IDs its installed bundle offers (`codeql resolve queries` over each language's `security-and-quality` suite).
+
+- Rules the local bundle offers file normally.
+- A CodeQL alert whose rule the bundle lacks — or any CodeQL alert when no CLI answers — is still filed, but depends on one proposed prerequisite: `CodeQL bundle <hosted version> needed on <host>`.
+- That prerequisite is reused while open, and no drain admits the repair until it is done.
+- The sweep also files one open friction record per host and version pair naming both versions, which `orbit.attention` reports as `friction_untriaged`.
+- The file step lists these holds under `codeql_bundle_prerequisites`.
+
+### Repair dispositions artifact
+
+Code scanning repair briefs ask the executor to attach one `code-scanning-dispositions.json` task artifact via `orbit.task.artifact:put` before handoff. It carries `schema_version: 1` and a `dispositions` array with one entry per alert owned by the task.
+
+| Field | Required | Rules |
+|---|---|---|
+| `alert_number` | Yes | Positive, unique alert number |
+| `disposition` | Yes | `fixed`, `already-covered` or `not-reproducible-in-source` |
+| `evidence` | Yes | What the executor verified in source |
+| `covering_revision` | For `already-covered` | Full covering commit SHA; optional on `fixed` when already known |
+
+### Deferring alerts awaiting a post-fix scan
+
+The sweep defers an uncovered alert in `awaiting_post_fix_scan` when all of these hold:
+
+- Exact repository, ref and alert number match a `fixed` or `already-covered` entry on a completed (`done`) repair.
+- Authoritative delivery evidence proves the fix landed on the same branch after the alert's analyzed commit.
+- Any reported `covering_revision` is the landed commit or its ancestor.
+
+When deferred, the sweep records the alert, analyzed SHA, covering task and landed SHA.
+
+- New alerts, alerts from a scan containing the fix, and missing or contradictory evidence stay eligible for filing.
+- The sweep falls back to the legacy execution summary only when the artifact is absent. An unreadable or invalid report supplies no deferral evidence.
+- If the task store rejects the entire bundle as corrupt, the sweep reports a retryable lookup error.
+- Hosted rescans still determine whether the hosted alerts close.
