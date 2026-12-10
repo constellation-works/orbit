@@ -38,8 +38,9 @@ orbit task publication status
 ```
 
 `bind` runs once. It records the binding on this machine and contacts
-nothing. Each `publish` adds a snapshot to the same history and never
-force-pushes over another writer. `status` should report `current`.
+nothing. Each `publish` that finds changed tasks adds a snapshot to the same
+history, and it never force-pushes over another writer. `status` should report
+`current`.
 
 By default, `publish` refuses if any task has an attachment, and lists them.
 
@@ -175,7 +176,9 @@ and `--commit` to restore an exact snapshot instead of the branch tip.
 shows a snapshot without adopting it.
 
 Restore refuses a destination that already has tasks. It never renumbers or
-partly replaces anything. To move tasks to a different machine or workspace,
+partly replaces anything. To retry a restore that stopped partway, add
+`--allow-identical-retry`: it proceeds only when every task already present is
+byte-identical to the snapshot's, and refuses any that differ. To move tasks to a different machine or workspace,
 use export and import: see
 [Restore tasks, or move them](/how-to/state-and-backup/#restore-tasks-or-move-them).
 
