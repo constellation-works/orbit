@@ -202,10 +202,6 @@ impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
     fn disabled_resident_cycle_routine_name(&self) -> Option<String> {
         self.disabled_cycle_routine_name()
     }
-
-    fn disabled_resident_cycle_for_cards(&self) -> Option<String> {
-        self.disabled_cycle_for_cards()
-    }
 }
 
 impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {

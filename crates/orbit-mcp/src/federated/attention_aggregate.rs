@@ -5,9 +5,9 @@
 //! local one plus each host in the operator's host file, narrowed by
 //! `host`). A session binding is the default only when the call names none
 //! of those; it must not turn an explicit host or workspace into a
-//! local-only read. Each destination gets one candidate read per in-scope
-//! workspace it lists ([`super::attention_hop`]), each carrying that
-//! workspace, the item filters and `candidate_read: true`, never `since` or
+//! local-only read. Each destination gets one candidate read per batch of
+//! the in-scope workspaces it lists ([`super::attention_hop`]), each carrying
+//! that batch, the item filters and `candidate_read: true`, never `since` or
 //! `limit`; a destination still reading at the deadline keeps the reads it
 //! delivered. Each destination reports only what it is authoritative for.
 //! Active offline marks skip the destination before any hop and produce
@@ -454,8 +454,8 @@ struct MergedReads {
     degraded: Vec<AttentionDegraded>,
     /// The workspaces the reads echoed, with the selector their host lists.
     workspaces: Vec<Value>,
-    /// Item ids already taken. A destination read one workspace at a time
-    /// lists a global notice once per workspace; the first stands.
+    /// Item ids already taken. A destination read in several batches lists
+    /// a global notice once per batch; the first stands.
     item_ids: BTreeSet<String>,
     /// Degraded entries already taken, as the answering host and the entry's
     /// (scope, kind, code, message): each of its reads repeats its host-level

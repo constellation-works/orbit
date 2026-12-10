@@ -49,6 +49,13 @@ pub(super) const ATTENTION_SOURCE_TIMEOUT_SECONDS: u64 = 10;
 /// The former `attention.per_workspace_item_cap` default, fixed when the key was removed [ORB-22808].
 const ATTENTION_PER_WORKSPACE_ITEM_CAP: usize = 200;
 
+/// Workspaces one attention read reads at once.
+///
+/// A fixed count, not the CPU count: a workspace read mostly waits on its
+/// store, and one host's whole fleet (16 workspaces on the busiest) must fit
+/// the federated fan-out budget together [ORB-35142].
+const ATTENTION_WORKSPACE_READ_WORKERS: usize = 16;
+
 /// Read-only candidate attention query for resident due checks: reads runtime
 /// sources for covered workspaces and reads forge-backed kinds (`ci_red`,
 /// `review_delivery_stalled`) only from cached observations, without calling
@@ -154,7 +161,6 @@ impl AttentionQueryExec<'_> {
                     )
                 })
         };
-        let mut opened = Vec::new();
         let mut workspaces = Vec::new();
         let mut items = Vec::new();
         let mut degraded = Vec::new();
@@ -220,111 +226,47 @@ impl AttentionQueryExec<'_> {
             targets
         };
         let mut seen_workspaces = BTreeSet::new();
+        let targets = targets
+            .into_iter()
+            .filter(|target| seen_workspaces.insert(target.workspace_id.clone()))
+            .collect::<Vec<_>>();
+        // Each workspace is read on its own worker; a host's fleet read one
+        // after another outran the federated fan-out budget [ORB-35142].
+        // Everything that depends on read order runs below, in target order.
+        let reader = WorkspaceRead {
+            runtime,
+            current: current.as_ref(),
+            session_context,
+            resident_scope,
+            host: &host,
+            filter: &filter,
+            now,
+            operator,
+            provider_read,
+        };
+        let reads =
+            crate::fan_out::fan_out(targets.len(), ATTENTION_WORKSPACE_READ_WORKERS, |index| {
+                reader.read(&targets[index])
+            });
         let mut host_health_withheld = false;
         let mut seen_notice_items = BTreeSet::new();
-        for target in targets {
-            if !seen_workspaces.insert(target.workspace_id.clone()) {
-                continue;
-            }
+        for (target, read) in targets.iter().zip(reads) {
             let workspace =
                 AttentionWorkspace::local(target.workspace_id.clone(), target.name.clone());
             workspaces.push(workspace.clone());
-            let selected = if current
-                .as_ref()
-                .is_some_and(|current| target.workspace_id == current.id)
-            {
-                runtime
-            } else {
-                let Some(catalog) = runtime.workspace_catalog() else {
+            let mut candidates = match read {
+                WorkspaceCandidates::Unopened(unopened) => {
+                    degraded.extend(unopened);
                     continue;
-                };
-                match catalog.open_observational(&target) {
-                    Ok(kernel) => {
-                        opened.push(crate::runtime::from_kernel(kernel));
-                        &opened[opened.len() - 1]
-                    }
-                    Err(error) => {
-                        for kind in &filter.kinds {
-                            degraded.push(source::workspace_degraded(
-                                &workspace,
-                                kind.as_str(),
-                                "source_unavailable",
-                                error.to_string(),
-                            ));
-                        }
-                        continue;
-                    }
+                }
+                WorkspaceCandidates::Read {
+                    candidates,
+                    reads_runtime,
+                } => {
+                    host_health_withheld |= !reads_runtime;
+                    candidates
                 }
             };
-            // One open-task listing shared by every task-backed source for
-            // this workspace, loaded lazily by whichever source needs it first.
-            let open_tasks = source::SharedOpenTasks::default();
-            let source_context = source::AttentionSourceContext {
-                runtime: selected,
-                workspace: &workspace,
-                host: &host,
-                filter: &filter,
-                now,
-            };
-            let mut candidates = match source::read_attention_sources(
-                selected,
-                &workspace,
-                &host,
-                &filter,
-                now,
-                &open_tasks,
-                provider_read,
-            ) {
-                Ok(candidates) => candidates,
-                Err(error) => {
-                    for kind in filter.kinds.iter().filter(|kind| {
-                        AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str())
-                            || **kind == AttentionKind::NoticeOpen
-                    }) {
-                        degraded.push(source::workspace_degraded(
-                            &workspace,
-                            kind.as_str(),
-                            "source_unavailable",
-                            error.to_string(),
-                        ));
-                    }
-                    source::AttentionCandidates {
-                        items: Vec::new(),
-                        degraded: Vec::new(),
-                        timings: BTreeMap::new(),
-                    }
-                }
-            };
-            let reads_runtime = operator
-                || resident_scope.is_some_and(|covered| covered.contains(&target.workspace_id));
-            host_health_withheld |= !reads_runtime;
-            runtime_source::read_runtime_attention(
-                &source_context,
-                reads_runtime,
-                &mut candidates,
-                &open_tasks,
-            );
-            super::stale_base_source::read(&source_context, reads_runtime, &mut candidates);
-            provider_source::read_ci_attention(
-                &source_context,
-                session_context,
-                &mut candidates,
-                &open_tasks,
-                provider_read == source::ProviderRead::CacheOnly,
-            );
-            if reads_runtime && filter.selected(AttentionKind::HostUnhealthy) {
-                let owner = selected.stored().task().reads_visible();
-                match host::read_doctor_host_item(runtime, selected, &workspace, &host, owner) {
-                    Ok(Some(item)) => candidates.items.push(item),
-                    Ok(None) => {}
-                    Err(error) => candidates.degraded.push(source::workspace_degraded(
-                        &workspace,
-                        AttentionKind::HostUnhealthy.as_str(),
-                        "source_unavailable",
-                        error.to_string(),
-                    )),
-                }
-            }
             source_costs.insert(workspace.id.clone(), candidates.timings);
             candidates.items.retain(|item| filter.matches(item));
             // A global notice is listed by every workspace read; keep the first.
@@ -410,6 +352,154 @@ impl AttentionQueryExec<'_> {
             )
         };
         Ok(response)
+    }
+}
+
+/// One workspace's candidates, before the read-wide filter, notice dedupe
+/// and per-workspace cap, which depend on read order.
+enum WorkspaceCandidates {
+    /// The checkout could not be opened: one entry per selected kind.
+    Unopened(Vec<AttentionDegraded>),
+    Read {
+        candidates: source::AttentionCandidates,
+        /// Whether the runtime kinds and host health were read.
+        reads_runtime: bool,
+    },
+}
+
+/// What one workspace's read needs, shared by every worker of a read.
+struct WorkspaceRead<'a> {
+    /// The runtime that answers the call and lends the catalog.
+    runtime: &'a OrbitRuntime,
+    /// The call's own checkout, read through `runtime` without reopening it.
+    current: Option<&'a AttentionWorkspace>,
+    session_context: &'a ToolSessionContext,
+    resident_scope: Option<&'a BTreeSet<String>>,
+    host: &'a AttentionHost,
+    filter: &'a AttentionFilter,
+    now: chrono::DateTime<Utc>,
+    operator: bool,
+    provider_read: source::ProviderRead,
+}
+
+impl WorkspaceRead<'_> {
+    fn read(&self, target: &FederatedWorkspaceTarget) -> WorkspaceCandidates {
+        let Self {
+            runtime,
+            current,
+            session_context,
+            resident_scope,
+            host,
+            filter,
+            now,
+            operator,
+            provider_read,
+        } = *self;
+        let workspace = AttentionWorkspace::local(target.workspace_id.clone(), target.name.clone());
+        let opened;
+        let selected = if current.is_some_and(|current| target.workspace_id == current.id) {
+            runtime
+        } else {
+            let Some(catalog) = runtime.workspace_catalog() else {
+                return WorkspaceCandidates::Unopened(Vec::new());
+            };
+            match catalog.open_observational(target) {
+                Ok(kernel) => {
+                    opened = crate::runtime::from_kernel(kernel);
+                    &opened
+                }
+                Err(error) => {
+                    return WorkspaceCandidates::Unopened(
+                        filter
+                            .kinds
+                            .iter()
+                            .map(|kind| {
+                                source::workspace_degraded(
+                                    &workspace,
+                                    kind.as_str(),
+                                    "source_unavailable",
+                                    error.to_string(),
+                                )
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        };
+        // One open-task listing shared by every task-backed source for
+        // this workspace, loaded lazily by whichever source needs it first.
+        let open_tasks = source::SharedOpenTasks::default();
+        let source_context = source::AttentionSourceContext {
+            runtime: selected,
+            workspace: &workspace,
+            host,
+            filter,
+            now,
+        };
+        let mut candidates = match source::read_attention_sources(
+            selected,
+            &workspace,
+            host,
+            filter,
+            now,
+            &open_tasks,
+            provider_read,
+        ) {
+            Ok(candidates) => candidates,
+            Err(error) => source::AttentionCandidates {
+                items: Vec::new(),
+                degraded: filter
+                    .kinds
+                    .iter()
+                    .filter(|kind| {
+                        AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str())
+                            || **kind == AttentionKind::NoticeOpen
+                    })
+                    .map(|kind| {
+                        source::workspace_degraded(
+                            &workspace,
+                            kind.as_str(),
+                            "source_unavailable",
+                            error.to_string(),
+                        )
+                    })
+                    .collect(),
+                timings: BTreeMap::new(),
+            },
+        };
+        let reads_runtime = operator
+            || resident_scope.is_some_and(|covered| covered.contains(&target.workspace_id));
+        runtime_source::read_runtime_attention(
+            &source_context,
+            reads_runtime,
+            &mut candidates,
+            &open_tasks,
+        );
+        super::stale_base_source::read(&source_context, reads_runtime, &mut candidates);
+        provider_source::read_ci_attention(
+            &source_context,
+            session_context,
+            &mut candidates,
+            &open_tasks,
+            provider_read == source::ProviderRead::CacheOnly,
+        );
+        if reads_runtime && filter.selected(AttentionKind::HostUnhealthy) {
+            let owner = selected.stored().task().reads_visible();
+            match host::read_doctor_host_item(runtime, selected, &workspace, host, owner) {
+                Ok(Some(item)) => candidates.items.push(item),
+                Ok(None) => {}
+                Err(error) => candidates.degraded.push(source::workspace_degraded(
+                    &workspace,
+                    AttentionKind::HostUnhealthy.as_str(),
+                    "source_unavailable",
+                    error.to_string(),
+                )),
+            }
+        }
+        WorkspaceCandidates::Read {
+            candidates,
+            reads_runtime,
+        }
     }
 }
 

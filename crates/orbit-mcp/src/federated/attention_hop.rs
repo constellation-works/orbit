@@ -1,8 +1,8 @@
 //! The hops of one `orbit.attention` fan-out: a thread per destination, each
-//! reading the destination's in-scope workspaces one candidate read at a time,
-//! all under one outer deadline.
+//! reading the destination's in-scope workspaces in batches, one candidate
+//! read per batch, all under one outer deadline.
 //!
-//! Each workspace's answer is reported the moment it lands, so a destination
+//! Each batch's answer is reported the moment it lands, so a destination
 //! still reading at the deadline keeps what it already delivered: the caller
 //! gets those items beside the host's `host_unhealthy`, not the host alone.
 
@@ -33,6 +33,15 @@ pub(super) const READ_REFUSED: &str = "attention_read_refused";
 /// fan-out, which keeps receiving until the deadline and then drops it.
 const PROGRESS_PER_HOP: usize = 4;
 
+/// Workspaces one candidate read carries.
+///
+/// A destination reads the workspaces of one call side by side, as many at
+/// once as this, so a host's whole fleet costs about one workspace's read.
+/// One read per workspace, one after another, put a 16-workspace host past
+/// the fan-out budget [ORB-35142]. A larger fleet still delivers batch by
+/// batch.
+const WORKSPACES_PER_READ: usize = 16;
+
 /// One destination's outcome.
 pub(super) enum HopOutcome {
     /// The destination answered every candidate read, one body per read.
@@ -59,7 +68,11 @@ enum HopProgress {
         snapshot: DestinationSnapshot,
         workspaces: Vec<String>,
     },
-    Read(Value),
+    /// One candidate read's body and how many planned workspaces it covered.
+    Read {
+        body: Value,
+        workspaces: usize,
+    },
     Done(HopOutcome),
 }
 
@@ -68,6 +81,8 @@ enum HopProgress {
 struct HopSlot {
     planned: Option<(DestinationSnapshot, Vec<String>)>,
     delivered: Vec<Value>,
+    /// Planned workspaces the delivered reads covered.
+    read: usize,
     done: Option<HopOutcome>,
 }
 
@@ -82,7 +97,7 @@ impl HopSlot {
         let snapshot = self.planned.map(|(snapshot, workspaces)| {
             if !workspaces.is_empty() {
                 // Reads run in plan order, so the unread ones are the tail.
-                let read = self.delivered.len().min(workspaces.len());
+                let read = self.read.min(workspaces.len());
                 message.push_str(&format!(
                     "; read {read} of {} workspaces, not {}",
                     workspaces.len(),
@@ -172,7 +187,10 @@ pub(super) fn fan_out(
             )) => {
                 slots[index].planned = Some((snapshot, workspaces));
             }
-            Ok((index, HopProgress::Read(body))) => slots[index].delivered.push(body),
+            Ok((index, HopProgress::Read { body, workspaces })) => {
+                slots[index].delivered.push(body);
+                slots[index].read += workspaces;
+            }
             Ok((index, HopProgress::Done(outcome))) => {
                 if slots[index].done.is_none() {
                     pending -= 1;
@@ -193,7 +211,7 @@ pub(super) fn fan_out(
 
 /// One destination: identity against its pin, the workspaces it lists, the
 /// tool and the `candidate_read` argument on its live surface, then one
-/// candidate read per in-scope workspace, each reported as it lands.
+/// candidate read per batch of in-scope workspaces, each reported as it lands.
 ///
 /// With no workspace named, the scope is every active workspace the
 /// destination lists, the set its own `all` read covers; a destination that
@@ -271,22 +289,25 @@ fn read_destination(
         );
     }
     let scopes = if workspaces.is_empty() {
-        vec![("all", json!(true))]
+        vec![("all", json!(true), 0)]
     } else {
         workspaces
-            .iter()
-            .map(|id| ("workspace", json!([id])))
+            .chunks(WORKSPACES_PER_READ)
+            .map(|batch| ("workspace", json!(batch), batch.len()))
             .collect()
     };
     let mut bodies = Vec::new();
-    for (key, scope) in scopes {
+    for (key, scope, covered) in scopes {
         let mut call = hop.clone();
         if let Some(object) = call.as_object_mut() {
             object.insert(key.into(), scope);
         }
         match session.call_tool(ATTENTION_TOOL, call, context.clone()) {
             Ok(body) => {
-                let listening = report(HopProgress::Read(body.clone()));
+                let listening = report(HopProgress::Read {
+                    body: body.clone(),
+                    workspaces: covered,
+                });
                 bodies.push(body);
                 if !listening {
                     // Nobody is waiting: skip the remaining workspaces.

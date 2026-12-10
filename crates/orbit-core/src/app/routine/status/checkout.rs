@@ -42,9 +42,8 @@ impl RoutineWorkspaceProvider for SelectedCheckout<'_> {
 }
 
 /// The name of the first disabled resident-cycle definition in `routines`
-/// whose canonical source is the checkout at `orbit_dir`. The full-report and
-/// discovery-only cards routes both select through this one predicate.
-pub(crate) fn first_disabled_cycle_name<'a>(
+/// whose canonical source is the checkout at `orbit_dir`.
+fn first_disabled_cycle_name<'a>(
     routines: impl IntoIterator<Item = &'a LoadedRoutine>,
     orbit_dir: &Path,
 ) -> Option<String> {
