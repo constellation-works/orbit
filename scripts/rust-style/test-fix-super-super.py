@@ -28,10 +28,10 @@ FILES = {
 }
 
 
-def run(root, *args):
+def run(root, *args, cwd=None):
     return subprocess.run(
         [sys.executable, str(root / "scripts/rust-style/fix-super-super.py"), *args],
-        cwd=root, capture_output=True, text=True,
+        cwd=cwd or root, capture_output=True, text=True,
     )
 
 
@@ -90,6 +90,49 @@ class FixSuperSuper(unittest.TestCase):
         done = run(self.root, "--dry-run", "src/a")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.read("src/a/b.rs"), FILES["src/a/b.rs"])
+
+    def test_dot_selects_the_same_files_as_no_operand(self):
+        everything = run(self.root, "--dry-run")
+        dotted = run(self.root, "--dry-run", ".")
+        self.assertEqual(
+            (dotted.returncode, dotted.stdout, dotted.stderr),
+            (everything.returncode, everything.stdout, everything.stderr),
+        )
+        self.assertIn("would rewrite 6 path(s) in 2 file(s); left 1", dotted.stdout)
+
+    def test_absolute_operands_select_like_relative_ones(self):
+        relative = run(self.root, "--dry-run", "src/a", "src/elsewhere")
+        absolute = run(
+            self.root, "--dry-run", str(self.root / "src/a"), str(self.root / "src/elsewhere"),
+        )
+        self.assertEqual(relative.returncode, 0, relative.stderr)
+        self.assertEqual(
+            (absolute.returncode, absolute.stdout, absolute.stderr),
+            (relative.returncode, relative.stdout, relative.stderr),
+        )
+
+    def test_absolute_file_operand_resolves_its_module_path(self):
+        done = run(self.root, str(self.root / "src/a/b.rs"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        text = self.read("src/a/b.rs")
+        self.assertIn("use crate::top::Thing;", text)
+        # The inline module climbs three levels to the crate root, as it does from a relative name.
+        self.assertIn("crate::top::make(); }", text)
+        self.assertEqual(self.read("src/elsewhere/moved.rs"), FILES["src/elsewhere/moved.rs"])
+
+    def test_relative_operands_resolve_from_the_current_directory(self):
+        done = run(self.root, "--dry-run", "b.rs", cwd=self.root / "src/a")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("would rewrite 5 path(s) in 1 file(s); left 0", done.stdout)
+
+    def test_refuses_operands_it_cannot_select_before_rewriting(self):
+        outside = run(self.root, "src/a", str(self.root.parent))
+        self.assertEqual(outside.returncode, 2)
+        self.assertIn("outside the repository", outside.stderr)
+        self.assertEqual(self.read("src/a/b.rs"), FILES["src/a/b.rs"])
+        manifest = run(self.root, "--dry-run", "Cargo.toml")
+        self.assertEqual(manifest.returncode, 2)
+        self.assertIn("not a Rust source or directory: Cargo.toml", manifest.stderr)
 
 
 if __name__ == "__main__":
