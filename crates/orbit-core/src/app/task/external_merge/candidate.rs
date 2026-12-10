@@ -13,7 +13,7 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{
     ConventionTemplate, MetByPipelineRecord, ObservedEvidence, PostHandoffEvidence,
-    UnmetCriteriaReport,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
 };
 use serde_json::Value;
 use std::cell::OnceCell;
@@ -205,19 +205,41 @@ pub(super) fn merged_evidence(landing: &MergedPullRequest) -> ObservedEvidence {
 }
 
 /// The criteria `observed` meets in `task_id`'s current unmet-criteria
-/// report, to record beside its settlement. `None` when it meets none or the
-/// history or report is unreadable (which holds the settlement anyway).
+/// report, to record beside its settlement. `None` when it meets none, when
+/// the newest met-by-pipeline record already holds the same evidence (a
+/// repeated settlement records it once), or when the history or report is
+/// unreadable (which holds the settlement anyway).
 pub(super) fn settlement_met(
     stored: &Stored,
     task_id: &str,
     observed: &[ObservedEvidence],
 ) -> Option<MetByPipelineRecord> {
     let history = task::get_task_history(stored, task_id).ok()?;
-    UnmetCriteriaReport::current(&history)
+    let met = UnmetCriteriaReport::current(&history)
         .ok()
         .flatten()?
         .settle_with(observed)
-        .met
+        .met?;
+    let already_recorded = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+        .is_some_and(|entry| entry.note.as_deref() == Some(met.note().as_str()));
+    (!already_recorded).then_some(met)
+}
+
+/// The criteria a settlement hold leaves open that `observed` still proves
+/// and that no record holds yet, so a settlement that stays in its status
+/// records them. `None` when the post-deploy criteria are not all met: that
+/// hold names more than the implementer's report.
+pub(super) fn proven_while_held(
+    rt: &Stored,
+    task_id: &str,
+    observed: &[ObservedEvidence],
+) -> Option<MetByPipelineRecord> {
+    let task = task::get_task(rt, task_id).ok()?;
+    crate::app::task::ensure_post_deploy_criteria_met(rt, &task).ok()?;
+    settlement_met(rt, task_id, observed)
 }
 
 /// `task` as a refresh candidate (held/blocked or review delivery PR with
@@ -383,7 +405,8 @@ fn refresh_handoff_with_claims(
 ///
 /// Every settlement verifies the merge before it writes, so a `partial`
 /// criterion owed to the merge does not refuse the candidate, nor does one
-/// owed to `pre_merge` evidence. The write rechecks against the evidence it
+/// owed to `pre_merge` evidence, nor does a hold that leaves one of them
+/// unrecorded. The write rechecks against the evidence it
 /// actually observed. A stopped or revoked handoff anticipates nothing: its
 /// claim settlement records no criterion met.
 pub(super) fn settlement_candidate_with_claims(
@@ -430,7 +453,12 @@ pub(super) fn settlement_candidate_with_claims(
         .collect(),
     };
     if let Some(owed) = settlement_hold(rt, &task.id, task.status, revoked.as_ref(), &anticipated) {
-        return Err(owed);
+        // A held task still settles far enough to record the criteria the
+        // verified merge proves, so it stays a candidate when one is unrecorded.
+        // The write verifies the merge before it records anything.
+        if revoked.is_some() || proven_while_held(rt.stored(), &task.id, &anticipated).is_none() {
+            return Err(owed);
+        }
     }
     build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
 }

@@ -8,7 +8,8 @@ use orbit_types::workflow::{ObservedEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVE
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
 use super::candidate::{
-    delivery_target_branch, merged_evidence, settlement_candidate, settlement_hold, settlement_met,
+    delivery_target_branch, merged_evidence, proven_while_held, settlement_candidate,
+    settlement_hold, settlement_met,
 };
 use super::handoff::external_handoff_settlement_context;
 use super::model::{BacklogDelivery, ExternalMergeSettlement};
@@ -271,7 +272,31 @@ pub(super) fn write_external_merge_settlement_as(
             check_recovered_merge(rt.stored(), &task, rescue, landing)?;
         }
         if let Some(owed) = settlement_hold(rt, id, task.status, None, &evidence) {
-            return Err(refusal::refused(id, &owed));
+            // The merge is verified: record what it proves, keep the task in
+            // its status for the criteria it does not.
+            let Some(proven) = proven_while_held(rt.stored(), id, &evidence) else {
+                return Err(refusal::refused(id, &owed));
+            };
+            rt.stores().task_records().update(
+                id,
+                TaskRecordUpdateParams {
+                    actor: history_actor.clone(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            &history_actor,
+                            UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+                        )
+                        .with_note(Some(proven.note())),
+                    ],
+                    expected_status: Some(vec![task.status]),
+                    ..TaskRecordUpdateParams::default()
+                },
+            )?;
+            return Err(refusal::refused(
+                id,
+                &format!("recorded {}; {owed}", proven.summary()),
+            ));
         }
         let met = settlement_met(rt.stored(), id, &evidence)
             .map(|met| {

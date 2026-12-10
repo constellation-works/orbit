@@ -245,6 +245,9 @@ reaches `done` with no `unmet_criteria_held` entry.
 
 A partial without
 `owed_to`, or one whose evidence was not observed or could not be read, still
-holds the task in `review`; the hold names only the criteria left. Landing
+holds the task in `review`; the hold names only the criteria left. External-merge
+settlement of a verified merge records a `merged` criterion met even when
+another criterion holds the task, once per merge, and leaves the task in
+`review`. Landing
 does not refuse a task whose only partials are owed to evidence it checks
 before it merges.
