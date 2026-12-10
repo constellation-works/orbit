@@ -8,7 +8,7 @@ status: Draft
 feature: operator-act
 doc_role: decisions
 type: design
-summary: "Proposed standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, and a machine approval is never a person's."
+summary: "Proposed standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, and a machine approval is never a person's and never runs code unconfined."
 tags: [operator-act, human-decision-channel]
 related_features: [human-decision-channel, resident-consensus, script-steps]
 related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
@@ -122,9 +122,11 @@ the store, which makes every other limit depend on no model ever misreading one 
 
 An act a machine approved is written by an automation actor, with a capability whose provenance
 names the request and the table revision that delegated it. It satisfies no guard that asks for
-a human. A command line a machine approved runs inside the script sandbox, at a ceiling the
-operator sets, and the profile's fixed denies of credentials, the global root and the
-workspace's own state are not grantable. No configuration changes either rule. This holds for
+a human. Code a machine approved, a script or a command line, runs inside the script sandbox:
+a script under its grant, a line at a ceiling the operator sets. The profile's fixed denies of
+credentials, the global root and the workspace's own state are not grantable. Running code with
+no profile exists only as one run the operator pressed, and no standing grant carries it. No
+configuration changes these rules. This holds for
 any future approver that is not a person.
 
 ### Consequences
@@ -132,6 +134,8 @@ any future approver that is not a person.
 - The audit reads in two steps: the council approved, then core ran the call under that
   approval.
 - No approver can approve its way to wider approval.
+- Script steps keep their rule that no grant is unconfined. The unconfined run is an act's, for
+  one press.
 - Cost: some acts the operator meant to delegate come back `failed`, and with the default
   ceiling a council-approved line cannot change a checkout at all.
 
