@@ -223,6 +223,19 @@ starlight-toc h2 {
   border-radius: var(--orbit-radius);
 }
 
+/* On a wide screen no screenshot is taller than 80% of the viewport, which
+   leaves room under the sticky header. A tall capture (the drain card, 720x1750
+   at 2x) gives up width instead, so its text stays near body size. Narrow
+   screens keep the full content width. */
+@media (min-width: 50rem) {
+  .sl-markdown-content img {
+    height: auto;
+    max-height: 80vh;
+    max-width: 100%;
+    width: auto;
+  }
+}
+
 /* ------------------------------------------------------------------------
    Inline code and tables
    ------------------------------------------------------------------------ */
