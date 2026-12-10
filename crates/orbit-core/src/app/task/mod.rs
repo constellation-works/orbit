@@ -847,7 +847,7 @@ pub enum Command<'a> {
     /// The task-publication and recovery workflow.
     Publication(Publication),
     /// A record the dashboard's operator writes that has no registry verb.
-    Record(DashboardWrite),
+    Record(Box<DashboardWrite>),
     /// A read model the dashboard takes.
     Read(Read),
 }
@@ -875,7 +875,7 @@ impl Command<'static> {
             | DashboardAction::PilotAdmission { .. }
             | DashboardAction::PostDeploy { .. }
             | DashboardAction::RunNextStep { .. }
-            | DashboardAction::Propose(_) => Self::Record(write),
+            | DashboardAction::Propose(_) => Self::Record(Box::new(write)),
         }
     }
 }
@@ -1540,7 +1540,7 @@ impl<'a> App for TaskApp<'a> {
             .map(Outcome::Reindexed),
             Command::Publication(command) => publication::run(runtime.base(), command),
             Command::Record(write) => {
-                web::write(runtime, write, core.caller().is_dashboard_operator())
+                web::write(runtime, *write, core.caller().is_dashboard_operator())
             }
             Command::Read(read) => web::read(runtime, read),
         }
@@ -1559,7 +1559,7 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => write.as_ref(),
                 Request::Fields(_) | Request::Tool(..) => return None,
             },
-            Command::Record(write) => write,
+            Command::Record(write) => write.as_ref(),
             _ => return None,
         };
         Some(audit::writer(write))

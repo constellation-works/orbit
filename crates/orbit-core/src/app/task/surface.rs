@@ -107,7 +107,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
         },
         Command::Record(write) => {
             let operation = unlisted(write.verb).target(None, write.target_id.clone());
-            apply_dashboard_governance(operation, write)
+            apply_dashboard_governance(operation, write.as_ref())
         }
         Command::Read(read) => unlisted(match read {
             Read::Pages { .. } => "list",
