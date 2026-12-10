@@ -179,7 +179,7 @@ defined in [design §4.1](../2_design.md#41-read-only-admission-probe).
 | `run_context` | object | Calling drain's `run_id`, `job_name`, and diagnostic `machine_name` |
 | `crews` | object, optional | Executor crew capability: `runnable` (crew names its window preflight found runnable; absent means unrestricted), `default_crew` (what a task naming no crew runs as there; absent admits no crew-less task), `excluded` (`{crew, source, reason}` crews it will not run while the exclusion stands; an authentication exclusion is scoped to the provider account and can lift within the window when a declared `auth_probe` passes) and the weekly usage pressure it reports per crew, which admission uses only as the lowest ordering tiebreak above age. Absent: every crew is admissible |
 | `os` | enum, optional | Executor host OS: `linux`, `macos` or `windows`. A task carrying `os:` tags is admitted only to an executor whose OS one of them names. Absent (an OS outside that set): only tasks without an `os:` tag are admissible |
-| `browser_kit` | bool, optional | Whether the executor's host has a verified headless browser kit (`orbit browser-kit verify` passed against the installed version). A task tagged `ui` is admitted only to an executor that declares one. Absent: `false`, so a request without the field is offered no `ui` task |
+| `browser_kit` | bool, optional | Whether the executor's host has a verified headless browser kit (`orbit config browser-kit verify` passed against the installed version). A task tagged `ui` is admitted only to an executor that declares one. Absent: `false`, so a request without the field is offered no `ui` task |
 | `admissible` | object, optional | The work the executor's host load forecast has room for, sent under `machine.auto_concurrency` `enforce` ([auto-concurrency §6](../../auto-concurrency/2_design.md#6-pull-drains)): `keys` (`{work_class, complexity}` pairs, `work_class` `change` or `no-diff`, `complexity` absent for unset) and `templates` (`auto-task:` template names). A template task is admissible when its template is listed, any other task when its work class and complexity are. Absent: every task is admissible |
 
 The caller persists the request before sending it. One drain run uses many request IDs. There is
@@ -324,7 +324,7 @@ for a pull drain as for a local one.
    declares, and record it in `os_unavailable` with the wait (`waits for a macos host
    (os:macos); the executor runs linux`). Then skip a candidate tagged `ui` (exactly, ignoring
    case) when the request does not declare `browser_kit`, and record it in
-   `browser_kit_unavailable` with the wait, which names `orbit browser-kit install`. An `os:*` tag outside the reserved namespace, which
+   `browser_kit_unavailable` with the wait, which names `orbit config browser-kit install`. An `os:*` tag outside the reserved namespace, which
    task writes reject but an older stored task may carry, is satisfied by no executor.
    `no-diff-expected` tasks are claimable by a remote executor: its claimed leaf hands off
    `NoDiff`, files findings on the owner through the claimed-owner broker and opens no PR

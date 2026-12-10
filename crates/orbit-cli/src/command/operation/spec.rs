@@ -458,10 +458,6 @@ pub(super) fn dispatch_browser_kit(command: Commands, context: DispatchContext<'
         Commands::Config(ConfigCommand {
             command: ConfigSubcommand::BrowserKit(command),
         }) => command.execute_without_runtime(context.env),
-        Commands::BrowserKit(command) => {
-            eprintln!("warning: `orbit browser-kit` is deprecated; use `orbit config browser-kit`");
-            command.execute_without_runtime(context.env)
-        }
         _ => dispatch_mismatch("BrowserKit"),
     }
 }
@@ -563,9 +559,8 @@ pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> C
     }
 }
 
-/// The one operation behind `orbit config browser-kit` and its deprecated
-/// `orbit browser-kit` path. Audit rows keep the `browser-kit` command name, so
-/// history reads the same across the move.
+/// The one operation behind `orbit config browser-kit`. Audit rows keep the
+/// `browser-kit` command name, so history reads the same across the move.
 pub(super) fn browser_kit_operation(
     command: &crate::command::browser_kit::BrowserKitCommand,
 ) -> CommandOperation {

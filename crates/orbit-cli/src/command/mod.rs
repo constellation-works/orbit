@@ -151,10 +151,6 @@ pub enum Commands {
     // ── hidden compatibility commands ──
     #[command(hide = true)]
     Skill(skill::SkillCommand),
-    // Deprecated path of `orbit config browser-kit`, kept for the compatibility
-    // window; each use warns on stderr.
-    #[command(name = "browser-kit", hide = true)]
-    BrowserKit(browser_kit::BrowserKitCommand),
     // Compatibility spelling of `orbit clock tick`.
     #[command(hide = true)]
     Sweep(sweep::SweepCommand),
