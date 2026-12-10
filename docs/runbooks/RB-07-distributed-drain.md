@@ -2066,7 +2066,7 @@ one. From then on:
   app's aggregate beside passing analysis jobs, is classified too, so a job
   failure beside it never hides it. Its evidence is its own failure
   annotations, read as `--auto-fix` reads them (see
-  [PR auto-fix repairs](../config/07-crew-recovery.md#pr-auto-fix-repairs)). It is
+  [a failed check that no workflow produced](../config/07-crew-recovery.md#a-failed-check-that-no-workflow-produced)). It is
   **candidate** only when every annotated source file is one the candidate
   changed from its base. Annotations on other files, or annotations that
   cannot be read or validated, are **inconclusive**. A failed optional check

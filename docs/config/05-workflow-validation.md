@@ -177,7 +177,7 @@ on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`,
 produced by an Orbit-audited clean base refresh of it, reports a required check run
 or the forge positively confirms zero required status checks on the base branch,
 `delivery_check_runs_absent` back to its completion step,
-within a backoff and ceiling (see [PR auto-fix repairs](07-crew-recovery.md#pr-auto-fix-repairs)):
+within a backoff and ceiling (see [held deliveries a fresh read can clear](07-crew-recovery.md#held-deliveries-a-fresh-read-can-clear)):
 
 | Code | Decision |
 | --- | --- |
