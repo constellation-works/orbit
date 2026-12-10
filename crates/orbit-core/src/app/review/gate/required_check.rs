@@ -81,11 +81,14 @@ impl Judgement {
                  required check has passed on it",
                 owed.hosted_check.as_deref().unwrap_or_default()
             );
+            // Match against the original records: two required checks that
+            // run the same command both own its records, so one deferral must
+            // not consume them before the other looks.
             let mut recorded = false;
-            for record in validation
-                .iter_mut()
-                .filter(|record| unavailable(record, owed))
-            {
+            for (record, original) in validation.iter_mut().zip(&self.validation) {
+                if !unavailable(original, owed) {
+                    continue;
+                }
                 recorded = true;
                 record.role = ValidationRole::Excluded;
                 record.outcome = ValidationOutcome::NotRun;

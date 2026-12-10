@@ -24,6 +24,8 @@ use std::sync::Arc;
 use self::required_check::{
     a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
     a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
+    a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review,
+    two_required_hosted_checks_running_one_command_are_both_deferred,
 };
 use self::security_state::security_state_review_is_required_at_the_captured_delivery_layer;
 use super::review_gate_audit::Fixture;
@@ -1376,5 +1378,7 @@ crate::scenario_table!(
     refused_durable_push_patch_reproduces_saved_commit_binary_changes,
     security_state_review_is_required_at_the_captured_delivery_layer,
     a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
-    a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review
+    a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
+    two_required_hosted_checks_running_one_command_are_both_deferred,
+    a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review
 );
