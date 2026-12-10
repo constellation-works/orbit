@@ -1,4 +1,4 @@
-# CI-failure sweep pipeline [ORB-11107].
+# CI-failure sweep pipeline.
 #
 # Safe intake pipeline. It looks and files into proposed quarantine, then runs
 # the existing read-only task-pilot pipeline before any task can enter backlog.

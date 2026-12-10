@@ -1,4 +1,4 @@
-# Follower pull drain [ORB-13625].
+# Follower pull drain.
 #
 # The replica-side counterpart of `workspace_auto_pipeline`. It never lists a
 # backlog: the owner orders the work and admits it one claim at a time through
@@ -12,15 +12,15 @@
 # finishes after the window still has its handoff or failure delivered.
 # `orbit run auto --stop` closes the window early the same way it does for the
 # owner drain; live leaves keep running. `orbit run extend` lengthens it on
-# this same run [ORB-15383], also during that settling tail, which reopens
+# this same run, also during that settling tail, which reopens
 # requests; a repeat `orbit run auto --pull` would instead queue behind this
 # run (`max_active_runs: 1`) until the tail ends. `pull_refill` rereads the
 # window from run state rather than trusting the forwarded `window_expired`,
 # and the pass that ends the drain records the close in the transaction an
 # extension checks, so an extension either keeps the drain admitting or is
-# refused, never accepted after the loop has decided to exit [ORB-15417].
+# refused, never accepted after the loop has decided to exit.
 #
-# `for_seconds: 0` (`--for` omitted) is one admission pass [ORB-14174]. Its
+# `for_seconds: 0` (`--for` omitted) is one admission pass. Its
 # window is expired from the first iteration, so `pull_refill` takes that pass
 # from run state rather than from the window: the first iteration not stopped
 # or cancelled records it and requests up to the free slots; every later
@@ -32,13 +32,13 @@
 # for the whole window and on resume. The owner's before-PR reviewer is not
 # restricted by it.
 #
-# Settlement does not depend on this run being alive [ORB-13663]. The admission
+# Settlement does not depend on this run being alive. The admission
 # record is the outbox: each leaf's own worker records and delivers its handoff
 # or failure as it terminalizes (retrying a while if the owner is unreachable),
 # every refill pass redelivers anything still recorded, and the OS clock sweep
-# delivers what is left once neither is running [ORB-13892].
+# delivers what is left once neither is running.
 #
-# `orbit run cancel` is graceful [ORB-13892]: it marks the run cancelling and
+# `orbit run cancel` is graceful: it marks the run cancelling and
 # returns at once. The next refill pass stops requesting, releases claims it
 # never launched back to the owner's backlog, and keeps passing until the
 # launched leaves have finished and settled; then the run ends `cancelled`.
@@ -49,14 +49,14 @@
 # A settlement the owner refuses while it still holds the claim stays
 # recorded and holds new requests; it is retried with a backoff of at most 15
 # minutes, not every iteration, and `orbit run show` names the reason and the
-# remedy [ORB-13979].
+# remedy.
 #
 # A breaker stops new requests after three consecutive claims this run
 # admitted settle as failures, so a systemic executor fault cannot block the
 # owner's backlog one fast-failing task per poll. After
 # `breaker_cooldown_seconds` it half-opens and admits one probe claim: a
 # probe that succeeds closes it, one that fails reopens it with a longer wait.
-# A new drain starts with it closed [ORB-15639].
+# A new drain starts with it closed.
 #
 # Type-derived protocol skew fails the drain immediately with `protocol_skew`,
 # even while its window is open. Durable admission and settlement records stay

@@ -1,4 +1,4 @@
-# Claimed pull-request leaf [ORB-12616].
+# Claimed pull-request leaf.
 #
 # The publishing half of pull-mode drain: a bound claim implements, commits,
 # synchronizes onto its base, publishes a branch and opens a pull request, and
@@ -7,7 +7,7 @@
 #
 # It shares the claimed local leaf's omissions (no reservation steps, no
 # rediscovery, no `task_complete`) and adds one ordering rule of its own
-# (ORB-14258): required validation runs *before* the candidate is pushed, so a
+# Required validation runs *before* the candidate is pushed, so a
 # candidate that fails it never gets a pull request. Every captured log the
 # owner accepts must still name the exact candidate and delivery it will act
 # on, so once `pr_open` has published that candidate, `pin_validation` re-runs
@@ -19,22 +19,22 @@
 # moves. A typed implementer blocker (`task_blocked_by_agent`) stops the leaf
 # before the next step and before final recovery.
 #
-# ORB-14257: a leaf that ends after committing names its candidate in its
+# A leaf that ends after committing names its candidate in its
 # failure settlement, and the owner keeps it. The task's next claim carries it
 # as `resume_candidate`; the `resume_candidate` step applies it onto the new
 # base so the implementer continues it rather than starting over.
-# ORB-15308: when that candidate was published with a pull request, the
+# When that candidate was published with a pull request, the
 # `resume_candidate` step also renames this leaf's branch to the candidate's,
 # so `push` replaces the published head under a lease on it and `pr_open`
 # reuses the same pull request. When it cannot (a local branch at another
 # commit, an unpublished candidate), the leaf publishes on its own branch and
 # `pr_open` closes the earlier pull request with a comment naming the new one.
-# ORB-14634: a push the forge keeps refusing does not release the claim. The
+# A push the forge keeps refusing does not release the claim. The
 # leaf keeps it and retries the same reviewed head in place for a bounded
 # window, so the forge's recovery continues to `pr_open` without implementing
 # or reviewing again; past the window the leaf holds and releases the claim
 # naming that head, without excluding its crew or host.
-# ORB-14338: when a step fails before `push`, the `failure_activity`
+# When a step fails before `push`, the `failure_activity`
 # (`claim_candidate_carry`) pushes the committed candidate to
 # `refs/orbit/candidates/<task>/<run>` on `origin`, so a claim on any host can
 # fetch it. Before `commit`, dirty implementer output is kept as a marked
@@ -44,11 +44,11 @@
 # the snapshot with a reason, and `.orbit/tmp/` is excluded.
 # One it could not carry resumes only on this host; the owner gives
 # a claim elsewhere none and records why in the task's history.
-# ORB-15602: a leaf that pushed its branch and then committed past the pushed
+# A leaf that pushed its branch and then committed past the pushed
 # head before failing (a rejected before-landing review's fix) has its local
 # tip carried to the same ref, so the owner keeps, and the next claim
 # resumes, the reviewer-fixed candidate rather than the published head.
-# ORB-15314: a leaf cancelled or interrupted while a reviewer is working runs
+# A leaf cancelled or interrupted while a reviewer is working runs
 # no `failure_activity`. Before the run is finalized, the host that stopped it
 # commits the reviewer's uncommitted edits as one marked partial-repair commit
 # on the candidate head, kept at `refs/orbit/candidates/<task>/<run>-review`
@@ -57,7 +57,7 @@
 # findings, and the next claim's `resume_candidate` applies the repair and
 # hands the implementer the findings to repair from.
 #
-# ORB-13908: when the claim captured the owner's `review.timing = before_pr`, the leaf
+# When the claim captured the owner's `review.timing = before_pr`, the leaf
 # runs the same before-PR gate as `task_pr_pipeline` between base
 # synchronization and push. One fresh reviewer, with the claim's captured crew,
 # fixes what it finds as the candidate's second commit and comments a summary;
@@ -69,7 +69,7 @@
 # fails, and its failure settlement blocks the task on the owner with the
 # findings already there. Before that, settlement on this host runs any
 # `host_sandbox_test` the reviewer's sandbox could not, outside the agent
-# sandbox, and counts a passing run (ORB-14478). An evidence-only
+# sandbox, and counts a passing run. An evidence-only
 # `incomplete` that remains holds instead: the
 # leaf pushes the held candidate to `orbit-evidence/<branch>` on `origin` and
 # ends `held`, and its settlement releases the claim with the hold, so the
@@ -81,7 +81,7 @@
 # reviewed head, and the owner attributes the reviewer's paths when it widens
 # the footprint at acceptance, so there is no separate `review_validate`.
 #
-# ORB-14849: when the claim captured the owner's `review.timing = before_landing`
+# When the claim captured the owner's `review.timing = before_landing`
 # instead, the before-PR gate does not apply and the leaf publishes at once.
 # After `pr_open` the `landing_review*` steps review the published head while
 # hosted CI runs on it, under the same crew, budget, manifest and
@@ -101,7 +101,7 @@
 # If the evidence-branch push fails, settlement carries the tip to its
 # durable candidate ref, or records why it remains on the source host.
 #
-# ORB-14261: a repair claim — admitted after the owner's landing of an earlier
+# A repair claim — admitted after the owner's landing of an earlier
 # handoff stopped on a base conflict or stale base — runs this same leaf with
 # `claim_repair` set. `resume_candidate` re-applies that handoff's candidate
 # onto the current base before the implementer, so the attempt rebases and
@@ -120,14 +120,14 @@ spec:
   # No job-level ceiling: the drain's own worker limit (`--concurrency`, retuned
   # live by `orbit run concurrency`) bounds how many of these run at once.
   max_active_runs: 0
-  # ORB-13907: once step recovery is spent, a crew from
+  # Once step recovery is spent, a crew from
   # `workflow.purpose_crews.final_recovery` gets one last look and returns a typed
   # decision. `resume` reruns from the failed step or an earlier one of its
   # phase; any other decision is applied by Orbit's deterministic applier on the
   # owner, carried by the claim's failure settlement — never written here.
   # An empty crew pool skips it.
   final_recovery_activity: final_recovery
-  # [ORB-14338] Carry a committed, unpublished candidate to a durable ref on
+  # Carry a committed, unpublished candidate to a durable ref on
   # `origin` for the task's next claim, on whatever host it runs.
   failure_activity: claim_candidate_carry
   # With steering enabled the gate reads the task's comment log and the
@@ -148,11 +148,11 @@ spec:
     landing_branch: ""
     allowed_crews: []
     # The repair a claim carries when it re-runs a handoff whose landing
-    # stopped on its base [ORB-14261]; null for a first attempt.
+    # stopped on its base; null for a first attempt.
     claim_repair: null
     title: null
     body: null
-    # [ORB-14257] The candidate the owner kept from the task's last claim,
+    # The candidate the owner kept from the task's last claim,
     # set by the claim; `null` implements fresh.
     resume_candidate: null
 
@@ -171,15 +171,15 @@ spec:
         base_sync: "{{ input.base_sync }}"
         dependency_delivery: "{{ input.dependency_delivery }}"
 
-    # [ORB-14257] Carry the candidate the task's last claim committed onto
+    # Carry the candidate the task's last claim committed onto
     # this base as uncommitted changes, so the implementer continues it
     # instead of starting over. The owner already retired one an operator
-    # discarded or whose spec changed. [ORB-14261] A repair claim instead
+    # discarded or whose spec changed. A repair claim instead
     # carries the candidate its stopped landing preserved, handed to the
     # implementer as a `conflict` or `landing` repair; the leaf then commits,
     # rebases, revalidates and hands off again under the same task. The
     # implementer runs: the handoff carries its summary, and `validate`
-    # judges the result. [ORB-15308] A resumed candidate the earlier claim
+    # judges the result. A resumed candidate the earlier claim
     # published with a pull request moves this leaf onto its branch
     # (`reused_branch`), or says why not (`branch_reuse_refused`). A
     # candidate whose stop came at completion (`complete_pr` or later) resumes
@@ -216,10 +216,10 @@ spec:
               task_id: "{{ item }}"
               workspace_path: "{{ steps.worktree.output.workspace_path }}"
               repo_root: "{{ steps.worktree.output.workspace_path }}"
-              # ORB-15287: the pinned delivery base a deferred sandbox
+              # The pinned delivery base a deferred sandbox
               # validation must name.
               base_sha: "{{ steps.worktree.output.base_sha }}"
-              # ORB-15963: `validate` runs the required commands on the final
+              # `validate` runs the required commands on the final
               # candidate, so the envelope lists them for the implementer to
               # leave to it.
               final_validation: true
@@ -260,7 +260,7 @@ spec:
 
     - id: sync_base
       when: "{{ steps.commit.output.skipped_no_diff_expected }} != true"
-      # ORB-14668: an absorbed candidate settles through final recovery's
+      # An absorbed candidate settles through final recovery's
       # `complete_no_diff` without its agent, as in task_pr_pipeline; the
       # owner applies the recorded decision with `review` completion.
       recovery_activity: pr_conflict_recovery
@@ -345,9 +345,9 @@ spec:
         admission: "{{ steps.review_gate_admit.output }}"
 
     # Required validation on the final, reviewed head, before anything is
-    # published (ORB-14258). No pull request exists yet, so the step runs the
+    # published. No pull request exists yet, so the step runs the
     # commands and returns their results without attaching logs.
-    # ORB-14822: step recovery may repair a failing command. Its sandbox keeps
+    # Step recovery may repair a failing command. Its sandbox keeps
     # Git metadata read-only, so Orbit commits the repair with recovery
     # provenance and the post-recovery attempt reruns the commands on that
     # head. When a before-PR review settled this head, the commit is refused
@@ -362,7 +362,7 @@ spec:
         workspace_path: "{{ steps.worktree.output.workspace_path }}"
         base_sync: "{{ input.base_sync }}"
         base_sha: "{{ steps.sync_base.output.base_sha }}"
-        # ORB-15287: replays a gate the implementer's sandbox deferred.
+        # Replays a gate the implementer's sandbox deferred.
         implementation: "{{ steps.implement_one.output }}"
 
     - id: push
@@ -380,11 +380,11 @@ spec:
         rewrite_performed: "{{ steps.sync_base.output.rewritten }}"
         rewrite_head_before: "{{ steps.sync_base.output.head_sha_before }}"
         expected_remote_sha: "{{ steps.sync_base.output.remote_sha_before }}"
-        # [ORB-15308] Its `reused_head_sha` is the earlier claim's published
+        # Its `reused_head_sha` is the earlier claim's published
         # head, when `resume_candidate` continued on its branch: this push
         # replaces exactly that head under a lease.
         candidate_resume: "{{ steps.resume_candidate.output }}"
-        # [ORB-14634] A forge outage holds the claim rather than releasing it:
+        # A forge outage holds the claim rather than releasing it:
         # past the usual six backed-off attempts the push keeps retrying the
         # same head every five minutes for up to two hours after the forge
         # first refused it, then holds. Generic resume cannot continue a
@@ -414,22 +414,22 @@ spec:
         reviewed_head_sha: "{{ steps.review_gate_settle.output.reviewed_head_sha }}"
         reviewed_base_sha: "{{ steps.review_gate_settle.output.reviewed_base_sha }}"
         review_fixes: "{{ steps.review_gate_settle.output.review_fixes }}"
-        # [ORB-15427] Its `known_red` names required validation that failed
+        # Its `known_red` names required validation that failed
         # only with tests the base fails too, for the PR body.
         claim_validation: "{{ steps.validate.output }}"
         body: "{{ input.body }}"
         title: "{{ input.title }}"
-        # [ORB-15308] Its `prior_pull_request` is the one the earlier claim
+        # Its `prior_pull_request` is the one the earlier claim
         # opened for the resumed candidate: reused when this leaf continued
         # on its branch, else closed with a comment naming this leaf's.
         candidate_resume: "{{ steps.resume_candidate.output }}"
         # Same attempt-scoped delivery gate as `commit`.
         implementation: "{{ steps.implement_one.output }}"
 
-    # ORB-14849: the before-landing review of the published pull request.
+    # The before-landing review of the published pull request.
     # The gate steps always run and report `applies: false` unless the claim
     # captured `review.timing = before_landing`, and for a no-diff exemption.
-    # ORB-15630: `validate` already ran the owner's required commands on this
+    # `validate` already ran the owner's required commands on this
     # head, natively outside the agent sandbox; admission hands those results
     # to the reviewer and settlement decides the gates from them.
     - id: landing_review_gate_admit
@@ -544,16 +544,16 @@ spec:
         # The settled before-PR verdict, or null when the claim captured no
         # review: the owner judges it against the claim's review contract.
         review_evidence: "{{ steps.review_gate_settle.output.handoff_evidence }}"
-        # [ORB-14849] The settled before-landing verdict, or null.
+        # The settled before-landing verdict, or null.
         landing_review_evidence: "{{ steps.landing_review_gate_settle.output.handoff_evidence }}"
         # A claim binds exactly one task, so the loop ran once and this is
         # that task's implementer output; its summary becomes the owner's.
         implementation: "{{ steps.implement_one.output }}"
 
     # No branch publication, PR or reviewer is needed for a verified clean base.
-    # [ORB-14791] A `no-diff-expected` review reaches here with no report: the
+    # A `no-diff-expected` review reaches here with no report: the
     # commit step pins the tag's skip to this run and base instead, and refuses
-    # a changed worktree, since this route cannot deliver code. [ORB-15764]
+    # a changed worktree, since this route cannot deliver code.
     # That skip runs no required command or replay here, as the owner's own
     # pipeline skips `validate` for the tag; a verified report still does.
     - id: validate_no_diff
@@ -566,7 +566,7 @@ spec:
         base_sha: "{{ steps.worktree.output.base_sha }}"
         skipped_no_diff_expected: true
         already_landed_checkpoint: "{{ steps.commit.output }}"
-        # ORB-15287: a verified clean base replays a gate the implementer's
+        # A verified clean base replays a gate the implementer's
         # sandbox deferred, as the ordinary route does.
         implementation: "{{ steps.implement_one.output }}"
 
