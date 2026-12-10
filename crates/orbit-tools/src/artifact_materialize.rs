@@ -155,10 +155,20 @@ fn read_bounded_artifact(
     // a FIFO or device that would block or never end: only a regular file is
     // read.
     let mut file = open_read_only_no_follow(source_path).map_err(|error| {
-        OrbitError::Io(format!(
-            "read artifact source '{}': {error}",
-            source_path.display()
-        ))
+        if error.kind() == std::io::ErrorKind::NotFound {
+            // A missing file is the caller's input error, not an I/O fault:
+            // name the recovery, because the caller skipped the scratch write.
+            OrbitError::InvalidInput(format!(
+                "artifact source '{}' does not exist; write the file under `.orbit/tmp/` \
+                 (`$ORBIT_SCRATCH_DIR`) first, then attach it",
+                source_path.display()
+            ))
+        } else {
+            OrbitError::Io(format!(
+                "read artifact source '{}': {error}",
+                source_path.display()
+            ))
+        }
     })?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(OrbitError::InvalidInput(format!(

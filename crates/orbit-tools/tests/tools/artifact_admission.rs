@@ -249,6 +249,136 @@ fn a_negative_control_that_passed_is_refused_on_attach_naming_its_record() {
     assert_eq!(*host.calls.lock().expect("host call"), 1);
 }
 
+#[test]
+fn a_missing_source_is_refused_as_invalid_input_naming_the_scratch_recovery() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let canonical_workspace = workspace
+        .path()
+        .canonicalize()
+        .expect("canonical workspace");
+    let scratch = workspace.path().join(".orbit/tmp");
+    std::fs::create_dir_all(&scratch).expect("scratch dir");
+    let missing = scratch.join("automation-coverage.json");
+    let host = RecordingHost::default();
+    let ctx = ToolContext {
+        cwd: Some(workspace.path().to_string_lossy().into_owned()),
+        workspace_root: Some(workspace.path().to_path_buf()),
+        orbit_host: Some(Arc::new(host.clone())),
+        ..ToolContext::default()
+    };
+
+    let error = registry()
+        .execute(
+            "orbit.task.artifact.put",
+            &ctx,
+            json!({"id": "ORB-00001", "source_path": missing, "path": "automation-coverage.json"}),
+        )
+        .expect_err("a source file that was never written is refused");
+
+    let message = error.to_string();
+    let expected_path = canonical_workspace.join(".orbit/tmp/automation-coverage.json");
+    assert_invalid_input(error);
+    assert!(
+        message.contains(&expected_path.display().to_string()),
+        "the refusal must name the missing path: {message}"
+    );
+    assert!(
+        message.contains("write the file under `.orbit/tmp/`"),
+        "the refusal must name the recovery: {message}"
+    );
+    assert_eq!(
+        orbit_types::telemetry::incident::classify_failure(
+            "orbit.task.artifact.put",
+            orbit_types::telemetry::AuditEventStatus::Failure,
+            Some(&message),
+        ),
+        orbit_types::telemetry::incident::FailureClass::Expected,
+        "a missing source is a documented refusal for the incident classifier, not an unexpected fault"
+    );
+    assert_eq!(*host.calls.lock().expect("host call"), 0);
+}
+
+#[test]
+fn a_missing_source_outside_the_workspace_is_still_a_confinement_refusal() {
+    let root = tempfile::tempdir().expect("temp root");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let outside_missing = root.path().join("outside/missing.json");
+
+    let error = orbit_tools::prepare_remote_task_artifact_put(
+        json!({
+            "id": "ORB-00001",
+            "source_path": outside_missing,
+            "path": "missing.json"
+        }),
+        Some(&workspace),
+        Some(&workspace),
+        Some(McpTransport::SshMcp),
+    )
+    .expect_err("a path outside the workspace is refused before its existence is reported");
+
+    let message = error.to_string();
+    assert!(message.contains("outside workspace_root"), "{message}");
+    assert!(
+        !message.contains("does not exist"),
+        "confinement answers before existence is checked: {message}"
+    );
+    assert_invalid_input(error);
+}
+
+#[test]
+fn a_directory_source_stays_an_io_error_not_a_missing_file_refusal() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let dir = workspace.path().join("evidence");
+    std::fs::create_dir_all(&dir).expect("evidence dir");
+
+    let error = orbit_tools::prepare_remote_task_artifact_put(
+        json!({"id": "ORB-00001", "source_path": dir, "path": "evidence"}),
+        Some(workspace.path()),
+        Some(workspace.path()),
+        None,
+    )
+    .expect_err("a directory is not an attachable file");
+
+    assert!(
+        matches!(error, OrbitError::Io(_)),
+        "a source that exists but is not a regular file stays an io error: {error}"
+    );
+    assert!(error.to_string().contains("regular file"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_source_keeps_its_io_error_and_is_not_a_missing_file_refusal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let workspace = tempfile::tempdir().expect("workspace");
+    let source = workspace.path().join("locked.json");
+    std::fs::write(&source, "{}\n").expect("write source");
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    assert!(
+        std::fs::File::open(&source).is_err(),
+        "this fixture needs a non-root user: a 0o000 file stays readable for root"
+    );
+
+    let error = orbit_tools::prepare_remote_task_artifact_put(
+        json!({"id": "ORB-00001", "source_path": source, "path": "locked.json"}),
+        Some(workspace.path()),
+        Some(workspace.path()),
+        None,
+    )
+    .expect_err("an unreadable source is refused");
+
+    assert!(
+        matches!(error, OrbitError::Io(_)),
+        "a read failure other than a missing file stays an io error: {error}"
+    );
+    assert!(
+        error.to_string().contains("read artifact source"),
+        "{error}"
+    );
+}
+
 fn registry() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
