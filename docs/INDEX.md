@@ -134,7 +134,7 @@ CLI behavior, state layout, or recovery semantics change.
 | [Check Orbit Health](./runbooks/RB-10-health-checks.md) | Check Orbit workspace, database, dashboard, log-sink, job-run, and routine-clock health. |
 | [Linux sandbox onboarding and diagnostics](./runbooks/RB-11-linux-sandbox.md) | Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status. |
 | [Inspect and Retain Logs](./runbooks/RB-12-logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
-| [Operate the Review Gate](./runbooks/RB-16-review-gate.md) | Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task. |
+| [Operate the Review Gate](./runbooks/RB-16-review-gate.md) | Find out why the review gate blocked, held or requeued a task, decide how to move it on, and look up how the gate reaches each outcome. |
 | [Inventory and Protect Orbit State](./runbooks/RB-17-state-and-backup.md) | Locate Orbit state and perform WAL-safe backups, explicit task publication, restores, and task migrations. |
 | [Recover Stuck Job Runs](./runbooks/RB-18-stuck-job-runs.md) | Diagnose, cancel, resume, or replay pending and running Orbit job runs. |
 | [Publish Orbit Tasks to a Dedicated Repository](./runbooks/RB-19-task-publication.md) | Bind, authenticate, publish, verify, inspect, and recover an Orbit task-publication repository. |

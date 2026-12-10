@@ -1018,7 +1018,7 @@ integration scenarios) routes to `unreconciled_scenario_deferral`
 with its `qa-scenario-pass: <row>` marker when the row has one home in the
 candidate, or the uncovered command with a fresh-review route when it has
 none. See the scenario-row escalation in the
-[review-gate runbook](../../runbooks/RB-16-review-gate.md#host-sandbox-tests).
+[review-gate runbook](../../runbooks/RB-16-review-gate.md#consolidated-scenario-rows).
 When a required library or package-wide record's remaining (non-row) deferral
 cannot be safely matched to named evidence, the `unreconciled_library_deferral`
 diagnostic identifies the record and uncovered tests and gives a runnable
