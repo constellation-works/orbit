@@ -249,6 +249,7 @@ fn timed_out_origin_fetch_retries_once_and_pins_snapshot() {
 
 #[test]
 fn twice_timed_out_origin_fetch_fails_with_timeout() {
+    const TEST_FETCH_TIMEOUT_RETRY_DEADLINE: Duration = Duration::from_secs(3);
     let test_name = concat!(
         "app::task::pilot::source::tests::source::",
         "twice_timed_out_origin_fetch_fails_with_timeout"
@@ -260,7 +261,11 @@ fn twice_timed_out_origin_fetch_fails_with_timeout() {
         |stub_dir| {
             let fixture = PreparedOriginFixture::new();
             let error = fixture
-                .prepare("main")
+                .prepare_with_retry(
+                    "main",
+                    TEST_FETCH_DEADLINE,
+                    TEST_FETCH_TIMEOUT_RETRY_DEADLINE,
+                )
                 .expect_err("two consecutive timeouts must fail preparation");
             assert!(
                 error
