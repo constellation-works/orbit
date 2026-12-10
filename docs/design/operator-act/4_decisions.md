@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: operator-act
 doc_role: decisions
 type: design
-summary: "Proposed standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, a machine approval is never a person's, and code runs unconfined only on the operator's consent and never from a glob through a shell."
+summary: "Standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, a machine approval is never a person's, and code runs unconfined only on the operator's consent and never from a glob through a shell."
 tags: [operator-act, human-decision-channel]
 related_features: [human-decision-channel, resident-consensus, script-steps]
 related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
@@ -18,8 +18,7 @@ related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
-Every entry below is proposed with the design draft ([ORB-34865]) and takes effect only if the
-operator approves it. Each is a standing rule (the second door of the admission test): nothing
+Every entry below was approved with the design on 2026-12-10 ([ORB-34865]). Each is a standing rule (the second door of the admission test): nothing
 is built, so no entry has a code site to explain yet.
 
 ## An approval supplies the caller, never a second path
