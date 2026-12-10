@@ -8,7 +8,7 @@ question: "which crew does Orbit's own work, and how do I choose it?"
 
 # Crew pools for Orbit's own work
 
-Orbit's own work draws its crew from the pool for its purpose, which you set in `workflow.purpose_crews`, and from a complexity pool until you do. A pool is a list of crews; see [How Orbit picks a crew for a task](06-crews.md#how-orbit-picks-a-crew-for-a-task).
+Orbit's own work draws its crew from the pool for its purpose, which you set in `workflow.purpose_crews`. Most purposes fall back to a complexity pool until you do. Final recovery does not: while unset it uses its own built-in pool, and `[]` turns it off. Review has its own rules too. A pool is a list of crews; see [How Orbit picks a crew for a task](06-crews.md#how-orbit-picks-a-crew-for-a-task).
 
 **On this page**
 
