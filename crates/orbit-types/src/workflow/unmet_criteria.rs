@@ -48,6 +48,18 @@ pub const UNMET_CRITERIA_MET_BY_PIPELINE_EVENT: &str = "unmet_criteria_met_by_pi
 /// [`ObservedEvidence`] list the landing step observed on the merged head.
 pub const POST_HANDOFF_EVIDENCE_FIELD: &str = "post_handoff_evidence";
 
+/// Task history event recording a resident's acceptance of the partly met
+/// criteria that held a landed task in review, written with the move to
+/// `done`. Its note is a [`ShortfallAcceptedNote`].
+pub const SHORTFALL_ACCEPTED_EVENT: &str = "shortfall_accepted";
+
+/// The `follow_up` value of a [`ShortfallAcceptance`] that files no
+/// follow-up task.
+pub const NO_FOLLOW_UP: &str = "none";
+
+/// Longest acceptance or no-follow-up reason, in characters.
+const MAX_ACCEPTANCE_REASON_CHARS: usize = 1000;
+
 /// The post-handoff evidence a `partial` criterion is owed to: something only
 /// the pipeline can observe after the implementer hands off.
 #[derive(
@@ -106,18 +118,6 @@ impl ObservedEvidence {
         }
     }
 }
-
-/// Task history event recording a resident's acceptance of the partly met
-/// criteria that held a landed task in review, written with the move to
-/// `done`. Its note is a [`ShortfallAcceptedNote`].
-pub const SHORTFALL_ACCEPTED_EVENT: &str = "shortfall_accepted";
-
-/// The `follow_up` value of a [`ShortfallAcceptance`] that files no
-/// follow-up task.
-pub const NO_FOLLOW_UP: &str = "none";
-
-/// Longest acceptance or no-follow-up reason, in characters.
-const MAX_ACCEPTANCE_REASON_CHARS: usize = 1000;
 
 /// How far short of an acceptance criterion a handoff falls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
