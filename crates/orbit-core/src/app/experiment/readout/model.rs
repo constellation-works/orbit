@@ -268,7 +268,9 @@ pub struct Estimate {
 #[derive(Debug, Clone, Serialize)]
 pub struct Difference {
     pub arm: String,
-    /// Arm minus control, post-stratified by complexity.
+    /// Arm minus control. Mean and rate overall differences are
+    /// post-stratified by complexity; ratio overall differences compare the
+    /// pooled per-arm ratios.
     pub overall: DifferenceEstimate,
     pub by_complexity: Vec<ComplexityDifference>,
 }

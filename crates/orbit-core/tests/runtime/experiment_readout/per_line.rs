@@ -646,3 +646,182 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         readout.verdict
     );
 }
+
+fn enroll_with_complexity(
+    runtime: &OrbitRuntime,
+    experiment_id: &str,
+    arm_name: &str,
+    complexity: TaskComplexity,
+    done: bool,
+) -> String {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!("per-line {arm_name} {complexity:?}"),
+            complexity,
+            task_type: Some(TaskType::Chore),
+            status: Some(if done {
+                TaskStatus::Done
+            } else {
+                TaskStatus::Backlog
+            }),
+            ..TaskAddParams::default()
+        },
+    )
+    .unwrap();
+    let workspace_id = runtime.workspace_id().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    store
+        .write(|tx| {
+            orbit_core::app::experiment::assign_experiments(
+                tx,
+                &workspace_id,
+                &task.id,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
+                &|records, _, _| {
+                    let record = records
+                        .iter()
+                        .find(|record| record.experiment.id == experiment_id)
+                        .unwrap();
+                    let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+                    Ok(vec![ExperimentAssignment {
+                        experiment: experiment_id.into(),
+                        task_id: task.id.to_string(),
+                        arm: Some(arm_name.into()),
+                        segment: Some(1),
+                        digest: Some(arm.overlay_digest.clone()),
+                        assigned_at: Utc::now(),
+                        forced: false,
+                        exclusion_reason: None,
+                    }])
+                },
+            )
+        })
+        .unwrap();
+    if done {
+        runtime
+            .stores()
+            .jobs()
+            .insert_job_run(
+                "task_local_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({ "task_ids": [task.id.to_string()] })),
+                None,
+            )
+            .unwrap();
+    }
+    task.id.to_string()
+}
+
+fn measured_with_complexity(
+    runtime: &OrbitRuntime,
+    global: &Path,
+    experiment: &str,
+    arm: &str,
+    complexity: TaskComplexity,
+    sample: Measured,
+    seq: u64,
+) -> String {
+    let task_id = enroll_with_complexity(runtime, experiment, arm, complexity, true);
+    let landed = done_at(runtime, &task_id);
+    backdate_created_at(global, &task_id, landed, sample.lead_hours);
+    cost(runtime, &task_id, sample.cost);
+    lines(
+        runtime,
+        &task_id,
+        seq,
+        sample.lines,
+        Some(ReviewableLines {
+            added: sample.lines,
+            deleted: 0,
+        }),
+    );
+    task_id
+}
+
+/// A ratio overall interval needs two included pairs per arm, not a shared
+/// complexity cell: disjoint cells still compare the pooled per-arm ratios.
+#[test]
+fn ratio_overall_interval_does_not_need_a_shared_complexity_cell() {
+    if !crate::dispatch_admission::isolated(
+        "experiment_readout::per_line::ratio_overall_interval_does_not_need_a_shared_complexity_cell",
+    ) {
+        return;
+    }
+    let (root, runtime) = open_runtime();
+    let global = root.path().join("home/.orbit");
+    let experiment = experiment::create_experiment(
+        runtime.stored(),
+        "per-line-disjoint-cells",
+        ExperimentDefinitionInput {
+            arms: Some(arms()),
+            primary_metric: Some("cost_per_line".into()),
+            guardrails: Some(json!({"lines_changed": "+0"})),
+            min_sample: Some(2),
+            ..ExperimentDefinitionInput::default()
+        },
+        actor(),
+    )
+    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+        .unwrap();
+
+    for seq in [1_u64, 2] {
+        measured_with_complexity(
+            &runtime,
+            &global,
+            &experiment.id,
+            "control",
+            TaskComplexity::Low,
+            Measured {
+                cost: 10.0,
+                lines: 100,
+                lead_hours: 10,
+            },
+            seq,
+        );
+    }
+    for seq in [3_u64, 4] {
+        measured_with_complexity(
+            &runtime,
+            &global,
+            &experiment.id,
+            "treatment",
+            TaskComplexity::Medium,
+            Measured {
+                cost: 2.0,
+                lines: 100,
+                lead_hours: 4,
+            },
+            seq,
+        );
+    }
+
+    let readout = experiment::experiment_readout(runtime.stored(), &experiment.id, None).unwrap();
+    let metric = readout
+        .metrics
+        .iter()
+        .find(|metric| metric.metric == "cost_per_line")
+        .unwrap();
+    let difference = metric
+        .differences
+        .iter()
+        .find(|difference| difference.arm == "treatment")
+        .unwrap();
+    assert!(difference.overall.estimate.is_some());
+    assert!(
+        difference.overall.interval.is_some(),
+        "pooled ratio intervals do not need a shared cell: {difference:?}"
+    );
+    assert_eq!(difference.by_complexity.len(), 2);
+    for cell in &difference.by_complexity {
+        assert!(
+            cell.interval.is_none(),
+            "single-arm cell has no ratio interval: {cell:?}"
+        );
+    }
+    let mut dropped = difference.overall.cells_dropped.clone();
+    dropped.sort();
+    assert_eq!(dropped, vec!["low".to_string(), "medium".to_string()]);
+}
