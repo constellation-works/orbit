@@ -209,7 +209,7 @@ One record may defer several kinds, such as a Mac claimed leaf's Seatbelt and ps
 
 A required `orbit plugin test` is such a gate inside a macOS worker: given `ORBIT_VALIDATION_SUMMARY`, `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE`, it defers each case with the Seatbelt notice instead of starting the backend, and without them it fails `[validation_route_unavailable]`, which recovery treats as a validation-environment failure ([policy-sandbox design](../design/policy-sandbox/2_design.md#the-plugin-backend-boundary)) [ORB-19224].
 
-Validation runs it after the required commands, outside the agent sandbox (a claim's `claim_validate` on its claim host, before publication), on this run and on a resumed candidate: a pass that still prints any of these notices holds the candidate as a `validation_environment` failure, and a run that reports no executed tests is refused ([development guide](../development/testing.md#test-process-environment)). The legacy `DEFERRED: bubblewrap unavailable:` spelling is accepted only in older recorded evidence.
+Validation runs it after the required commands, outside the agent sandbox (a claim's `claim_validate` on its claim host, before publication), on this run and on a resumed candidate: a pass that still prints any of these notices holds the candidate as a `validation_environment` failure, and a run that reports no executed tests is refused ([development guide](../development/deferred-sandbox-validation.md#how-orbit-replays-the-gate)). The legacy `DEFERRED: bubblewrap unavailable:` spelling is accepted only in older recorded evidence.
 
 ### Criteria checked after deployment
 

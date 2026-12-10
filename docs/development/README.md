@@ -6,7 +6,7 @@ created_date: 2026-11-27
 
 # Development reference
 
-Find guidance in [Operating model](operating-model.md), [Validation and CI](validation-and-ci.md), [Hosted CI](hosted-ci.md), [CI build caches](ci-build-caches.md), [Processes](processes.md), [QA](qa.md), [Testing](testing.md), [Browser checks](browser-checks.md), and [Toolchain](toolchain.md).
+Find guidance in [Operating model](operating-model.md), [Validation and CI](validation-and-ci.md), [Hosted CI](hosted-ci.md), [CI build caches](ci-build-caches.md), [Processes](processes.md), [QA](qa.md), [Testing](testing.md), [Deferred sandbox validation](deferred-sandbox-validation.md), [Dashboard refresh reads](dashboard-refresh-reads.md), [Browser checks](browser-checks.md), and [Toolchain](toolchain.md).
 
 See the [release-readiness examples](examples/release-readiness/README.md) for disabled auto-task and routine definitions and their evidence contract.
 

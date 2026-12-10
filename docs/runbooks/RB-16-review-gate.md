@@ -973,7 +973,7 @@ The gate must be one of the owner's `workflow.required_validation_commands` or `
 
 So the path runs natively before delivery or the candidate is held. A passing replay is pinned as the gate's evidence, whether the record defers one kind or several.
 
-These are not deferrable ([development guide](../development/testing.md#test-process-environment)):
+These are not deferrable ([development guide](../development/deferred-sandbox-validation.md#what-you-may-never-defer)):
 
 - real failures;
 - any other `SKIP:` or `skipping` notice;
