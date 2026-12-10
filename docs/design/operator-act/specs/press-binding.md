@@ -1,7 +1,7 @@
 ---
 type: design
 status: Draft
-summary: "Spec: Press binding — a write to an operator dashboard needs a token that an enrolled browser holds and no sandboxed run can read"
+summary: "Spec: Press binding — a write to an operator dashboard needs a token that an enrolled browser holds; an accident guard against a sandboxed run pressing as the operator"
 last_validated: 2026-12-10
 tags: [operator-act, remote-access, security]
 ---
@@ -33,10 +33,13 @@ The caller that matters is a sandboxed run on the same host.
 | A Linux worker's sandbox shares the host's network, so it reaches the loopback port | `--share-net`, `base_namespace_args`, `crates/orbit-exec/src/linux_sandbox/argv.rs` |
 | A macOS worker's profile allows the network | `(allow network*)`, `crates/orbit-exec/tests/sandbox_profile_goldens/macos/leaf_worker.sbpl` |
 | A Linux worker can read the host's config, which names the trusted host and login to forge | `--ro-bind / /`, the same function |
+| On both platforms a worker may also write the task records, the host store and the provider homes | `crates/orbit-core/tests/sandbox_profile_goldens/linux/leaf_worker.txt`; the macOS golden above |
 
 Today such a run can answer triage and change settings as the operator. With `free_form` it
-could approve a command line that then runs outside its own sandbox. That is a sandbox
-escape, and it is the one thing this spec exists to stop.
+could approve a command line that then runs outside its own sandbox, in one request. This
+spec closes that path: an over-eager run pressing through the dashboard. It is an accident
+guard. It does not contain a run that sets out to escape, because the last row above gives
+such a run other ways out ([below](#what-it-stops-and-what-it-leaves-open)).
 
 An earlier build had this mechanism: a browser-session credential that confined agents could
 not read ([ORB-18488]), added ahead of a dashboard terminal and removed in a configuration
@@ -119,16 +122,19 @@ with this spec, started with `--operator`.
 
 | Caller | Outcome |
 |---|---|
-| A sandboxed run on the same host, over loopback, with or without a forged Tailscale header | Stopped. It can read neither the press key nor the browser profiles on the mask list |
+| A sandboxed run on the same host pressing through the dashboard, with or without a forged Tailscale header | Stopped. It can read neither the press key nor the browser profiles on the mask list |
 | Another OS user on the host | Stopped |
 | Another site open in the operator's browser | Stopped today by the origin guard, and still |
+| A sandboxed run that writes the records directly | Not stopped. A worker's sandbox lets it write both task directories and the host store on Linux and macOS (the two goldens above). Decision requests are read from a task's history (`decision_requests_from_history`, `crates/orbit-types/src/task/decision/request/history.rs`), and script grants are a table in the store (`crates/orbit-store/src/driver/sqlite/host/schema/script_grant.rs`). A run could write an approval with no press |
+| A sandboxed run that writes a provider home | Not stopped. The same sandboxes let a worker write `~/.claude`, `~/.codex`, `~/.gemini` and `~/.grok`. A hook or setting planted there runs outside any sandbox in the next session that provider starts |
 | An unconfined process running as the operator's OS user, such as a desktop agent session | Not stopped, and cannot be. It can read the key, drive the browser, or run the line itself |
 | A session that sets the operator override on the command line | Not stopped. The command line resolves the override before it looks for a terminal (`resolve_grants`, `crates/orbit-common/src/governance/authorization/caller.rs`). A run that declares an agent envelope is resolved as an agent first, so the override is open only to a process that hides that it is one. The audit row marks every use |
-| A sandboxed run that writes the store file | Not stopped. A Linux worker's sandbox binds the host store read-write (`leaf_worker.txt`, `crates/orbit-exec/tests/sandbox_profile_goldens/linux/`), and script grants live in it (`script_grant`, `crates/orbit-store/src/driver/sqlite/host/schema/script_grant.rs`). If an act's approval is a row there, a run could write one without any press. The remedy is a seal on the approval made with the press key and checked by whatever runs the act. It is not designed here |
 | Script running in the dashboard's own page | Not stopped. It could press before this spec and it can after |
 
-Against a caller running as the same user with no sandbox, this stays an accident guard in
-the sense of STD-05 §R5. Against a sandboxed run it is a boundary, as long as the masks hold.
+This is an accident guard in the sense of STD-05 §R5, against every caller in the table. It
+keeps an over-eager run from pressing as the operator through the dashboard. A run that sets
+out to escape has the two rows above it, and no other control may be relaxed because this
+guard exists.
 
 ## Alternatives rejected
 
@@ -140,26 +146,29 @@ the sense of STD-05 §R5. Against a sandboxed run it is a boundary, as long as t
 | Trust the Tailscale login alone on the trusted path | A local process forges it. The origin guard says so |
 | A token for each press, signed by a publisher scoped to one act | The operator has called a scoped publisher heavier than needed. One operator on his own machines needs one key for each host |
 | Find the calling process from the socket and allow only a browser | Different on each platform, and a run can start a browser |
+| Seal each approval with the press key, checked by whatever runs the act | It answers a run that forges an approval in the records. Such a run is a deliberate attacker, and the seal does not stop one: the same sandbox lets it write the provider homes. The operator approved this spec without it |
 
 ## Build stages
 
 | # | Stage |
 |---|---|
-| 1 | Press key, ticket, token, the gate, `orbit web open`, the server's and connect's ticket URL, the typed refusal |
+| 1 | Press key, ticket, token, `orbit web open`, the server's and connect's ticket URL, and the gate in a mode that checks and refuses nothing |
 | 2 | Forward: the socket in `~/.orbit/run`, the gate passed on that listener, no TCP write |
-| 3 | "Add a browser" for a phone; the desktop app |
+| 3 | "Add a browser" for a phone; the desktop app; then the gate refuses, with its typed refusal |
 
-Stage 4 of the acts design waits for stages 1 and 2. Until stage 3, a phone reads and cannot
-press.
+The gate starts refusing only when all three stages are in, as the last change to land, so no
+browser the operator uses loses its buttons on the way. Stage 4 of the acts design waits for
+stages 1 to 3.
 
 ## Not checked
 
 - Nothing was run. No forged request was sent to a live dashboard, and the claims about what
   a sandboxed run reaches are read from the sandbox arguments and golden files.
 - Whether a macOS worker can connect to the forward socket in `/tmp` today.
-- Where an act's approval will be stored, and whether a sandboxed run can write it.
-- Whether a sandboxed run can drop its agent envelope and use the override against a store
-  it can write.
+- Whether a record or a provider hook written from inside a sandbox is accepted. The binds
+  were read; no write was tried.
+- Whether a sandboxed run can drop its agent envelope and use the override against the
+  records it can write.
 - How the desktop app's server would hand the app a ticket URL.
 - Safari. Its profile is not on the mask list. macOS guards it from other apps by its own
   rules, which were not read.
