@@ -803,6 +803,85 @@ fn a_second_landing_review_accepting_the_first_ones_commit_asks_for_its_publicat
     assert_eq!(stranded.remote("refs/heads/candidate"), stranded.published);
 }
 
+/// A before-landing run whose PR was published at the returned head, whose
+/// base then moved: completion rebased the head onto the new base, recorded
+/// `re_review_required`, and the re-review is admitted over the rebased head.
+/// Returns the fixture, the published head and the rebased head.
+fn completion_re_review_after_rebase(verdict: &str) -> (Fixture, String, String) {
+    let mut fixture = Fixture::before_landing();
+    published(&fixture);
+    let pushed = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    record_published_head(&fixture, &pushed);
+
+    git(&fixture.repo, &["checkout", "--quiet", "main"]);
+    std::fs::write(fixture.repo.join("later.txt"), "base moved\n").unwrap();
+    git(&fixture.repo, &["add", "later.txt"]);
+    git(
+        &fixture.repo,
+        &["commit", "--quiet", "-m", "the base moves"],
+    );
+    let new_base = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    git(
+        &fixture.repo,
+        &["checkout", "--quiet", "-B", "candidate", &pushed],
+    );
+    git(&fixture.repo, &["rebase", "--quiet", "main"]);
+    let rebased = git(&fixture.repo, &["rev-parse", "HEAD"]);
+    assert_ne!(rebased, pushed);
+
+    let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
+    let mut state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &run_id)
+        .unwrap()
+        .unwrap();
+    state.pipeline["complete_pr"] = json!({
+        "re_review_required": true,
+        "rebased": {"head_sha": rebased, "base_sha": new_base},
+    });
+    orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_id, &state).unwrap();
+    fixture.input["re_review_after"] = json!("complete_pr");
+    fixture.input["completion"] = json!("done");
+    fixture.admit();
+    fixture.report(verdict);
+    (fixture, pushed, rebased)
+}
+
+/// A completion re-review that accepts the rebased head without a commit of
+/// its own owns the rebased head, not the head pushed on the old base: nothing
+/// is unpublished by the reviewer, and ownership is measured from the
+/// reviewed head instead of widening over the target branch's own changes.
+fn an_accepted_completion_re_review_on_a_rebased_head_owns_the_rebased_head() {
+    let (fixture, pushed, rebased) = completion_re_review_after_rebase("accept");
+
+    let settled = fixture.settle().expect("the re-review accepts");
+
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["reviewed_head_sha"], rebased, "{settled}");
+    assert_eq!(settled["repair_commits"], json!([]), "{settled}");
+    assert_eq!(settled["reviewer_fixed"], false, "{settled}");
+    assert_eq!(settled["implementation_head_sha"], rebased, "{settled}");
+    assert_ne!(settled["implementation_head_sha"], pushed, "{settled}");
+}
+
+/// A completion re-review that commits a repair on the rebased head measures
+/// ownership from the rebased head the repair started from.
+fn an_accepted_completion_re_review_that_repairs_the_rebased_head_owns_from_that_head() {
+    let (fixture, pushed, rebased) = completion_re_review_after_rebase("accept_with_fixes");
+    std::fs::write(fixture.repo.join("candidate.txt"), "reviewed\n").unwrap();
+
+    let settled = fixture.settle().expect("the re-review accepts its repair");
+
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["reviewer_fixed"], true, "{settled}");
+    assert_eq!(
+        settled["repair_commits"].as_array().map(Vec::len),
+        Some(1),
+        "{settled}"
+    );
+    assert_eq!(settled["implementation_head_sha"], rebased, "{settled}");
+    assert_ne!(settled["implementation_head_sha"], pushed, "{settled}");
+    assert_ne!(settled["reviewed_head_sha"], rebased, "{settled}");
+}
+
 /// An accepted head that is the published head asks for nothing to be
 /// revalidated or pushed.
 fn a_landing_review_accepting_the_published_head_asks_for_no_publication() {
@@ -1435,6 +1514,8 @@ crate::scenario_table!(
     a_rejected_before_landing_review_pushes_nothing,
     a_second_landing_review_accepting_the_first_ones_commit_asks_for_its_publication,
     a_landing_review_accepting_the_published_head_asks_for_no_publication,
+    an_accepted_completion_re_review_on_a_rebased_head_owns_the_rebased_head,
+    an_accepted_completion_re_review_that_repairs_the_rebased_head_owns_from_that_head,
     a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_ref,
     a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_names_refusal,
     failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions,
