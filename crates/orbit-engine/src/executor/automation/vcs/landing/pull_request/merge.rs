@@ -2,7 +2,7 @@
 //! merge request for one landing poll.
 
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD};
 use serde_json::{Value, json};
 
 use super::poll::{LandingPoll, Step};
@@ -21,6 +21,7 @@ use crate::executor::automation::vcs::pr_answers::answers::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
+use crate::executor::automation::vcs::unmet_criteria::landed_pull_request_evidence;
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>
@@ -199,6 +200,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         if let Some(actions) = self.recovery.evidence() {
             evidence["check_recovery"] = actions;
         }
+        // The owner records a partial owed to this evidence met when the
+        // completion write lands.
+        evidence[POST_HANDOFF_EVIDENCE_FIELD] = json!(landed_pull_request_evidence(
+            host,
+            &self.workspace,
+            &delivered,
+            std::slice::from_ref(&context.task_id),
+        ));
         let observed = observe_candidate(process_env, context, Some(status), self.view)
             .map_err(|e| self.stop_on(e))?;
         // A merge with no intent of ours is the operator's; the completion

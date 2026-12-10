@@ -170,7 +170,8 @@ pub struct TaskHandoff {
     /// serializes as `[]` and explicitly clears an earlier report); `None`
     /// preserves any active or unreadable prior report. Completion under the
     /// owner's policy then holds the task in review while the report names
-    /// one or is unreadable.
+    /// one the landing did not discharge (a partial whose `owed_to` evidence
+    /// it observed) or is unreadable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unmet_criteria: Option<Vec<crate::workflow::UnmetCriterion>>,
     /// Culprit tasks the claimed implementer attributed this task's

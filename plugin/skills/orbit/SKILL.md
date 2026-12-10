@@ -64,7 +64,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Prepare configured agent-filled pull request sections | [`references/task-execution-pr-sections.md`](references/task-execution-pr-sections.md) |
 | Check a UI change in a browser or attach its screenshots | [`references/task-execution-ui-checks.md`](references/task-execution-ui-checks.md) |
 | Read context selectors or listing order; update a task from the human CLI; recover a duplicate | [`references/task-fields-projections.md`](references/task-fields-projections.md) |
-| Read task projections (`fields`) and delivery evidence | [`references/task-fields-delivery.md`](references/task-fields-delivery.md) |
+| Read task projections (`fields`) and delivery evidence, or mark a partial criterion owed to pipeline evidence | [`references/task-fields-delivery.md`](references/task-fields-delivery.md) |
 | Set `context_files`, dependencies, relations, `regression_from` classification or `parent_id`/`source_task_id` | [`references/task-fields-relations.md`](references/task-fields-relations.md) |
 | Set `required_tools` or `granted_tools`, propose a mutation, or grant tools as an operator | [`references/task-fields-tools.md`](references/task-fields-tools.md) |
 | Set `requires_labels`, `not_before`, `origin` or `covered_by`, or read `rule_fingerprint` | [`references/task-fields-placement.md`](references/task-fields-placement.md) |

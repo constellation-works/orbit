@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
+use orbit_types::workflow::ObservedEvidence;
 use std::cell::OnceCell;
 
 use super::candidate::{
@@ -27,7 +28,7 @@ pub fn settle_externally_merged_tasks(
     for status in SETTLEABLE_STATUSES {
         for task in settleable_tasks(rt.stored(), status)? {
             if let Ok(candidate) =
-                settlement_candidate_with_claims(rt, task, &carried, &mut claims_cache)
+                settlement_candidate_with_claims(rt, task, &carried, &[], &mut claims_cache)
             {
                 candidates.push(candidate);
             }
@@ -68,21 +69,24 @@ pub fn settle_externally_merged_task(
     rt: &OrbitRuntime,
     id: &str,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    settle_externally_merged_task_as(rt, id, None)
+    settle_externally_merged_task_as(rt, id, None, &[])
 }
 
 /// Like [`settle_externally_merged_task`], recording `actor` in task
 /// history instead of the system label (the dashboard passes its own label).
+/// A landing passes the `pre_merge` post-handoff evidence it observed on the
+/// head it merged, such as its required checks passing; others pass none.
 pub(crate) fn settle_externally_merged_task_as(
     rt: &OrbitRuntime,
     id: &str,
     actor: Option<&str>,
+    pre_merge: &[ObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let task = task::get_task(rt.stored(), id)?;
-    let candidate =
-        settlement_candidate(rt, task, &carried).map_err(|reason| refusal::refused(id, &reason))?;
+    let candidate = settlement_candidate(rt, task, &carried, pre_merge)
+        .map_err(|reason| refusal::refused(id, &reason))?;
 
     let repo_root = rt.paths().repo_root.clone();
     let forge = rt.task_pr_forge();
@@ -108,7 +112,7 @@ pub(crate) fn settle_externally_merged_task_as(
         };
         return Err(refusal::refused(id, &reason));
     };
-    write_settlement_as(rt, &candidate, &landing, actor)
+    write_settlement_as(rt, &candidate, &landing, actor, pre_merge)
 }
 
 pub(super) fn backlog_delivery(

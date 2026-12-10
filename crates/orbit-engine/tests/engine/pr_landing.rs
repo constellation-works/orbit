@@ -29,6 +29,7 @@ mod mentions;
 mod merge_conflict;
 mod merge_in_progress;
 mod merge_quota;
+mod owed_evidence;
 mod review_watch;
 #[cfg(target_os = "linux")]
 mod stable_build_mount;

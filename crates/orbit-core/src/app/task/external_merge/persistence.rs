@@ -1,12 +1,15 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInvocation, ClaimMutation};
 use orbit_types::task::{
-    ExternalRef, Task, TaskDecision, TaskStatus, push_external_ref_if_missing,
+    ExternalRef, Task, TaskDecision, TaskHistoryEntry, TaskStatus, push_external_ref_if_missing,
 };
 use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
+use orbit_types::workflow::{ObservedEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT};
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
-use super::candidate::{delivery_target_branch, settlement_candidate, settlement_hold};
+use super::candidate::{
+    delivery_target_branch, merged_evidence, settlement_candidate, settlement_hold, settlement_met,
+};
 use super::handoff::external_handoff_settlement_context;
 use super::model::{BacklogDelivery, ExternalMergeSettlement};
 use super::rescued::check_recovered_merge;
@@ -69,14 +72,18 @@ pub(super) fn write_settlement(
     candidate: &Candidate,
     landing: &DeliveryLanding,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    write_settlement_as(rt, candidate, landing, None)
+    write_settlement_as(rt, candidate, landing, None, &[])
 }
 
+/// [`write_settlement`] recording `actor`. `pre_merge` is post-handoff
+/// evidence the caller's landing step observed on the merged head before it
+/// merged; the settlement adds the merge it verified.
 pub(super) fn write_settlement_as(
     rt: &OrbitRuntime,
     candidate: &Candidate,
     landing: &DeliveryLanding,
     actor: Option<&str>,
+    pre_merge: &[ObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     match &candidate.revoked {
         Some(revoked) => {
@@ -92,6 +99,7 @@ pub(super) fn write_settlement_as(
                 backlog_delivery: candidate.backlog_delivery,
                 owner_revision: landing.owner_revision.as_ref(),
             },
+            pre_merge,
         ),
     }
 }
@@ -122,7 +130,7 @@ fn write_revoked_handoff_settlement(
     if let Some(live) = task::live_task_run(rt.stored(), observed) {
         return Err(refusal::refused(id, &live));
     }
-    if let Some(owed) = settlement_hold(rt, id, observed.status, Some(revoked)) {
+    if let Some(owed) = settlement_hold(rt, id, observed.status, Some(revoked), &[]) {
         return Err(refusal::refused(id, &owed));
     }
     task::ensure_mutation_proposals_applied(rt.stored(), observed)
@@ -173,14 +181,20 @@ fn write_revoked_handoff_settlement(
 }
 
 /// Write `observed` to `done` from `landing`, re-checking under the task
-/// lock that it has not moved and that nothing of it went live since.
+/// lock that it has not moved and that nothing of it went live since. A
+/// `partial` criterion owed to the verified merge, or to `pre_merge`
+/// evidence, is recorded met in the same write.
 pub(super) fn write_external_merge_settlement_as(
     rt: &OrbitRuntime,
     observed: &Task,
     landing: &MergedPullRequest,
     actor: Option<&str>,
     source: SettlementNote<'_>,
+    pre_merge: &[ObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
+    let evidence: Vec<ObservedEvidence> = std::iter::once(merged_evidence(landing))
+        .chain(pre_merge.iter().cloned())
+        .collect();
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let id = observed.id.as_str();
     let number = landing.pull.number;
@@ -228,6 +242,7 @@ pub(super) fn write_external_merge_settlement_as(
                 rt,
                 task.clone(),
                 &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+                pre_merge,
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {
@@ -255,9 +270,20 @@ pub(super) fn write_external_merge_settlement_as(
         if let Some(rescue) = rescue {
             check_recovered_merge(rt.stored(), &task, rescue, landing)?;
         }
-        if let Some(owed) = settlement_hold(rt, id, task.status, None) {
+        if let Some(owed) = settlement_hold(rt, id, task.status, None, &evidence) {
             return Err(refusal::refused(id, &owed));
         }
+        let met = settlement_met(rt.stored(), id, &evidence)
+            .map(|met| {
+                TaskHistoryEntry::new(
+                    chrono::Utc::now(),
+                    &history_actor,
+                    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+                )
+                .with_note(Some(met.note()))
+            })
+            .into_iter()
+            .collect();
         task::ensure_mutation_proposals_applied(rt.stored(), &task)
             .map_err(|error| refusal::refused(id, &error.to_string()))?;
         task::ensure_resolves_are_workspace_local(rt.stored(), &task)?;
@@ -287,6 +313,7 @@ pub(super) fn write_external_merge_settlement_as(
                         merge_commit: landing.merge_commit.clone(),
                     },
                 )),
+                append_history: met,
                 expected_status: Some(vec![task.status]),
                 ..TaskRecordUpdateParams::default()
             },

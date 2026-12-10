@@ -9,12 +9,14 @@
 
 use orbit_common::{Env, OrbitError};
 use orbit_types::task::{Task, TaskStatus};
+use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
 use super::candidate::Candidate;
 use super::candidate::{
-    delivers_candidate, recorded_pull_requests, settlement_authors, settlement_candidate,
+    delivers_candidate, landing_checks_required, recorded_pull_requests, settlement_authors,
+    settlement_candidate,
 };
 use super::entry::settle_externally_merged_task_as;
 use crate::OrbitRuntime;
@@ -76,8 +78,13 @@ pub(super) enum OpenDelivery {
 /// Outcome of checking a delivery pull request a second time and asking the
 /// forge to merge it.
 pub(super) enum DeliveryMergeOutcome {
-    /// The forge merged the pull request.
-    Merged { merge_commit: String },
+    /// The forge merged the pull request. `required_checks` is the evidence
+    /// that every required check passed on the merged head, when the head
+    /// reported at least one and none was missing.
+    Merged {
+        merge_commit: String,
+        required_checks: Option<ObservedEvidence>,
+    },
     /// Mergeability could not be read (`None` or `PullRequestMergeabilityUnknown`).
     BlockersUnavailable { reason: String },
     /// The pull request head moved from the judged `expected_head`.
@@ -100,9 +107,16 @@ pub(super) enum DeliveryMergeOutcome {
 }
 
 impl DeliveryMergeOutcome {
-    fn into_merge_commit(self, id: &str, number: u64) -> Result<String, OrbitError> {
+    fn into_merge(
+        self,
+        id: &str,
+        number: u64,
+    ) -> Result<(String, Option<ObservedEvidence>), OrbitError> {
         match self {
-            Self::Merged { merge_commit } => Ok(merge_commit),
+            Self::Merged {
+                merge_commit,
+                required_checks,
+            } => Ok((merge_commit, required_checks)),
             Self::BlockersUnavailable { reason } | Self::TargetBranchChanged { reason } => {
                 Err(landing_refused(id, reason))
             }
@@ -173,8 +187,10 @@ pub fn land_task_pull_request(
         ));
     }
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
-    let candidate =
-        settlement_candidate(rt, task, &carried).map_err(|reason| landing_refused(id, reason))?;
+    // A partial owed to the required checks or the merge does not refuse:
+    // this call checks both before it settles.
+    let candidate = settlement_candidate(rt, task, &carried, &[landing_checks_required()])
+        .map_err(|reason| landing_refused(id, reason))?;
     if let Some(handoff) = &candidate.revoked {
         return Err(landing_refused(id, handoff.handoff_landing_refusal()));
     }
@@ -195,11 +211,12 @@ pub fn land_task_pull_request(
         OpenDelivery::None => {
             // Nothing is open: a merge this call lost the reply of, or one made
             // outside Orbit, settles here; otherwise this names why not.
-            let settled =
-                settle_externally_merged_task_as(rt, id, actor).map_err(|error| match error {
+            let settled = settle_externally_merged_task_as(rt, id, actor, &[]).map_err(
+                |error| match error {
                     OrbitError::InvalidInput(reason) => landing_refused(id, reason),
                     error => error,
-                })?;
+                },
+            )?;
             return Ok(TaskPullRequestLanding {
                 task_id: settled.task_id,
                 pull_request: settled.pr_number,
@@ -209,7 +226,7 @@ pub fn land_task_pull_request(
             });
         }
     };
-    let merge_commit = merge_delivery_pull_request(
+    let (merge_commit, required_checks) = merge_delivery_pull_request(
         rt,
         id,
         number,
@@ -222,12 +239,13 @@ pub fn land_task_pull_request(
             task_id: Some(id),
         },
     )?
-    .into_merge_commit(id, number)?;
+    .into_merge(id, number)?;
     // The work has landed, so a settlement that fails now is not a failed
     // landing: the owner's settlement pass reads the same merge.
-    let settlement_pending = settle_externally_merged_task_as(rt, id, actor)
-        .err()
-        .map(|error| error.to_string());
+    let settlement_pending =
+        settle_externally_merged_task_as(rt, id, actor, required_checks.as_slice())
+            .err()
+            .map(|error| error.to_string());
     Ok(TaskPullRequestLanding {
         task_id: id.to_string(),
         pull_request: number,
@@ -251,6 +269,7 @@ pub(crate) fn preflight_handoff_landing(
         rt,
         task.clone(),
         &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
+        &[],
     )
     .map_err(|reason| landing_refused(&task.id, reason))?;
     if candidate.revoked.is_some() {
@@ -429,13 +448,37 @@ pub(super) fn merge_delivery_pull_request(
         &message,
         attribution,
     )? {
-        PullRequestMergeOutcome::Merged { merge_commit } => {
-            Ok(DeliveryMergeOutcome::Merged { merge_commit })
-        }
+        PullRequestMergeOutcome::Merged { merge_commit } => Ok(DeliveryMergeOutcome::Merged {
+            merge_commit,
+            required_checks: required_checks_evidence(number, &blockers),
+        }),
         PullRequestMergeOutcome::Refused { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
     }
+}
+
+/// Every required check passed on the head about to merge: at least one
+/// passed, and none failed, is pending or went unreported. `None` otherwise,
+/// so a criterion owed to the required checks keeps holding.
+fn required_checks_evidence(
+    number: u64,
+    blockers: &PullRequestBlockers,
+) -> Option<ObservedEvidence> {
+    (blockers.failed_required_checks.is_empty()
+        && blockers.pending_required_checks.is_empty()
+        && blockers.unreported_required_checks.is_empty()
+        && !blockers.passed_required_checks.is_empty())
+    .then(|| {
+        ObservedEvidence::new(
+            PostHandoffEvidence::RequiredChecks,
+            format!(
+                "pull request #{number} required checks passed on head {}: {}",
+                blockers.head_sha,
+                blockers.passed_required_checks.join(", ")
+            ),
+        )
+    })
 }
 
 /// Whether `task` has a recorded review certificate whose reviewed commit

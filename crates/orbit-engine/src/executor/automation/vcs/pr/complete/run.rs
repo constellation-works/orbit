@@ -21,6 +21,7 @@ use crate::executor::automation::vcs::completion_hold::{
 };
 use crate::executor::automation::vcs::handoff::load_handoff_context;
 use crate::executor::automation::vcs::pr::auto_fix::AutoFix;
+use crate::executor::automation::vcs::unmet_criteria::landed_pull_request_evidence;
 
 pub(in crate::executor::automation) fn pr_complete<H>(
     host: &H,
@@ -58,6 +59,8 @@ where
         Vec::new()
     };
     let mut delivery_fragment = None;
+    // Post-handoff evidence this completion observed on the landed head.
+    let mut observed = Vec::new();
     let merge_outcome = if no_diff_expected {
         if let Some(checkpoint) =
             crate::executor::automation::vcs::commit::verified_clean_tree_checkpoint(input)
@@ -230,6 +233,12 @@ where
             })?;
         }
         delivery_fragment = Some(delivered.evidence.authorization_fragment());
+        observed = landed_pull_request_evidence(
+            host,
+            &context.workspace_path,
+            &delivered.evidence,
+            &task_ids,
+        );
         delivered.outcome
     };
 
@@ -264,7 +273,13 @@ where
         ),
         None => authorization_note(input, &context.batch_id),
     };
-    let completion = complete_tasks(host, &context.batch_id, &task_ids, &authorization)?;
+    let completion = complete_tasks(
+        host,
+        &context.batch_id,
+        &task_ids,
+        &authorization,
+        &observed,
+    )?;
 
     Ok(json!({
         "phase": "complete",
@@ -274,6 +289,7 @@ where
         "completed_task_ids": completion["completed_task_ids"],
         "skipped_task_ids": completion["skipped_task_ids"],
         "unmet_criteria_task_ids": completion["unmet_criteria_task_ids"],
+        "criteria_met_by_pipeline_task_ids": completion["criteria_met_by_pipeline_task_ids"],
         "authorization": completion["authorization"],
     }))
 }

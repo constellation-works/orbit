@@ -216,7 +216,14 @@ fn auto_land_one(
         }
         Ok(())
     };
-    let Ok(candidate) = settlement_candidate(rt, task.clone(), carried) else {
+    // A partial owed to the required checks or the merge does not stop the
+    // landing: the merge below checks both before it settles.
+    let Ok(candidate) = settlement_candidate(
+        rt,
+        task.clone(),
+        carried,
+        &[super::candidate::landing_checks_required()],
+    ) else {
         return Ok(None);
     };
     if candidate.revoked.is_some()
@@ -382,10 +389,18 @@ fn auto_land_one(
             task_id: Some(&id),
         },
     )? {
-        DeliveryMergeOutcome::Merged { merge_commit } => {
+        DeliveryMergeOutcome::Merged {
+            merge_commit,
+            required_checks,
+        } => {
             // The work has landed; a settlement that fails here is read
             // again from the merge by the next settlement pass.
-            if let Err(error) = settle_externally_merged_task_as(rt, &id, Some(AUTO_LAND_ACTOR)) {
+            if let Err(error) = settle_externally_merged_task_as(
+                rt,
+                &id,
+                Some(AUTO_LAND_ACTOR),
+                required_checks.as_slice(),
+            ) {
                 tracing::warn!(
                     target: "orbit.core.external_merge",
                     task_id = %id,
