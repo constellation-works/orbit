@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use super::author::GitAuthor;
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::orchestration_trailer;
+use crate::executor::automation::vcs::attribution::orchestration_trailer_value;
 use crate::executor::automation::vcs::conventions::{TaskValues, meaningful_execution_summary};
 
 /// The summary of the commit that keeps a stopped reviewer's edits; its
@@ -422,7 +422,7 @@ fn task_trailers(
         .collect::<Vec<_>>();
     trailers.extend(regression_trailers(tasks, pr_config, landed));
     if pr_config.conventions.orchestrated_by_trailer
-        && let Some(value) = orchestration_trailer(tasks)
+        && let Some(value) = orchestration_trailer_value(tasks)
     {
         trailers.push(Trailer::new(TrailerKey::OrchestratedBy, value));
     }
