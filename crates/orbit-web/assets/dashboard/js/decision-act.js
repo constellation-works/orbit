@@ -1,0 +1,193 @@
+// Orbit dashboard act cards: a decision request whose options carry Orbit
+// calls. Orbit's own account of each call comes first, in the order the
+// operator-act design gives (§3.1): the call field by field, what the
+// registry declares about its tool, its targets as they read now, a preview,
+// and whether a dry run would admit it. The raiser's question, labels,
+// consequences and reasons come last, marked as the raiser's. Nothing is cut
+// or folded. After the press, each act's row says how its call ended.
+
+import { el } from './common.js';
+
+function answers(request) {
+  return Array.isArray(request?.answers) ? request.answers : [];
+}
+
+function actsOf(answer) {
+  return Array.isArray(answer?.acts) ? answer.acts : [];
+}
+
+// Whether any option of `request` carries an act.
+export function requestHasActs(request) {
+  return answers(request).some((answer) => actsOf(answer).length > 0);
+}
+
+// A JSON value as the call carries it: strings quoted, objects in full.
+function jsonText(value) {
+  return JSON.stringify(value === undefined ? null : value, null, 2);
+}
+
+function row(label, value, options = {}) {
+  const dd = el("dd", { class: options.mono ? "act-value mono" : "act-value" });
+  if (value instanceof Node) dd.appendChild(value);
+  else dd.textContent = value;
+  return [el("dt", { class: options.mono ? "act-label mono" : "act-label", text: label }), dd];
+}
+
+function hint(value) {
+  if (value === true) return "yes";
+  if (value === false) return "no";
+  return "not declared";
+}
+
+// What the registry declares about the tool, one line.
+function registryLine(registry) {
+  return [
+    registry.writes === false ? "reads" : "writes",
+    `destructive ${hint(registry.destructive)}`,
+    `idempotent ${hint(registry.idempotent)}`,
+    `open world ${hint(registry.open_world)}`,
+    `operator-only ${hint(registry.operator_only)}`,
+    `plugin ${registry.plugin || "no"}`,
+  ].join(" · ");
+}
+
+function dryRunLine(admission) {
+  if (admission?.allowed === true) return "Would be admitted";
+  const parts = ["Would be refused"];
+  if (admission?.denial) parts.push(admission.denial);
+  const missing = Array.isArray(admission?.missing) ? admission.missing.filter(Boolean) : [];
+  if (missing.length) parts.push(`missing input: ${missing.join(", ")}`);
+  return parts.join(" — ");
+}
+
+// One call as Orbit reads it. An answered request's acts carry no card, so
+// they show the call alone.
+function callNode(act, position, count) {
+  const card = act.card && typeof act.card === "object" ? act.card : null;
+  const list = el("dl", { class: "act-call-fields" });
+  list.append(...row("Tool", act.tool || "", { mono: true }));
+  if (card?.command) list.append(...row("Command", card.command, { mono: true }));
+  const input = act.input && typeof act.input === "object" && !Array.isArray(act.input) ? act.input : {};
+  const fields = Object.entries(input);
+  const inputList = el("dl", { class: "act-input-fields" });
+  for (const [field, value] of fields) inputList.append(...row(field, jsonText(value), { mono: true }));
+  list.append(...row("Input", fields.length ? inputList : "No fields"));
+  if (card) {
+    const registry = card.registry || {};
+    list.append(...row("Tool declares", registryLine(registry)));
+    if (registry.rationale) list.append(...row("Operator-only", registry.rationale));
+    const targets = Array.isArray(card.targets) ? card.targets : [];
+    list.append(...row("Targets now", targets.length
+      ? el("div", { class: "act-targets" }, targets.map((target) => el("span", { text: String(target) })))
+      : "None the tool routes by id"));
+    list.append(...row("Preview", card.preview || ""));
+    const admission = card.admission || {};
+    const dryRun = row("Dry run", dryRunLine(admission));
+    if (admission.allowed !== true) dryRun[1].classList.add("act-refused");
+    list.append(...dryRun);
+  }
+  list.append(...row("Digest", act.digest || "", { mono: true }));
+  return el("div", { class: "act-call" }, [
+    el("div", { class: "act-call-head", text: count > 1 ? `Call ${position} of ${count}` : "Call" }),
+    list,
+  ]);
+}
+
+function optionHead(index, acts) {
+  const calls = acts.length === 0
+    ? "no calls; approving it runs nothing"
+    : acts.length === 1 ? "1 call" : `${acts.length} calls, made in this order`;
+  return el("div", { class: "act-option-head", text: `Option ${index + 1} · ${calls}` });
+}
+
+// Orbit's account of every option's calls.
+function accountNode(request) {
+  return el("div", { class: "act-account" }, answers(request).map((answer, index) => {
+    const acts = actsOf(answer);
+    return el("div", { class: "act-option" }, [
+      optionHead(index, acts),
+      ...acts.map((act, position) => callNode(act, position + 1, acts.length)),
+    ]);
+  }));
+}
+
+// The raiser's own words, marked as theirs. A session's label is its claim.
+function raiserNode(request) {
+  const raiser = request.filer || request.actor?.label || "an unnamed raiser";
+  const list = el("dl", { class: "act-raiser-fields" });
+  if (request.summary) list.append(...row("Question", request.summary));
+  if (request.topic) list.append(...row("Topic", request.topic));
+  answers(request).forEach((answer, index) => {
+    const recommended = request.recommended === answer.id ? " · recommended" : "";
+    list.append(...row(`Option ${index + 1}${recommended}`, answer.label || String(answer.id)));
+    if (answer.consequence) list.append(...row("Consequence", answer.consequence));
+    actsOf(answer).forEach((act, position) => {
+      if (act.reason) list.append(...row(`Reason for call ${position + 1}`, act.reason));
+    });
+  });
+  return el("div", { class: "act-raiser" }, [
+    el("div", { class: "act-raiser-head" }, [
+      el("span", { class: "act-raiser-title", text: "The raiser's words" }),
+      el("span", { class: "act-raiser-meta", text: `${raiser}, as claimed · Orbit did not write or check these` }),
+    ]),
+    list,
+  ]);
+}
+
+// Orbit's account above the raiser's words: everything the press decides on.
+export function buildActAccount(request) {
+  return el("div", { class: "act-card" }, [accountNode(request), raiserNode(request)]);
+}
+
+// The press control's label: Orbit's words, never the raiser's label.
+export function actAnswerLabel(request, answer) {
+  const index = answers(request).findIndex((candidate) => candidate.id === answer.id);
+  const name = `option ${index + 1}`;
+  return actsOf(answers(request)[index]).length ? `Approve ${name}` : `Choose ${name}`;
+}
+
+const ROW_TEXT = {
+  pending: "Pending",
+  applied: "Applied",
+  failed: "Failed",
+  not_run: "Not run: an earlier call did not apply",
+  unknown: "Unknown: the process making the call ended before its outcome was written; read the target before raising again",
+};
+
+// The acts of the answered option, in order, beside their rows.
+function answeredActs(request) {
+  const answerId = request.resolution?.answer_id;
+  return actsOf(answers(request).find((answer) => String(answer.id) === String(answerId)));
+}
+
+// One line per act of an answered request: the call, and how it ended. A
+// failed row keeps the tool's code and message in full.
+export function buildActRows(request) {
+  const rows = request?.resolution?.act_apply?.rows;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const acts = answeredActs(request);
+  return el("ol", { class: "act-rows" }, rows.map((actRow, index) => {
+    const state = String(actRow.state || "pending");
+    const act = acts[index];
+    const outcome = [ROW_TEXT[state] || state];
+    if (actRow.code) outcome.push(`(${actRow.code})`);
+    const body = el("div", { class: "act-row-body" }, [
+      el("span", { class: "act-row-call mono", text: `${actRow.tool || act?.tool || ""} ${act ? JSON.stringify(act.input ?? {}) : ""}`.trim() }),
+      el("span", { class: `act-row-state act-row-${state}`, text: outcome.join(" ") }),
+    ]);
+    if (actRow.message) body.appendChild(el("span", { class: "act-row-message", text: actRow.message }));
+    return el("li", { class: "act-row" }, [body]);
+  }));
+}
+
+// One sentence for the task notice after a press.
+export function actOutcomeNotice(request) {
+  const rows = request?.resolution?.act_apply?.rows;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const applied = rows.filter((actRow) => actRow.state === "applied").length;
+  const failed = rows.findIndex((actRow) => actRow.state === "failed");
+  if (failed >= 0) return `${applied} of ${rows.length} calls applied; call ${failed + 1} failed`;
+  const unknown = rows.filter((actRow) => actRow.state === "unknown").length;
+  if (unknown) return `${applied} of ${rows.length} calls applied; ${unknown} unknown`;
+  return `${applied} of ${rows.length} calls applied`;
+}

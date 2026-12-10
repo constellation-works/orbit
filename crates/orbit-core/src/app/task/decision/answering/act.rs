@@ -19,6 +19,7 @@ use orbit_types::task::{
     TaskWriteSurface,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use std::cell::Cell;
 
 use super::{DecisionAnswerEffects, decision_comment};
 use crate::app::task;
@@ -53,6 +54,21 @@ pub(super) enum ActApplyEnd {
     Stopped,
     /// The rows could not be recorded, so they cannot say whether they ran.
     Unrecorded,
+}
+
+thread_local! {
+    /// Set while a dashboard answer runs for a session that holds the
+    /// operator capability; read only by [`ensure_operator_approver`].
+    static OPERATOR_DASHBOARD_PRESS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Restores the press flag when its scope ends, unwinding included.
+struct OperatorPressGuard(bool);
+
+impl Drop for OperatorPressGuard {
+    fn drop(&mut self) {
+        OPERATOR_DASHBOARD_PRESS.with(|slot| slot.set(self.0));
+    }
 }
 
 /// Phase 1, under the holder's write lock. Refuses an approver who is not
@@ -124,9 +140,20 @@ pub(super) fn admit_act_answer(
     Ok((update, effects))
 }
 
+/// Run `answer` as a dashboard press whose session the server started with
+/// the operator capability. Core decides `operator_session` from the
+/// `Core`'s own caller, never from the request, so a dashboard without the
+/// operator session cannot approve an act.
+pub(crate) fn as_dashboard_press<T>(operator_session: bool, answer: impl FnOnce() -> T) -> T {
+    let previous = OPERATOR_DASHBOARD_PRESS.with(|slot| slot.replace(operator_session));
+    let _guard = OperatorPressGuard(previous);
+    answer()
+}
+
 /// Only the operator approves an act: a person on the command line, whom the
-/// process envelope identifies. An agent session is refused, and so is every
-/// other surface, which cannot yet show who is pressing.
+/// process envelope identifies, or a press on a dashboard whose session holds
+/// the operator capability. An agent session is refused, and so is any other
+/// surface or a dashboard without that session.
 fn ensure_operator_approver(rt: &Base, request: &DecisionRequest) -> Result<(), OrbitError> {
     let refused = |why: &str| {
         OrbitError::decision_refused(
@@ -137,11 +164,18 @@ fn ensure_operator_approver(rt: &Base, request: &DecisionRequest) -> Result<(), 
             ),
         )
     };
-    let from_command_line = task::current_task_write_provenance()
-        .is_some_and(|write| write.surface == Some(TaskWriteSurface::Cli));
-    if !from_command_line {
+    let surface = task::current_task_write_provenance().and_then(|write| write.surface);
+    if surface == Some(TaskWriteSurface::Web) {
+        if OPERATOR_DASHBOARD_PRESS.with(Cell::get) {
+            return Ok(());
+        }
         return Err(refused(
-            "answer it from the operator's terminal with `orbit decision answer`",
+            "this dashboard has no operator session; press it on a dashboard started with `orbit web serve --operator`, or answer it with `orbit decision answer` from the operator's terminal",
+        ));
+    }
+    if surface != Some(TaskWriteSurface::Cli) {
+        return Err(refused(
+            "answer it from the operator's terminal with `orbit decision answer`, or press it on the operator's dashboard",
         ));
     }
     let process = CallerEnvelope::from_process_env(rt.env(), &ToolSessionContext::default());

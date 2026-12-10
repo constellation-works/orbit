@@ -35,8 +35,14 @@ struct PageRender<'a> {
 }
 
 /// Apply one dashboard write as the dashboard's own, attributed to the
-/// forwarding caller when there is one.
-pub(super) fn write(runtime: &OrbitRuntime, write: DashboardWrite) -> Result<Outcome, OrbitError> {
+/// forwarding caller when there is one. `operator_session` is whether the
+/// `Core`'s session holds the operator capability; only an act request's
+/// approval reads it.
+pub(super) fn write(
+    runtime: &OrbitRuntime,
+    write: DashboardWrite,
+    operator_session: bool,
+) -> Result<Outcome, OrbitError> {
     let DashboardWrite {
         caller,
         model,
@@ -47,7 +53,9 @@ pub(super) fn write(runtime: &OrbitRuntime, write: DashboardWrite) -> Result<Out
     if !matches!(&action, DashboardAction::Propose(_)) {
         provenance.actor = Some(Box::new(runtime.local_record_actor()));
     }
-    let applied = with_task_write_provenance(provenance, || apply(runtime, action, model))?;
+    let applied = with_task_write_provenance(provenance, || {
+        apply(runtime, action, model, operator_session)
+    })?;
     Ok(match applied {
         Applied::Outcome(outcome) => outcome,
         Applied::Screened(written) => {
@@ -75,6 +83,7 @@ fn apply(
     runtime: &OrbitRuntime,
     action: DashboardAction,
     model: Option<String>,
+    operator_session: bool,
 ) -> Result<Applied, OrbitError> {
     let screened = |written: Result<ScreenedTaskWrite, OrbitError>| {
         written.map(|written| Applied::Screened(Box::new(written)))
@@ -157,14 +166,16 @@ fn apply(
             answer,
             note,
             author,
-        } => super::answer_decision_request_as_human(
-            runtime,
-            &id,
-            &answer,
-            note,
-            author,
-            Some("dashboard".to_string()),
-        )
+        } => super::decision::as_dashboard_press(operator_session, || {
+            super::answer_decision_request_as_human(
+                runtime,
+                &id,
+                &answer,
+                note,
+                author,
+                Some("dashboard".to_string()),
+            )
+        })
         .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
         DashboardAction::Archive { id, force } => {
             task::archive_task_as_operator(runtime, &id, force).map(|()| outcome(Outcome::Done))

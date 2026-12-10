@@ -6,7 +6,7 @@ updated_date: 2026-12-10
 last_validated: 2026-12-10
 status: Accepted
 stage: building
-next: "Stage 1: ORB-34921 (core and command line) and ORB-34926 (dashboard); then file stage 2."
+next: "Stage 1 built (ORB-34921 core and command line, ORB-34926 dashboard); file stage 2."
 feature: operator-act
 doc_role: overview
 type: design
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is being built: `orbit` acts in core and on the command line ([ORB-34921]), then on the dashboard ([ORB-34926]). [2_design.md §9](./2_design.md#9-delivery) says what stands.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built: `orbit` acts in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]). [2_design.md §9](./2_design.md#9-delivery) says what stands.
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
