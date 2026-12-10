@@ -36,7 +36,7 @@ A cancelled task leaf's task ends in one of three states:
   - review: an owner-local task whose delivery already landed, as a local fast-forward or a merged pull request on its delivery branch
   - blocked (`--block`): kept for manual recovery, even when its delivery landed
 
-A pull drain's released claims return to the owner's backlog, not to review; with `--block` they are blocked instead. A pull drain waits for launched leaves unless `--force`. What `--force` also stops: installed orbit-orchestrate skill `references/workflows-cancel-and-diagnose.md`.
+A pull drain's released claims always return to the owner's backlog, even under `--block`, which only affects the stopped leaves' local tasks. A pull drain waits for launched leaves unless `--force`. What `--force` also stops: installed orbit-orchestrate skill `references/workflows-cancel-and-diagnose.md`.
 
 Examples:
   orbit run cancel jrun-20260706-0120-2 --confirm

@@ -31,8 +31,9 @@ use crate::command::{CommandOut, ExecuteCore, Payload, require_confirmation};
                        fast-forward or a merged pull request on its delivery branch\n  \
                        - blocked (`--block`): kept for manual recovery, even when its delivery \
                        landed\n\n\
-                       A pull drain's released claims return to the owner's backlog, not to \
-                       review; with `--block` they are blocked instead. A pull drain waits for \
+                       A pull drain's released claims always return to the owner's \
+                       backlog, even under `--block`, which only affects the stopped \
+                       leaves' local tasks. A pull drain waits for \
                        launched leaves unless `--force`. What `--force` also stops: installed \
                        orbit-orchestrate skill `references/workflows-cancel-and-diagnose.md`.\n\n\
                        Examples:\n  \
