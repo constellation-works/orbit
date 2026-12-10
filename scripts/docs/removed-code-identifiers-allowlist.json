@@ -326,7 +326,7 @@
   },
   {
     "identifier": "crew_memory",
-    "doc": "docs/runbooks/RB-20-upgrades.md",
+    "doc": "docs/runbooks/RB-50-schema-migration-notes.md",
     "reason": "The v87 migration name is retained for upgrade and restore."
   },
   {

@@ -13,6 +13,12 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 ## Install, upgrade and set up
 
 - [Upgrade Orbit safely](./RB-20-upgrades.md): install a new release, then review, apply and verify the workspace and store migrations.
+- [Resolve an upgrade refusal or an interrupted update](./RB-45-upgrade-refusal-and-recovery.md): read why upgrade admission refused an update, finish one that stopped part-way, or install an older release.
+- [Hand over running processes during a binary swap](./RB-46-binary-swap-handover.md): see what a swap does to agent steps, MCP servers, dashboards and drains, and probe admission first.
+- [Deploy a release mirror or local candidate and reclaim old deployments](./RB-47-mirror-and-candidate-deploys.md): install from a mirror or a locally built commit, then remove the old deployments and backups it leaves.
+- [Review migrations and recover version ledgers](./RB-48-version-ledgers-and-migrations.md): read the layout, store and task registry ledgers, apply pending migrations, and recover a registry marked version 6.
+- [Run an older binary against a newer workspace](./RB-49-older-binary-newer-workspace.md): tell what an older `orbit` may still read or write, and what it refuses.
+- [Read the notes on individual schema migrations](./RB-50-schema-migration-notes.md): look up what one schema migration, the lexical search migration or the context creation grants change.
 - [Run Orbit on Windows through WSL2](./RB-23-windows-wsl2.md): set up Orbit in a WSL2 distribution and see what is not verified on Windows.
 - [Set up the Linux sandbox](./RB-11-linux-sandbox.md): see how Bubblewrap onboarding works, which distributions qualify, and how to check readiness.
 - [Onboard an executor](./RB-08-executor-onboarding.md): add and validate a CLI-agent or local-shell executor without changing anyone else's routing.

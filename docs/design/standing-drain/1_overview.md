@@ -28,7 +28,7 @@ CLI or the dashboard (at most 24 h, `MAX_DRAIN_WINDOW_SECONDS` in
 (`orbit run extend`), it re-reads the configured crew pools while it runs (ORB-25866,
 1510e55ff0; ORB-25893, 1e1a8dbb07), it gives usage-limited crews weight 0 instead of ending,
 and it can survive a binary swap (`drain-adopt-v1`, and the clock's upgrade resume in
-[upgrades.md](../../runbooks/RB-20-upgrades.md) §"switch"). Its worker dispatches `task_auto_pipeline`
+[upgrades.md](../../runbooks/RB-45-upgrade-refusal-and-recovery.md#a-migration-older-processes-cannot-keep-the-quiesce-wait) §"switch"). Its worker dispatches `task_auto_pipeline`
 leaves for the backlog work the admission ladder admits, and `orbit.workflow` action `auto` is
 operator-only, so no resident can submit a drain. The explicit ship route is separate ([ORB-26010] corrected this account of the dispatch routes):
 `orbit run ship`, `orbit.workflow` action `ship` and the dashboard's ship submit a

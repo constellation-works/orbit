@@ -159,6 +159,12 @@ CLI behavior, state layout, or recovery semantics change.
 | [Clean Up Leftover State and Replica Hosts](./runbooks/RB-40-replica-cleanup.md) | Clean up after a distributed drain: reconcile leftover epic, child, review and reservation state, retire the ship-sweep routine, and garbage-collect replica worktrees and the replica store. |
 | [Keep a Drain Going with the Standing Drain Keeper](./runbooks/RB-41-standing-drain.md) | Read the recorded drain intent and keep a drain going with the opt-in standing drain keeper, its breaker and its audit events. |
 | [Admissions Held for a Host Shutdown or Resource Pressure](./runbooks/RB-42-host-shutdown-and-pressure.md) | Recover admissions held because the host has a shutdown or reboot scheduled, or is under CPU, memory, disk I/O or filesystem pressure. |
+| [Resolve an Upgrade Refusal or an Interrupted Update](./runbooks/RB-45-upgrade-refusal-and-recovery.md) | Resolve an `orbit update` that upgrade admission refused or that stopped part-way, finish it by re-running, or install an older release. |
+| [Hand Over Running Processes During a Binary Swap](./runbooks/RB-46-binary-swap-handover.md) | Hand running agent steps, MCP servers, dashboards and drains over to a replaced `orbit` binary, and check admission with `orbit update --contract` and `--preflight`. |
+| [Deploy a Release Mirror or Local Candidate and Reclaim Old Deployments](./runbooks/RB-47-mirror-and-candidate-deploys.md) | Install Orbit from a release mirror or a locally built candidate pinned to a source commit, then reclaim old deployments and backups with `orbit gc deployments`. |
+| [Review Migrations and Recover Version Ledgers](./runbooks/RB-48-version-ledgers-and-migrations.md) | Understand the layout, store-schema and task registry version ledgers, recover a task registry marked version 6, and review or apply pending migrations with `orbit migrate`. |
+| [Run an Older Binary Against a Newer Workspace](./runbooks/RB-49-older-binary-newer-workspace.md) | Decide what an older `orbit` binary may still read or write in a newer workspace, and what it refuses. |
+| [Read the Notes on Individual Schema Migrations](./runbooks/RB-50-schema-migration-notes.md) | Look up what each store schema migration, the lexical search migration and the context creation grants change, and what that means for older binaries and rollback. |
 
 ### Develop and release
 

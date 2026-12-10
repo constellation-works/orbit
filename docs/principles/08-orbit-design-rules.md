@@ -63,7 +63,7 @@ The records rules come from STD-08 §R6–R8, relocated on its dissolution.
 - Toolchain extensions use workspace configuration or the
   [plugin design](../design/plugins/2_design.md).
 - The [state compatibility design](../design/state-compatibility/1_overview.md) and
-  [safe upgrade procedure](../runbooks/RB-20-upgrades.md#upgrade-admission-compatibility-generations)
+  [safe upgrade procedure](../runbooks/RB-45-upgrade-refusal-and-recovery.md#upgrade-admission-compatibility-generations)
   describe checks and refusal points for live clients.
 - The [activity/job design](../design/activity-job/2_design.md) documents activity outputs and
   durable job records; [task-pilot](../design/task-pilot/1_overview.md) is one structured-data

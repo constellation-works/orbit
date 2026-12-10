@@ -161,7 +161,7 @@ Workspace discovery, executable generation participation and update admission, h
 | `frictions/` | workspace friction tag taxonomy (`tags.yaml`) plus legacy friction import/rollback records | preserve customized taxonomy; keep legacy records until migration evidence is no longer needed |
 | `resources/` | workspace overrides for activities/jobs/executors/policies | authoritative |
 | `graph/`, `knowledge/graph/` | retired graph state left by older Orbit versions | non-authoritative; remove explicitly with `orbit doctor --remove-graph` |
-| `state/layout.version` | plain-text workspace layout version marker | regenerable marker (see [upgrades](./RB-20-upgrades.md)) |
+| `state/layout.version` | plain-text workspace layout version marker | regenerable marker (see [upgrades](./RB-48-version-ledgers-and-migrations.md#understand-the-version-ledgers)) |
 | `state/layout.lock` | advisory lock taken during layout upgrades | transient |
 | `state/semantic.db` | lexical task index (FTS5 chunks) | regenerable (`orbit search reindex`) |
 | `state/scoreboard/` | retired scoreboard counters left by older Orbit versions; nothing reads or writes them | non-authoritative; safe to delete |
@@ -188,7 +188,7 @@ Workspace discovery, executable generation participation and update admission, h
 | `state/logs/orbit.jsonl`, `state/logs/orbit-agent.jsonl` (+ rotated archives) | Operational and separately budgeted agent relay JSONL feeds | disposable |
 | `state/task-publication/` | private Git object/work-tree caches plus pending-push reconciliation records | regenerable after a cleanly recorded success; retain during push-success/local-record recovery |
 | `embed/` | retired search downloads | removable after stopping older binaries; see upgrades |
-| `bin/` | installed Orbit binary (when installed via `install.sh`), its `orbit.previous` rollback copy, and any older copies a deploy left | reinstallable; keep `orbit.previous` until the upgrade is verified, then `orbit gc deployments` removes older copies past its retention ([upgrades](./RB-20-upgrades.md#reclaim-old-deployments-and-backups)) |
+| `bin/` | installed Orbit binary (when installed via `install.sh`), its `orbit.previous` rollback copy, and any older copies a deploy left | reinstallable; keep `orbit.previous` until the upgrade is verified, then `orbit gc deployments` removes older copies past its retention ([upgrades](./RB-47-mirror-and-candidate-deploys.md#reclaim-old-deployments-and-backups)) |
 | `deployments/`, `orbit.db.bak*` | build directories and store copies left by deploys | disposable once the deploy is verified; `orbit gc deployments` keeps the newest and anything that built the installed or rollback executable |
 
 ### The store database

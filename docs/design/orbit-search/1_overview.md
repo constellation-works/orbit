@@ -71,7 +71,7 @@ The index retains `semantic.db` for persisted-path compatibility. The first
 writable open migrates earlier FTS layouts and removes the obsolete `embeddings`
 and `id_allocations` tables; vacuum runs when either existed. Read-only runtimes can search an
 existing index, while an unavailable index uses the bundle substring fallback.
-See [upgrade guidance](../../runbooks/RB-20-upgrades.md#lexical-search-migration).
+See [upgrade guidance](../../runbooks/RB-50-schema-migration-notes.md#lexical-search-migration).
 
 The public query mode is lexical. There is no inference backend, download,
 background worker, or separate executable. Friction retrieval is unchanged.
