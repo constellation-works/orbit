@@ -1,16 +1,30 @@
 ---
 type: context
-summary: "Settings for this machine: its identity, dashboard, MCP roles, capability labels, GitHub quota and worker containment."
+summary: "Settings for this machine: its identity, dashboard access, MCP roles, capability labels, worker containment, forecast admission and GitHub API quota."
 created_date: 2026-11-27
+reader: "someone setting up or changing Orbit's machine-wide settings on one host"
+question: "what machine settings can I set on this host, and what does each key do?"
 ---
 
 # Machine configuration
 
-Settings for this machine: its identity, dashboard, MCP roles, capability labels, GitHub quota and worker containment.
+This page lists the global-only `[machine]` settings for one Orbit host, for someone setting up its identity, dashboard access, MCP roles, capability labels, worker containment, forecast admission or GitHub API quota. Every key here lives in `~/.orbit/config.toml` and is edited with `orbit config set --global`.
 
-## `[machine]` — who this machine is
+**On this page**
 
-Global-only. `orbit init` writes the identity keys once.
+- [Set this machine's identity](#set-this-machines-identity)
+- [Expose the dashboard over Tailscale Serve](#expose-the-dashboard-over-tailscale-serve)
+- [Choose MCP roles and toolsets](#choose-mcp-roles-and-toolsets)
+- [Declare capability labels for this machine](#declare-capability-labels-for-this-machine)
+- [Bound detached workers with worker containment](#bound-detached-workers-with-worker-containment)
+- [Admit work by host load forecast](#admit-work-by-host-load-forecast)
+- [Reserve host GitHub API quota](#reserve-host-github-api-quota)
+
+<a id="machine--who-this-machine-is"></a>
+
+## Set this machine's identity
+
+`orbit init` writes three identity keys once under `[machine]`. A *workspace* is a repository registered with Orbit, and this identity tags every task, run and workspace this host owns.
 
 ```toml
 [machine]
@@ -19,27 +33,52 @@ name        = "example-host"
 task_prefix = "ORB"
 ```
 
-| Key | Default | Settable | What it is |
+| Key | Default | Settable | What it sets |
 |---|---|---|---|
-| `machine.id` | written by init | No | Opaque `hm_…` identity for run ownership, workspace ownership and federated routing. |
-| `machine.name` | written by init | Yes (`--global`) | Display label: `executed_on.machine_name` on new local and claimed runs, `run_context.machine_name` in pull admission, and dashboard execution labels (full id in the tooltip). |
-| `machine.task_prefix` | written by init | No | 2–5 uppercase ASCII letters for task IDs minted here; fixed for the life of the local task store. |
-| `machine.labels` | `[]` | Yes (`--global`) | Capability labels this machine carries for tasks that require them (`["gpu", "xcode"]`). Its OS (`linux`, `macos` or `windows`) is an implicit label. See [capability labels](#capability-labels-machinelabels-and-requires_labels). |
-| `machine.worker_containment` | `warn` | Yes | `warn` runs each detached Linux pipeline worker in a transient systemd user scope (`orbit-worker-<run_id>-<nonce>.scope`) when its availability check succeeds. If the check fails, it launches the worker in the caller's cgroup with a warning; if the check succeeds but the selected scoped launcher later fails, worker startup fails without an uncontained retry. On macOS it runs an in-worker watchdog instead, which stops a run past the memory or process limit without kernel enforcement. `strict` refuses any launch without kernel containment, including every macOS launch; `off` uses neither a scope nor a watchdog and logs a warning on Linux. A boolean still loads with a deprecation warning (`true` is `warn`, or `strict` beside `worker_containment_strict = true`; `false` is `off`). See [worker containment](#worker-containment). |
-| `machine.worker_memory_high` | `40%` | Yes | **Advanced.** Scope `MemoryHigh=` (throttle point): bytes with optional `K`/`M`/`G`/`T`, a percentage of physical RAM, or `infinity`. |
-| `machine.worker_memory_max` | `50%` | Yes | **Advanced.** Scope `MemoryMax=` (OOM point). Same grammar. |
-| `machine.worker_tasks_max` | `4096` | Yes | **Advanced.** Scope `TasksMax=` (processes plus threads), at least 1. The macOS watchdog counts processes only. |
-| `machine.worker_cpu_quota` | `0` (unset) | Yes | **Advanced.** Scope `CPUQuota=` as a percentage of one core (`400` = four cores); `0` sets no CPU limit. Linux only. |
-| `machine.mcp.toolsets` | `[]` | Yes (`--global`) | MCP toolsets `orbit mcp serve` and `orbit mcp listen` advertise beside the role, or beside the default surface without one (`notice`, `tasks-write`, `default`, `all`, …). A server's `--toolset` replaces it. See [MCP roles and toolsets](#mcp-roles-and-toolsets). |
-| `machine.github_quota.*` | `20` / `10` / `60` | Yes (`--global`) | The host's GitHub API quota reserves and refresh interval. See [`[machine.github_quota]`](#machinegithub_quota--the-hosts-github-api-quota). |
-| `machine.mcp.role` | unset | Yes (`--global`) | The MCP role `orbit mcp serve` and `orbit mcp listen` serve: `operator`, `manager`, `resident`, `agent` or `reader`. Unset serves the default surface. A server's `--role` replaces it. See [MCP roles and toolsets](#mcp-roles-and-toolsets). |
-| `machine.web.trusted_hosts` | `[]` | Yes (`--global`) | **Advanced.** DNS names, besides loopback, that `orbit web serve` admits as `Host`: lowercase, no scheme or port, not an IP address or `localhost`. A request through one needs a listed `Tailscale-User-Login`. Read at startup. See [Dashboard over Tailscale Serve](#dashboard-over-tailscale-serve). |
-| `machine.web.trusted_logins` | `[]` | Yes (`--global`) | **Advanced.** Tailscale login names admitted through a trusted host, matched exactly. Required when `machine.web.trusted_hosts` is set: `orbit web serve` refuses to start without it. |
-| `machine.web.public_url` | unset | Yes (`--global`) | HTTP or HTTPS origin readers can use to open this machine's dashboard links. Set an origin reachable from the reader, with no path, query or fragment. The Claude Code mod reads it at session start and falls back to `http://localhost:7878` when unset. See [Set the public dashboard address](https://orbit-cli.com/how-to/dashboard/access/#set-the-public-dashboard-address). |
+| `machine.id` | Written by init | No | Opaque `hm_…` ID for run ownership, workspace ownership and federated routing |
+| `machine.name` | Written by init | Yes (`--global`) | Display name in run records, pull admission and dashboard labels (tooltip shows full ID) |
+| `machine.task_prefix` | Written by init | No | Two to five uppercase ASCII letters for task IDs minted here; fixed for store lifetime |
 
-### Dashboard over Tailscale Serve
+`machine.name` populates `executed_on.machine_name` on new local and claimed runs, `run_context.machine_name` in pull admission, and execution labels in the dashboard.
 
-The dashboard has no login and binds loopback only. Tailscale Serve can front it on the tailnet, with the tailnet identity as the login:
+### Identity rules and `orbit init`
+
+| Case | What Orbit does |
+|---|---|
+| `orbit config set` on `machine.id` or `machine.task_prefix` | Refuses the edit; changing either would orphan or renumber minted records |
+| `orbit init` after tasks exist under another prefix | Fails before writing anything; pre-init tasks used `ORB`, so run `orbit init` first |
+| Incomplete or conflicting `[machine]` hand edits | Fails closed; never falls back to the hostname |
+| Plain `orbit init` with an existing identity | Keeps the existing identity |
+| `orbit init --force` | Deletes the global root, creates a new ID, and prompts for name and prefix |
+
+A hand-edited `[machine]` table fails closed if an identity key is missing, if `task_prefix` contradicts the local task allocator, or if `id` contradicts a workspace record naming this machine as owner.
+
+`orbit init --force` deletes the global root, including machine identity and executor sandbox settings, before seeding defaults. Non-interactively, pass both `--machine-name` and `--task-prefix`. Missing or invalid flags are rejected before anything is deleted.
+
+### Migrate a legacy `host.toml`
+
+If `~/.orbit/host.toml` is the only identity source, Orbit refuses it by name. Migrate it by hand:
+
+1. Copy `machine_id` as `machine.id`, `host_id` as `machine.name`, and `task_prefix` as `machine.task_prefix` into `~/.orbit/config.toml`.
+2. Delete `~/.orbit/host.toml`.
+
+When `[machine]` already exists in `~/.orbit/config.toml`, Orbit ignores a leftover `host.toml`.
+
+<a id="dashboard-over-tailscale-serve"></a>
+
+## Expose the dashboard over Tailscale Serve
+
+The dashboard (`orbit web serve`) has no built-in login and binds loopback only. Tailscale Serve can front it on your tailnet using your tailnet identity as the login.
+
+| Key | Default | Tier | What it sets |
+|---|---|---|---|
+| `machine.web.trusted_hosts` | `[]` | Advanced | Non-loopback DNS names admitted as `Host`, read at startup |
+| `machine.web.trusted_logins` | `[]` | Advanced | Tailscale login names admitted through trusted hosts; required when `trusted_hosts` is set |
+| `machine.web.public_url` | Unset | Standard | HTTP or HTTPS origin for dashboard links, with no path, query or fragment |
+
+Each `machine.web.trusted_hosts` entry must be a lowercase DNS name without a scheme or port, and cannot be an IP address or `localhost`. `machine.web.trusted_logins` matches exact login names, and `orbit web serve` refuses to start if `trusted_hosts` is set without it.
+
+Set `machine.web.public_url` to an origin reachable from the reader. The Claude Code mod reads it at session start and falls back to `http://localhost:7878` when unset. See [Set the public dashboard address](https://orbit-cli.com/how-to/dashboard/access/#set-the-public-dashboard-address).
 
 ```sh
 tailscale serve --bg 7878     # https://<node>.<tailnet>.ts.net → 127.0.0.1:7878, tailnet only
@@ -49,237 +88,71 @@ orbit config set --global machine.web.public_url 'https://<node>.<tailnet>.ts.ne
 # restart orbit web serve
 ```
 
-- A request whose `Host` is a trusted host (no port, or `:443`) is admitted only with exactly one `Tailscale-User-Login` header listed in `trusted_logins`. When it carries `Origin`, or its method is `POST`, `PUT`, `PATCH` or `DELETE`, `Origin` must be exactly `https://<that host>`. A browser `Sec-Fetch-Site` other than `same-origin` or `none` is refused across API, `/healthz`, shell and embedded asset requests; loopback enforces `Sec-Fetch-Site` only on `/api` and `/healthz`, keeping loopback shell and asset navigation exempt. Anything else answers 403 `cross-origin requests not allowed`.
-- Serve strips client-supplied `Tailscale-User-*` headers and sets them for tailnet users. Funnel and tagged-device requests carry none, so they are refused. The check holds only because the dashboard stays loopback-bound: any local process can send the header, the same trust loopback requests already get.
-- Loopback requests are unchanged and ignore the header. Operator capability still comes only from `orbit web serve --operator`; a trusted login gets whatever that server grants.
-- **Observe › Fleet › Remote access** (`GET /api/remote-access`) shows the policy the server started with, whether the saved keys differ from it (restart required once the saved pair is valid), the saved keys and the saved-policy error when the saved pair is invalid, what `tailscale serve status` routes to this listener (the port, and for an explicit `127.0.0.1` or `[::1]` target the same loopback family), and warnings when Serve sends an untrusted name here, a trusted name is not served, or Funnel is on. A saved host list without a login cannot start the dashboard, so the endpoint keeps `restart_required` false and reports `configured_policy_error`: add a login in Settings › Machine before restarting instead of restarting immediately. It lists devices seen through a trusted host (Serve's `X-Forwarded-For`, named by `tailscale whois`) with open streams and requests in the last 15 minutes, and refusals in the last 24 hours by reason. Requests are counted per second and refusals per minute, and a count stays until its second or minute has wholly left the window, so none drops early and none outlasts its window by more than a minute. A device is active while it has a request in the window or an open stream. These counts are kept in memory since the server started; loopback requests are not counted. Settings › Machine groups the two keys under **Remote access**.
+### Request checks on trusted hosts
 
-### MCP roles and toolsets
+Any request that fails these checks receives HTTP 403 with `cross-origin requests not allowed`:
 
-Every tool belongs to exactly one MCP toolset (`orbit tool list` shows it), and a role is a named set of toolsets defined in one place (`McpRole` in `orbit-types`). `orbit mcp serve --role <role>` serves the role's toolsets plus the always-on `core` (workspace discovery); `--toolset` or `machine.mcp.toolsets` add to it. Without a role or extra toolsets, the core profile advertises task and artifact operations, friction, search, attention and workspace discovery. `orbit mcp serve --operator` selects the operator profile and operator authority (`tasks-read`, `tasks-write`, `task-repair`, `decisions`, `runs`, `dispatch`, `routines`, `search`, `exec`, `plugins`, plus the one tool `orbit.resident.control` from `resident`, so an operator session can pause, resume, stop or wake a mandate; the rarely used `automation`, `codebase`, `pipelines`, `task-triage` and `ui` toolsets are opt-in via `--toolset` or `machine.mcp.toolsets`); an explicit `--role` can narrow the profile. Managed workers use core plus explicit activity allowlist tools and admitted required or granted tools, independent of host configuration. `orbit mcp init --operator` registers the matching operator launch. A role limits only what MCP lists and dispatches; it never grants authority, so operator-only tools still need operator capability under any role. A call outside the role is refused `toolset_not_enabled`, naming the toolset, the role and the roles that include it. `--mode remote` forwards `--role` to the destination; `--mode federated` applies the role to every destination at the mux. `orbit tool list --role <role>` reports a role's tool count and approximate token size; `crates/orbit-mcp/tests/boundary/mcp_role_budgets.json` holds each role's size budget, and a test fails when a role exceeds it. Design: [federated MCP §roles](../design/federated-mcp/specs/mcp-roles.md).
+- **Host and login.** A trusted `Host` (no port, or `:443`) requires exactly one `Tailscale-User-Login` header listed in `machine.web.trusted_logins`.
+- **Origin.** If `Origin` is sent, or the method is `POST`, `PUT`, `PATCH` or `DELETE`, `Origin` must be exactly `https://<that host>`.
+- **Fetch metadata.** On a trusted host, `Sec-Fetch-Site` other than `same-origin` or `none` is refused on API, `/healthz`, shell and embedded asset requests.
+- **Loopback exemption.** Loopback enforces `Sec-Fetch-Site` only on `/api` and `/healthz`, leaving shell and asset navigation exempt.
 
-The bound local `tools/list` response is budgeted at 32,000 bytes for the agent role, 29,000 for the manager role, and 80,000 for `--toolset all --operator`. The regression test measures the compact JSON response, including its envelope, with the standard workspace fixture.
+Tailscale Serve strips client-supplied `Tailscale-User-*` headers and sets them for tailnet users. Funnel and tagged-device requests carry none and are refused.
 
-### `[machine.auto_concurrency]` — host forecast admission
+This check holds only because the dashboard stays loopback-bound. Any local process can send the header, matching the trust loopback already grants. Loopback requests are unchanged and ignore the header. Operator capability still comes only from `orbit web serve --operator`; a trusted login gets whatever that server grants.
 
-Global-only host thresholds for forecast-based delivery admission in local
-and pull drains. `off`, the default, leaves admission unchanged. `shadow`
-makes each local drain pass record in `drain_last_pass.admission_forecast`
-what gap fit would admit, while it admits as `off` and reserves nothing.
-`enforce` admits local candidates whose profile fits under the forecast
-within `admit_cpu_percent` and the fixed 75% memory limit, after the drain's
-ceiling, the resource throttle and the conflict checks. While the forecast
-holds no running delivery or reservation, the first candidate is admitted
-even when it does not fit, so work larger than the thresholds still runs on
-an idle host; its admission records the miss as `idle_host`.
+### Inspect remote access in the dashboard
 
-For one local drain, `orbit run auto --auto-concurrency off|shadow|enforce`
-overrides only its forecast mode. Omission follows the configured host mode on
-each admission pass, including on pull drains. Explicit overrides and their
-`input.auto_concurrency_source = "explicit"` provenance survive restart and
-resume; configured drains retain `"configured"` provenance and follow host edits.
+**Observe › Fleet › Remote access** (`GET /api/remote-access`) reports the live policy, Serve status, active devices and recent refusals.
 
-Local and pull drains refresh `[machine.auto_concurrency]` and the effective
-`workflow.provider_limit_*` policy at the start of each admission pass. Global
-and workspace `config.toml` mtimes cache resolution; unchanged files are not
-parsed again. Host settings remain global-only, while provider policy retains
-normal workspace-over-global precedence. A parse or validation error logs a
-warning and keeps both previous policies until a later valid edit. Running
-leaves continue; no drain restart is needed.
+- **Policy state.** Shows the policy the server started with, the saved keys, any saved-policy error, and whether a restart is required once the saved pair is valid.
+- **Invalid saved pair.** A saved host list without a login cannot start the dashboard, so `restart_required` stays `false` and `configured_policy_error` is reported. Add a login in **Settings › Machine** before restarting.
+- **Tailscale Serve check.** Shows what `tailscale serve status` routes to this listener's port (and matching loopback family for `127.0.0.1` or `[::1]`). Warns if Serve sends an untrusted name here, a trusted name is not served, or Funnel is on.
+- **Devices and refusals.** Lists devices seen through trusted hosts (from `X-Forwarded-For`, named by `tailscale whois`), open streams, requests in the last 15 minutes, and refusals in the last 24 hours by reason.
 
-The dashboard's **Auto-concurrency mode** control offers **Inherit host**,
-**Off**, **Shadow** and **Enforce** in an operator session. MCP
-`orbit.workflow` action `auto` accepts `auto_concurrency` on `mode: start`; HTTP
-`POST /api/workflows/auto` accepts the same field. Start receipts carry an
-`auto_concurrency` object with `mode`, `source` and current `configured_mode`,
-with explicit overrides read from durable run input. Live drain views and
-readiness resolve inherited mode from the current last-known-good host policy.
-CLI/MCP/HTTP historical run projections retain the submitted mode under `run`
-in CLI and HTTP detail JSON. Unknown values, non-string modes and settings on stop or
-resize are refused before effects. CLI `--stop` and `--pull` conflict with
-`--auto-concurrency`: pull overrides are unsupported, and pull drains
-continue using their executor host configuration.
+Requests are counted per second and refusals per minute. Each bucket stays counted until its second or minute has wholly left the window, so no event drops early or outlasts its window by more than one minute.
 
-CLI submissions report the captured mode in a separate text line and the
-`auto_concurrency` JSON field; submission warnings and notes keep their
-existing meanings. HTTP stop requests require operator authority even when
-their bodies are malformed; authorized incompatible requests are refused
-without stopping admissions.
+A device counts as active while it has a request in the 15-minute window or an open stream. Counts live in memory since server start, and loopback requests are not counted. **Settings › Machine** groups all three `machine.web.*` keys under **Remote access**.
 
-For a pull drain (`orbit run auto --pull`), under `enforce` each
-`orbit.task.pull` request names the work this host's load forecast has room
-for, the owner grants only a task inside it, and the drain requests nothing
-while nothing fits (`forecast_no_headroom`). On an idle host every kind of
-work fits, as in a local drain. A recurring `auto-task:` template this host
-has a profile of is judged by that profile. A template it has no profile of
-yet is judged by the template's base class (`no-diff` when its task carries
-`no-diff-expected`, otherwise `change`), through the profile fallback chain
-its claim is reserved by, so the host can claim a template before it has
-ever run one. `shadow` records that list on
-the drain as `pull_admission_fit` and requests as with `off`. A host without
-resource profiles requests as with `off`. Claims are reserved before the
-next request is forecast. `min_profile_deliveries`, the fixed 50-delivery
-profile window and the fixed 120-minute horizon cap also shape the resource
-profiles `orbit run profiles` reports. See [auto-concurrency §6](../design/auto-concurrency/2_design.md#6-pull-drains).
+<a id="mcp-roles-and-toolsets"></a>
 
-```toml
-[machine.auto_concurrency]
-mode = "off"
-admit_cpu_percent = 90
-min_profile_deliveries = 10
-```
+## Choose MCP roles and toolsets
 
-| Key | Default | What it is |
+An MCP server (`orbit mcp serve` or `orbit mcp listen`) exposes Orbit tools to agents and editors. Every tool belongs to exactly one *toolset* (`orbit tool list` shows it), and a *role* is a named set of toolsets defined in `McpRole` in `orbit-types`.
+
+| Key | Default | What it sets |
 |---|---|---|
-| `machine.auto_concurrency.mode` | `off` | One of `off`, `shadow` or `enforce`. |
-| `machine.auto_concurrency.admit_cpu_percent` | `90` | Forecast CPU **utilization** as a percentage of host cores; valid range `1..=100`. |
-| `machine.auto_concurrency.min_profile_deliveries` | `10` deliveries | Minimum samples before using a profile key rather than falling back along the profile chain; at most the 50-delivery profile window. |
+| `machine.mcp.role` | Unset | Role served by `orbit mcp serve` and `listen`: `operator`, `manager`, `resident`, `agent` or `reader` |
+| `machine.mcp.toolsets` | `[]` | Extra toolsets advertised beside the role or default surface (`notice`, `tasks-write`, `default`, `all`, …) |
 
-The rest is fixed [ORB-22808]. Forecast **non-reclaimable memory** is admitted up to 75% of host
-memory, strictly below the global `workflow.resource_throttle.memory_high_percent`. A profile key
-keeps its 50 most recent completed deliveries, and a candidate's forecast horizon is at most 120
-minutes. Starvation guard: once the first candidate gap fit judges has failed for longer than 30
-minutes, a drain admits nothing behind it until it fits, or until the host holds no running
-delivery or reservation, when it is admitted. Stuck head: once a protected head's miss has not
-improved (another resource, a later minute, or at least one percentage point less) over 20
-consecutive passes, an `enforce` drain files one friction naming the head, its profile source and
-key, the miss and the baseline, and `orbit run show` and `orbit run readiness` print a
-`Stuck head:` line while it remains in the current live pass. Retained forecasts do not show this
-present-tense line. Admission is unchanged. `admit_memory_percent`, `profile_window`,
-`horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes` are now ordinary unknown settings
-([validation and errors](15-validation.md#validation-and-errors)).
+A server's `--role` replaces `machine.mcp.role`, and `--toolset` replaces `machine.mcp.toolsets`.
 
-**Observing admission.** `orbit run show <drain>` renders an `Admission:`
-line from `pipeline_state.drain_last_pass.admission_forecast`: skipped
-candidate titles, the failing resource, percentage and minute, and a protected
-queue head's starvation guard, followed by a `Stuck head:` line naming its
-miss, profile and baseline while that head is stuck in the current live pass.
-The present-tense line is omitted when a finished drain or a no-forecast pass
-shows retained history. Shadow decisions are labelled as hypothetical; they do
-not hold admissions. With no block (off mode or an older drain), no line
-appears. JSON preserves the complete recorded block, including the profile
-source (`crew`, `exact`, `without_complexity`, `base_class`,
-`heaviest_of_class`, `heaviest_on_host`, or `none`).
+### How roles, toolsets and authority combine
 
-`orbit run readiness` shows the same last-pass snapshot, CPU and memory peaks,
-and headroom in percentage points below the **current** configured admission
-limits. JSON adds `capacity.admission_forecast`, with the recorded fields,
-`task_titles`, `task_statuses` (the current status of each named task,
-including one the admission population no longer lists because it is `done`),
-`headroom` (`cpu_percent`, `memory_percent`,
-`admit_cpu_percent`, `admit_memory_percent`), and the drain that recorded it
-(`drain_run_id`, with `drain_live` false once that drain has ended). An unknown
-host capacity has unknown headroom; negative headroom means the peak exceeds
-the limit. Text names each task as `ORB-12 "title"` and prints memory in GiB.
-A pass that builds a forecast also retains it in
-`pipeline_state.drain_last_forecast`; readiness exposes the same observation
-as `capacity.last_admission_forecast`, with titles, current statuses and
-current-limit headroom.
-When later passes build none, both commands say so and show the retained
-forecast as `Last forecast <time> (<age> ago, from drain <run id>)`, with its
-admitted and skipped candidates, and its peaks as `Last forecast peak:`. A
-finished drain's last pass is labelled the same way, adding `which has ended`,
-and readiness adds `no drain is live` when neither a local nor a pull drain
-is running. These historical decisions never change current task eligibility.
-The current-pass keys keep their meaning; the retained forecast survives idle
-passes and terminalization until another built forecast replaces it.
+- **Core and defaults.** `orbit mcp serve --role <role>` serves the role's toolsets plus always-on `core` (workspace discovery). Without a role or extra toolsets, the default surface advertises task and artifact operations, friction, search, attention and workspace discovery.
+- **Operator profile.** `orbit mcp serve --operator` selects operator authority and the operator profile: `tasks-read`, `tasks-write`, `task-repair`, `decisions`, `runs`, `dispatch`, `routines`, `search`, `exec`, `plugins`, plus `orbit.resident.control` from `resident` (to pause, resume, stop or wake a mandate).
+- **Opt-in operator toolsets.** The rarely used `automation`, `codebase`, `pipelines`, `task-triage` and `ui` toolsets are opt-in via `--toolset` or `machine.mcp.toolsets`. An explicit `--role` can narrow the profile, and `orbit mcp init --operator` registers the matching launch.
+- **Managed workers.** A detached pipeline worker uses `core` plus its activity allowlist and admitted required or granted tools, ignoring host MCP settings.
+- **Visibility vs authority.** A role limits only what MCP lists and dispatches; it never grants authority. Operator-only tools still need operator capability under any role.
+- **Refusals and forwarding.** Calling a tool outside the role fails with `toolset_not_enabled`, naming the toolset, the role and the roles that include it. `--mode remote` forwards `--role` to the destination; `--mode federated` applies it to every destination at the mux.
 
-Each candidate the pass judged carries `tasks[].admission_forecast`, including
-its profile source, mode, forecast time, and `decision` (`admitted` or
-`skipped`); skipped candidates also carry the recorded resource, minute,
-percentage and detail. An enforce skip from a live, open drain reports
-`gap_fit` when no current hold takes precedence. A finished drain
-shows its historical decisions without changing current eligibility. A shadow skip explains what would wait without changing
-eligibility. These are recorded observations, not a fresh fit or a reservation:
-`forecast_at` dates them, and the next pass or changed configuration can change
-the answer. Without a recorded forecast, the readiness response is unchanged.
-The recorded block also carries `series`: the forecast's CPU and memory over
-its first hour as percentages of the host, one point per `bucket_minutes` (5)
-from minute 0 to +60m, each the highest minute of its bucket, so the highest
-point equals the peak whenever the peak is within the hour. It is absent when
-the host could not be measured and in records written before it was kept.
-The dashboard Tasks-dock Drain card shows the same snapshot as compact peak meters against the admit thresholds, with forecast time and mode; timing, amount and headroom stay in each peak row's tooltip and accessible text, while the first-hour sparkline is hidden in the dock and the meter is shown whether or not `series` is recorded. A live built forecast is shown as **Forecast** with its current-pass decisions in present tense (`Admitted`, `Held`, `Starvation guard protects`; shadow `Would admit` and `Would hold`, labelled hypothetical). A built forecast whose drain has ended is shown as **Last forecast** history, even when it remains under `capacity.admission_forecast` and is also present in `capacity.last_admission_forecast`. That retained block shows only the forecast time, mode and peaks, plus the conditional window-ended note below; it lists no decisions, no per-task statuses and no shadow verbs. When that drain has ended with a zero shared-occupancy count (`capacity.active_leaf_runs`) the block shows no window-ended note. A positive count, such as an independent delivery holding a slot, says `window ended · other work running`; an unknown count says only `window ended`. A live or winding-down drain never shows the ended line. A pass with no current decisions and no retained history says `no forecast this pass`; when a retained forecast exists and the current pass decided nothing, the retained **Last forecast** block stands alone with no heading, while current-pass decisions, when present, are shown under a `no forecast this pass` heading above the retained block. The persisted `task_statuses` and `series` fields described above still exist on the recorded block even though the retained dock summary does not list them.
+### Check MCP tool surface size and budgets
 
-`orbit run profiles --accuracy` checks the forecast itself. Each local drain
-pass under `shadow` or `enforce` that built a forecast records it at +5, +10,
-+20 and +30 minutes, counting what the pass admitted, with its decisions;
-`off` records nothing. The report pairs each point with the host's measured
-minute and shows, per offset and for CPU and memory, the mean error
-(forecast minus measured), how often the forecast was under, and the worst
-miss. Per drain it counts the tasks shadow would have held or added against
-what the drain admitted. Pull drains record each request's forecast, counting a
-returned claim using the same profile as its reservation. `PULL_REQUESTS` counts
-these forecasts, including requests enforce held; `PULL_SENT` counts requests
-sent to the owner, including idle responses and failed attempts.
-`PULL_WOULD_HOLD` counts shadow requests enforce would have held because no
-kind of work fit (`forecast_no_headroom`), even if no claim returned.
-`ENFORCE_ADMITTED` counts the distinct tasks local enforce passes admitted,
-`GAP_HELD` the distinct tasks gap fit held (`fit_skipped`), and `PULL_HELD`
-the enforce requests held because no work fit. Those three stay on enforce
-passes; the shadow columns stay on shadow passes. JSON adds
-`enforce_admitted`, `gap_held` (the task ids) and `pull_held` without
-changing the existing shadow fields.
-`--since <RFC3339>`, `--drain <RUN>` and `--mode shadow|enforce` intersect to
-select a cohort; without filters the report uses the newest 5000 forecasts
-of every drain and mode, whatever their age, and `--last <N>` the newest
-`N` (alone or with the other selectors). Both output formats identify that selection and report
-time. Only fully ended target minutes with measurements form error pairs.
-`pending` counts future/incomplete minutes, even with a partial measured row;
-`missing` counts ended minutes with no row. `missing` splits into `unsampled`
-(no delivery run was live in that minute, so an idle drain had nothing to
-pair with), `partial` (a delivery overlapped the minute but none was running
-for all of it; the sampler records only a minute a worker saw whole, so the
-minute a delivery starts or finishes in is not a defect) and `gap` (a
-delivery was running for the whole minute but wrote no host row). The
-compatible `unmeasured` count is pending plus missing. `--json` adds the raw pairs and effective selection. A selected
-drain/time range does not attest source, build-budget or threshold settings:
-those are not stored in forecast rows. Per-task profiles remain a separate
-population whose sparsity and spread still limit confidence. See the
-[operator runbook](../runbooks/RB-09-forecast-accuracy.md). Records older than 30
-days are pruned by `orbit gc runs --confirm`, except the newest 10,000 forecasts with
-the host minutes they pair with, and each workspace, work class and complexity's
-newest 200 deliveries. See
-[auto-concurrency §8.1](../design/auto-concurrency/2_design.md#81-the-accuracy-report).
+`orbit tool list --role <role>` reports a role's tool count and approximate token size. `crates/orbit-mcp/tests/boundary/mcp_role_budgets.json` holds each role's budget, and a test fails when a role exceeds it. See [federated MCP §roles](../design/federated-mcp/specs/mcp-roles.md).
 
-Each drain also counts why its admission passes admitted nothing, in
-`pipeline_state.drain_pass_counters`: every pass is one of `admitted`,
-`failed`, `held`, `throttle`, `no_candidate`, `ceiling_full`, `gap_fit_held`
-or `deferred`, with held passes split by reason, throttled passes by
-resource, and the reasons tasks waited. A carried pull request or claim
-waiting to reacquire forecast capacity counts as `gap_fit_held`, including
-a request whose reservation expired; `admissions_stopped` requires an
-observed operator stop or cancel during the pass. `orbit run show <drain>`
-prints them as an `Admission passes:` line, and `orbit run profiles --accuracy` gives each
-drain's limiter shares (`limiters` in `--json`). The counters survive resume
-([auto-concurrency §7](../design/auto-concurrency/2_design.md#7-surfaces-and-configuration)).
+The bound local `tools/list` response also has compact JSON byte budgets (including its envelope, measured on the standard workspace fixture):
 
-CPU utilization is bounded at 100% and is not compared with the resource
-throttle's CPU percentage. The auto-concurrency memory forecast and the
-resource throttle's memory percentage both measure non-reclaimable memory.
+| Surface | Byte budget |
+|---|---|
+| `agent` role | 32,000 bytes |
+| `manager` role | 29,000 bytes |
+| `--toolset all --operator` | 80,000 bytes |
 
-- `orbit config set` refuses `machine.id` and `machine.task_prefix`: changing either would orphan or renumber records minted under it.
-- `orbit init` refuses to create an identity once the task store has minted ids under another prefix (tasks created before `orbit init` use the historical `ORB`). It fails before writing anything; run `orbit init` before creating tasks.
-- Hand edits fail closed: a `[machine]` table missing an identity key, a `task_prefix` that contradicts the local task allocator, or an `id` that contradicts a workspace record naming this machine as owner is refused. Nothing falls back to the hostname.
-- A legacy `~/.orbit/host.toml` left as the only identity source is refused by name: copy `machine_id` as `[machine] id`, `host_id` as `machine.name` and `task_prefix` as `machine.task_prefix` into `~/.orbit/config.toml` by hand, then delete `host.toml`. When `[machine]` already exists, a leftover `host.toml` is ignored.
-- `orbit init --force` deletes the global root, machine identity and executor sandbox settings included, before seeding defaults, so it creates a new machine ID and prompts for name and prefix. Non-interactively, pass both `--machine-name` and `--task-prefix`; missing or invalid flags are rejected before anything is deleted. Plain `orbit init` keeps an existing identity.
+<a id="capability-labels-machinelabels-and-requires_labels"></a>
 
-### Worker containment
+## Declare capability labels for this machine
 
-- When Linux's systemd-scope availability check fails under `warn` (for example, without a user manager in a container), workers run in the caller's cgroup and each Linux Orbit process logs one warning. A successful check selects the scoped launcher; if that launcher later fails, worker startup fails without retrying uncontained. With `worker_containment = "off"`, workers run in the caller's cgroup by configuration and each Linux Orbit process logs one warning. macOS uses a watchdog in each running worker under `warn`: once per second it sums `phys_footprint` across the tracked process tree and its owned sessions, and counts processes (not threads). Above `machine.worker_memory_max` or `machine.worker_tasks_max`, it records a bounded snapshot of the eight largest consumers (command, PID/start key, memory and CPU rate), sends descendants SIGTERM, then SIGKILL after one second, records the run as failed, and terminates the worker last. The watchdog survives the submitting CLI exiting. `off` disables it. Memory percentages resolve against physical RAM; `infinity` disables only the memory ceiling. The five-second profile sampling cadence stays unchanged.
-- `strict` retains its kernel-enforced meaning and refuses macOS watchdog launches. It starts no uncontained worker: the run reports why and how to enable a user manager or turn strict mode off, with error code `worker_containment_unavailable` (also in CLI JSON errors). The deprecated `worker_containment_strict = true` reads as `strict`, and fails config load beside `worker_containment = false`. `--strict-worker-containment` on `orbit run ship` or `orbit run auto` turns it on for one invocation; the auto coordinator passes it to leaf workers as `ORBIT_WORKER_CONTAINMENT_STRICT`.
-- macOS `orbit doctor` and submission notes report **watchdog**, never kernel containment. It does not implement `worker_memory_high` throttling or `worker_cpu_quota`. One-second polling reduces overshoot compared with the five-second telemetry interval but cannot prevent fast allocations between checks. A daemon that calls `setsid` after leaving the tracked tree, an unseen short-lived session, and descendants of an escaped process are not found. Unreadable snapshots skip a check; the watchdog cannot survive its own worker being killed or a host failure. It is a best-effort watchdog, not a kernel security boundary.
-- Every Linux worker, contained or not, starts with an `oom_score_adj` of at least 500, inherited by everything it runs, so a host-wide OOM kills a worker before the user systemd manager (100) or the drain that launched it. It is not configurable; scope units take no `OOMScoreAdjust=`, so the worker sets it on itself before `systemd-run` execs it.
-- `machine.worker_cpu_quota` adds `CPUQuota=` to each scope, so one run cannot take every core. Only an unsigned integer loads, with no upper bound. `orbit doctor`'s `worker-containment` row reads `info` while it is unset and `ok` once it is set. systemd enforces it only where the user manager delegates the cpu controller; elsewhere the property is accepted and not enforced.
-- A Linux script step's own `orbit-script-*` scope takes the same `machine.worker_*` limits. `orbit script grant --memory-max`, `--tasks-max` and `--cpu-quota` narrow them for that script: each grant value applies only where it is lower than the machine value, and a grant CPU quota applies even while `machine.worker_cpu_quota` is unset.
-- A macOS watchdog breach names top-consuming child commands and memory bytes in `orbit run show`. The same snapshot is kept with the run as resource evidence, one bounded record per run until that run is deleted, and survives worker termination; `orbit run show --json` returns it under `worker_resource_limit`.
-- A run that fails after hitting a worker limit carries error code `worker_resource_limit` in `orbit run show`. A run interrupted because its worker vanished names the worker's exit and scope evidence instead ([stuck job runs › How the worker ended](../runbooks/RB-25-orphaned-and-stuck-runs.md#how-the-worker-ended)). A run the host manager stopped (a terminating signal whose recorded sender is `systemd`, with no memory or task-limit breach) is `held` with `operator_stopped` and is not a failure. Inspecting scopes: [operational logs › Worker Resource Containment](../../crates/orbit-core/assets/skills/orbit-setup/references/operational-logs-containment.md#worker-resource-containment).
-- Admitted names reach the contained worker through its environment, not the `systemd-run` command line. Orbit passes each name as `--setenv=NAME` with no value. systemd (211 and later, including 259) copies the value from the wrapper process, which already holds the allow-listed environment. That includes pass-listed provider credentials and clock-file defaults. A toolchain `PATH` override, an explicit removal, and the workspace allowlist are unchanged. Agent subprocesses still start from a cleared environment.
-
----
-
-## Capability labels: `machine.labels` and `requires_labels`
-
-A machine declares the capabilities it has as opaque labels, and a task names the ones it needs:
+A machine declares its capabilities as opaque labels in `machine.labels`, and tasks name the labels they need in `requires_labels`.
 
 ```toml
 # ~/.orbit/config.toml on the host with the GPU
@@ -292,49 +165,282 @@ orbit task add --title "Train the model" --requires-labels gpu,linux ...
 orbit task update <id> --requires-labels ""   # clears the requirement
 ```
 
-- A host carries its `machine.labels` plus its OS as an implicit label (`linux`, `macos` or `windows`). `orbit doctor` prints the effective set in its `host-labels` row. Orbit gives no other label a meaning, and does not detect labels.
-- Labels are trimmed and lowercased, and may use ASCII letters, digits, `-`, `_`, `.`, `:` and `/`, up to 64 bytes. A setting or task field with a blank or invalid label is refused.
-- A task's `requires_labels` (MCP `orbit.task.add` and `orbit.task.update`, CLI `--requires-labels`) is all-of: a host may start the task only when it carries every label. `os:` tags keep their any-of meaning, and both apply: a task tagged `os:macos` that requires `xcode` runs only on a macOS host labelled `xcode`.
-- **Write-time check.** Add and update refuse a requirement that no registered serving host carries together with the task's `os:` tags, naming the labels no host carries and every known label set, and write nothing. The known hosts are this host and every executor whose census row in this workspace was declared within the last seven days, which a pull-drain follower sends with each pull. A follower is known only once it has pulled from this workspace.
-- **Admission.** Owner-local drains, `orbit run ship` discovery and readiness withhold a task this host lacks a label for, with reason `host_labels_missing` and a detail naming the labels it lacks. An explicit ship refuses it. Owner pull admission checks the labels the follower declares in its pull request, and the follower's idle pass records the same reason. A task that is already running is not moved.
-- **Grants pin ownership.** Any non-empty `granted_tools` restricts execution to the task's owner host, including grants for tools outside coordination. Pull admission withholds the task from every follower and names the granted tools. Required labels still apply to the owner: if it lacks a label, admission and placement waits name both the grant and the label gap, even while a labelled follower is pulling. Labels never move ownership or override the grant. An operator resolves the conflict by dropping the grant, dropping a required label, or moving the task's ownership. Grants do not extend the closed claimed-owner tool bridge.
-- **Named wait.** While no live host carries the labels (this host, or a follower whose census row is live), task show (`Placement:`, JSON `placement_wait`), task list and `orbit run readiness` name the wait, for example ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``. The task stays in `backlog`.
-- **Crew draws.** A creation-time complexity draw for a labelled task narrows the task's OS requirement to the OSes of the known hosts that carry its labels, so it does not draw a crew whose executor `host_os` excludes every such host.
-- **Mixed versions.** The pull request's `labels` field is part of the distributed-drain protocol fingerprint, so a follower and owner on releases with and without label support refuse each other's admission as protocol skew rather than ignoring the field. Upgrade the hosts in lockstep.
+| Key | Default | What it sets |
+|---|---|---|
+| `machine.labels` | `[]` | Capability labels this machine carries for tasks that require them |
 
-A workspace can require capabilities for every task carrying a tag:
+A host carries its `machine.labels` plus its OS (`linux`, `macos` or `windows`) as an implicit label. `orbit doctor` prints the effective set in its `host-labels` row. Orbit gives no other label a meaning and does not auto-detect labels.
+
+Labels are trimmed and lowercased. They may use ASCII letters, digits, `-`, `_`, `.`, `:` and `/`, up to 64 bytes. Any blank or invalid label in config or a task field is refused.
+
+### How required labels filter placement
+
+*Admission* is when a drain (`orbit run auto`) or `orbit run ship` takes a task and starts a run. In a distributed drain, the *owner* holds the task store and a *follower* pulls tasks from it. A *crew* is a named provider and model; see [Crews and crew selection](06-crews.md).
+
+| Rule | How it works |
+|---|---|
+| Matching | `requires_labels` (`--requires-labels`, MCP `orbit.task.add` and `orbit.task.update`) is all-of; `os:` tags stay any-of, and both apply |
+| Write-time check | Add and update refuse labels no known serving host carries alongside `os:` tags, writing nothing |
+| Local admission | Owner drains, `orbit run ship` discovery and readiness withhold missing-label tasks with `host_labels_missing`; explicit ship refuses |
+| Pull admission | Owner checks labels in the follower's pull request; follower's idle pass records `host_labels_missing`; running tasks are not moved |
+| Named waits | While no live host matches, task show (`Placement:`, `placement_wait`), task list and readiness name the wait; task stays in `backlog` |
+| Crew draws | Creation-time complexity draws narrow the OS requirement to known hosts carrying the labels, avoiding unusable `host_os` crews |
+| Mixed versions | The pull request's `labels` field is part of the protocol fingerprint; mismatched hosts fail with protocol skew |
+
+For example, a task tagged `os:macos` that requires `xcode` runs only on a macOS host labelled `xcode`.
+
+**Known serving hosts.** The write-time check names the missing labels and every known label set. Known hosts are this host plus every executor whose census row in this workspace was declared within the last seven days. A pull-drain follower becomes known only after it pulls from this workspace.
+
+**Named wait example.** While no live host (this host or a follower with a live census row) carries `gpu`, Orbit reports ``waits for a host labelled `gpu` (requires_labels): no registered serving host carries them``.
+
+**Grants pin ownership.** Any non-empty `granted_tools` pins execution to the task's owner host, even for tools outside coordination. Pull admission withholds the task from every follower and names the granted tools.
+
+Required labels still apply to the owner. If the owner lacks a label, admission and placement waits name both the grant and the label gap, even while a labelled follower is pulling. Labels never move ownership, override a grant or extend the closed claimed-owner tool bridge. Resolve the conflict by dropping the grant, dropping a label or moving ownership.
+
+Upgrade owners and followers in lockstep so both share the same pull-request protocol fingerprint.
+
+### Require labels for every task with a tag
+
+A workspace can map tags to required capability labels in `[workflow.tag_requires_labels]`:
 
 ```toml
 [workflow.tag_requires_labels]
 ui = ["visual-fixture"]
 ```
 
-The effective requirement is the sorted, deduplicated union of the task's
-`requires_labels` and the labels mapped by **all** its tags. Tags match after
-trimming and lowercasing; blank tags, duplicate normalized keys and invalid
-labels are refused at config load. An empty array disables an inherited
-mapping for that tag. Workspace entries replace global entries with the same key spelling.
-The default map is empty. Derived labels are evaluated at each admission,
-including tasks filed before the mapping existed; they are never stored in
-`requires_labels`. Clearing the task field therefore leaves tag requirements
-in force. Local discovery, explicit ship, readiness, placement waits, creation
-crew draws, pull admission (including repairs) and executor-census affinity use
-the same effective set. The owner applies its mapping to pull requests; a
-follower's workspace configuration cannot weaken it. The built-in `ui`
-browser-kit requirement remains in force as well.
+- **Effective set.** Orbit takes the sorted, deduplicated union of the task's `requires_labels` and the labels mapped by all its tags.
+- **Normalization and layering.** Tags match after trimming and lowercasing. Blank tags, duplicate normalized keys and invalid labels fail config load. An empty array disables an inherited mapping; workspace entries replace global entries with the same spelling. The default map is empty.
+- **Evaluation.** Derived labels are evaluated at every admission, even for tasks filed before the mapping existed. They are never stored in `requires_labels`, so clearing the task field leaves tag requirements in force.
+- **Coverage.** Local discovery, explicit ship, readiness, placement waits, creation crew draws, pull admission (including repairs) and executor-census affinity all use the effective set. The owner's mapping applies to pull requests and cannot be weakened by a follower. The built-in `ui` browser-kit requirement stays in force.
 
-Orbit's [workspace policy example](../../config/orbit-workspace.toml) maps `ui`
-to `visual-fixture`. During rollout, merge that table into the owning workspace
-and add `visual-fixture` to `machine.labels` only on hosts where
-`scripts/dashboard/visual-fixture-server.sh busy-workspace` has been verified **inside
-the managed worker runtime**, with a disposable home and workspace. A working
-browser kit or a host-shell fixture run alone does not establish that capability.
-A host whose worker denies the backend must omit the label. If no serving host
-carries it, UI tasks wait; the policy never infers a capability from the OS.
+Orbit's [workspace policy example](../../config/orbit-workspace.toml) maps `ui` to `visual-fixture`. During rollout, merge that table into the owning workspace and add `visual-fixture` to `machine.labels` only on hosts where `scripts/dashboard/visual-fixture-server.sh busy-workspace` passes inside the managed worker runtime with a disposable home and workspace.
 
-## `[machine.github_quota]` — the host's GitHub API quota
+A working browser kit or a host-shell fixture run alone does not establish that capability. Hosts whose worker denies the backend must omit the label. If no serving host carries it, UI tasks wait; Orbit never infers a capability from the OS.
 
-Global-only. Every `gh` call Orbit makes against the GitHub API on a host spends the same account quota: GitHub's REST (`core`) and GraphQL (`graphql`) buckets, 5,000 calls an hour each for a user token, counted apart. Orbit keeps one record per host, GitHub account and resource and refuses a read locally, without calling GitHub, before an agent's reads can stop a delivery [ORB-25868].
+<a id="worker-containment"></a>
+
+## Bound detached workers with worker containment
+
+A *worker* is a detached process Orbit spawns to run a pipeline. Worker containment caps each worker's memory, processes and CPU.
+
+| Key | Default | Tier | What it sets |
+|---|---|---|---|
+| `machine.worker_containment` | `warn` | Standard | Containment mode: `off`, `warn` or `strict` |
+| `machine.worker_memory_high` | `40%` | Advanced | Linux `MemoryHigh=` throttle threshold |
+| `machine.worker_memory_max` | `50%` | Advanced | `MemoryMax=` hard limit (Linux OOM point; macOS watchdog limit) |
+| `machine.worker_tasks_max` | `4096` | Advanced | `TasksMax=` ceiling (`≥ 1`); Linux counts processes and threads, macOS processes only |
+| `machine.worker_cpu_quota` | `0` (unset) | Advanced | Linux `CPUQuota=` as a percentage of one core (`400` = four cores; `0` = unlimited) |
+
+Memory limits accept bytes with an optional `K`, `M`, `G` or `T` suffix, a percentage of physical RAM, or `infinity`. `machine.worker_cpu_quota` accepts any unsigned integer with no upper bound.
+
+| Mode | Linux behavior | macOS behavior |
+|---|---|---|
+| `warn` | Uses a systemd user scope when available; falls back to caller's cgroup with a warning | Runs an in-worker polling watchdog without kernel enforcement |
+| `strict` | Refuses any launch without kernel containment (`worker_containment_unavailable`) | Refuses every launch (`worker_containment_unavailable`) |
+| `off` | Runs in caller's cgroup with one warning per Linux Orbit process | Disables the watchdog |
+
+Legacy booleans still load with a deprecation warning: `true` reads as `warn` (or `strict` beside `worker_containment_strict = true`), and `false` reads as `off`. Combining `worker_containment = false` with `worker_containment_strict = true` fails config load.
+
+Pass `--strict-worker-containment` on `orbit run ship` or `orbit run auto` to require strict mode for one invocation. The auto coordinator forwards it to leaf workers via `ORBIT_WORKER_CONTAINMENT_STRICT`.
+
+### Linux systemd scopes
+
+Under `warn`, each Linux worker runs in a transient systemd user scope (`orbit-worker-<run_id>-<nonce>.scope`) when the availability check succeeds.
+
+- **Fallback vs launcher failure.** If the availability check fails (such as inside a container with no user manager), workers run in the caller's cgroup and each Linux Orbit process logs one warning. Once the check succeeds, a later scoped launcher failure fails worker startup without an uncontained retry.
+- **OOM priority.** Every Linux worker, contained or not, sets its own `oom_score_adj` to at least `500` before `systemd-run` execs it (scope units take no `OOMScoreAdjust=`). Descendants inherit it, so host-wide OOM kills a worker before the user systemd manager (`100`) or the drain. It is not configurable.
+- **CPU quota.** `machine.worker_cpu_quota` adds `CPUQuota=` to each scope. `orbit doctor`'s `worker-containment` row reads `info` while unset and `ok` once set. systemd enforces it only when the user manager delegates the `cpu` controller; otherwise it is accepted without enforcement.
+- **Script steps.** A Linux script step's `orbit-script-*` scope inherits `machine.worker_*`. `orbit script grant --memory-max`, `--tasks-max` and `--cpu-quota` narrow those limits where lower than the machine value; a grant CPU quota applies even when `machine.worker_cpu_quota` is unset.
+
+### macOS worker watchdog
+
+Under `warn`, macOS runs a polling watchdog inside each worker, surviving the submitting CLI exiting. The five-second profile sampling cadence stays unchanged.
+
+- **Polling and limits.** Once per second it sums `phys_footprint` across the tracked process tree and its owned sessions, and counts processes (not threads). Memory percentages resolve against physical RAM; `infinity` disables only the memory ceiling.
+- **Breach handling.** Past `worker_memory_max` or `worker_tasks_max`, it saves a bounded snapshot of the eight largest consumers (command, PID/start key, memory and CPU rate), sends descendants `SIGTERM`, sends `SIGKILL` after one second, marks the run failed and ends the worker last.
+- **Doctor and limits.** `orbit doctor` and submission notes always report **watchdog**, never kernel containment. It does not implement `worker_memory_high` throttling or `worker_cpu_quota`.
+- **Best-effort caveats.** One-second polling reduces overshoot versus five-second telemetry but cannot stop fast spikes between checks. Daemons calling `setsid` after leaving the tracked tree, unseen short-lived sessions and escaped descendants are missed. Unreadable snapshots skip a check, and the watchdog cannot survive its own worker being killed or a host failure.
+
+### Failure codes and resource evidence
+
+| Outcome | What Orbit records |
+|---|---|
+| Strict launch refused | Error code `worker_containment_unavailable` (also in CLI JSON errors), explaining how to enable a user manager or turn strict off |
+| Worker hit a limit | Error code `worker_resource_limit` in `orbit run show` |
+| macOS watchdog breach | Top-consuming child commands and memory bytes in `orbit run show`, and `worker_resource_limit` in `orbit run show --json` |
+| Worker vanished | Worker exit and scope evidence; see [stuck job runs › How the worker ended](../runbooks/RB-25-orphaned-and-stuck-runs.md#how-the-worker-ended) |
+| Host manager stopped run | `held` with `operator_stopped` (not a failure) when a terminating signal's recorded sender is `systemd` with no limit breach |
+
+A macOS watchdog breach stores one bounded resource-evidence record per run until that run is deleted, surviving worker termination. For inspecting Linux scopes, see [operational logs › Worker Resource Containment](../../crates/orbit-core/assets/skills/orbit-setup/references/operational-logs-containment.md#worker-resource-containment).
+
+### How contained workers receive environment variables
+
+Admitted variable names reach a contained Linux worker through its environment, never on the `systemd-run` command line. Orbit passes each name as `--setenv=NAME` with no value.
+
+systemd (version 211 and later, including 259) copies each value from the wrapper process, which already holds the allow-listed environment, including pass-listed provider credentials and clock-file defaults. Toolchain `PATH` overrides, explicit removals and workspace allowlists work unchanged, and agent subprocesses still start from a cleared environment.
+
+<a id="machineauto_concurrency--host-forecast-admission"></a>
+
+## Admit work by host load forecast
+
+`[machine.auto_concurrency]` sets global-only thresholds for forecast-based delivery admission in local drains (`orbit run auto`) and pull drains (`orbit run auto --pull`).
+
+```toml
+[machine.auto_concurrency]
+mode = "off"
+admit_cpu_percent = 90
+min_profile_deliveries = 10
+```
+
+| Key | Default | Allowed | What it sets |
+|---|---|---|---|
+| `machine.auto_concurrency.mode` | `off` | `off`, `shadow`, `enforce` | Forecast admission mode |
+| `machine.auto_concurrency.admit_cpu_percent` | `90` | `1..=100` | Maximum forecast CPU utilization as a percentage of host cores |
+| `machine.auto_concurrency.min_profile_deliveries` | `10` | `≤ 50` deliveries | Minimum samples before using a profile key instead of falling back |
+
+| Mode | What a drain does |
+|---|---|
+| `off` | Leaves admission unchanged and records no forecast |
+| `shadow` | Records what gap fit would admit in `drain_last_pass.admission_forecast`; admits as `off` and reserves nothing |
+| `enforce` | Admits candidates fitting within `admit_cpu_percent` and the fixed 75% memory limit after ceiling, throttle and conflict checks |
+
+While the forecast holds no running delivery or reservation, `enforce` admits the first candidate even if it does not fit, recording the miss as `idle_host`. Work larger than the thresholds therefore still runs on an idle host.
+
+CPU utilization is bounded at 100% and is not compared with the resource throttle's CPU percentage. Both the auto-concurrency memory forecast and the resource throttle's memory percentage measure non-reclaimable memory.
+
+### Override forecast mode for one drain
+
+Pass `orbit run auto --auto-concurrency off|shadow|enforce` to override forecast mode for one local drain. Omitting it follows the host setting on each admission pass, including on pull drains.
+
+- **Provenance.** Explicit overrides set `input.auto_concurrency_source = "explicit"` and survive restart and resume. Configured drains keep `"configured"` provenance and follow host edits.
+- **Live config refresh.** Local and pull drains refresh `[machine.auto_concurrency]` and `workflow.provider_limit_*` at each pass start, caching by global and workspace `config.toml` mtimes. Host keys stay global-only while provider policy keeps workspace-over-global precedence.
+- **Invalid edits.** A parse or validation error logs a warning and keeps both previous policies until a valid edit arrives. Running leaves continue without a drain restart.
+- **Surfaces.** The dashboard's **Auto-concurrency mode** control offers **Inherit host**, **Off**, **Shadow** and **Enforce** in operator sessions. MCP `orbit.workflow` (`action: auto`, `mode: start`) and HTTP `POST /api/workflows/auto` accept `auto_concurrency`.
+- **Receipts and projections.** Start receipts include `auto_concurrency` (`mode`, `source`, `configured_mode`), reading explicit overrides from durable run input. Live drain views and readiness resolve inherited mode from last-known-good host policy; CLI, MCP and HTTP historical projections keep the submitted mode under `run` in CLI and HTTP detail JSON.
+- **CLI output and refusals.** CLI submissions print the captured mode on its own text line and in the `auto_concurrency` JSON field; warnings and notes keep their meanings. Unknown values, non-string modes and settings on stop or resize are refused before effects.
+- **Conflicts and HTTP stops.** `--stop` and `--pull` conflict with `--auto-concurrency`; pull drains always use their executor host config. HTTP stop requests require operator authority even with malformed bodies, and authorized incompatible requests are refused without stopping admissions.
+
+### How pull drains use forecasts
+
+Under `enforce`, each `orbit.task.pull` request lists the kinds of work this host's load forecast has room for. The owner grants only a matching task. While nothing fits, the drain sends no pull request (`forecast_no_headroom`).
+
+- **Idle host.** Every kind of work fits, just like a local drain.
+- **Auto-task templates.** An *auto-task* is scheduled work Orbit creates from a template. A recurring `auto-task:` template with a host profile is judged by that profile. One with no profile yet is judged by its base class (`no-diff` if tagged `no-diff-expected`, else `change`) through the fallback chain its claim reserves by.
+- **Shadow and cold hosts.** `shadow` records the fitting list as `pull_admission_fit` and pulls as `off`. A host with no resource profiles pulls as `off`.
+- **Reservations and profiles.** Claims are reserved before forecasting the next request. `min_profile_deliveries`, the 50-delivery window and the 120-minute horizon cap also shape `orbit run profiles`.
+
+See [auto-concurrency §6](../design/auto-concurrency/2_design.md#6-pull-drains).
+
+### Fixed auto-concurrency limits and removed keys
+
+These bounds are fixed [ORB-22808]:
+
+| Limit | Fixed value | Rule |
+|---|---|---|
+| Forecast non-reclaimable memory | 75% of host memory | Must stay strictly below global `workflow.resource_throttle.memory_high_percent` |
+| Profile window | 50 deliveries | Keeps the 50 newest completed deliveries per profile key |
+| Horizon cap | 120 minutes | Maximum forecast horizon for one candidate |
+| Starvation guard | 30 minutes | After the queue head fails for >30 minutes, nothing behind it admits until it fits or host is idle |
+| Stuck head | 20 passes | After 20 consecutive protected passes without a better miss, `enforce` files one friction |
+
+A miss improves when it moves to another resource, moves to a later minute, or drops by at least one percentage point.
+
+When a head is stuck, the filed *friction* (an operational issue record) names the head, its profile source and key, the miss and the baseline. `orbit run show` and `orbit run readiness` print a `Stuck head:` line while it stays in the current live pass; retained forecasts omit that line, and admission does not change.
+
+The former keys `admit_memory_percent`, `profile_window`, `horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes` are now ordinary unknown settings. See [validation and errors](15-validation.md#validation-and-errors).
+
+### Observe forecast admission
+
+`orbit run show <drain>` renders an `Admission:` line from `pipeline_state.drain_last_pass.admission_forecast`. It lists skipped candidate titles, the failing resource, percentage and minute, any starvation guard, and a live `Stuck head:` line when stuck.
+
+- Shadow decisions are labelled hypothetical and never hold admissions.
+- With no forecast block (`off` mode or an older drain), no `Admission:` line appears.
+- JSON preserves the full block, including profile source (`crew`, `exact`, `without_complexity`, `base_class`, `heaviest_of_class`, `heaviest_on_host` or `none`).
+
+`orbit run readiness` shows the same snapshot, CPU and memory peaks, and headroom in percentage points below the current configured limits. Text names each task as `ORB-12 "title"` and prints memory in GiB.
+
+- JSON adds `capacity.admission_forecast` with `task_titles`, `task_statuses` (including tasks now `done`), `headroom` (`cpu_percent`, `memory_percent`, `admit_cpu_percent`, `admit_memory_percent`), `drain_run_id` and `drain_live`.
+- Unknown host capacity yields unknown headroom; negative headroom means the peak exceeds the limit.
+- Each judged candidate carries `tasks[].admission_forecast` (profile source, mode, `forecast_at`, `decision` `admitted` or `skipped`, plus resource, minute, percentage and detail when skipped).
+- A live open enforce skip reports `gap_fit` when no current hold takes precedence; shadow skips explain what would wait without changing eligibility. Without a recorded forecast, readiness output is unchanged.
+
+These observations are recorded snapshots dated by `forecast_at`, not fresh fits or reservations. The next pass or a config edit can change the answer.
+
+#### Retained forecasts and first-hour series
+
+A pass that builds a forecast also saves it in `pipeline_state.drain_last_forecast` (and `capacity.last_admission_forecast` in readiness, with titles, current statuses and current-limit headroom). It survives idle passes and terminalization until another built forecast replaces it.
+
+- When later passes build no forecast, both commands say so and print `Last forecast <time> (<age> ago, from drain <run id>)`, its candidates, and `Last forecast peak:`.
+- A finished drain adds `which has ended`; readiness adds `no drain is live` when neither a local nor a pull drain is running. Historical decisions never change current eligibility.
+- Each recorded block also carries `series`: first-hour CPU and memory as host percentages, one point per `bucket_minutes` (`5`) from `0` to `+60m`, taking each bucket's highest minute. It is absent when the host could not be measured or in older records.
+
+#### Dashboard Drain card
+
+The Tasks-dock Drain card shows the same snapshot as compact peak meters against the admit thresholds, with forecast time and mode. Timing, amount and headroom stay in each row's tooltip and accessible text; the first-hour sparkline stays hidden in the dock, and meters render whether or not `series` is present.
+
+| Drain state | Card heading and content |
+|---|---|
+| Live built forecast | **Forecast** with present-tense decisions (`Admitted`, `Held`, `Starvation guard protects`; shadow `Would admit` / `Would hold`, hypothetical) |
+| Ended drain | **Last forecast** history showing only time, mode, peaks and any window-ended note; no decisions, task statuses or shadow verbs |
+| No current decisions, no history | `no forecast this pass` |
+| No current decisions, history exists | Retained **Last forecast** block alone with no heading |
+| Current decisions + history | Current decisions under a `no forecast this pass` heading above the retained block |
+
+An ended drain shows as **Last forecast** even while still present in both `capacity.admission_forecast` and `capacity.last_admission_forecast`. A live or winding-down drain never shows the ended line.
+
+For an ended drain, the window-ended note depends on `capacity.active_leaf_runs`: zero omits the note, positive prints `window ended · other work running`, and unknown prints `window ended`. Persisted `task_statuses` and `series` remain on the recorded block even though the dock summary omits them.
+
+### Check forecast accuracy and drain limiters
+
+`orbit run profiles --accuracy` checks the forecast against measured host minutes. Each `shadow` or `enforce` local pass that built a forecast records projections at `+5`, `+10`, `+20` and `+30` minutes, counting admitted work and decisions. `off` records nothing.
+
+- **Error metrics.** Pairs each point with the host's measured minute and reports, per offset and for CPU and memory, mean error (forecast minus measured), under-forecast frequency and worst miss.
+- **Pull forecasts.** Pull drains record each request's forecast, counting a returned claim with the same profile as its reservation.
+- **Shadow comparison.** Per drain, counts tasks shadow would have held or added versus what the drain admitted.
+
+| Column | Passes | What it counts |
+|---|---|---|
+| `PULL_REQUESTS` | Shadow, enforce | Recorded pull forecasts, including requests `enforce` held |
+| `PULL_SENT` | Shadow, enforce | Requests sent to the owner, including idle and failed attempts |
+| `PULL_WOULD_HOLD` | Shadow | Shadow requests `enforce` would hold on `forecast_no_headroom`, even without a claim |
+| `ENFORCE_ADMITTED` | Enforce | Distinct tasks admitted by local enforce passes (`enforce_admitted` in JSON) |
+| `GAP_HELD` | Enforce | Distinct tasks held by gap fit as `fit_skipped` (`gap_held` task IDs in JSON) |
+| `PULL_HELD` | Enforce | Enforce pull requests held because no work fit (`pull_held` in JSON) |
+
+JSON adds `enforce_admitted`, `gap_held` and `pull_held` without changing existing shadow fields.
+
+#### Select cohorts and read unmeasured counts
+
+`--since <RFC3339>`, `--drain <RUN>` and `--mode shadow|enforce` intersect to filter a cohort. Without filters, the report uses the newest 5,000 forecasts across all drains and modes regardless of age; `--last <N>` selects the newest `N` alone or with other filters. Both formats report the effective selection and report time; `--json` adds raw pairs.
+
+Only fully ended target minutes with measurements form error pairs. Unmeasured points split as follows (their sum is the compatible `unmeasured` count):
+
+| Bucket | Meaning |
+|---|---|
+| `pending` | Future or incomplete target minutes, even if a partial measured row exists |
+| `missing` › `unsampled` | Ended minute with no live delivery run, so an idle drain had nothing to pair with |
+| `missing` › `partial` | A delivery overlapped the minute but none ran all of it; start and finish minutes are not defects |
+| `missing` › `gap` | A delivery ran the entire minute but wrote no host row |
+
+A selected cohort does not attest source, build-budget or threshold settings because forecast rows do not store them. Per-task profiles remain a separate population whose sparsity and spread limit confidence. See the [forecast accuracy runbook](../runbooks/RB-09-forecast-accuracy.md) and [auto-concurrency §8.1](../design/auto-concurrency/2_design.md#81-the-accuracy-report).
+
+`orbit gc runs --confirm` prunes records older than 30 days, keeping the newest 10,000 forecasts (with their paired host minutes) and each workspace, work class and complexity's newest 200 deliveries.
+
+#### Drain pass counters
+
+Each drain classifies every admission pass in `pipeline_state.drain_pass_counters` as one of `admitted`, `failed`, `held`, `throttle`, `no_candidate`, `ceiling_full`, `gap_fit_held` or `deferred`. Held passes split by reason, throttled passes by resource, and waited tasks by wait reason.
+
+- A carried pull request or claim waiting to reacquire forecast capacity counts as `gap_fit_held`, including one whose reservation expired.
+- `admissions_stopped` requires an observed operator stop or cancel during the pass.
+- `orbit run show <drain>` prints an `Admission passes:` line, and `orbit run profiles --accuracy` reports per-drain limiter shares (`limiters` in `--json`). Counters survive resume.
+
+See [auto-concurrency §7](../design/auto-concurrency/2_design.md#7-surfaces-and-configuration).
+
+<a id="machinegithub_quota--the-hosts-github-api-quota"></a>
+
+## Reserve host GitHub API quota
+
+Every `gh` call Orbit makes on a host spends the same GitHub account quota: REST (`core`) and GraphQL (`graphql`), 5,000 calls per hour each for a user token, counted separately. Orbit keeps one record per host, account and resource and refuses reads locally before agent reads can stop a delivery [ORB-25868].
 
 ```toml
 [machine.github_quota]
@@ -343,16 +449,50 @@ background_reserve_percent = 10
 refresh_interval_seconds = 60
 ```
 
-| Key | Default | What it is |
-|---|---|---|
-| `machine.github_quota.agent_reserve_percent` | `20` | Share of each resource's limit agent reads may not spend: an agent's `github.*` tool call is refused once the remaining count is at or below it. `0` disables the refusal; valid range `0..=100`. |
-| `machine.github_quota.background_reserve_percent` | `10` | The same for background reads: the CI and security-alert sweeps, auto-task sources and `github.*` calls a deterministic job step makes. `0` disables the refusal; valid range `0..=100`. |
-| `machine.github_quota.refresh_interval_seconds` | `60` | **Advanced.** Shortest interval between two reads of GitHub's rate-limit endpoint on the host that the caller's own timeout budget did not cut short (see **Clipped reads** below), however many processes read, delivery completion's reset lookup included; valid range `10..=3600`. The endpoint does not count against the quota. |
+| Key | Default | Allowed | Tier | What it sets |
+|---|---|---|---|---|
+| `machine.github_quota.agent_reserve_percent` | `20` | `0..=100` | Standard | Reserve share agent `github.*` reads may not spend (`0` disables refusal) |
+| `machine.github_quota.background_reserve_percent` | `10` | `0..=100` | Standard | Reserve share background reads may not spend (`0` disables refusal) |
+| `machine.github_quota.refresh_interval_seconds` | `60` | `10..=3600` | Advanced | Shortest interval between unclipped host rate-limit probes (endpoint costs no quota) |
 
-- **Caller classes.** Delivery (the private VCS operations behind PR open, completion, landing and merge, and the task PR forge) keeps no reserve and runs the quota to zero. Background reads stop at their reserve, agent reads at theirs. Any other `github.*` call, including attention's CI read, is an agent read.
-- **Hold after a rate-limit answer.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing it empty, every read of that resource on the host, delivery included, is refused locally until GitHub's reset (its `Retry-After` when no reset is known, else one refresh interval). The other resource is unaffected.
-- **Refusal.** A local refusal is the same typed throttle as GitHub's own answer: it names the resource and the time reads may resume and tells an agent not to retry before then, so a completion or landing waits for the reset under its existing deferral policy and a sweep defers as it does for GitHub's answer. `github.run.logs` returns the refusal as an error even when it refuses the job-log fallback after an empty, not-yet-ready or invalid-zip run log read, for a scoped (step or window) read as for an unscoped one, instead of an empty success or a missing-selection error.
-- **Unknown.** An unreadable or unauthenticated rate-limit answer leaves reads allowed and reports the quota `unknown`, never zero remaining. A failure to read or write the record never refuses a read; a process that can read but not write it still applies the refusals.
-- **Clipped reads.** A rate-limit read that the caller's own timeout budget cuts short (a zero budget, or a probe given less than the 15-second standard timeout that runs out) records nothing: the record keeps its previous reading and no refresh error, and the read does not use up the refresh interval. The interval is measured from the last read that was not cut short, so the next caller may read the endpoint sooner than one interval after a clipped read. A probe that runs out the full 15-second timeout, or any other failure, is an unknown answer and does start the interval.
-- **Record.** `<Orbit data root>/state/github-quota/<host>-<fingerprint>.json` (`$ORBIT_ROOT` when set, else `~/.orbit`), one file per GitHub host and credential; the fingerprint is a truncated SHA-256, never the token. It holds, per resource, the limit, remaining count, reset and observation time, any hold, the calls each class made and had refused in the current window, the calls each consumer made in it, and the spend of the latest window that ran the bucket out. A consumer is a caller class and request shape, such as `delivery api GET repos/{owner}/{repo}/pulls/{n}` or `agent run view`: owners, repositories, numbers, commit SHAs, branch names and paths become placeholders, so one call site's reads add up however many pull requests or runs it reads. A window counts 48 consumers apart and the rest under `other`. Writes take a lock beside the file and land through an atomic rename. A request with a finite timeout waits for that lock, and for the rate-limit read, no longer than what is left of its own budget; once the budget is spent it returns its timeout without calling GitHub, and that request is not counted against the record. A caller with no finite timeout, such as the `github.auth.status` quota report, keeps the standard lock wait. Only the `orbit` binary guards its `gh` calls.
-- **Status.** `orbit tool run github.auth.status` reports the record under `quota`: per resource the limit, remaining count, reset time (`state: unknown` when GitHub's answer could not be read), whether agent, background or delivery reads are currently refused, each class's call and refusal counts in the current window, `consumers` (calls per consumer, most first), `untracked_calls` (calls GitHub counted in the window that no guarded call on this host made: other hosts or processes on the account, or `gh` run outside Orbit), and `last_exhausted_window`, the same counts for the latest confirmed or estimated exhausted window, kept after its reset until another such window. Its `estimated` flag means local debits reached zero without GitHub confirming exhaustion; its `untracked_calls` is then unknown. Read it to see which consumers made guarded calls.
+### Caller classes and local refusals
+
+A *sweep* is a scheduled repository-wide check, such as for CI failures or security alerts.
+
+| Class | Callers | Reserve |
+|---|---|---|
+| Delivery | Private VCS calls for PR open, completion, landing, merge and task PR forge | None; may spend down to `0` |
+| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` |
+| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` |
+
+- **Hold after exhaustion.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining, every read of that resource on the host (delivery included) is refused locally until reset (`Retry-After` if no reset is known, else one refresh interval). The other resource is unaffected.
+- **Typed refusal.** A local refusal returns the same typed throttle as GitHub's answer, naming the resource and resume time and telling agents not to retry early. Completion and landing wait under their deferral policy, and sweeps defer as usual.
+- **Log fallback refusals.** `github.run.logs` returns the refusal as an error even when refusing the job-log fallback after an empty, not-yet-ready or invalid-zip run log read (scoped or unscoped), never as empty success or a missing-selection error.
+- **Unknown state.** An unreadable or unauthenticated rate-limit answer leaves reads allowed and reports `unknown`, never `0` remaining. Failure to read or write the record never refuses a read, and a read-only process still enforces refusals.
+
+### Clipped rate-limit reads
+
+A rate-limit probe cut short by the caller's own timeout budget—either a zero budget or a timeout under the 15-second standard probe timeout that expires—records nothing.
+
+The record keeps its previous reading with no refresh error, and the refresh interval is not consumed. The interval runs from the last unclipped probe, so the next caller may probe sooner. A probe that runs out the full 15-second timeout, or any other failure, records an `unknown` answer and starts the interval.
+
+### Quota record and status report
+
+Orbit stores one JSON record per GitHub host and credential at `<Orbit data root>/state/github-quota/<host>-<fingerprint>.json` (`$ORBIT_ROOT` if set, else `~/.orbit`). The fingerprint is a truncated SHA-256, never the token. Only the `orbit` binary guards its `gh` calls.
+
+- **Stored fields.** Per resource: limit, remaining count, reset and observation times, any hold, each class's calls and refusals in the current window, per-consumer calls, and the latest exhausted window's spend.
+- **Consumer normalization.** Each consumer is a caller class plus a normalized request shape (such as `delivery api GET repos/{owner}/{repo}/pulls/{n}` or `agent run view`). Owners, repos, numbers, SHAs, branches and paths become placeholders; a window tracks 48 distinct consumers and folds the rest into `other`.
+- **Locking and timeouts.** Writes lock beside the file and update via atomic rename. A request with a finite timeout waits for the lock and probe no longer than its remaining budget, returning a timeout without calling GitHub or counting the call. Callers without a finite timeout (such as `github.auth.status`) keep the standard lock wait.
+
+Run `orbit tool run github.auth.status` to inspect the record under `quota`.
+
+| Field | What it reports |
+|---|---|
+| Limit, remaining, reset | Current resource counts (`state: unknown` if GitHub's answer could not be read) |
+| Refusal flags | Whether agent, background or delivery reads are currently refused |
+| Class counters | Calls and refusals per caller class in the current window |
+| `consumers` | Guarded calls per normalized consumer, highest first |
+| `untracked_calls` | Calls GitHub counted in the window not made by guarded calls here (other hosts, other processes or external `gh`) |
+| `last_exhausted_window` | Same counts for the latest confirmed or estimated exhausted window, kept until the next one |
+
+In `last_exhausted_window`, `estimated: true` means local debits reached zero without GitHub confirming exhaustion; `untracked_calls` is then unknown.

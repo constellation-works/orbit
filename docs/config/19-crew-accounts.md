@@ -176,7 +176,7 @@ pull drain's [authentication probe](08-providers.md#re-admit-a-provider-after-an
 for that crew.
 
 A detached worker receives each source variable by name, through a name-only
-`systemd-run --setenv` under [containment](02-machine.md#worker-containment). It composes
+`systemd-run --setenv` under [containment](02-machine.md#how-contained-workers-receive-environment-variables). It composes
 the crew's environment itself, and reads a `file:` source from disk as the same user.
 
 `orbit config show` and `config get crews.<name>.env` print the entries as written. The

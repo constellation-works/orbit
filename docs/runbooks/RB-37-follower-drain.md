@@ -156,7 +156,7 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   has never run a template can still claim it. Owner and follower must run
   builds with the same pull request fingerprint, so neither applies a rule
   the other does not (`protocol_skew` otherwise). See
-  [`machine.auto_concurrency`](../config/02-machine.md#machineauto_concurrency--host-forecast-admission).
+  [`machine.auto_concurrency`](../config/02-machine.md#how-pull-drains-use-forecasts).
 - Each iteration first carries earlier admissions forward — retries an
   unanswered request under the **same** ID, binds, launches, and delivers a
   finished leaf's settlement — then, while the window is open, tops free slots

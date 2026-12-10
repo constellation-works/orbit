@@ -211,7 +211,7 @@ Then keep these limits in mind.
 
 The same admitted names are given to a detached pipeline worker. On Linux, containment forwards them with name-only `systemd-run --setenv=NAME`. The values stay in the child environment and never appear in `systemd-run` or worker argv.
 
-An explicit worker edit, such as a toolchain `PATH` or removing `ORBIT_ROOT`, wins over the admitted snapshot. See [worker containment](02-machine.md#worker-containment).
+An explicit worker edit, such as a toolchain `PATH` or removing `ORBIT_ROOT`, wins over the admitted snapshot. See [how contained workers receive environment variables](02-machine.md#how-contained-workers-receive-environment-variables).
 
 ## Clock-started runs
 
