@@ -415,7 +415,7 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   the candidate, which the task's next claim resumes on that base), `transient` (validation could not reach the network after its
   reruns, the forge kept refusing the leaf's push past its retry window
   (`[forge_unavailable]`), an Orbit upgrade refused the leaf's agent mid-step
-  (`[upgrade_pending]`, see [in-flight agent steps during a binary swap](RB-20-upgrades.md#in-flight-agent-steps-during-a-binary-swap)),
+  (`[upgrade_pending]`, see [in-flight agent steps during a binary swap](RB-46-binary-swap-handover.md#in-flight-agent-steps-during-a-binary-swap)),
   or the leaf's worker died) and `base_conflict` (the committed
   candidate could not be synchronized onto a base that moved). The failure
   breaker does not count a release. When the forge refuses a claimed PR

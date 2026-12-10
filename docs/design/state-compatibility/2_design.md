@@ -58,7 +58,7 @@ each binary's compiled compatibility identity carries, per ledger, the newest
 non-`Additive` migration (its writer floor) and the newest `Breaking` one (its
 reader floor). Older processes keep running beside a newer one only across
 `Additive` migrations; see the
-[upgrades runbook](../../runbooks/RB-20-upgrades.md#upgrade-admission-compatibility-generations).
+[upgrades runbook](../../runbooks/RB-45-upgrade-refusal-and-recovery.md#upgrade-admission-compatibility-generations).
 
 [ORB-13631] audited every declaration against this writer rule. Store schema
 v8, v12, v16, v18, v21, v27 and v28 and layout v2 had been declared

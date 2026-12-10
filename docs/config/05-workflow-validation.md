@@ -553,7 +553,7 @@ A blocker whose kind names an Orbit upgrade refusal (`upgrade_pending`, `upgrade
 
 The step is not retried or recovered, the candidate is kept, and on an owner run (which ends `held` with `upgrade_pending`) or an in-budget claimed release the task returns to the backlog (`upgrade_pending_requeued`) rather than `blocked`; a claimed release that exhausts the 2-in-24h release budget instead moves the task to `blocked` (`claim_release_budget_exhausted`) until an operator returns it to the backlog.
 
-The owner counts both kinds per task: the third refusal since the task last reached `review` or `done`, or since an operator reset, blocks it with the candidate kept (`upgrade_readmission_exhausted`) until an operator requeues it once the upgrade settles. See [in-flight agent steps during a binary swap](../runbooks/RB-20-upgrades.md#in-flight-agent-steps-during-a-binary-swap).
+The owner counts both kinds per task: the third refusal since the task last reached `review` or `done`, or since an operator reset, blocks it with the candidate kept (`upgrade_readmission_exhausted`) until an operator requeues it once the upgrade settles. See [in-flight agent steps during a binary swap](../runbooks/RB-46-binary-swap-handover.md#in-flight-agent-steps-during-a-binary-swap).
 
 `step_failure_recovery` declares the same blocker with an `external_blocker` decision when a human must act on a cause outside the run; the post-recovery attempt and final recovery are skipped and the task is blocked as above.
 
