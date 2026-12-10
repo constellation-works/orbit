@@ -362,7 +362,7 @@ impl Fixture {
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..Default::default()
         };
-        super::super::review::execute_brokered(
+        crate::adapter::command::dispatch::claimed::review::execute_brokered(
             &self.runtime,
             &self.run("agent_review_repair"),
             &self.binding,

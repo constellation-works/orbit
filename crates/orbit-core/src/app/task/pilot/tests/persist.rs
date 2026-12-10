@@ -11,10 +11,10 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::persist::lock_hook::{self, Point};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::pilot::persist::lock_hook::{self, Point};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::composition::tests::fixture::runtime_with_workspace_config;
 

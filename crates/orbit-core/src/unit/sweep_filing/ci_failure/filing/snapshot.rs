@@ -9,18 +9,6 @@ use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::super::cancellation::{
-    drop_inconclusive_log_errors, inconclusive_audit, split_inconclusive_cancellations,
-};
-use super::super::cluster::FailureCluster;
-use super::super::evidence::{
-    CapturedFailure, DeferredFailure, NOT_INVESTIGATED_MESSAGE, audit_summary, deferral_audit,
-    exclude_already_repaired, normalize_retryable_error, partition_retryable_errors,
-    repaired_audit, retryable_pipeline_error, run_id_key, single_retryable_error,
-    split_deferred_failures,
-};
-use super::super::grouping::cluster_failures;
-use super::super::infrastructure::{infrastructure_audit, split_declared_infrastructure};
 use super::branch::{BranchPartition, partition_branch_failures};
 use super::{
     DEFAULT_MAX_TASKS, MAX_MAX_TASKS, OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_DEFERRED,
@@ -29,8 +17,22 @@ use super::{
 use crate::app::task::TaskAddParams;
 use crate::runtime::Stored;
 use crate::unit::sweep_filing::bounded_u64;
+use crate::unit::sweep_filing::ci_failure::cancellation::{
+    drop_inconclusive_log_errors, inconclusive_audit, split_inconclusive_cancellations,
+};
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     IncompleteWaiter, split_waiters_of_deferred_leaves,
+};
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    CapturedFailure, DeferredFailure, NOT_INVESTIGATED_MESSAGE, audit_summary, deferral_audit,
+    exclude_already_repaired, normalize_retryable_error, partition_retryable_errors,
+    repaired_audit, retryable_pipeline_error, run_id_key, single_retryable_error,
+    split_deferred_failures,
+};
+use crate::unit::sweep_filing::ci_failure::grouping::cluster_failures;
+use crate::unit::sweep_filing::ci_failure::infrastructure::{
+    infrastructure_audit, split_declared_infrastructure,
 };
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 
@@ -245,9 +247,10 @@ where
     }
     // A landing failure collection could not evidence across its retry window
     // gets an owner now, whatever else this snapshot still defers.
-    let evidence_incomplete = super::super::escalation::file_landing_evidence_incomplete(
-        evidence, lookup, &audit, add_task,
-    )?;
+    let evidence_incomplete =
+        crate::unit::sweep_filing::ci_failure::escalation::file_landing_evidence_incomplete(
+            evidence, lookup, &audit, add_task,
+        )?;
     let mut audit = audit;
     audit["evidence_incomplete_task_ids"] = json!(
         evidence_incomplete

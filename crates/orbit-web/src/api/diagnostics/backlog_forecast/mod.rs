@@ -36,7 +36,7 @@ pub(in crate::api) async fn diagnostics_backlog_forecast(
     Ws(runtime): Ws,
     Query(q): Query<BacklogForecastQuery>,
 ) -> Response {
-    match super::super::blocking("backlog forecast", move || {
+    match crate::api::blocking("backlog forecast", move || {
         let refresh = match q.refresh.as_deref() {
             None | Some("0") => false,
             Some("1") => true,

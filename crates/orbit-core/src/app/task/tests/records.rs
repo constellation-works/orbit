@@ -119,7 +119,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
     let (done_tx, done_rx) = mpsc::channel();
     let raced_inside = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let raced = raced_inside.clone();
-    super::super::records::BEFORE_HISTORY_COMMIT.with(|slot| {
+    crate::app::task::records::BEFORE_HISTORY_COMMIT.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(move || {
             go_tx.send(()).expect("start racer");
             if done_rx.recv_timeout(Duration::from_secs(2)).is_ok() {

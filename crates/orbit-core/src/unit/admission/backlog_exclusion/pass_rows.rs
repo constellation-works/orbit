@@ -11,10 +11,10 @@ use orbit_store::contract::TaskRow;
 use orbit_types::task::{Task, TaskStatus};
 use std::collections::BTreeMap;
 
-use super::super::pass_error::PassError;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Stored;
+use crate::unit::admission::pass_error::PassError;
 
 /// Load one lightweight row for every backlog task in `task_lookup`, record
 /// pilot handoffs when `admission` is set and `prepared` is absent, reconcile
@@ -60,7 +60,7 @@ pub(super) fn prepare_pass_rows(
     }
     if admission {
         let before = recovery_context_fingerprint(task_lookup);
-        super::super::recovery_context::reconcile_recovery_context(runtime, task_lookup);
+        crate::unit::admission::recovery_context::reconcile_recovery_context(runtime, task_lookup);
         let changed = before
             .into_iter()
             .filter(|(id, context_files)| {

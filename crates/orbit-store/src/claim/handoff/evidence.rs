@@ -8,9 +8,9 @@ use orbit_types::workflow::KnownRedValidation;
 use orbit_types::workflow::handoff::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::lifecycle::invalid;
 use super::TaskCoordination;
 use super::review::known_red_validation;
+use crate::claim::lifecycle::invalid;
 use crate::contract::*;
 
 #[derive(serde::Deserialize)]

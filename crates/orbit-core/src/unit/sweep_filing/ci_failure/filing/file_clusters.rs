@@ -10,15 +10,6 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::cluster::FailureCluster;
-use super::super::dependency_fold;
-use super::super::dependency_fold::{
-    DependencyRef, cluster_dependency_refs, folded_cluster_indices, sibling_cluster_index,
-};
-use super::super::evidence::{retryable_pipeline_error, single_retryable_error};
-use super::super::fields::value_string;
-use super::super::repair_assessment;
-use super::super::runner_os;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use super::assess::ClusterOwners;
 use super::branch::retain_compiler_observations;
@@ -27,7 +18,18 @@ use crate::app::task::ci_sweep_resolution::ci_failure_check;
 use crate::app::task::{self, CiSweepFilingEvidence, TaskAddParams};
 use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
+use crate::unit::sweep_filing::ci_failure::dependency_fold;
+use crate::unit::sweep_filing::ci_failure::dependency_fold::{
+    DependencyRef, cluster_dependency_refs, folded_cluster_indices, sibling_cluster_index,
+};
+use crate::unit::sweep_filing::ci_failure::evidence::{
+    retryable_pipeline_error, single_retryable_error,
+};
+use crate::unit::sweep_filing::ci_failure::fields::value_string;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
+use crate::unit::sweep_filing::ci_failure::repair_assessment;
+use crate::unit::sweep_filing::ci_failure::runner_os;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
 use crate::unit::sweep_filing::{bounded_error, digest, display, is_open_ci_owner_status};
 

@@ -5,8 +5,6 @@ use orbit_types::task::{
 };
 use std::collections::BTreeMap;
 
-use super::super::auto_admission::{DeferralReason, DeferredAdmission};
-use super::super::pass_error::PassError;
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;
 use crate::app::task;
@@ -15,6 +13,8 @@ use crate::app::task::schedule_hold_in;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::unit::admission::auto_admission::{DeferralReason, DeferredAdmission};
+use crate::unit::admission::pass_error::PassError;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A

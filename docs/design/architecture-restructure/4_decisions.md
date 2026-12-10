@@ -2,7 +2,7 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 last_validated: 2026-11-27
 status: Accepted
 feature: architecture-restructure
@@ -459,7 +459,7 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R19 | the wrapper | none |
 | R20, R23 | Clippy `arbitrary_source_item_ordering` and `inconsistent_struct_constructor`, plus the baseline in `check-rust-source-order.py` ([ORB-28969]) | coverage gaps tracked by [ORB-29039] |
 | R21, R22 | the wrapper | 605 and 1,886 breaches |
-| R26 | the wrapper | 2,585 breaches |
+| R26 | the wrapper, whole tree | none |
 | R27 | the wrapper, whole tree | none |
 | R6–R10, R17, R24, R25 | review only | none |
 
@@ -537,6 +537,13 @@ R16 joins R12 in the whole-tree set (`WHOLE_TREE_RULES`), so a finding in any tr
 **Code anchors:** `scripts/rust-style/check-source-style-diff.py`, `canon.toml`, `scripts/rust-style/test-check-source-style-diff.py`
 
 At `06e83cf6e` the whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R27 lines) is 0. At `b229dc4daf` it was 1 finding in 1 file, `crates/orbit-tools/src/github_quota/store/mod.rs` (a blank line split its re-exports). The `--fix` regroup in [ORB-34246] (`bf0ac823e`) removed that finding, so this change edits no Rust source. The wrapper lists R27 in its whole-tree set, a whole-tree regression test covers it, and the `STD-12@6 §R27` deviation is removed from `canon.toml`.
+
+## R26 is retired on the whole tree
+
+**Recorded:** 2026-12-10 · [ORB-34584] (after [ORB-34249])
+**Code anchors:** `scripts/rust-style/fix-super-super.py`, `scripts/rust-style/check-source-style-diff.py`, `canon.toml`, `scripts/rust-style/test-check-source-style-diff.py`
+
+[ORB-34249] introduced `scripts/rust-style/fix-super-super.py` and retired R26 across 13 crates (289 files, reducing whole-tree findings from 1,687 in 548 files at `1179d31c2` to 745 in 259 files). At `e534f7e0a2cb`, the remaining whole-tree count (`python3 scripts/rust-style/check-source-style.py style`, R26 lines) was 731 findings in 256 files (`orbit-core` 529, `orbit-store` 86, `orbit-runtime` 59, `orbit-web` 57). Running `fix-super-super.py` across those four crates rewrote 728 paths in 256 files (leaving 0), followed by `check-source-style.py --fix` (149 files) and `cargo fmt --all`; two lines pushed past 100 characters (`dispatch.rs` and `apply_task.rs`) were shortened by importing the module, and two `impl TaskCoordination` blocks in `orbit-store` (`inspect.rs`, `releases.rs`) whose `pub(in super::super)` signatures changed to `pub(in crate::claim)` were reordered to satisfy R22 without changing behaviour. No file was left out for in-flight work. The after count is 0. The wrapper lists R26 in `WHOLE_TREE_RULES`, a whole-tree regression test covers it, and the `STD-12@4 §R26` deviation is removed from `canon.toml`.
 
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
@@ -629,6 +636,8 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-34460] — made R12 accept R20's trailing test module after one blank line (STD-12@11).
 - [ORB-34248] — gated STD-12@6 R27 on the whole tree and removed its deviation; the regroup that fixed its last finding was ORB-34246's.
 - [ORB-34247] — retired the STD-12@4 R16 debt and gated R16 on the whole tree, removing its deviation.
+- [ORB-34249] — added `fix-super-super.py` and retired STD-12@4 R26 in 13 crates (289 files).
+- [ORB-34584] — finished retiring STD-12@4 R26 in `orbit-core`, `orbit-runtime`, `orbit-store` and `orbit-web`, gated R26 on the whole tree and removed its deviation.
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

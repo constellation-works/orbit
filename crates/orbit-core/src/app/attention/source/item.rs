@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::subject::{self, Subject};
 
 /// The task projection every attention item carries.
-pub(in super::super) fn attention_task(task: &Task) -> AttentionTask {
+pub(in crate::app::attention) fn attention_task(task: &Task) -> AttentionTask {
     AttentionTask {
         status: task.status,
         tags: task.tags.clone(),
@@ -20,7 +20,7 @@ pub(in super::super) fn attention_task(task: &Task) -> AttentionTask {
 }
 
 /// A degraded entry scoped to one workspace.
-pub(in super::super) fn workspace_degraded(
+pub(in crate::app::attention) fn workspace_degraded(
     workspace: &AttentionWorkspace,
     kind: &str,
     code: &str,
@@ -35,7 +35,7 @@ pub(in super::super) fn workspace_degraded(
     }
 }
 
-pub(in super::super) fn attention_reason(source: &str) -> String {
+pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
     let line = source.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= 240 {
         line
@@ -44,7 +44,7 @@ pub(in super::super) fn attention_reason(source: &str) -> String {
     }
 }
 
-pub(in super::super) fn finalize_attention_item(
+pub(in crate::app::attention) fn finalize_attention_item(
     mut item: AttentionItem,
     mut state: Value,
     request: Option<&DecisionRequest>,
@@ -70,7 +70,7 @@ pub(in super::super) fn finalize_attention_item(
     let stated_hold = (item.kind == AttentionKind::HeldReady
         && !item.detail["task_hold"].is_null())
         || (item.kind == AttentionKind::PilotWarning && item.detail["held"] == true);
-    let bumps = super::super::ATTENTION_AGE_BUMP_HOURS
+    let bumps = crate::app::attention::ATTENTION_AGE_BUMP_HOURS
         .iter()
         .filter(|hours| {
             item.age_seconds

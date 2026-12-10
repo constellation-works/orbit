@@ -5,8 +5,8 @@ use orbit_types::task::TaskComplexity;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::super::input::{required_string, required_string_array, string_array_value};
-use super::super::{CONTRACT_CONFLICTS, FINDING_INVALID, VALIDATION_TOOL_WARNINGS};
+use crate::app::task::pilot::input::{required_string, required_string_array, string_array_value};
+use crate::app::task::pilot::{CONTRACT_CONFLICTS, FINDING_INVALID, VALIDATION_TOOL_WARNINGS};
 
 /// Whether a validated assessment leaves the task ready for the state
 /// automation to promote it on its own. Actionable selectors are necessary but
@@ -16,7 +16,7 @@ use super::super::{CONTRACT_CONFLICTS, FINDING_INVALID, VALIDATION_TOOL_WARNINGS
 /// [ORB-11517]. A validation criterion the implementation lane cannot satisfy
 /// does the same, because promoting it admits work whose acceptance check is
 /// already known to be unreachable [ORB-11980].
-pub(in super::super::super) fn member_ready(assessment: &Value) -> bool {
+pub(in crate::app::task) fn member_ready(assessment: &Value) -> bool {
     // Unlike the agent's own findings below, this field is injected by the
     // deterministic apply boundary, so an assessment that predates the
     // injection reads as "no finding" rather than as "not ready".
@@ -62,7 +62,7 @@ pub(in super::super::super) fn member_ready(assessment: &Value) -> bool {
                 .and_then(Value::as_array)
                 .is_some_and(|findings| {
                     findings.iter().all(|finding| {
-                        !super::super::promotion::finding_holds_promotion(field, finding)
+                        !crate::app::task::pilot::promotion::finding_holds_promotion(field, finding)
                     })
                 })
         })
@@ -81,7 +81,9 @@ pub(in super::super::super) fn member_ready(assessment: &Value) -> bool {
 /// a one-element array (an empty string becomes `[]`). Returns the note that
 /// records the rewrite, or `None` when the field was already an array or is
 /// not a shape worth guessing at (validation then rejects it as before).
-pub(in super::super) fn normalize_evidence_gaps(assessment: &mut Value) -> Option<Value> {
+pub(in crate::app::task::pilot) fn normalize_evidence_gaps(
+    assessment: &mut Value,
+) -> Option<Value> {
     let fields = assessment.as_object_mut()?;
     let (coerced, was) = match fields.get("evidence_gaps") {
         None | Some(Value::Null) => (json!([]), "missing"),
@@ -96,7 +98,7 @@ pub(in super::super) fn normalize_evidence_gaps(assessment: &mut Value) -> Optio
     }))
 }
 
-pub(in super::super) fn validate_recommendations(
+pub(in crate::app::task::pilot) fn validate_recommendations(
     action: &str,
     task_id: &str,
     assessment: &Value,
@@ -294,7 +296,7 @@ pub(in super::super) fn validate_recommendations(
 /// Validate that every `contract_conflicts` entry names a criterion of
 /// this task. Shape was already checked by `validate_recommendations`;
 /// absent or null is no finding.
-pub(in super::super) fn contract_conflicts(
+pub(in crate::app::task::pilot) fn contract_conflicts(
     action: &str,
     task_id: &str,
     assessment: &Value,

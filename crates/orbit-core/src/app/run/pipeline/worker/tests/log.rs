@@ -3,7 +3,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 
-use super::super::log::{read_pipeline_worker_log_tail, read_pipeline_worker_log_tail_at_size};
+use crate::app::run::pipeline::worker::log::{
+    read_pipeline_worker_log_tail, read_pipeline_worker_log_tail_at_size,
+};
 
 const LOG_TAIL_BYTES: usize = 16 * 1024;
 

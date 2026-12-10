@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::super::{
-    DiagnosticsQuery, Excerpt, HISTORY_DEFAULT_LIMIT, bounded_limit, map_runtime_error,
-    message_excerpt, redacted_excerpt,
-};
 use super::audit::audit_blob_store;
 use super::friction::{EnvelopeLinks, enclosing_step_id_for_event};
 use super::metrics::DiagnosticsRange;
+use crate::api::{
+    DiagnosticsQuery, Excerpt, HISTORY_DEFAULT_LIMIT, bounded_limit, map_runtime_error,
+    message_excerpt, redacted_excerpt,
+};
 use crate::log_format::{
     Filters as LogFilters, format_message_html, read_recent_matching_events_across_segments,
     resolve_log_path,

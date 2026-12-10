@@ -652,7 +652,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
 
 #[test]
 fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "task_pilot::source_moves::an_instruction_edit_off_every_selector_path_is_ignored_by_default",
     ) {
         return;

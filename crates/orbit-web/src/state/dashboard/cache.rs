@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use super::super::{Snapshot, SnapshotData, WsRejection};
 use super::StateInner;
+use crate::state::{Snapshot, SnapshotData, WsRejection};
 
 /// A built runtime plus the binding *and generation* it was constructed for.
 /// The binding lets a refresh evict a runtime whose workspace was rebound

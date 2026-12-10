@@ -4,9 +4,9 @@ use orbit_types::task::{Task, TaskComment, TaskDocumentKind, TaskStatus};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::super::persist;
 use super::exclusion;
 use crate::app::task;
+use crate::app::task::pilot::persist;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
@@ -23,7 +23,7 @@ pub(super) const PILOT_ASSESSMENT_UNAVAILABLE: &str = "pilot_assessment_unavaila
 pub(super) fn recheck_request(
     action: &str,
     input: &Value,
-) -> Result<super::super::recheck::RecheckRequest, DispatchError> {
+) -> Result<crate::app::task::pilot::recheck::RecheckRequest, DispatchError> {
     let full = match input.get("full_pilot") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(full)) => *full,
@@ -35,7 +35,7 @@ pub(super) fn recheck_request(
         }
     };
     let hours = match input.get("recheck_max_age_hours") {
-        None | Some(Value::Null) => super::super::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS,
+        None | Some(Value::Null) => crate::app::task::pilot::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS,
         Some(value) => value
             .as_u64()
             .filter(|hours| *hours <= HARD_MAX_RECHECK_AGE_HOURS)
@@ -48,7 +48,7 @@ pub(super) fn recheck_request(
                 )
             })?,
     };
-    Ok(super::super::recheck::RecheckRequest {
+    Ok(crate::app::task::pilot::recheck::RecheckRequest {
         full,
         max_age: chrono::Duration::hours(hours as i64),
         now: chrono::Utc::now(),
@@ -116,7 +116,7 @@ pub(super) fn left_automatic_selection(
     } else {
         ("task_edited", "task fields changed after selection")
     };
-    Some(super::super::superseded_outcome(
+    Some(crate::app::task::pilot::superseded_outcome(
         &task.id,
         reason,
         task.status,
@@ -186,7 +186,7 @@ pub(super) fn stale_repilot_candidate(
     let Some(comments) = resolved_pilot_comments(runtime.stored(), action, task_id)? else {
         return Ok(None);
     };
-    let Some((_, receipt)) = super::super::pilot_receipts(&comments).next() else {
+    let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(&comments).next() else {
         return Ok(Some(false));
     };
     if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {

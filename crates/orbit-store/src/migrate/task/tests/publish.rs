@@ -14,13 +14,13 @@ use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::publish::{PendingWriteStage, publish_task_snapshot_inner};
-use super::super::{
+use super::task::{bundle_store, make_bundle, open_registry, seed};
+use crate::migrate::task::publish::{PendingWriteStage, publish_task_snapshot_inner};
+use crate::migrate::task::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationInspectRequest,
     PublicationLastSuccess, PublicationPublishOutcome, PublicationPublishRequest,
     PublicationPublishStatus, ScannerFailureBehavior, inspect_publication, publish_task_snapshot,
 };
-use super::task::{bundle_store, make_bundle, open_registry, seed};
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore};
 
 const WORKSPACE_ID: &str = "ws_pub_pending";

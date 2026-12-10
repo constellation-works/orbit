@@ -123,7 +123,7 @@ fn assert_operator_refusal(error: &str, tool: &str) {
 #[cfg(unix)]
 #[test]
 fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::recover::a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened",
     ) {
         return;
@@ -301,7 +301,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
 #[cfg(unix)]
 #[test]
 fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::recover::repilot_and_requeue_need_a_live_cycle_holding_dispatch",
     ) {
         return;
@@ -361,7 +361,7 @@ fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
 
 #[test]
 fn environment_only_cycle_cannot_exercise_operator_rights() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::recover::environment_only_cycle_cannot_exercise_operator_rights",
     ) {
         return;
@@ -400,7 +400,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
         DecisionRequest, DecisionRequestState, DecisionRiskTier,
     };
 
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::recover::delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions",
     ) {
         return;

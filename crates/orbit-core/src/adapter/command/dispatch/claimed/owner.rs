@@ -70,8 +70,8 @@ use orbit_types::workflow::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-use super::super::execute::ToolEntryPoint;
 use crate::OrbitRuntime;
+use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 
 pub(super) const GET: &str = "orbit.task.artifact.get";
 

@@ -4,8 +4,8 @@ use chrono::Utc;
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::workflow::handoff::*;
 
-use super::super::lifecycle::{decode, invalid, row};
 use super::{AUTHORIZATION, HANDOFF, REVOCATION, START, TaskCoordination};
+use crate::claim::lifecycle::{decode, invalid, row};
 use crate::contract::*;
 
 impl TaskCoordination {
@@ -42,7 +42,7 @@ impl TaskCoordination {
         Ok(())
     }
 
-    pub(in super::super) fn approve_typed_handoff(
+    pub(in crate::claim) fn approve_typed_handoff(
         &self,
         auth: &ClaimInvocation,
         state: &ClaimInspection,
@@ -89,7 +89,7 @@ impl TaskCoordination {
         )
     }
 
-    pub(in super::super) fn revoke_handoff_authority(
+    pub(in crate::claim) fn revoke_handoff_authority(
         &self,
         auth: &ClaimInvocation,
         reason: &str,
@@ -133,7 +133,7 @@ impl TaskCoordination {
     /// Whether this handoff's completion authorization was recorded and then
     /// revoked: its landing-start request reads `revoked`. A handoff that was
     /// never authorized has no request, so it is not revoked.
-    pub(in super::super) fn handoff_authority_revoked(
+    pub(in crate::claim) fn handoff_authority_revoked(
         &self,
         handoff_id: &str,
     ) -> Result<bool, OrbitError> {
@@ -148,7 +148,7 @@ impl TaskCoordination {
     /// The unrevoked completion authorization scoped to exactly this handoff
     /// and candidate. Every landing decision re-reads it; a historical row is
     /// never permission on its own.
-    pub(in super::super) fn current_landing_authorization(
+    pub(in crate::claim) fn current_landing_authorization(
         &self,
         accepted: &AcceptedHandoff,
     ) -> Result<HandoffAuthorization, OrbitError> {
@@ -177,7 +177,7 @@ impl TaskCoordination {
     /// Move a pending outbox request to its settled state. Only a pending
     /// request settles: completion cannot resurrect a revoked request, and
     /// revocation cannot reopen a completed one.
-    pub(in super::super) fn settle_landing_request(
+    pub(in crate::claim) fn settle_landing_request(
         &self,
         handoff_id: &str,
         state: LandingStartState,
@@ -199,7 +199,7 @@ impl TaskCoordination {
 
     /// Must be rechecked when writing merge intent. Its return value alone never
     /// authorizes a future external action; the dependent consumer owns that protocol.
-    pub(in super::super) fn check_handoff_landing(
+    pub(in crate::claim) fn check_handoff_landing(
         &self,
         auth: &ClaimInvocation,
         state: &ClaimInspection,

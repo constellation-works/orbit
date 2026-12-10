@@ -16,7 +16,7 @@ use super::*;
 
 #[test]
 fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "drain_approval::required_tools::approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement",
     ) {
         return;

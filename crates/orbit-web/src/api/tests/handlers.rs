@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
-use super::super::router;
 use super::test_support::{body_json, enter_isolated_child};
+use crate::api::router;
 use crate::state::DashboardState;
 
 #[tokio::test]

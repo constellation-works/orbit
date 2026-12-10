@@ -1,7 +1,7 @@
 //! Admitted CPU counter/time/wait matrices. Public disk observations live in runtime integration tests.
 
-fn ticks(millis: i64, counters: [u32; 4]) -> super::super::platform::CpuTickSample {
-    super::super::platform::CpuTickSample {
+fn ticks(millis: i64, counters: [u32; 4]) -> crate::host::resource::platform::CpuTickSample {
+    crate::host::resource::platform::CpuTickSample {
         sampled_at: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + millis).unwrap(),
         ticks: counters,
     }
@@ -9,7 +9,7 @@ fn ticks(millis: i64, counters: [u32; 4]) -> super::super::platform::CpuTickSamp
 
 #[test]
 fn cpu_window_reuses_advancing_or_repeated_ticks_without_refreshing_the_baseline() {
-    use super::super::HostCpuTickHistory;
+    use crate::host::resource::HostCpuTickHistory;
     let mut history = HostCpuTickHistory {
         previous: Some(ticks(0, [10, 10, 60, 10])),
         latest: Some(ticks(1100, [20, 20, 120, 20])),
@@ -105,7 +105,7 @@ fn cpu_window_missing_stale_future_or_identical_baselines_take_a_real_window() {
 
 #[test]
 fn cpu_window_native_failures_clock_reversal_and_stalls_remain_unknown() {
-    use super::super::HostCpuTickHistory;
+    use crate::host::resource::HostCpuTickHistory;
     for second in [
         None,
         Some(ticks(-1, [20; 4])),

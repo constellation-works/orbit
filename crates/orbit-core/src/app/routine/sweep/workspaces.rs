@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
-use super::super::loader::{DiscoveredWorkspaces, RoutineLoadError};
 use super::SweepOptions;
 use crate::OrbitRuntime;
+use crate::app::routine::loader::{DiscoveredWorkspaces, RoutineLoadError};
 use crate::app::run::PullSettlementOutcome;
 use crate::runtime::host_signal::{HostSignalProbe, ScheduledShutdown};
 

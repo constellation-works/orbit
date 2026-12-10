@@ -56,7 +56,7 @@ fn enabled_containment_always_yields_limits() {
 /// only, so they are absent from argv [ORB-15175].
 #[test]
 fn scope_launch_carries_allowlisted_environment_and_honors_edits() {
-    use super::super::scope::scoped_worker_command;
+    use crate::app::run::pipeline::worker::scope::scoped_worker_command;
     use orbit_common::test_env;
 
     let _environment = test_env::scoped([
@@ -236,7 +236,9 @@ fn admitted_credentials_reach_the_scoped_worker_environment_and_stay_off_argv() 
 fn every_worker_launch_outranks_the_user_manager_as_an_oom_victim() {
     use std::os::unix::fs::PermissionsExt;
 
-    use super::super::scope::{WORKER_OOM_SCORE_ADJ, contain_worker_command_with_availability};
+    use crate::app::run::pipeline::worker::scope::{
+        WORKER_OOM_SCORE_ADJ, contain_worker_command_with_availability,
+    };
 
     let tools = tempfile::tempdir().expect("stand-in tools");
     let systemd_run = tools.path().join("systemd-run");
@@ -300,7 +302,7 @@ fn every_worker_launch_outranks_the_user_manager_as_an_oom_victim() {
 /// `orbit-script-*` [ORB-20661].
 #[test]
 fn script_scope_launcher_scopes_when_the_launch_env_reaches_the_bus() {
-    use super::super::scope::{
+    use crate::app::run::pipeline::worker::scope::{
         STRICT_WORKER_CONTAINMENT_ENV, ScriptScopeLauncher, script_scope_launcher_with_availability,
     };
     use orbit_common::test_env;
@@ -344,7 +346,7 @@ fn script_scope_launcher_scopes_when_the_launch_env_reaches_the_bus() {
 #[cfg(target_os = "linux")]
 #[test]
 fn script_scope_probe_reports_a_missing_bus_in_the_launch_env() {
-    use super::super::scope::{
+    use crate::app::run::pipeline::worker::scope::{
         STRICT_WORKER_CONTAINMENT_ENV, ScriptScopeLauncher,
         script_scope_launcher_with_availability, user_scope_availability_in_env,
     };

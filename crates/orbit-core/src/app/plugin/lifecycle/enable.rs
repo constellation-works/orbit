@@ -12,11 +12,11 @@ use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::inspect::PluginSummary;
-use super::super::seed::{PluginSeedOutcome, seed_plugin_definitions};
 use super::record::{installed_plugin, set_enabled, verified_install_path};
+use crate::app::plugin::inspect::PluginSummary;
 use crate::app::plugin::install;
 use crate::app::plugin::secret::unset_secret_warnings;
+use crate::app::plugin::seed::{PluginSeedOutcome, seed_plugin_definitions};
 use crate::app::plugin::skill::{PluginSkillLink, link_plugin_skills};
 use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
@@ -302,7 +302,7 @@ pub(in crate::app::plugin) fn apply_enabled_contributions(
     force: bool,
 ) -> Result<PluginContributions, OrbitError> {
     let plugin = load_plugin_dir(install_path)?;
-    let definitions = load_plugin_definitions(&plugin, &super::super::shipped_job_names())
+    let definitions = load_plugin_definitions(&plugin, &crate::app::plugin::shipped_job_names())
         .map_err(|message| {
             OrbitError::InvalidInput(format!(
                 "plugin '{}' is refused: {message}",

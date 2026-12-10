@@ -475,15 +475,14 @@ env = ["OPENAI_API_KEY={SOURCE}"]
 "#
     );
     for crew in ["credits", "credits@high"] {
-        let (_root, owner) = super::super::review_run_option::open(ShipMode::Pr, "", true);
+        let (_root, owner) = crate::review_run_option::open(ShipMode::Pr, "", true);
         std::fs::write(owner.paths().global_dir.join("config.toml"), &config).unwrap();
         let mut owner = reopen_submission_runtime(&owner);
         owner = orbit_core::runtime::with_automation_machine_identity(
             owner,
             Some("credential-owner".into()),
         );
-        let (_follower_root, follower) =
-            super::super::review_run_option::open(ShipMode::Pr, "", true);
+        let (_follower_root, follower) = crate::review_run_option::open(ShipMode::Pr, "", true);
         std::fs::write(follower.paths().global_dir.join("config.toml"), &config).unwrap();
         let probe = Arc::new(CredentialOwnerProbe {
             owner: owner.clone(),

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
-use super::super::{PipelineInvokeResult, SubmissionKind, SubmissionNotices};
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::run::pipeline::{PipelineInvokeResult, SubmissionKind, SubmissionNotices};
 use crate::{OrbitError, OrbitRuntime};
 
 /// Surface compatibility profile for a ship submission receipt.

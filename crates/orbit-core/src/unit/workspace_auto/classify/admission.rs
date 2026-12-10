@@ -6,11 +6,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::drains::{
-    DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_leaf_runs,
-    live_worker_limit,
-};
-use super::super::wave::{AdmissionWave, AdmissionWaveInput, unreserved_admission_slots};
 use super::forecast::{record_admission_forecast, record_last_pass};
 use super::gap_fit::{
     GAP_FIT_REASON, GapFitPass, gap_fit_selection, release_refused_reservations,
@@ -31,6 +26,13 @@ use crate::unit::admission::{
 };
 use crate::unit::crew_pool;
 use crate::unit::distributed::OwnerRepairDrain;
+use crate::unit::workspace_auto::drains::{
+    DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_leaf_runs,
+    live_worker_limit,
+};
+use crate::unit::workspace_auto::wave::{
+    AdmissionWave, AdmissionWaveInput, unreserved_admission_slots,
+};
 
 /// What decided a local pass's outcome, for its drain's pass counters.
 struct LocalPass<'a> {
@@ -129,7 +131,7 @@ pub(crate) fn classify_workspace_auto_tasks(
 fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result<Value, PassError> {
     // Before any other work, so a later pass error still leaves a finished
     // leaf's dispatch recorded. The next iteration retries a write that lost.
-    if let Some(run_id) = super::super::drains::drain_run_id(input) {
+    if let Some(run_id) = crate::unit::workspace_auto::drains::drain_run_id(input) {
         super::leaf_settlement::settle_terminal_leaf_dispatches(runtime.stored(), run_id);
     }
     let mode = crate::unit::workspace_auto::mode::effective_mode(runtime.host(), input)

@@ -7,9 +7,9 @@ use orbit_types::plugin::{PluginDisabledLayer, PluginStatus};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::super::inspect::{PluginSummary, summary_for_installed};
 use super::enable::{PluginEnableResult, apply_enabled_contributions};
 use super::record::{installed_plugin, verified_install_path};
+use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;

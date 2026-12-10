@@ -1,6 +1,6 @@
 use std::fs;
 
-use super::super::socket::{BROKER_DIR, RunSocketDir};
+use crate::host::plugin::broker::socket::{BROKER_DIR, RunSocketDir};
 
 #[test]
 fn a_symlinked_broker_directory_is_refused() {

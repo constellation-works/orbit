@@ -12,8 +12,8 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use super::super::TaskCommitBoundary;
 use crate::Store;
+use crate::boundary::TaskCommitBoundary;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 const FIRST: &str = "orbit-first-111111";

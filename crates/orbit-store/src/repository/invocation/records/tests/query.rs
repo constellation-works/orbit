@@ -2,9 +2,9 @@
 // builder as the store's list method; no copied query oracle.
 use rusqlite::types::{ToSql, Value};
 
-use super::super::query::build_invocation_list_query;
 use crate::Store;
 use crate::contract::InvocationQuery;
+use crate::repository::invocation::records::query::build_invocation_list_query;
 
 /// Succeeded-candidate selection behind the implement_one durations trend.
 /// Without planner statistics, which the store never collects, SQLite probed

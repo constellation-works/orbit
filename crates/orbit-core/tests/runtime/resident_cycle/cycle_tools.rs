@@ -25,7 +25,7 @@ fn cycle_disallow_list() -> Vec<String> {
 
 #[test]
 fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::cycle_tools::the_cycle_tool_list_follows_the_rights_its_grant_holds",
     ) {
         return;
@@ -102,7 +102,7 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
 
 #[test]
 fn a_cycle_without_a_live_grant_receives_neither_guarded_tool() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::cycle_tools::a_cycle_without_a_live_grant_receives_neither_guarded_tool",
     ) {
         return;
@@ -134,7 +134,7 @@ fn a_cycle_without_a_live_grant_receives_neither_guarded_tool() {
 #[cfg(unix)]
 #[test]
 fn each_mapped_action_keeps_the_live_grant_workspace_and_recovery_gates() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::cycle_tools::each_mapped_action_keeps_the_live_grant_workspace_and_recovery_gates",
     ) {
         return;

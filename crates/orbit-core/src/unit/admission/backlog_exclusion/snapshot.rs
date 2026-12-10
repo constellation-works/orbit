@@ -11,12 +11,6 @@ use orbit_types::workflow::{REVIEW_RUN_OPTION_SOURCE, ReviewAdmission, ReviewLay
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
-use super::super::pass_error::PassError;
-use super::super::surface_reservation::{
-    MAX_SURFACE_RESERVATIONS, SurfaceLockContext, reserves_surface, reserving_detail,
-    withhold_reserved_surfaces,
-};
-use super::super::unknown_footprint::footprint_waits;
 use super::exclusions::{
     browser_kit_exclusion, clears_complexity_gate, host_labels_exclusion, host_os_exclusion,
     human_crew_exclusion, inherited_only_epic_root_exclusion, no_drain_exclusion,
@@ -44,6 +38,12 @@ use crate::runtime::stored::locks::{
 };
 use crate::unit::admission::claim_holder::{self, ClaimHolders};
 use crate::unit::admission::executor_order::owner_dispatch_order;
+use crate::unit::admission::pass_error::PassError;
+use crate::unit::admission::surface_reservation::{
+    MAX_SURFACE_RESERVATIONS, SurfaceLockContext, reserves_surface, reserving_detail,
+    withhold_reserved_surfaces,
+};
+use crate::unit::admission::unknown_footprint::footprint_waits;
 use crate::unit::crew_pool::{self, AdmissionModelAccessPass, CapturedCrewPools};
 
 /// Observation keeps the live launcher's recorded missing-source names;

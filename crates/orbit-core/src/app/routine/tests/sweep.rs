@@ -5,9 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::super::RoutineMachineIdentity;
-use super::super::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
-use super::super::sweep::{SweepContext, SweepOptions, run_sweep_pass};
+use crate::app::routine::RoutineMachineIdentity;
+use crate::app::routine::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
+use crate::app::routine::sweep::{SweepContext, SweepOptions, run_sweep_pass};
 use crate::{OrbitError, OrbitRuntime};
 
 struct BlockedWorkspace(Vec<(Workspace, OrbitRuntime)>);

@@ -3,11 +3,6 @@
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::Value;
 
-use super::super::drain_promotion;
-use super::super::persist::{
-    ApplyTaskOutcome, apply_task, operation_was_applied, record_applied_assessment, stale_task,
-    task_outcome,
-};
 use super::admission::{
     Admission, CheckedAdmission, PreparedTaskSnapshot, PromotionAuthority, ValidatedTask,
     approve_promoted, close_verified_no_diff,
@@ -15,6 +10,11 @@ use super::admission::{
 use super::task::{Settled, refused};
 use super::{Applied, ApplyContext, invalid_finding};
 use crate::app::task;
+use crate::app::task::pilot::drain_promotion;
+use crate::app::task::pilot::persist::{
+    ApplyTaskOutcome, apply_task, operation_was_applied, record_applied_assessment, stale_task,
+    task_outcome,
+};
 use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
 
 /// The promotion decision the apply's authority makes for this task.
@@ -23,7 +23,7 @@ fn admit(
     snapshot: &PreparedTaskSnapshot,
     current: &Task,
     assessed: &ValidatedTask,
-    graph: &super::super::blockers::PilotDependencyGraph,
+    graph: &crate::app::task::pilot::blockers::PilotDependencyGraph,
 ) -> Settled<Option<Admission>> {
     // Only edges in the locked mutation (or already stored on replay) can
     // cover a prerequisite. The done lookup reads that same locked graph.
@@ -56,7 +56,7 @@ fn admit(
                     // Another pilot, a drain or the operator already admitted
                     // the filed task: the sweep's purpose is met, so its stale
                     // assessment is dropped without failing the sweep.
-                    return Err(super::super::superseded_outcome(
+                    return Err(crate::app::task::pilot::superseded_outcome(
                         task_id,
                         "promoted_elsewhere",
                         current.status,

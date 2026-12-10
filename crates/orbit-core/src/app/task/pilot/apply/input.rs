@@ -14,10 +14,10 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::source::SourceSnapshot;
 use super::admission::PilotModeSnapshot;
 use super::admission::PreparedTaskSnapshot;
 use crate::app::task::CiSweepFilingEvidence;
+use crate::app::task::pilot::source::SourceSnapshot;
 
 /// One input field, read without failing the parse.
 #[derive(Default)]
@@ -322,7 +322,7 @@ impl PreparedTask {
         };
         let validation_tool_warnings = self
             .validation_tool_warnings
-            .strings_or_empty(super::super::VALIDATION_TOOL_WARNINGS, action)?;
+            .strings_or_empty(crate::app::task::pilot::VALIDATION_TOOL_WARNINGS, action)?;
         let material_components = self.material_components(action)?;
         let history_len = match &self.history_len {
             Field::Absent => None,
@@ -335,7 +335,7 @@ impl PreparedTask {
             Field::Invalid(_) => {
                 return Err(refuse(format!(
                     "prepared task {} must be a string or null",
-                    super::super::CONTEXT_CREATION_IDENTITY
+                    crate::app::task::pilot::CONTEXT_CREATION_IDENTITY
                 )));
             }
         };
@@ -348,7 +348,7 @@ impl PreparedTask {
             _ => {
                 return Err(refuse(format!(
                     "prepared task {} must be an object or null",
-                    super::super::COMMENT_HYGIENE_BATCH
+                    crate::app::task::pilot::COMMENT_HYGIENE_BATCH
                 )));
             }
         };
@@ -402,25 +402,31 @@ impl PreparedTask {
                 "prepared task {name} must be a string or null"
             ))),
         };
-        let mode = text(&self.pilot_mode, super::super::recheck::PILOT_MODE)?;
+        let mode = text(
+            &self.pilot_mode,
+            crate::app::task::pilot::recheck::PILOT_MODE,
+        )?;
         let recheck = match &self.recheck {
             Field::Absent | Field::Present(None) => None,
             Field::Present(Some(value)) if value.is_object() => Some(value.clone()),
             _ => return Err(refuse("prepared task recheck must be an object")),
         };
-        if mode.as_deref() == Some(super::super::recheck::MODE_RECHECK) && recheck.is_none() {
+        if mode.as_deref() == Some(crate::app::task::pilot::recheck::MODE_RECHECK)
+            && recheck.is_none()
+        {
             return Err(refuse("prepared re-check task carries no recheck input"));
         }
         Ok(PilotModeSnapshot {
-            recheck: recheck
-                .filter(|_| mode.as_deref() == Some(super::super::recheck::MODE_RECHECK)),
+            recheck: recheck.filter(|_| {
+                mode.as_deref() == Some(crate::app::task::pilot::recheck::MODE_RECHECK)
+            }),
             reason: text(
                 &self.pilot_mode_reason,
-                super::super::recheck::PILOT_MODE_REASON,
+                crate::app::task::pilot::recheck::PILOT_MODE_REASON,
             )?,
             prior_assessment_id: text(
                 &self.prior_assessment_id,
-                super::super::recheck::PRIOR_ASSESSMENT_ID,
+                crate::app::task::pilot::recheck::PRIOR_ASSESSMENT_ID,
             )?,
         })
     }

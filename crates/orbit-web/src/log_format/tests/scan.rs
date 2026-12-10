@@ -8,7 +8,7 @@ use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::super::scan::{
+use crate::log_format::scan::{
     VALUE_PARSES, parse_matching_event, read_recent_matching_events_across_segments_with,
 };
 

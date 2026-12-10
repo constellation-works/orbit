@@ -9,8 +9,6 @@ use serde_json::Value;
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
 
-use super::super::pass_error::PassError;
-use super::super::unknown_footprint::{FootprintGuard, FootprintWave, whole_tree_holder};
 use super::exclusions::{
     browser_kit_exclusion, clears_complexity_gate, footprint_exclusion, host_labels_exclusion,
     host_os_exclusion, human_crew_exclusion, inherited_only_epic_root_exclusion,
@@ -33,6 +31,8 @@ use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::auto_admission::PERF_LANE_SELECTOR;
 use crate::unit::admission::claim_holder::{ClaimHolders, claim_detail};
+use crate::unit::admission::pass_error::PassError;
+use crate::unit::admission::unknown_footprint::{FootprintGuard, FootprintWave, whole_tree_holder};
 use crate::unit::crew_pool;
 
 /// The claims currently protecting tasks and their frozen surfaces.

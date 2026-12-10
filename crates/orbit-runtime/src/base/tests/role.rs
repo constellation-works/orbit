@@ -8,8 +8,8 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::super::binding::WorkspaceRuntimeBinding;
-use super::super::role::Role;
+use crate::base::binding::WorkspaceRuntimeBinding;
+use crate::base::role::Role;
 
 fn binding(
     checkout_role: Option<WorkspaceCheckoutRole>,

@@ -10,12 +10,6 @@ use orbit_store::contract::{
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
-use super::super::command::{
-    parse_ttl_seconds, reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
-};
-use super::super::index::{TaskLockIndex, task_lock_conflicts_bounded};
-use super::super::prepared::PreparedGrant;
 use super::admission::{
     LEASE_INTAKE_ACTOR, LeaseTokenGrant, TOKEN_MAX_ACTIVE_LEASES, ensure_token_selector_count,
 };
@@ -27,6 +21,12 @@ use crate::base::config::lease_policy::{
     lease_principal_class, lower_priority, parse_mode, parse_priority, priority_rank,
 };
 use crate::stored::Stored;
+use crate::stored::locks::audit::{emit_expired_lease_events, record_lease_audit_event};
+use crate::stored::locks::command::{
+    parse_ttl_seconds, reservation_actor_label, workspace_orbit_dir, workspace_task_reservation_id,
+};
+use crate::stored::locks::index::{TaskLockIndex, task_lock_conflicts_bounded};
+use crate::stored::locks::prepared::PreparedGrant;
 
 const REQUEST_TOOL: &str = "orbit.lease.request";
 

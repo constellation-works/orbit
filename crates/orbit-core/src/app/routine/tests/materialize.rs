@@ -11,14 +11,14 @@ mod confinement {
 
     use tempfile::tempdir;
 
-    use super::super::super::materialize::{
-        reconcile_default_routines, seed_default_routines, write_confined_routine,
-    };
-    use super::super::super::seed::RoutineSeedIdentity;
     use super::{
         current_template, manifest_tracks, outcome_of, record_as_orbit_written, render,
         retired_template,
     };
+    use crate::app::routine::materialize::{
+        reconcile_default_routines, seed_default_routines, write_confined_routine,
+    };
+    use crate::app::routine::seed::RoutineSeedIdentity;
     use crate::unit::managed_asset::{
         ManagedAssetOutcome, ManagedAssetReconcileMode, ManagedAssetReconciliation,
     };
@@ -229,7 +229,7 @@ mod confinement {
 
 use orbit_common::security::release::sha256_hex;
 
-use super::super::seed::{
+use crate::app::routine::seed::{
     BASE_BRANCH_PLACEHOLDER, DEFAULT_ROUTINE_FILES, OWNER_MACHINE_PLACEHOLDER,
     RETIRED_ROUTINE_FILES,
 };
@@ -311,7 +311,7 @@ fn outcome_of(reconciled: &ManagedAssetReconciliation, stem: &str) -> Vec<Manage
 fn confined_writer_replaces_the_file_without_changing_an_open_readers_content() {
     use std::io::Read;
 
-    use super::super::materialize::write_confined_routine;
+    use crate::app::routine::materialize::write_confined_routine;
 
     let root = tempfile::tempdir().expect("create tempdir");
     let path = root.path().join("routines/task_pilot.yaml");
@@ -369,7 +369,7 @@ fn confined_writer_preserves_the_previous_file_when_staging_write_fails() {
 #[test]
 #[ignore = "runs only in the isolated file-size fault-injection child"]
 fn staging_write_failure_child() {
-    use super::super::materialize::write_confined_routine;
+    use crate::app::routine::materialize::write_confined_routine;
 
     struct FileSizeLimit(libc::rlimit);
 

@@ -4,10 +4,10 @@
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeSet, HashMap};
 
-use super::super::regression::RegressionFilter;
 use super::{PilotRun, PilotRuns};
 use crate::app::codebase::fact::{Anchor, BlockCause, CodebaseFacts};
 use crate::app::codebase::lock_wait::wait_episodes;
+use crate::app::codebase::regression::RegressionFilter;
 use crate::app::codebase::section::{LARGE_FOOTPRINT_CAP, Params, Rollup};
 use crate::runtime::Host;
 

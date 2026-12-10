@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use super::super::invoke::invoke_and_wait_with;
 use crate::OrbitRuntime;
+use crate::adapter::engine_host::actions::pipeline_actions::invoke::invoke_and_wait_with;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::run::PipelineWaitClock;
 use crate::app::run::pipeline_success_guard;

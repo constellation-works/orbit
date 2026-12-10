@@ -15,16 +15,16 @@ use crate::app::task;
 use crate::app::task::TriageCandidacy;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
 
-pub(in super::super) struct Subject<'a> {
-    pub(in super::super) runtime: &'a OrbitRuntime,
-    pub(in super::super) task: &'a Task,
-    pub(in super::super) workspace: &'a AttentionWorkspace,
-    pub(in super::super) host: &'a AttentionHost,
-    pub(in super::super) now: DateTime<Utc>,
+pub(in crate::app::attention) struct Subject<'a> {
+    pub(in crate::app::attention) runtime: &'a OrbitRuntime,
+    pub(in crate::app::attention) task: &'a Task,
+    pub(in crate::app::attention) workspace: &'a AttentionWorkspace,
+    pub(in crate::app::attention) host: &'a AttentionHost,
+    pub(in crate::app::attention) now: DateTime<Utc>,
 }
 
 impl Subject<'_> {
-    pub(in super::super) fn item(
+    pub(in crate::app::attention) fn item(
         &self,
         kind: AttentionKind,
         since: DateTime<Utc>,
@@ -68,7 +68,7 @@ impl Subject<'_> {
     /// `tool` must be a callable tool name; family operations go through
     /// [`Self::family_tool_next`] so the stored `tool` is the family a
     /// caller invokes.
-    pub(in super::super) fn tool_next(&self, tool: &str, summary: &str) -> AttentionNext {
+    pub(in crate::app::attention) fn tool_next(&self, tool: &str, summary: &str) -> AttentionNext {
         let input = json!({"id": self.task.id, "workspace": self.workspace.id});
         AttentionNext {
             summary: summary.into(),

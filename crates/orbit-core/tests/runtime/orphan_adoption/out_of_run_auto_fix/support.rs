@@ -10,21 +10,21 @@ use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, SOURCE_REPAIR_RESERVED};
 
-use super::super::*;
+use crate::orphan_adoption::*;
 
-pub(in super::super) const BOT: &str = "orbit-bot";
+pub(in crate::orphan_adoption) const BOT: &str = "orbit-bot";
 
-pub(in super::super) const PUBLISHED: &str = "published-head";
+pub(in crate::orphan_adoption) const PUBLISHED: &str = "published-head";
 
-pub(in super::super) const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
+pub(in crate::orphan_adoption) const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
 
-pub(in super::super) const SPENT_1: &str = "repair attempts: 1 of 3 spent, 2 remaining";
+pub(in crate::orphan_adoption) const SPENT_1: &str = "repair attempts: 1 of 3 spent, 2 remaining";
 
-pub(in super::super) const SPENT_2: &str = "repair attempts: 2 of 3 spent, 1 remaining";
+pub(in crate::orphan_adoption) const SPENT_2: &str = "repair attempts: 2 of 3 spent, 1 remaining";
 
 /// The shipped leaf: the worktree names the batch, `pr_promote` moves the
 /// task to review, `pr_complete` watches the pull request.
-pub(in super::super) const SHIPPED_STEPS: [(&str, &str); 5] = [
+pub(in crate::orphan_adoption) const SHIPPED_STEPS: [(&str, &str); 5] = [
     ("worktree", "pipeline_success_guard"),
     ("push", "git_push"),
     ("pr_open", "pr_open"),
@@ -34,7 +34,7 @@ pub(in super::super) const SHIPPED_STEPS: [(&str, &str); 5] = [
 
 /// The shipped leaf after a reviewed head conflicted: each re-review round
 /// rebases the head, and the next round completes the head it republished.
-pub(in super::super) const REREVIEWED_STEPS: [(&str, &str); 9] = [
+pub(in crate::orphan_adoption) const REREVIEWED_STEPS: [(&str, &str); 9] = [
     ("worktree", "pipeline_success_guard"),
     ("push", "git_push"),
     ("pr_open", "pr_open"),
@@ -48,7 +48,7 @@ pub(in super::super) const REREVIEWED_STEPS: [(&str, &str); 9] = [
 
 /// How a delivered leaf ended.
 #[derive(Clone, Copy)]
-pub(in super::super) enum LeafEnd {
+pub(in crate::orphan_adoption) enum LeafEnd {
     /// Its completion step failed.
     Failed,
     /// It succeeded at review without running completion.
@@ -65,7 +65,7 @@ pub(in super::super) enum LeafEnd {
 
 /// How a stopped leaf left its task.
 #[derive(Clone, Copy)]
-pub(in super::super) enum Shelf {
+pub(in crate::orphan_adoption) enum Shelf {
     /// In review, as a timed-out completion leaves it.
     Review,
     /// Blocked by the leaf's final-recovery escalation.
@@ -78,23 +78,23 @@ pub(in super::super) enum Shelf {
     OptedOut,
 }
 
-pub(in super::super) struct Leaf {
-    pub(in super::super) task: String,
-    pub(in super::super) run: String,
-    pub(in super::super) head: String,
-    pub(in super::super) number: u64,
+pub(in crate::orphan_adoption) struct Leaf {
+    pub(in crate::orphan_adoption) task: String,
+    pub(in crate::orphan_adoption) run: String,
+    pub(in crate::orphan_adoption) head: String,
+    pub(in crate::orphan_adoption) number: u64,
 }
 
-pub(in super::super) fn fixture() -> Fixture {
+pub(in crate::orphan_adoption) fn fixture() -> Fixture {
     fixture_with(&SHIPPED_STEPS)
 }
 
-pub(in super::super) fn rereviewed_fixture() -> Fixture {
+pub(in crate::orphan_adoption) fn rereviewed_fixture() -> Fixture {
     fixture_with(&REREVIEWED_STEPS)
 }
 
 /// A fixture whose `task_pr_pipeline` job runs the deterministic `steps`.
-pub(in super::super) fn fixture_with(steps: &[(&str, &str)]) -> Fixture {
+pub(in crate::orphan_adoption) fn fixture_with(steps: &[(&str, &str)]) -> Fixture {
     let fx = Fixture::new();
     let steps: Vec<Value> = steps
         .iter()
@@ -113,7 +113,7 @@ pub(in super::super) fn fixture_with(steps: &[(&str, &str)]) -> Fixture {
 impl Fixture {
     /// A delivery leaf that opened and promoted pull request `number`, then
     /// failed in completion and left the task on `shelf`.
-    pub(in super::super) fn stopped_leaf(
+    pub(in crate::orphan_adoption) fn stopped_leaf(
         &self,
         number: u64,
         completion: &str,
@@ -123,12 +123,12 @@ impl Fixture {
     }
 
     /// A delivery leaf started without `--complete` that succeeded at review.
-    pub(in super::super) fn review_leaf(&self, number: u64) -> Leaf {
+    pub(in crate::orphan_adoption) fn review_leaf(&self, number: u64) -> Leaf {
         self.delivered_leaf(number, "review", Shelf::Review, LeafEnd::Review)
     }
 
     /// A delivery leaf whose completion held as an unrepaired check repair.
-    pub(in super::super) fn unrepaired_leaf(
+    pub(in crate::orphan_adoption) fn unrepaired_leaf(
         &self,
         number: u64,
         completion: &str,
@@ -142,7 +142,7 @@ impl Fixture {
         )
     }
 
-    pub(in super::super) fn delivered_leaf(
+    pub(in crate::orphan_adoption) fn delivered_leaf(
         &self,
         number: u64,
         completion: &str,
@@ -155,7 +155,7 @@ impl Fixture {
     /// As [`Self::delivered_leaf`], for a task that already records the closed
     /// pull request `earlier` from a discarded candidate, so `number` is its
     /// second recorded `github-pr`.
-    pub(in super::super) fn delivered_leaf_after(
+    pub(in crate::orphan_adoption) fn delivered_leaf_after(
         &self,
         earlier: Option<u64>,
         number: u64,
@@ -330,7 +330,7 @@ impl Fixture {
     }
 
     /// Marks `run` running if it is still pending.
-    pub(in super::super) fn mark_running(&self, run: &str) {
+    pub(in crate::orphan_adoption) fn mark_running(&self, run: &str) {
         let current = self.jobs.get_job_run(run).unwrap().unwrap();
         if current.state == JobRunState::Pending {
             self.jobs
@@ -340,7 +340,7 @@ impl Fixture {
     }
 
     /// Ends `run` as `state` now, after marking it running.
-    pub(in super::super) fn finish(&self, run: &str, state: JobRunState) {
+    pub(in crate::orphan_adoption) fn finish(&self, run: &str, state: JobRunState) {
         self.mark_running(run);
         self.jobs
             .finalize_job_run(run, state, Utc::now(), None)
@@ -349,7 +349,13 @@ impl Fixture {
 
     /// `run`'s completion step at `index` holds it with the delivery refusal
     /// `code`, an hour ago, as a fail-closed completion decision does.
-    pub(in super::super) fn hold(&self, run: &str, index: usize, code: &str, message: &str) {
+    pub(in crate::orphan_adoption) fn hold(
+        &self,
+        run: &str,
+        index: usize,
+        code: &str,
+        message: &str,
+    ) {
         self.mark_running(run);
         self.step_with_message(
             run,
@@ -370,7 +376,7 @@ impl Fixture {
     }
 
     /// A delivery run that ended `success`, as an ordinary delivery does.
-    pub(in super::super) fn finish_delivery(&self, input: Value) -> String {
+    pub(in crate::orphan_adoption) fn finish_delivery(&self, input: Value) -> String {
         let run = self
             .jobs
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
@@ -383,7 +389,7 @@ impl Fixture {
     /// Replaces the forge's blocker answer for `leaf`'s pull request with a
     /// row at `head_sha` by `author`, with no check or conflict reported, then
     /// applies `edit` to it.
-    pub(in super::super) fn set_row(
+    pub(in crate::orphan_adoption) fn set_row(
         &self,
         leaf: &Leaf,
         head_sha: &str,
@@ -417,7 +423,7 @@ impl Fixture {
 
     /// The forge reports `leaf`'s open pull request at `head_sha`, opened by
     /// `author`, conflicting and with `failed` required checks.
-    pub(in super::super) fn blocked(
+    pub(in crate::orphan_adoption) fn blocked(
         &self,
         leaf: &Leaf,
         head_sha: &str,
@@ -433,7 +439,7 @@ impl Fixture {
 
     /// The forge reports required checks on `leaf`'s open pull request at
     /// `head_sha`: `passed` have finished and `pending` are still running.
-    pub(in super::super) fn report_required_checks(
+    pub(in crate::orphan_adoption) fn report_required_checks(
         &self,
         leaf: &Leaf,
         head_sha: &str,
@@ -452,7 +458,7 @@ impl Fixture {
     /// `failed`, `passed` and `unreported` required checks. A name in
     /// `unreported` is configured by the base branch and has not reported on the
     /// head at all.
-    pub(in super::super) fn report_partial_required_checks(
+    pub(in crate::orphan_adoption) fn report_partial_required_checks(
         &self,
         leaf: &Leaf,
         head_sha: &str,
@@ -469,7 +475,7 @@ impl Fixture {
     }
 
     /// The forge reports that `leaf`'s base branch configures no required checks.
-    pub(in super::super) fn report_no_required_checks(
+    pub(in crate::orphan_adoption) fn report_no_required_checks(
         &self,
         leaf: &Leaf,
         head_sha: &str,
@@ -483,7 +489,7 @@ impl Fixture {
     /// Makes the selected PR use the production GraphQL parser and report
     /// GitHub's still-calculating mergeability answer.
     #[cfg(unix)]
-    pub(in super::super) fn mergeability_unknown(&self, leaf: &Leaf) {
+    pub(in crate::orphan_adoption) fn mergeability_unknown(&self, leaf: &Leaf) {
         self.forge.use_gh_for_blockers(leaf.number);
         let home = std::env::var_os("HOME").expect("scenario HOME");
         let bin = std::path::PathBuf::from(home).join("bin");
@@ -518,7 +524,13 @@ impl Fixture {
 
     /// Records `count` admitted repair attempts of `leaf`'s pull request on
     /// `head`, all by `run`.
-    pub(in super::super) fn record_attempts(&self, leaf: &Leaf, head: &str, run: &str, count: u32) {
+    pub(in crate::orphan_adoption) fn record_attempts(
+        &self,
+        leaf: &Leaf,
+        head: &str,
+        run: &str,
+        count: u32,
+    ) {
         let entries = (1..=count)
             .map(|attempt| {
                 history_entry(
@@ -537,7 +549,7 @@ impl Fixture {
     /// Records one source repair reservation of `leaf`'s pull request on
     /// `head`, as the source repair admission writes it. It spends the pull
     /// request's shared budget.
-    pub(in super::super) fn record_source_repair_reservation(
+    pub(in crate::orphan_adoption) fn record_source_repair_reservation(
         &self,
         leaf: &Leaf,
         head: &str,
@@ -586,7 +598,7 @@ impl Fixture {
     }
 
     /// Appends an unparseable source repair reservation to `leaf`'s task.
-    pub(in super::super) fn corrupt_source_ledger(&self, leaf: &Leaf) {
+    pub(in crate::orphan_adoption) fn corrupt_source_ledger(&self, leaf: &Leaf) {
         append_history(
             &self.runtime,
             &leaf.task,
@@ -595,7 +607,7 @@ impl Fixture {
     }
 
     /// The workspace's out-of-run auto-fix readiness, with every task's entry.
-    pub(in super::super) fn readiness(&self) -> Value {
+    pub(in crate::orphan_adoption) fn readiness(&self) -> Value {
         orbit_core::unit::workspace_auto::workspace_auto_readiness(
             &self.runtime,
             &[],
@@ -607,13 +619,17 @@ impl Fixture {
     }
 
     /// The single-task Fix PR readiness of `task`.
-    pub(in super::super) fn fix_pr_readiness(&self, task: &str, completion_done: bool) -> Value {
+    pub(in crate::orphan_adoption) fn fix_pr_readiness(
+        &self,
+        task: &str,
+        completion_done: bool,
+    ) -> Value {
         orbit_core::app::run::task_pr_auto_fix_readiness(&self.runtime, task, completion_done)
             .unwrap()
     }
 
     /// Starts `task`'s repair from the dashboard, with no drain.
-    pub(in super::super) fn dashboard_start(
+    pub(in crate::orphan_adoption) fn dashboard_start(
         &self,
         task: &str,
         completion_done: bool,
@@ -628,7 +644,7 @@ impl Fixture {
 
     /// Asserts that Fix PR readiness and the dashboard start both refuse `leaf`
     /// because its store is unreadable, with `with` in the detail.
-    pub(in super::super) fn assert_fix_pr_unreadable(&self, leaf: &Leaf, with: &[&str]) {
+    pub(in crate::orphan_adoption) fn assert_fix_pr_unreadable(&self, leaf: &Leaf, with: &[&str]) {
         let readiness = self.fix_pr_readiness(&leaf.task, true);
         assert_eq!(readiness["available"], false, "{readiness}");
         assert_unreadable(&readiness, &leaf.number.to_string(), with, &[]);
@@ -638,22 +654,22 @@ impl Fixture {
     }
 
     /// The task's current status.
-    pub(in super::super) fn status(&self, task: &str) -> TaskStatus {
+    pub(in crate::orphan_adoption) fn status(&self, task: &str) -> TaskStatus {
         task::get_task(self.runtime.stored(), task).unwrap().status
     }
 
     /// The stored state of `run`.
-    pub(in super::super) fn state(&self, run: &str) -> PipelineState {
+    pub(in crate::orphan_adoption) fn state(&self, run: &str) -> PipelineState {
         self.jobs.read_run_state(run).unwrap().unwrap()
     }
 
     /// The blocker reads the forge has answered so far.
-    pub(in super::super) fn forge_reads(&self) -> usize {
+    pub(in crate::orphan_adoption) fn forge_reads(&self) -> usize {
         self.forge.0.lock().unwrap().blocker_reads
     }
 
     /// Asserts that `leaf` was resumed exactly `times` times.
-    pub(in super::super) fn assert_resumed(&self, leaf: &Leaf, times: usize) {
+    pub(in crate::orphan_adoption) fn assert_resumed(&self, leaf: &Leaf, times: usize) {
         assert_eq!(
             self.retries(&leaf.run).len(),
             times,
@@ -663,7 +679,7 @@ impl Fixture {
     }
 
     /// Asserts that nothing resumed `leaf`.
-    pub(in super::super) fn assert_not_resumed(&self, leaf: &Leaf) {
+    pub(in crate::orphan_adoption) fn assert_not_resumed(&self, leaf: &Leaf) {
         assert!(
             self.retries(&leaf.run).is_empty(),
             "{}: resumed runs",
@@ -673,7 +689,7 @@ impl Fixture {
 }
 
 /// Applies `update` to `task` through the runtime's automation path.
-pub(in super::super) fn apply_update(
+pub(in crate::orphan_adoption) fn apply_update(
     runtime: &OrbitRuntime,
     task: &str,
     update: TaskAutomationUpdate,
@@ -684,7 +700,7 @@ pub(in super::super) fn apply_update(
 }
 
 /// A history entry of `event`, recorded now by the system, carrying `note`.
-pub(in super::super) fn history_entry(event: &str, note: String) -> TaskHistoryEntry {
+pub(in crate::orphan_adoption) fn history_entry(event: &str, note: String) -> TaskHistoryEntry {
     TaskHistoryEntry {
         actor: None,
         at: Utc::now(),
@@ -701,7 +717,7 @@ pub(in super::super) fn history_entry(event: &str, note: String) -> TaskHistoryE
 }
 
 /// Appends `entries` to `task`'s history.
-pub(in super::super) fn append_history(
+pub(in crate::orphan_adoption) fn append_history(
     runtime: &OrbitRuntime,
     task: &str,
     entries: Vec<TaskHistoryEntry>,
@@ -716,11 +732,11 @@ pub(in super::super) fn append_history(
     );
 }
 
-pub(in super::super) fn names(list: &[&str]) -> Vec<String> {
+pub(in crate::orphan_adoption) fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| name.to_string()).collect()
 }
 
-pub(in super::super) fn started<'a>(pass: &'a Value, task: &str) -> Option<&'a Value> {
+pub(in crate::orphan_adoption) fn started<'a>(pass: &'a Value, task: &str) -> Option<&'a Value> {
     pass["auto_fix"]["started"]
         .as_array()?
         .iter()
@@ -728,24 +744,29 @@ pub(in super::super) fn started<'a>(pass: &'a Value, task: &str) -> Option<&'a V
 }
 
 /// The start entry of `task` in `pass`, or a panic naming it.
-pub(in super::super) fn started_of<'a>(pass: &'a Value, task: &str) -> &'a Value {
+pub(in crate::orphan_adoption) fn started_of<'a>(pass: &'a Value, task: &str) -> &'a Value {
     started(pass, task).unwrap_or_else(|| panic!("{task} not started: {pass}"))
 }
 
-pub(in super::super) fn assert_started(pass: &Value, task: &str) {
+pub(in crate::orphan_adoption) fn assert_started(pass: &Value, task: &str) {
     assert!(started(pass, task).is_some(), "{task}: {pass}");
 }
 
 /// Asserts that `task` started in `pass` with `key` equal to `want`.
-pub(in super::super) fn assert_started_with(pass: &Value, task: &str, key: &str, want: &str) {
+pub(in crate::orphan_adoption) fn assert_started_with(
+    pass: &Value,
+    task: &str,
+    key: &str,
+    want: &str,
+) {
     assert_eq!(started_of(pass, task)[key], want, "{task}: {pass}");
 }
 
-pub(in super::super) fn assert_not_started(pass: &Value, task: &str) {
+pub(in crate::orphan_adoption) fn assert_not_started(pass: &Value, task: &str) {
     assert!(started(pass, task).is_none(), "{task}: {pass}");
 }
 
-pub(in super::super) fn repair_skip(pass: &Value, task: &str) -> Option<String> {
+pub(in crate::orphan_adoption) fn repair_skip(pass: &Value, task: &str) -> Option<String> {
     pass["auto_fix"]["skipped"]
         .as_array()?
         .iter()
@@ -754,7 +775,7 @@ pub(in super::super) fn repair_skip(pass: &Value, task: &str) -> Option<String> 
 }
 
 /// The skip entry of `task` in `pass`, or a panic naming it.
-pub(in super::super) fn skip_of<'a>(pass: &'a Value, task: &str) -> &'a Value {
+pub(in crate::orphan_adoption) fn skip_of<'a>(pass: &'a Value, task: &str) -> &'a Value {
     pass["auto_fix"]["skipped"]
         .as_array()
         .unwrap_or_else(|| panic!("{pass}"))
@@ -764,7 +785,7 @@ pub(in super::super) fn skip_of<'a>(pass: &'a Value, task: &str) -> &'a Value {
 }
 
 /// The `detail` of `task`'s skip in `pass`.
-pub(in super::super) fn detail_of(pass: &Value, task: &str) -> String {
+pub(in crate::orphan_adoption) fn detail_of(pass: &Value, task: &str) -> String {
     skip_of(pass, task)["detail"]
         .as_str()
         .unwrap_or_default()
@@ -772,7 +793,7 @@ pub(in super::super) fn detail_of(pass: &Value, task: &str) -> String {
 }
 
 /// Asserts that `task` is skipped in `pass` with `reason`.
-pub(in super::super) fn assert_skip(pass: &Value, task: &str, reason: &str) {
+pub(in crate::orphan_adoption) fn assert_skip(pass: &Value, task: &str, reason: &str) {
     assert_eq!(
         repair_skip(pass, task).as_deref(),
         Some(reason),
@@ -782,13 +803,23 @@ pub(in super::super) fn assert_skip(pass: &Value, task: &str, reason: &str) {
 
 /// Asserts that `task` is skipped in `pass` with `reason`, and that the skip's
 /// detail holds every `with` fragment.
-pub(in super::super) fn assert_skip_with(pass: &Value, task: &str, reason: &str, with: &[&str]) {
+pub(in crate::orphan_adoption) fn assert_skip_with(
+    pass: &Value,
+    task: &str,
+    reason: &str,
+    with: &[&str],
+) {
     assert_skip(pass, task, reason);
     assert_detail(task, &detail_of(pass, task), with, &[]);
 }
 
 /// Asserts that `case`'s `detail` holds every `with` fragment and no `without` one.
-pub(in super::super) fn assert_detail(case: &str, detail: &str, with: &[&str], without: &[&str]) {
+pub(in crate::orphan_adoption) fn assert_detail(
+    case: &str,
+    detail: &str,
+    with: &[&str],
+    without: &[&str],
+) {
     for &fragment in with {
         assert!(
             detail.contains(fragment),
@@ -805,7 +836,7 @@ pub(in super::super) fn assert_detail(case: &str, detail: &str, with: &[&str], w
 
 /// Asserts that `entry` (a skip, or a readiness answer) is a `store_unreadable`
 /// refusal of pull request `pr` whose detail holds `with` and not `without`.
-pub(in super::super) fn assert_unreadable(
+pub(in crate::orphan_adoption) fn assert_unreadable(
     entry: &Value,
     pr: &str,
     with: &[&str],
@@ -822,7 +853,7 @@ pub(in super::super) fn assert_unreadable(
 }
 
 /// The refusal a single-task start answered with, or a panic naming `task`.
-pub(in super::super) fn refusal_of(
+pub(in crate::orphan_adoption) fn refusal_of(
     task: &str,
     result: Result<Value, TaskAutoFixError>,
 ) -> TaskAutoFixRefusal {
@@ -833,7 +864,7 @@ pub(in super::super) fn refusal_of(
 }
 
 /// Asserts that Fix PR readiness offers a repair for `blocker`.
-pub(in super::super) fn assert_offers(readiness: &Value, blocker: &str) {
+pub(in crate::orphan_adoption) fn assert_offers(readiness: &Value, blocker: &str) {
     assert_eq!(readiness["available"], true, "{readiness}");
     assert_eq!(readiness["blocker"], blocker, "{readiness}");
 }

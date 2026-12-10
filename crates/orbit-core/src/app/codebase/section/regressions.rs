@@ -217,7 +217,7 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
             "attribution": "sites",
             "unsited": { "tasks": unsited_tasks, "links": unsited_links },
         }),
-        super::super::regression::summary(facts, params),
+        crate::app::codebase::regression::summary(facts, params),
     )
 }
 

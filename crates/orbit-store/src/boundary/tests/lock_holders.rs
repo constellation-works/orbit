@@ -15,8 +15,8 @@ use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
-use super::super::{Section, TaskCommitBoundary};
 use crate::Store;
+use crate::boundary::{Section, TaskCommitBoundary};
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 const PARTITION: &str = "orbit-test-123456";

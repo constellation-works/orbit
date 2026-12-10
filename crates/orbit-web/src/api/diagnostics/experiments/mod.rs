@@ -44,7 +44,7 @@ pub(in crate::api) async fn diagnostics_experiments(
     Ws(runtime): Ws,
 ) -> Response {
     let operator_session = state.operator_session();
-    match super::super::blocking("experiment list", move || {
+    match crate::api::blocking("experiment list", move || {
         let experiments = experiment::exec(&runtime, Command::experiment_progress())?.into_value();
         let authoring = authoring::experiment_authoring(&runtime, operator_session)?;
         Ok(json!({ "experiments": experiments, "authoring": authoring }))
@@ -61,13 +61,13 @@ pub(in crate::api) async fn diagnostics_experiment(
     Ws(runtime): Ws,
     Path(id): Path<String>,
 ) -> Response {
-    let conclude_authorized = super::super::routines::authorized_caller(
+    let conclude_authorized = crate::api::routines::authorized_caller(
         &DASHBOARD_EXPERIMENT_CONCLUDE,
         state.operator_session(),
     )
     .is_ok();
     let operator_session = state.operator_session();
-    match super::super::blocking("experiment show", move || {
+    match crate::api::blocking("experiment show", move || {
         let view = experiment::exec(&runtime, Command::experiment_view(&id))?.into_value();
         let mut body = serde_json::to_value(&view).map_err(|error| {
             orbit_common::OrbitError::Execution(format!("experiment view is not JSON: {error}"))
@@ -92,11 +92,11 @@ pub(in crate::api) async fn diagnostics_experiment_conclude(
     Path(id): Path<String>,
     body: Result<Json<ConcludeBody>, JsonRejection>,
 ) -> Response {
-    if let Err(denial) = super::super::routines::authorized_caller(
+    if let Err(denial) = crate::api::routines::authorized_caller(
         &DASHBOARD_EXPERIMENT_CONCLUDE,
         state.operator_session(),
     ) {
-        return super::super::routines::authorization_denied(denial);
+        return crate::api::routines::authorization_denied(denial);
     }
     let Json(body) = match body {
         Ok(body) => body,
@@ -104,7 +104,7 @@ pub(in crate::api) async fn diagnostics_experiment_conclude(
     };
     let reason = body.reason.trim().to_string();
     if reason.is_empty() {
-        return super::super::bad_request(
+        return crate::api::bad_request(
             "conclude needs a reason; it is recorded with the decision".into(),
         );
     }
@@ -112,7 +112,7 @@ pub(in crate::api) async fn diagnostics_experiment_conclude(
         .arm
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-    match super::super::blocking("experiment conclude", move || {
+    match crate::api::blocking("experiment conclude", move || {
         experiment::exec(
             &runtime,
             Command::change_experiment(
@@ -138,7 +138,7 @@ pub(in crate::api) async fn diagnostics_experiment_readout(
     Path(id): Path<String>,
     Query(q): Query<ExperimentReadoutQuery>,
 ) -> Response {
-    match super::super::blocking("experiment readout", move || {
+    match crate::api::blocking("experiment readout", move || {
         let readout = experiment::exec(
             &runtime,
             Command::experiment_readout(&id, q.metric.as_deref()),

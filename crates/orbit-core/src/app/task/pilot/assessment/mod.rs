@@ -9,7 +9,7 @@ pub(super) use host_requirements::{
     OwnerMachineCheck, criteria_label, explicit_owner_host_criteria,
     require_explicit_owner_machine, required_machine, required_os, routing_os, user_facing_ui,
 };
-pub(in super::super) use recommendations::member_ready;
+pub(in crate::app::task) use recommendations::member_ready;
 pub(super) use recommendations::{
     contract_conflicts, normalize_evidence_gaps, validate_recommendations,
 };

@@ -3,8 +3,8 @@ use orbit_automation::members::{MemberAdmission, MemberHost};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind};
 
-use super::super::Host;
 use super::host::already_preparing;
+use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
 use crate::app::task::pilot;
 

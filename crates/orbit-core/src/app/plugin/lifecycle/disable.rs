@@ -2,8 +2,8 @@
 
 use orbit_common::OrbitError;
 
-use super::super::inspect::PluginSummary;
 use super::record::{installed_plugin, set_enabled, verified_install_path};
+use crate::app::plugin::inspect::PluginSummary;
 use crate::app::plugin::install;
 use crate::app::plugin::skill::unlink_plugin_skills;
 use crate::runtime::Base;

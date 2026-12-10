@@ -12,7 +12,7 @@ use orbit_types::workflow::automation::members::{
 use serde_json::json;
 use std::collections::BTreeMap;
 
-use super::super::Host;
+use crate::app::automation::members::Host;
 use crate::app::automation::{AutomationResidentPort, MandateDue, MandateEvaluationMode};
 use crate::app::task;
 

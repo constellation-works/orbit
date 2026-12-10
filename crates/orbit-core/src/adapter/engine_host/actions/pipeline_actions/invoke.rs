@@ -7,8 +7,8 @@ use orbit_types::task::PipelineChildAdmissionMeta;
 use orbit_types::workflow::{CHILD_TIMEOUT_ERROR_CODE, ChildDispatchPhase};
 use serde_json::Value;
 
-use super::super::child_dispatch;
 use crate::OrbitRuntime;
+use crate::adapter::engine_host::actions::child_dispatch;
 use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 use crate::app::run::{gate_admission_stop, wait_success_status};
@@ -38,7 +38,7 @@ struct CancelledChild {
 /// [ORB-15643] A caller passing `on_timeout: cancel_child` never outlives its
 /// child: a wait that expires on an unfinished child cancels it, keeping its
 /// candidate, and reports `timeout` with a `child_timeout` error.
-pub(in super::super) fn invoke_and_wait(
+pub(in crate::adapter::engine_host::actions) fn invoke_and_wait(
     runtime: &OrbitRuntime,
     action: &str,
     input: &Value,
@@ -432,7 +432,7 @@ fn wait_args(child_run_id: &str, input: &Value) -> Value {
 /// in the output: this action never looks at one, and reporting a freshly
 /// submitted run as `pending` would invite a `pipeline_success_guard` that
 /// cannot mean anything here.
-pub(in super::super) fn invoke_detached(
+pub(in crate::adapter::engine_host::actions) fn invoke_detached(
     runtime: &OrbitRuntime,
     action: &str,
     input: &Value,

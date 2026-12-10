@@ -2,8 +2,8 @@ use orbit_store::recovery_authority::RecoveryCertificateRecord;
 use serde_json::json;
 use tempfile::TempDir;
 
-use super::super::certificate::{RecoveryAuthority, payload_digest};
 use super::fixtures::{OTHER_RUN_ID, RUN_ID, STEP_ID, checkpoint, fixture, later_attempt, scope};
+use crate::stored::recovery_authority::certificate::{RecoveryAuthority, payload_digest};
 
 /// Every attempt certificate row, as `(run, step, attempt, digest, issued_at)`.
 fn certificate_rows(authority: &RecoveryAuthority) -> Vec<(String, String, i64, String, String)> {

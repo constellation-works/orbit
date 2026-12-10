@@ -11,7 +11,7 @@ use orbit_types::workflow::automation::members::{
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::Host;
+use crate::app::automation::members::Host;
 use crate::app::task;
 use crate::app::task::{PilotWarningCandidacy, triaged_at};
 use crate::runtime::Stored;
@@ -52,7 +52,7 @@ impl MemberHost for Host<'_> {
                 .guard_verdict
                 .borrow_mut()
                 .get_or_insert_with(|| {
-                    super::super::super::condition::evaluate_guard(
+                    crate::app::automation::condition::evaluate_guard(
                         self.runtime,
                         when,
                         "trigger.when",
@@ -280,7 +280,7 @@ impl Host<'_> {
             return cached.withhold.clone();
         }
         let withhold = crew_pool::task_pilot_provider_withhold(self.runtime, now);
-        *self.pilot_hold.borrow_mut() = Some(super::super::PilotHoldCache {
+        *self.pilot_hold.borrow_mut() = Some(crate::app::automation::members::PilotHoldCache {
             now,
             withhold: withhold.clone(),
         });

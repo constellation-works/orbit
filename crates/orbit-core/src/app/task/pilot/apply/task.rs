@@ -8,14 +8,14 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskComplexity;
 use serde_json::{Value, json};
 
-use super::super::PostDeployRequirement;
-use super::super::persist::{
-    source_superseded, superseded_with_current, task_operation_id, task_outcome,
-};
-use super::super::recheck::{complete_recheck, mark_full};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority, ValidatedTask};
 use super::{Applied, ApplyContext, assess, scope, write};
 use crate::app::task;
+use crate::app::task::pilot::PostDeployRequirement;
+use crate::app::task::pilot::persist::{
+    source_superseded, superseded_with_current, task_operation_id, task_outcome,
+};
+use crate::app::task::pilot::recheck::{complete_recheck, mark_full};
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
 
 /// A task's outcome: `Ok` once its assessment is applied, `Err` with any
@@ -172,7 +172,7 @@ fn escalation(
     snapshot: &PreparedTaskSnapshot,
     assessed: &Assessed,
 ) -> Option<Value> {
-    if context.round != super::super::auto_effort::FIRST_ROUND {
+    if context.round != crate::app::task::pilot::auto_effort::FIRST_ROUND {
         return None;
     }
     let choice = context
@@ -203,7 +203,7 @@ fn escalation(
             crew.name,
         )),
     );
-    outcome[super::super::auto_effort::AUTO_EFFORT_ESCALATION] = json!({
+    outcome[crate::app::task::pilot::auto_effort::AUTO_EFFORT_ESCALATION] = json!({
         "effort": effort,
         "from": choice.resolved,
     });

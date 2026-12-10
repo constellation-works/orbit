@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::super::review::{FOLLOWER, Fixture, OWNER};
 use super::broker::refused;
 use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{ClaimedOwnerCall, bridge_through};
+use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixture, OWNER};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{BrokerDispatch as _, BrokerRequest, EntryPoint};
 

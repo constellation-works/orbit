@@ -3,7 +3,7 @@
 use chrono::{TimeZone, Utc};
 use std::path::PathBuf;
 
-use super::super::{DiskSample, HostResourceSample};
+use crate::host::resource::{DiskSample, HostResourceSample};
 
 pub(super) fn sample(
     second: i64,

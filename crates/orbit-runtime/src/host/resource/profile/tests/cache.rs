@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::super::cache::DeliveryRunSource;
-use super::super::{BaseClass, ProfileBounds, ProfileSet, ResourceProfileCache};
+use crate::host::resource::profile::cache::DeliveryRunSource;
+use crate::host::resource::profile::{BaseClass, ProfileBounds, ProfileSet, ResourceProfileCache};
 
 /// A store whose sampled runs and freshness are fixed for the whole test.
 struct FixedStore {

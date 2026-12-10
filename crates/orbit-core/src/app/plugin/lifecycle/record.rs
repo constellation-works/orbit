@@ -9,8 +9,8 @@ use orbit_types::plugin::{
 use orbit_types::record::OrbitEvent;
 use std::path::{Path, PathBuf};
 
-use super::super::inspect::{PluginSummary, show_plugin, summary_for_installed};
 use super::workspace::workspace_plugin_toggles;
+use crate::app::plugin::inspect::{PluginSummary, show_plugin, summary_for_installed};
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;

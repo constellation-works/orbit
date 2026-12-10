@@ -5,7 +5,7 @@ use orbit_engine::DispatchError;
 use orbit_store::contract::PullDestination;
 use serde_json::Value;
 
-use super::super::drain::DEFAULT_BREAKER_COOLDOWN_SECONDS;
+use crate::unit::pull_drain::drain::DEFAULT_BREAKER_COOLDOWN_SECONDS;
 
 const DEFAULT_MAX_ACTIVE_LEAF_RUNS: u64 = 5;
 

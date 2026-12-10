@@ -15,13 +15,13 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeSet;
 
-use super::super::lifecycle::{encode, invalid, row};
 use super::review::review_refused;
 use super::{HANDOFF, TaskCoordination};
+use crate::claim::lifecycle::{encode, invalid, row};
 use crate::contract::*;
 
 impl TaskCoordination {
-    pub(in super::super) fn accept_typed_handoff(
+    pub(in crate::claim) fn accept_typed_handoff(
         &self,
         auth: &ClaimInvocation,
         state: &ClaimInspection,

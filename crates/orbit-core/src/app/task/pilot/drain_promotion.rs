@@ -1029,13 +1029,13 @@ pub(super) mod approval_hook {
 
     use crate::OrbitRuntime;
 
-    pub(in super::super) type Hook = Box<dyn FnMut(&OrbitRuntime, &str)>;
+    pub(in crate::app::task::pilot) type Hook = Box<dyn FnMut(&OrbitRuntime, &str)>;
 
     thread_local! {
         static BEFORE_LOCK: RefCell<Option<Hook>> = RefCell::new(None);
     }
 
-    pub(in super::super) fn set_before_lock(hook: Option<Hook>) {
+    pub(in crate::app::task::pilot) fn set_before_lock(hook: Option<Hook>) {
         BEFORE_LOCK.with(|slot| *slot.borrow_mut() = hook);
     }
 

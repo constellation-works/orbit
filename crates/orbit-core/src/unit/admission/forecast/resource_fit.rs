@@ -21,12 +21,12 @@ use orbit_types::task::Task;
 use orbit_types::workflow::GapFitHead;
 use std::sync::Arc;
 
-use super::super::gap_fit::{GapFit, GapFitMode, HeadWait, task_lookup};
 use super::ForecastTaskSet;
 use crate::runtime::host_resource::forecast::{
     HostLoadForecast, SimulatedDelivery, SimulatedHost, simulated_forecast,
 };
 use crate::runtime::host_resource::profile::{ProfileMatch, ProfileSet, ProfileSource};
+use crate::unit::admission::gap_fit::{GapFit, GapFitMode, HeadWait, task_lookup};
 
 /// How often a pass that gap fit held is retried while the running set's
 /// curve still changes: five simulated minutes.

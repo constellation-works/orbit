@@ -1,13 +1,13 @@
 //! Sibling tests for `sandbox_mask.rs`: the host prepares the trees and the
 //! sentinel, and a process inside the sandbox recognizes the mask.
 
-use super::super::sandbox_mask::{PLUGIN_MASK_SENTINEL_DIR, PLUGIN_MASK_SENTINEL_FILE};
+use crate::host::plugin::sandbox_mask::{PLUGIN_MASK_SENTINEL_DIR, PLUGIN_MASK_SENTINEL_FILE};
 
 /// A mask laid over a link would hide the link and leave its target readable.
 #[cfg(unix)]
 #[test]
 fn prepare_refuses_a_linked_tree_or_sentinel() {
-    use super::super::sandbox_mask::prepare_plugin_mask;
+    use crate::host::plugin::sandbox_mask::prepare_plugin_mask;
 
     let root = tempfile::tempdir().expect("tempdir");
     let global = root.path().canonicalize().expect("canonical root");

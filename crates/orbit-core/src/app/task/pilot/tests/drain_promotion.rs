@@ -11,12 +11,12 @@ use orbit_types::task::{
 use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
-use super::super::drain_promotion::approval_hook::{self, Hook};
-use super::super::drain_promotion::held_classification;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::app::task::pilot::drain_promotion::approval_hook::{self, Hook};
+use crate::app::task::pilot::drain_promotion::held_classification;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// A running run of `job`, as the drain and its pilot child are.
@@ -693,7 +693,7 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
     ) {
         return;
     }
-    use super::super::persist::lock_hook::{self, Point};
+    use crate::app::task::pilot::persist::lock_hook::{self, Point};
     for ci_sweep in [false, true] {
         for deleted in [false, true] {
             let workspace = workspace(None);

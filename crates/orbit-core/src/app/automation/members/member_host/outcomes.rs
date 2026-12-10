@@ -5,8 +5,8 @@ use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, is_git_object_lin
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::{Host, stale_tasks};
 use super::pilot_steps::{PilotStep, PilotSteps, checkpoint, is_apply_output, member_evidence};
+use crate::app::automation::members::{Host, stale_tasks};
 use crate::app::task::SUPERSEDED_BY_SOURCE;
 
 impl Host<'_> {

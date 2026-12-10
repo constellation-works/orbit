@@ -8,10 +8,10 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::handoff::LandingRetryRequest;
 use orbit_types::workflow::{PrBaseUpdateReservation, handoff};
 
-use super::super::{encode, invalid};
 use super::decide::ClaimDecision;
 use crate::claim::TaskCoordination;
 use crate::claim::landing::{ExternalMerge, LandingCommit, LandingStop, LandingStopRequest};
+use crate::claim::lifecycle::{encode, invalid};
 use crate::contract::*;
 use crate::repository::task_bundle;
 

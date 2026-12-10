@@ -84,7 +84,7 @@ impl TaskCoordination {
             snapshot.backlog.clear();
         }
         #[cfg(test)]
-        super::super::selection::after_selection::run();
+        crate::claim::selection::after_selection::run();
         let census = identity.is_remote().then(|| ExecutorCensusEntry {
             machine_id: identity.location().machine_id.clone(),
             capability: ExecutorCapability::of_request(request),

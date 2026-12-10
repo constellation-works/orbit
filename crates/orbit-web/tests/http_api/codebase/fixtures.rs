@@ -20,8 +20,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::super::support::{Fixture, Server, json_ok};
 use super::WS;
+use crate::support::{Fixture, Server, json_ok};
 
 /// Failure evidence used by the blocked-cause HTTP scenario.
 pub(super) const WORK_FAILURES: &[&str] = &[
@@ -122,17 +122,17 @@ pub(super) const INFRA_FAILURES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-pub(in super::super) struct TaskEventFixture<'a> {
-    pub(in super::super) task_id: &'a str,
-    pub(in super::super) at: DateTime<Utc>,
-    pub(in super::super) by: &'a str,
-    pub(in super::super) event: &'a str,
-    pub(in super::super) note: Option<String>,
-    pub(in super::super) to_status: Option<TaskStatus>,
-    pub(in super::super) decision: Option<TaskDecision>,
+pub(crate) struct TaskEventFixture<'a> {
+    pub(crate) task_id: &'a str,
+    pub(crate) at: DateTime<Utc>,
+    pub(crate) by: &'a str,
+    pub(crate) event: &'a str,
+    pub(crate) note: Option<String>,
+    pub(crate) to_status: Option<TaskStatus>,
+    pub(crate) decision: Option<TaskDecision>,
 }
 
-pub(in super::super) fn add(
+pub(crate) fn add(
     fixture: &Fixture,
     title: &str,
     files: &[&str],
@@ -141,7 +141,7 @@ pub(in super::super) fn add(
     add_with_status(fixture, title, files, relations, TaskStatus::Backlog)
 }
 
-pub(in super::super) fn add_with_status(
+pub(crate) fn add_with_status(
     fixture: &Fixture,
     title: &str,
     files: &[&str],
@@ -224,7 +224,7 @@ pub(super) fn sited_link(target: &str, sites: &[&str]) -> Vec<TaskRelation> {
     )
 }
 
-pub(in super::super) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf> {
+pub(crate) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf> {
     for entry in fs::read_dir(root).ok()? {
         let path = entry.ok()?.path();
         if !path.is_dir() {
@@ -245,7 +245,7 @@ pub(in super::super) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf
 /// Append one history row to a disposable fixture task, as a lifecycle writer
 /// would: the analytics read history, and the transitions they classify
 /// (run failures, widening) have no public operator entry point.
-pub(in super::super) fn append_event(
+pub(crate) fn append_event(
     fixture: &Fixture,
     task_id: &str,
     at: DateTime<Utc>,
@@ -281,7 +281,7 @@ pub(super) fn append_decided_event(
 }
 
 /// [`append_decided_event`] by the actor `by`.
-pub(in super::super) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_>) {
+pub(crate) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_>) {
     let TaskEventFixture {
         task_id,
         at,
@@ -400,7 +400,7 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 /// A Git repository at the fixture's checkout with one seed commit.
-pub(in super::super) fn init_repo(fixture: &Fixture) -> PathBuf {
+pub(crate) fn init_repo(fixture: &Fixture) -> PathBuf {
     let repo = fixture.work.parent().unwrap().to_path_buf();
     git(&repo, &["init", "-q"]);
     fs::write(repo.join("seed"), "seed").unwrap();
@@ -411,13 +411,7 @@ pub(in super::super) fn init_repo(fixture: &Fixture) -> PathBuf {
 
 /// Commit `files` as `task`'s landed diff and record its owner landing at
 /// `at`, as the landing evidence the landed-diff facts read.
-pub(in super::super) fn land(
-    fixture: &Fixture,
-    repo: &Path,
-    task: &str,
-    files: &[&str],
-    at: DateTime<Utc>,
-) {
+pub(crate) fn land(fixture: &Fixture, repo: &Path, task: &str, files: &[&str], at: DateTime<Utc>) {
     let commit = commit_files(repo, task, files);
     append_event(
         fixture,
@@ -440,17 +434,11 @@ pub(super) fn commit_files(repo: &Path, task: &str, files: &[&str]) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-pub(in super::super) fn reserve(
-    fixture: &Fixture,
-    id: &str,
-    task: &str,
-    files: &[&str],
-    at: DateTime<Utc>,
-) {
+pub(crate) fn reserve(fixture: &Fixture, id: &str, task: &str, files: &[&str], at: DateTime<Utc>) {
     reserve_request(fixture, id, &[task], None, files, at);
 }
 
-pub(in super::super) fn reserve_request(
+pub(crate) fn reserve_request(
     fixture: &Fixture,
     id: &str,
     tasks: &[&str],
@@ -666,7 +654,7 @@ pub(super) fn slice_rows(section: &Value, slice: &str) -> Vec<(String, u64, u64)
 
 /// A task-pilot run of `crew` and `model`, active from `started` to
 /// `finished`, with its frozen activity draw, before invocation evidence.
-pub(in super::super) fn pilot_run(
+pub(crate) fn pilot_run(
     fixture: &Fixture,
     run_id: &str,
     crew: &str,
@@ -718,7 +706,7 @@ pub(in super::super) fn pilot_run(
 }
 
 /// A pilot run with invocation evidence under its actual worker step id.
-pub(in super::super) fn seed_pilot_run(
+pub(crate) fn seed_pilot_run(
     fixture: &Fixture,
     run_id: &str,
     crew: &str,
@@ -748,7 +736,7 @@ pub(in super::super) fn seed_pilot_run(
 /// Append a task-pilot receipt comment in the shape the pilot's atomic apply
 /// writes: the audit body sealed under its operation id, naming its pilot run
 /// unless `run_id` is `None` (a receipt written before that field).
-pub(in super::super) fn pilot_receipt(
+pub(crate) fn pilot_receipt(
     fixture: &Fixture,
     task_id: &str,
     at: DateTime<Utc>,
@@ -761,7 +749,7 @@ pub(in super::super) fn pilot_receipt(
 
 /// [`pilot_receipt`] whose assessment also carries `findings`, such as
 /// `{"utility_warnings": [...]}`.
-pub(in super::super) fn pilot_receipt_with(
+pub(crate) fn pilot_receipt_with(
     fixture: &Fixture,
     task_id: &str,
     at: DateTime<Utc>,

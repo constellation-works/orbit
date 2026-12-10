@@ -14,12 +14,12 @@ use std::cell::Cell;
 use std::ffi::OsStr;
 use std::time::Instant;
 
-use super::super::audit::{
+use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
+use super::finalize::finalize_successful_dispatch;
+use crate::adapter::command::dispatch::audit::{
     AuditContext, audit_role_label_for_entry_point_with_env, mcp_audit_session_model,
     resolve_audit_context,
 };
-use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
-use super::finalize::finalize_successful_dispatch;
 use crate::adapter::command::dispatch::callback::{
     current_decision_apply_attribution, take_callback_plugin_provenance,
 };

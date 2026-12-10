@@ -4,17 +4,6 @@ use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::approvals::readiness_approvals;
-use super::super::classify::{
-    DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
-    retain_leaf_load_failure_holds,
-};
-use super::super::drains::{
-    DRAIN_JOB_NAME, drain_ceiling, live_pull_drain, read_live_leaf_runs, shared_leaf_occupancy,
-    workspace_drains,
-};
-use super::super::live_agents;
-use super::super::wave::{AdmissionWave, AdmissionWaveInput, unreserved_admission_slots};
 use super::api::FleetReadinessFacts;
 use super::drain_progress::{self, DrainProgress};
 use super::{hosts, projection};
@@ -26,6 +15,19 @@ use crate::unit::admission::{
     occupancy_json, read_leaf_occupancy, sort_tasks_for_automatic_dispatch,
 };
 use crate::unit::crew_pool;
+use crate::unit::workspace_auto::approvals::readiness_approvals;
+use crate::unit::workspace_auto::classify::{
+    DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
+    retain_leaf_load_failure_holds,
+};
+use crate::unit::workspace_auto::drains::{
+    DRAIN_JOB_NAME, drain_ceiling, live_pull_drain, read_live_leaf_runs, shared_leaf_occupancy,
+    workspace_drains,
+};
+use crate::unit::workspace_auto::live_agents;
+use crate::unit::workspace_auto::wave::{
+    AdmissionWave, AdmissionWaveInput, unreserved_admission_slots,
+};
 
 pub(super) const MAX_READINESS_LIMIT: usize = 500;
 

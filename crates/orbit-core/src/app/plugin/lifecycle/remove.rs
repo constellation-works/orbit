@@ -5,10 +5,10 @@ use orbit_types::plugin::is_valid_namespace;
 use orbit_types::record::OrbitEvent;
 use std::path::Path;
 
-use super::super::install::lock_plugin_namespace;
 use super::disable::unlink_namespace_skills;
 use super::record::{installed_plugin, set_enabled, verified_install_path};
 use crate::app::plugin::build::build_log_path;
+use crate::app::plugin::install::lock_plugin_namespace;
 use crate::app::plugin::secret::delete_plugin_secrets;
 use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::forget_build_witness;

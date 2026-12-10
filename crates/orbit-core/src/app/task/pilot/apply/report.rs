@@ -6,16 +6,16 @@ use orbit_types::workflow::automation::members::{MemberAttempt, MemberEvidence};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::auto_effort::{AUTO_EFFORT_ESCALATION, PILOT_ROUND, REPAIR_ROUND};
-use super::super::recheck::{RECHECK, RECHECKS};
-use super::super::source::SourceSnapshot;
-use super::super::{
+use super::input::{PreparedEcho, PreparedTask, Record};
+use super::{Applied, detail, settled};
+use crate::app::task::pilot::auto_effort::{AUTO_EFFORT_ESCALATION, PILOT_ROUND, REPAIR_ROUND};
+use crate::app::task::pilot::recheck::{RECHECK, RECHECKS};
+use crate::app::task::pilot::source::SourceSnapshot;
+use crate::app::task::pilot::{
     AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
     member_ready,
 };
-use super::input::{PreparedEcho, PreparedTask, Record};
-use super::{Applied, detail, settled};
 
 pub(super) struct Report<'a> {
     pub(super) workspace_root: &'a Path,

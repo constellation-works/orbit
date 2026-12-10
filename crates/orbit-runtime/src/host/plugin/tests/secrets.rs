@@ -30,7 +30,7 @@ fn invalid_names_and_values_are_refused_without_echoing_the_value() {
     assert!(store.put("demo", "Bad Name", &value("x")).is_err());
     assert!(store.put("../demo", "token", &value("x")).is_err());
     assert!(PluginSecretValue::new(String::new()).is_err());
-    let oversized = "s".repeat(super::super::secrets::MAX_PLUGIN_SECRET_BYTES + 1);
+    let oversized = "s".repeat(crate::host::plugin::secrets::MAX_PLUGIN_SECRET_BYTES + 1);
     let error = PluginSecretValue::new(oversized.clone())
         .expect_err("oversized value")
         .to_string();

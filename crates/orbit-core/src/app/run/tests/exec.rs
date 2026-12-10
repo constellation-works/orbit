@@ -11,7 +11,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::exec::{V2JobRunResult, V2RunFinalizationOptions};
+use crate::app::run::exec::{V2JobRunResult, V2RunFinalizationOptions};
 
 #[derive(Clone, Copy, Debug)]
 enum SummaryFault {
@@ -330,7 +330,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
     use orbit_engine::JobOutcome;
     use orbit_types::workflow::StepFailureCode;
 
-    use super::super::exec::audit_terminal_outcome;
+    use crate::app::run::exec::audit_terminal_outcome;
 
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &code_only_hold_is_audited_held_and_finalizes_held,

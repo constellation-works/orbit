@@ -8,9 +8,11 @@ use orbit_types::workflow::{
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use super::super::drain::{PullDrain, PullLauncher, PullPeer, RefusedDelivery, no_claimed_review};
 use crate::app::run::WorkerLaunchError;
 use crate::composition::tests::fixture::runtime_with_workspace_layout;
+use crate::unit::pull_drain::drain::{
+    PullDrain, PullLauncher, PullPeer, RefusedDelivery, no_claimed_review,
+};
 use crate::unit::pull_drain::settle::record_claimed_leaf_settlement;
 
 #[derive(Default)]
@@ -299,7 +301,8 @@ fn a_launch_failure_adopts_a_concurrent_settlement_and_retries_queued_cancellati
     }
     impl PullLauncher for InterleavedLauncher<'_> {
         fn launch(&self, record: &LocalPullAdmission) -> Result<(), WorkerLaunchError> {
-            let settlement = super::super::drain::release_settlement(record, "concurrent release");
+            let settlement =
+                crate::unit::pull_drain::drain::release_settlement(record, "concurrent release");
             self.jobs.mutate_local_pull(
                 &record.destination,
                 &record.request.request_id,

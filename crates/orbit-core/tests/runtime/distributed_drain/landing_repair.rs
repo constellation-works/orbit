@@ -462,9 +462,9 @@ fn a_ui_repair_waits_for_a_verified_browser_kit() {
             orbit_core::runtime::with_browser_kit_home(owner.pair.follower.clone(), home);
     };
     let verified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    super::super::host_ui_routing::write_kit(verified.path(), true);
+    crate::host_ui_routing::write_kit(verified.path(), true);
     let unverified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    super::super::host_ui_routing::write_kit(unverified.path(), true);
+    crate::host_ui_routing::write_kit(unverified.path(), true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -137,7 +137,7 @@ fn assert_status_payload(reply: &Value, workspace: &str, expected_controls_autho
 
 #[test]
 fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right",
     ) {
         return;
@@ -221,7 +221,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
 
 #[test]
 fn drain_status_for_uncovered_workspace_is_refused_as_resident_scope_refused() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::drain_status_for_uncovered_workspace_is_refused_as_resident_scope_refused",
     ) {
         return;
@@ -260,7 +260,7 @@ fn drain_status_for_uncovered_workspace_is_refused_as_resident_scope_refused() {
 
 #[test]
 fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirement() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirement",
     ) {
         return;
@@ -463,7 +463,7 @@ fn add_colliding_basename_workspaces(
 
 #[test]
 fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_status() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::drain_status_read::colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_status",
     ) {
         return;

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::pipeline_actions::{invoke_and_wait, invoke_detached};
 use crate::OrbitRuntime;
+use crate::adapter::engine_host::runtime_host::activity_tools;
 use crate::app::gc;
 use crate::app::resident;
 use crate::app::run::attach_script_files;
@@ -490,7 +491,7 @@ fn plugin_tool_call(
         &tool_context,
         &binding,
     )? {
-        super::super::runtime_host::activity_tools::rebind_activity_tool_context_to_worktree(
+        activity_tools::rebind_activity_tool_context_to_worktree(
             runtime,
             &mut tool_context,
             &worktree.worktree_root,

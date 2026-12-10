@@ -8,9 +8,9 @@ use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind, 
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::Host;
 use super::host::{already_preparing, incident_crew};
 use crate::app::automation::SourceCache;
+use crate::app::automation::members::Host;
 use crate::app::automation::preparation;
 use crate::app::task;
 use crate::app::task::pilot;

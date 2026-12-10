@@ -176,7 +176,7 @@ pub(super) fn multi_workspace_mandate(
 
 #[test]
 fn resident_cycle_updates_friction_in_covered_workspaces_including_observe_only() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::resident_cycle_updates_friction_in_covered_workspaces_including_observe_only",
     ) {
         return;
@@ -315,7 +315,7 @@ fn resident_cycle_updates_friction_in_covered_workspaces_including_observe_only(
 
 #[test]
 fn friction_update_for_uncovered_workspace_is_refused_as_resident_scope_refused() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::friction_update_for_uncovered_workspace_is_refused_as_resident_scope_refused",
     ) {
         return;
@@ -396,7 +396,7 @@ fn friction_update_for_uncovered_workspace_is_refused_as_resident_scope_refused(
 
 #[test]
 fn friction_update_carrying_rehome_to_is_refused_as_resident_tool_refused() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::friction_update_carrying_rehome_to_is_refused_as_resident_tool_refused",
     ) {
         return;
@@ -640,7 +640,7 @@ fn add_colliding_basename_workspaces(
 
 #[test]
 fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_update() {
-    if !super::super::dispatch_admission::isolated(
+    if !crate::dispatch_admission::isolated(
         "resident_cycle::friction_update::colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_update",
     ) {
         return;

@@ -8,8 +8,8 @@ use orbit_types::record::FrictionStatus;
 use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, CrewPoolExclusion, PipelineState};
 use serde_json::json;
 
-use super::super::crew_health::{file_hook, record_pool_crew_health};
 use crate::composition::tests::fixture::runtime_with_workspace_layout;
+use crate::unit::pull_drain::crew_health::{file_hook, record_pool_crew_health};
 
 const CREW: &str = "test-crew";
 

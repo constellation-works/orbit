@@ -8,27 +8,27 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::input::required_string;
-use super::super::source::{GitPathKind, SourceSnapshot};
+use crate::app::task::pilot::input::required_string;
+use crate::app::task::pilot::source::{GitPathKind, SourceSnapshot};
 
-pub(in super::super) struct ValidatedSelectors {
-    pub(in super::super) values: Vec<String>,
-    pub(in super::super) normalizations: Vec<Value>,
+pub(in crate::app::task::pilot) struct ValidatedSelectors {
+    pub(in crate::app::task::pilot) values: Vec<String>,
+    pub(in crate::app::task::pilot) normalizations: Vec<Value>,
 }
 
 /// The task, pilot disposition and pinned context that a selector list is
 /// validated against.
-pub(in super::super) struct SelectorCheck<'a> {
-    pub(in super::super) action: &'a str,
-    pub(in super::super) task_id: &'a str,
-    pub(in super::super) disposition: &'a str,
-    pub(in super::super) assessment: &'a Value,
-    pub(in super::super) workspace_root: &'a Path,
-    pub(in super::super) source: Option<&'a SourceSnapshot>,
-    pub(in super::super) authorized_creation: &'a [String],
+pub(in crate::app::task::pilot) struct SelectorCheck<'a> {
+    pub(in crate::app::task::pilot) action: &'a str,
+    pub(in crate::app::task::pilot) task_id: &'a str,
+    pub(in crate::app::task::pilot) disposition: &'a str,
+    pub(in crate::app::task::pilot) assessment: &'a Value,
+    pub(in crate::app::task::pilot) workspace_root: &'a Path,
+    pub(in crate::app::task::pilot) source: Option<&'a SourceSnapshot>,
+    pub(in crate::app::task::pilot) authorized_creation: &'a [String],
 }
 
-pub(in super::super) fn validate_after_selectors(
+pub(in crate::app::task::pilot) fn validate_after_selectors(
     check: SelectorCheck<'_>,
     selectors: &[String],
 ) -> Result<ValidatedSelectors, DispatchError> {
@@ -202,7 +202,7 @@ pub(in super::super) fn validate_after_selectors(
 /// assessment was validated and that no durable creation grant covers, which
 /// the assessment dropped. Each finding names the existing reauthorization
 /// path; nothing here infers that the target was meant to be created.
-pub(in super::super) fn unauthorized_missing_targets(
+pub(in crate::app::task::pilot) fn unauthorized_missing_targets(
     action: &str,
     before: &[String],
     after: &[String],

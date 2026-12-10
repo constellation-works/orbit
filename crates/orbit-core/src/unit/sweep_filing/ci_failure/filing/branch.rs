@@ -12,15 +12,17 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::branch_observation::{claimed_entry, retain_owner_receipt};
-use super::super::cluster::FailureCluster;
-use super::super::fields::value_string;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::{CiCompilerObservation, ci_failure_check};
 use crate::runtime::Stored;
 use crate::unit::sweep_filing::bounded_error;
+use crate::unit::sweep_filing::ci_failure::branch_observation::{
+    claimed_entry, retain_owner_receipt,
+};
+use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::evidence::{CapturedFailure, DeferredFailure};
+use crate::unit::sweep_filing::ci_failure::fields::value_string;
 
 /// Current failures split by checkout: the landing failures left to file, the
 /// task-branch failures retained on their owner, and the branch failures

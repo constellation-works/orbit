@@ -3,11 +3,11 @@ use orbit_engine::DispatchError;
 use orbit_types::workflow::{DrainAdmissionForecast, GapFitHead};
 use serde_json::Value;
 
-use super::super::drains::drain_run_id;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::forecast::{ForecastDecision, ForecastPoints};
 use crate::unit::admission::{AdmissionSelection, GapFit, GapFitMode, HeadWait, PassError};
+use crate::unit::workspace_auto::drains::drain_run_id;
 
 /// The waiting reason of a candidate `enforce` gap fit kept out of a pass.
 pub(super) const GAP_FIT_REASON: &str = "gap_fit";
