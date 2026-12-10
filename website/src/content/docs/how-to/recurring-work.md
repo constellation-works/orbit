@@ -1,6 +1,8 @@
 ---
 title: Schedule recurring work
 description: "Install the host scheduler clock, turn on routines that start jobs, and define auto-tasks that file tasks on a schedule."
+reader: "an operator scheduling recurring jobs or tasks on a machine"
+question: "how do I install the clock, run routines, and schedule auto-tasks?"
 ---
 
 Install the host scheduler clock, then choose what it runs: **routines** start
@@ -43,7 +45,7 @@ orbit --workspace <name> clock tick      # only that workspace's schedules
 ```
 
 A dry-run tick dispatches no routine and mints no auto-task, but it is not
-write-free: it still persists the validation status of registered checkouts and
+write-free. It still persists the validation status of registered checkouts and
 opens or migrates the host's scheduler store.
 
 The clock starts runs without your login shell. If scheduled runs need a
@@ -66,11 +68,15 @@ ticks stop while `orbit clock status` can still report the clock as enabled.
 |---|---|---|
 | `worktree-gc` | Enabled | Removes worktrees left by settled tasks. Start here. |
 | `task-pilot` | Enabled | Pilots eligible new tasks. |
-| `store-gc` | Disabled | Daily audit, run-state and applied journal retention; the journal window is fixed at 14 days. Also prunes stored backlog forecasts older than 90 days (each workspace keeps its newest 60 and its newest 60 forecasts at least 90 days old per model version 9 and later). |
+| `store-gc` | Disabled | Daily audit, run-state and applied journal retention (14-day fixed journal window), plus pruning stored backlog forecasts older than 90 days. See the retention note below. |
 | `ci-failure-sweep` | Disabled | Files failing CI runs as proposed repair tasks. |
 | `dependabot-alert-sweep` | Disabled | Files dependency alerts as tasks. |
-| `resident-cycle` | Disabled | Runs a cycle for each resident that is due. |
+| `resident-cycle` | Disabled | Runs a cycle for each [resident](/reference/resident-mandates/) that is due. |
 | `task-publication` | Disabled | [Publishes task snapshots](/how-to/task-publication/#scheduled-publication) weekly, Sunday at 04:47 host-local time. Leave it off until you opt into publishing task prose. |
+
+For stored backlog forecasts, `store-gc` keeps each workspace's newest 60
+forecasts and its newest 60 forecasts at least 90 days old per model version 9
+and later.
 
 Seeding appends the workspace name to each routine's name, so the routines of
 a workspace called `my-project` are `worktree-gc-my-project`,
@@ -115,8 +121,8 @@ policy:
 
 - `target` must be a job. To schedule one activity, wrap it in a one-step job.
 - Orbit skips an invalid file; it never fires with defaults.
-- `orbit doctor` warns when an enabled routine's last success is older than
-  three times its schedule interval.
+- `orbit doctor` warns when an enabled cron routine's last success is older
+  than three times its schedule interval.
 
 Every field and trigger type is in
 [Scheduling YAML](/reference/scheduling-yaml/).
@@ -166,7 +172,7 @@ Give exactly one trigger:
 |---|---|
 | `--status` | Status of filed tasks. With the default `backlog`, a task is filed as `proposed` unless the definition is tagged `no-diff-expected`. Any other status is used as given. |
 | `--dedupe` | `skip-if-open` (default) skips a fire while the previous task is still open. `always` files regardless. |
-| `--crew` | Crew for filed tasks. |
+| `--crew` | [Crew](/concepts/agents/) for filed tasks. |
 | `--priority` | `low`, `medium` (default), `high` or `critical`. |
 | `--tag` | Extra tag on each filed task, beside the `auto-task:<name>` tag. Repeatable. |
 | `--required-tools` | Exact tool names copied to each filed task. |
@@ -423,7 +429,7 @@ Minting files one pass immediately. It ignores the schedule, the dedupe
 policy and `enabled`, and does not move the next scheduled fire. Turning the
 definition off does not cancel passes already filed. `workspace sync`
 refreshes the shipped instructions and keeps your cadence, enabled state,
-crew, priority and complexity; editing its body or criteria makes it a local
+crew, priority and complexity. Editing its body or criteria makes it a local
 fork that sync no longer refreshes.
 
 The pass stays blind: a different model family re-labels each sampled link
@@ -442,11 +448,11 @@ orbit task list --tag auto-task:regression-label-audit
 
 Open the pass task's artifacts and execution summary in the
 [dashboard](/how-to/dashboard/). Each pass attaches
-`regression-label-audit.json`, with the sampled links, the second labels,
-the recorded labels, agreement per field, and the three disagreement rates
-for escape, nature and severity, each with its disagreed and judged counts.
-The execution summary reports the sample size, the eligible population and
-the same three rates.
+`regression-label-audit.json` with the sampled links, the second labels, the
+recorded labels and agreement per field. It also records the three
+disagreement rates for escape, nature and severity, each with its disagreed
+and judged counts. The execution summary reports the sample size, the eligible
+population and the same three rates.
 
 The audit changes nothing it measures: it edits no regression link and no
 scorecard or rank number.
@@ -467,15 +473,13 @@ orbit auto-task update host-health --every-minutes 10080
 ```
 
 The clock files a pass task and an agent runs it like any other task. The
-pass reads:
+pass reads three sources:
 
-- `orbit doctor --json`. Any warning or error qualifies on first sight.
-- The host's user services and their logs (systemd user units on Linux,
-  LaunchAgents on macOS) and Orbit's own logs. A log signature qualifies after
-  three distinct events across two collection windows within 14 days; a single
-  error files nothing.
-- The installed version, available updates and pending workspace migrations.
-  The pass records these and installs nothing.
+| Source | What qualifies |
+|---|---|
+| `orbit doctor --json` | Any warning or error qualifies on first sight. |
+| Host user services and logs (systemd user units on Linux, LaunchAgents on macOS), plus Orbit's own logs | Qualifies after three distinct events across two collection windows within 14 days. A single error files nothing. |
+| Installed version, available updates and pending workspace migrations | Recorded in the pass; installs nothing. |
 
 Orbit takes service names from the host's service manager, so there is nothing
 to configure. Unreadable logs or a failed doctor run are reported as missing
@@ -484,7 +488,7 @@ coverage, never as a healthy pass.
 ### What it files
 
 A pass files at most five tasks. It first searches open tasks, tasks closed
-within 30 days and open frictions; it comments on a covering task instead of
+within 30 days and open frictions. It comments on a covering task instead of
 filing a copy, and does not refile a finding you rejected.
 
 | Finding | Filed as |
@@ -526,9 +530,11 @@ failure, then close the breaker or let one trial through.
 After 3 fires in a row fail with the same error class, the scheduler stops
 firing the routine on this host. It tries one trial fire after a backoff that
 grows each time a trial fails (15 minutes up to 4 hours), or at the first tick
-after Orbit is upgraded. A successful trial closes the breaker and the routine
-fires as scheduled again. Breakers are host-local: other machines keep firing
-their copies, and every trip, trial, reset and bypass is recorded.
+after Orbit is upgraded.
+
+A successful trial closes the breaker, and the routine fires as scheduled
+again. Breakers are host-local: other machines keep firing their copies, and
+every trip, trial, reset and bypass is recorded.
 
 ```bash
 orbit routine list
@@ -552,8 +558,8 @@ orbit routine breaker bypass <name>   # fire once on the next tick as a trial
 
 `reset` closes a tripped routine's breaker now so the scheduler fires it as
 usual. `bypass` lets the scheduler fire a tripped routine once on its next
-tick: a trial that succeeds closes the breaker, and one that fails leaves it
-open with a longer backoff.
+tick. A trial that succeeds closes the breaker; one that fails leaves it open
+with a longer backoff.
 
 A tripped breaker is neither a pause nor a disabled definition.
 `orbit routine pause` and `orbit routine resume` are a deliberate stop you
@@ -575,7 +581,7 @@ Check in this order:
    error class and the next trial; [recover it](#recover-a-tripped-routine).
 
 `orbit clock tick --dry-run --verbose` shows the decision for every routine
-and auto-task without dispatching any of them. It is not write-free: it still
+and auto-task without dispatching any of them. It is not write-free. It still
 persists the validation status of registered checkouts and opens or migrates
 the scheduler store. The [CLI reference](/reference/cli/#scheduler) lists every
 scheduler command.
