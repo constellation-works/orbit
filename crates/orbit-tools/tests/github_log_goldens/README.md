@@ -77,13 +77,16 @@ line/step selections are covered without live GitHub access or authentication.
 
 ## Log cache through the registered tool
 
-`two_windows_of_a_completed_job_download_its_log_once` and
-`a_cached_job_log_is_served_only_to_a_caller_that_may_read_it_now` read through
-the registered `github.run.logs` tool with the same isolated `gh` and disposable
+`two_windows_of_a_completed_job_download_its_log_once`,
+`a_cached_job_log_is_served_only_to_a_caller_that_may_read_it_now` and
+`an_earlier_attempt_job_log_downloads_once_and_is_cached` read through the
+registered `github.run.logs` tool with the same isolated `gh` and disposable
 HOME and `ORBIT_ROOT`, so the shipped wiring enables and locates the cache. The
 stub serves job and run metadata only when a case writes `job_metadata` or
-`run_metadata`; the golden cases write neither and keep refusing it, and a
-`denied` file makes every later call fail as a caller that lost access. The
+`run_metadata`. The fallback golden cases write `job_metadata` only for a job
+that the latest attempt does not list (an earlier attempt's job) and keep
+refusing it everywhere else; a `denied` file makes every later call fail as a
+caller that lost access. The
 tests cover one download across two windows of a completed job (plus the status
 request a warm read makes), owner-only entry permissions, the age bound, a job
 or run that is not completed (never cached), refused access after a warm fill

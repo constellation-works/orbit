@@ -51,6 +51,7 @@ failed steps by default, or the full log, plus runner checkout evidence.
   completed job belonging to that run; `failed` scope is restricted to
   unsuccessful jobs. `source` and `source_jobs` identify the recovery. Other
   errors remain errors.
+- **Earlier attempt.** A `job` the latest attempt does not list is read only when its own metadata shows this run, completed, and unsuccessful under `failed` scope.
 - **Cache.** A completed job's or run's log is kept under `state/github-run-logs/`
   in the Orbit data root (`ORBIT_ROOT` when set, else `~/.orbit`), so paging one
   log in windows downloads it once. The directory is `0700` and each entry a
