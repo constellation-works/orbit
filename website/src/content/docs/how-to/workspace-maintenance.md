@@ -1,10 +1,12 @@
 ---
 title: Maintain and remove workspaces
 description: "Inspect a workspace, sync shipped defaults after an upgrade, apply migrations, rename a workspace, rebind a moved checkout or Git remote, and remove or tear down a workspace."
+reader: "an operator who maintains registered Orbit workspaces"
+question: "how do I keep a workspace current, move or rename it, and remove it?"
 ---
 
-Keep a registered workspace current as Orbit and your repository change:
-check its binding, pick up new defaults after an upgrade, relocate a checkout or
+Keep a registered workspace current as Orbit and your repository change. Check
+its binding, pick up new defaults after an upgrade, relocate a checkout or
 follow a moved Git remote, and retire it when you are done.
 
 ## Inspect bindings and ship mode
@@ -45,8 +47,8 @@ it. Orbit validates the declaration before it saves.
 
 ## Synchronize shipped defaults
 
-A new Orbit release can ship updated routines, executors, policies and prompt
-templates. After you [upgrade](/getting-started/install/#stay-current), run
+A new Orbit release can ship updated [routines](/concepts/scheduling/#routine),
+executors, policies and prompt templates. After you [upgrade](/getting-started/install/#stay-current), run
 sync once on each host:
 
 ```bash
@@ -55,9 +57,13 @@ orbit workspace sync --all
 
 Sync brings every workspace registered on this host, replicas included, up to
 the installed binary's defaults. It keeps managed files you have edited and
-reports them as preserved. Without `--all`, it syncs the current checkout
-only. `--all` works from any directory and cannot be combined with
-`--workspace`.
+reports them as preserved. `--all` works from any directory and cannot be
+combined with `--workspace`.
+
+Without `--all`, `orbit workspace sync` syncs the current checkout only, and it
+does not check for live runs. It rewrites the workspace even while a drain or
+run is executing its managed definitions, so run it only once the workspace is
+idle.
 
 To see what would change without writing anything:
 
@@ -86,11 +92,8 @@ counts.
 `orbit workspace sync --all` does not rewrite a workspace while a drain or run
 is using it, and no flag overrides that. When the drain or run ends, run
 `orbit workspace sync --all` again. `--check` only reads, so it never skips
-for a live run.
-
-Single-checkout `orbit workspace sync` does not check for live runs: it
-rewrites the workspace even while a drain or run is executing its managed
-definitions, so run it only once the workspace is idle.
+for a live run. Single-checkout `orbit workspace sync` does not skip: see the
+warning under [Synchronize shipped defaults](#synchronize-shipped-defaults).
 
 ### If `.orbit/` files are tracked by Git
 
@@ -151,7 +154,8 @@ migration.
 
 ### Repair historical crew attribution
 
-Analytics that group by crew read the crew stored on each task. Tasks
+Analytics that group by [crew](/concepts/agents/#crews) read the crew stored on
+each task. Tasks
 admitted before Orbit recorded the crew their delivery selected carry a
 stale or missing value. Repair them once, on the owner's checkout, after
 upgrading:
@@ -185,9 +189,12 @@ host are not repaired from here.
 To see what a task records before you run it, use `orbit task show <id>`
 (the `Execution Crew` row) and `orbit run history --task <id>`.
 
-`--backfill-diff-stats` is a separate repair: it records landed line counts
-for done tasks, up to `--limit` per run. The backfill flags cannot be
-combined with each other or with `--dry-run`.
+The backfill flags cannot be combined with each other or with `--dry-run`.
+
+### Record landed line counts
+
+`orbit migrate --backfill-diff-stats` is a separate repair: it records landed
+line counts for done tasks, up to `--limit` per run.
 
 ### Repair historical dispatch effort
 
@@ -208,6 +215,8 @@ matching launches disagree. Effort is never guessed from crew
 configuration; only a unit dispatched under an explicit `<crew>@<effort>`
 label shows that effort. A launch with no effort flag is recorded as the
 provider default.
+
+### Send a follower's effort to the owner
 
 Runs that another machine executed for a [pull drain](/how-to/distributed-drain/)
 are not in the owner's store. On each follower, after
@@ -352,26 +361,26 @@ To roll back, rebind to the URL you saved in step 1.
 
 ### Deregister with remove
 
+Use `remove` to unregister a checkout and keep its task history and settings.
+It acts immediately and asks for no confirmation.
+
 ```bash
 orbit workspace remove my-project
 ```
 
-Use `remove` to unregister a checkout and keep its task history and
-settings. If task bundles remain, the command prints the path of the
-task-store partition it kept, and its task IDs stay taken. It also retains the
-checkout binding as evidence. To delete that data, run `teardown` before
-`remove`. After `remove`, teardown refuses the name, ID and path until
+If task bundles remain, the command prints the path of the task-store partition
+it kept, and its task IDs stay taken. It also retains the checkout binding as
+evidence. To delete that data, run `teardown` before `remove`. After `remove`,
+teardown refuses the name, ID and path until
 `orbit workspace init --name <name>` registers the checkout again under its
 original workspace name, which `remove` prints.
-If the checkout is absent beneath a populated, readable immediate parent with
-no checkout entry, `orbit doctor --fix-orphan-task-stores --confirm` can reclaim
-the partition and delete its task bundles. Restore any offline volume first.
-If the parent is empty, missing or unreadable, or absence cannot otherwise be
-confirmed, doctor reports the partition as unreachable and preserves it and its
-binding. Restore access and run doctor again; if the checkout is genuinely gone
-but its parent remains empty or missing, reclaim the partition manually.
 
 ### Delete artifacts with teardown
+
+`teardown --confirm` permanently deletes the checkout's `.orbit/` directory,
+the workspace's tasks and Orbit's skill links. To keep the tasks,
+[export them](/how-to/state-and-backup/#export-tasks-to-an-archive) before you
+tear down.
 
 ```bash
 orbit workspace teardown my-project             # print the plan; change nothing
@@ -389,10 +398,21 @@ If `remove` already deregistered the workspace, teardown refuses its name, ID
 or checkout path. When a task partition is still kept, the refusal names the
 checkout and the route back: run `orbit workspace init --name <name>` in that
 checkout, with the original workspace name the refusal prints, then run
-teardown again. Pass `--name` even when it matches the checkout directory. Nothing is deleted by the refusal.
+teardown again. Pass `--name` even when it matches the checkout directory.
+Nothing is deleted by the refusal.
 
-To keep the tasks, [export them](/how-to/state-and-backup/#export-tasks-to-an-archive)
-before you tear down.
+### Reclaim a task partition after the checkout is gone
+
+When `remove` keeps a task partition and the checkout is gone, `orbit doctor
+--fix-orphan-task-stores --confirm` deletes the partition's task bundles. It
+reclaims the partition only when the checkout is absent beneath a populated,
+readable immediate parent that has no checkout entry. Restore any offline
+volume first.
+
+If the parent is empty, missing or unreadable, or absence cannot otherwise be
+confirmed, doctor reports the partition as unreachable and preserves it and its
+binding. Restore access and run doctor again. If the checkout is genuinely gone
+but its parent remains empty or missing, reclaim the partition manually.
 
 ## Rename a workspace
 

@@ -3,7 +3,7 @@ title: Guides
 description: "One guide per job: deliver work, use the dashboard and other interfaces, improve results, run several machines, maintain state, and extend Orbit."
 ---
 
-Each guide covers one job. New to Orbit? Start with the
+This page lists every guide, grouped by the job it helps you do. New to Orbit? Start with the
 [Quickstart](/getting-started/). Your agent can do most of these for you with
 the bundled `orbit-setup` and `orbit-orchestrate` skills.
 
