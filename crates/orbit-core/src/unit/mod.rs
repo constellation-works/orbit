@@ -18,7 +18,6 @@ pub(crate) mod store_opener;
 pub(crate) mod sweep_filing;
 pub(crate) mod tag_instruction;
 pub mod workspace_auto;
+
 #[cfg(test)]
-// Keep tests last for the module-order gate; rustfmt otherwise reorders this declaration.
-#[rustfmt::skip]
 mod tests;

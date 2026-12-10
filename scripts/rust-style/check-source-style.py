@@ -18,7 +18,7 @@ printed as file:line: rule: message, and any breach exits 1.
   which STD-02 R19 fixes (`<module>/tests/`, `mod tests;`). Module names are
   read from `mod` declarations, inline or with `#[path]`, as well as from
   paths. ALLOWED_SINGULARS holds singulars that end in `s`.
-- R12 (STD-12@10): a blank line separates the module documentation (`//!`,
+- R12 (STD-12@11): a blank line separates the module documentation (`//!`,
   `/*! */` and inner attributes) from what follows, the mod block and the use
   block from the items around them, each top-level item from the next, and
   each member of an `impl` (methods, associated consts and types; file-scope or in
@@ -26,7 +26,9 @@ printed as file:line: rule: message, and any breach exits 1.
   are read as top-level items of that scope; a `const` in a function body is not
   an item or a member and is not read. Consecutive `mod x;` declarations form one block, like
   the use block, and a blank line between them is reported; an inline `mod x { … }` is
-  an item, so it ends the run and blank lines part it from its neighbours.
+  an item, so it ends the run and blank lines part it from its neighbours. R20's test
+  modules, `#[cfg(test)] mod x;` declarations that end the run, may follow it after a blank
+  line and are then not part of the block; a blank line between two of them still is reported.
   Doc comments, comments and attributes belong to the item they precede, and
   a comment inside a use block does not split it.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
@@ -454,20 +456,25 @@ def scan_units(path, lines, begin, end, depth, mode, report):
     An inline module's items are read as the file's are; every member of an impl,
     associated consts and types as well as methods, is separated from its neighbours.
     """
-    previous = None
-    for unit_start, head_row, unit_end, head in units(lines, begin, end, depth):
+    found = list(units(lines, begin, end, depth))
+    kinds = []
+    for _, _, _, head in found:
         if USE_HEAD.match(head):
-            kind = "use"
+            kinds.append("use")
         elif mode == "module" and is_mod_declaration(head):
-            kind = "mod"
+            kinds.append("mod")
         else:
-            kind = "item"
+            kinds.append("item")
+    previous = None
+    for index, (unit_start, head_row, unit_end, head) in enumerate(found):
+        kind = kinds[index]
         if previous is not None:
             gap = lines[previous[1] + 1 : unit_start]
             separated = any(between.is_blank() for between in gap)
             same_block = previous[0] == kind and kind in ("use", "mod")
             if same_block and kind == "mod" and all(between.is_blank() for between in gap) and gap:
-                report(path, unit_start + 1, "R12", "blank line between `mod x;` declarations")
+                if not starts_test_section(lines, found, kinds, index):
+                    report(path, unit_start + 1, "R12", "blank line between `mod x;` declarations")
             if not separated and not same_block:
                 if mode == "impl":
                     where = "member of an impl"
@@ -485,6 +492,24 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             elif body is not None and MOD_HEAD.match(head):
                 scan_units(path, lines, body[0], body[1], depth + 1, "module", report)
         previous = (kind, unit_end)
+
+
+def starts_test_section(lines, found, kinds, index):
+    """True when R20's test modules start at `found[index]`, one blank line after the mod block.
+
+    The unit before it is a `mod x;` that is not test-only, and the unit and every `mod x;`
+    after it, up to the next other item, are test-only. The test modules then are not part of
+    the block, so the blank line before them is not an R12 breach. A blank line between two
+    test-only modules, or between a test-only module and a module after it, still is.
+    """
+    if test_only_module(lines, found[index - 1]):
+        return False
+    tail = index
+    while tail < len(found) and kinds[tail] == "mod":
+        if not test_only_module(lines, found[tail]):
+            return False
+        tail += 1
+    return True
 
 
 def body_range(lines, head_row, unit_end, depth):
@@ -1031,7 +1056,8 @@ def append_moved(rows, appended):
 
     One blank line parts the block from a last item that is not a `mod x;` and from a comment
     that trails the last item. A file that ends in `mod x;` declarations takes the block into
-    that run, sorted as `fixed_mod_run` sorts it and with no blank line, as R12 needs. A run
+    that run, sorted as `fixed_mod_run` sorts it, the test modules after one blank line: R12
+    allows it there, and a tight run would be sorted by rustfmt, test modules first. A run
     that rustfmt does not reorder, or that an unsafe boundary crosses, takes the block after it
     with no blank line. Trailing blank rows go.
     """
@@ -1055,8 +1081,17 @@ def append_moved(rows, appended):
     if has_macro_use(again, combined) or any(shares_line(again, unit) for unit in combined):
         return rows + block
     kept, moved = ordered_mod_run(again, combined)
-    sorted_rows = [row for unit in kept + moved for row in unit_text(again, unit)]
-    return rows[: run[0][0]] + sorted_rows
+    if not moved:
+        return rows[: run[0][0]] + [row for unit in kept for row in unit_text(again, unit)]
+    # rustfmt sorts a tight run, so the test modules follow the others after one blank line.
+    name = lambda unit: version_key(unit[3].group(4))
+    plain = [unit for unit in kept if not test_only_module(again, unit)]
+    tests = sorted([unit for unit in kept if test_only_module(again, unit)] + moved, key=name)
+    out = [row for unit in plain for row in unit_text(again, unit)]
+    if plain:
+        out.append("")
+    out.extend(row for unit in tests for row in unit_text(again, unit))
+    return rows[: run[0][0]] + out
 
 
 def fix_text(path, text, mod_block):

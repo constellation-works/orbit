@@ -6,7 +6,6 @@ pub mod compatibility;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod timestamp;
+
 #[cfg(test)]
-// Keep tests last for the module-order gate; rustfmt otherwise reorders this declaration.
-#[rustfmt::skip]
 mod tests;

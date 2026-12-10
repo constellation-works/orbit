@@ -500,6 +500,20 @@ STD-12@10 (v10) forbids a blank line between consecutive `mod x;` declarations, 
 - The initial whole-tree R12 count was 667 at `95e85f928`; the follow-up measured 52 on the latest `origin/agent-main` (`9b9edd8ca998`) after the in-flight changes landed: the prior 48 findings in six `orbit-core` files plus one each in `orbit-cli/src/output/common/mod.rs`, `orbit-common/src/storage/mod.rs`, `orbit-core/src/bootstrap/mod.rs` and `orbit-core/src/unit/mod.rs`. `python3 scripts/rust-style/check-source-style.py --fix --mod-block` rewrote 10 files, and the after count was 0.
 - `check-source-style-diff.py` lists R12 in its per-rule whole-tree set, so any R12 finding fails even when present at the merge base. Other listed rules remain diff-gated. The `STD-12@10 §R12` deviation and the R12 entry in “Remaining gates” are removed.
 
+## R12 lets R20's test module follow the mod block at STD-12@11
+
+**Recorded:** 2026-12-10 · [ORB-34460]
+**Code anchors:** `scripts/rust-style/check-source-style.py`, `scripts/rust-style/check-source-style-diff.py`
+
+### Context
+
+In a file whose only items are `mod x;` declarations, a test module that rustfmt sorts before a later module cannot be tight: rustfmt sorts it first and R20 puts it last. The retirement above left four such files (`orbit-cli/src/output/common/mod.rs`, `orbit-common/src/storage/mod.rs`, `orbit-core/src/bootstrap/mod.rs`, `orbit-core/src/unit/mod.rs`) held by a `#[rustfmt::skip]` workaround. STD-12@11 allows R20's test module to follow the block after one blank line.
+
+### Decision
+
+- `scan_units` reads a `#[cfg(test)] mod x;` that follows a non-test `mod x;` after a blank line as outside the block when it and every `mod x;` after it are test-only. A blank line between two test-only modules, or between a test-only module and a module after it, is still an R12 finding.
+- `--fix --mod-block` keeps its rules and, where it puts a test module after modules in a run that ends the file, parts it from them with one blank line. The four files drop the workaround for that layout, and the wrapper pins the new digest.
+
 ## R16 is retired on the whole tree
 
 **Recorded:** 2026-12-09 · [ORB-34247]
@@ -612,6 +626,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-28427] — moved the notice, search, evolution and crew memory operations into `app/` at `4022037bf`; the ratchet change and the 13 exemptions above are its record. A commit with the same subject, `6425e2200`, is not an ancestor of `f1df352b3`.
 - [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
 - [ORB-34246] — retired STD-12@10 R12 on the whole tree but for six files in flight; ORB-34452 finishes it.
+- [ORB-34460] — made R12 accept R20's trailing test module after one blank line (STD-12@11).
 - [ORB-34248] — gated STD-12@6 R27 on the whole tree and removed its deviation; the regroup that fixed its last finding was ORB-34246's.
 - [ORB-34247] — retired the STD-12@4 R16 debt and gated R16 on the whole tree, removing its deviation.
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
