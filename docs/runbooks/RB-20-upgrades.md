@@ -1529,7 +1529,7 @@ tens of thousands of runs.
 
 Store schema v40 adds the `provider_limit_observations` table, where a run
 records the usage limit its provider reported: one row per provider, model and
-window (see [Provider failure holds](../config/07-crew-recovery.md#provider-failure-holds)). The
+window (see [what a usage-limit failure records](../config/07-crew-recovery.md#what-a-usage-limit-failure-records-on-this-host)). The
 migration is additive: it creates an empty table and rewrites nothing, so
 older binaries keep reading and writing and it waits for nothing.
 
