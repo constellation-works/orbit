@@ -392,9 +392,16 @@ In the dashboard, **Settings › Crews** lists each crew's provider, model, usag
 inline labels. A crew's `env` entries show under its name. The **Limit** column is
 described under [Where limits show](20-provider-limits.md#where-limits-show).
 
-**Used by** is resolved on the server. It covers the default and review crews, the
-final-recovery and complexity pools, and enabled auto-tasks with an explicit crew whose
-plugin is active. If the auto-task listing fails, it leaves them out and logs a warning.
+**Used by** is resolved on the server. It covers `workflow.default_crew`, the
+complexity pools (`workflow.low_complexity_crews`, `workflow.medium_complexity_crews`,
+`workflow.hard_complexity_crews`, `workflow.xhard_complexity_crews`), the purpose pools
+`workflow.purpose_crews.task_pilot`, `workflow.purpose_crews.failure_recovery`,
+`workflow.purpose_crews.final_recovery`, `workflow.purpose_crews.auto_fix`,
+`workflow.purpose_crews.review`, `workflow.purpose_crews.pre_landing_review`,
+`workflow.purpose_crews.baseline_red_repair` and `workflow.purpose_crews.sweep_tasks`,
+every `workflow.type_complexity_crews.<type>.<tier>` pool, and enabled auto-tasks with an
+explicit crew whose plugin is active. `workflow.purpose_crews.pilot_warning_triage` is
+not included. If the auto-task listing fails, it leaves them out and logs a warning.
 Crew writes still work.
 
 <a id="repairing-a-config-that-already-names-a-crew-with-a-colon"></a>
