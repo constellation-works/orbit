@@ -1,11 +1,13 @@
 ---
 title: Where state lives
 description: "What Orbit keeps per machine and per repository, and how global and workspace definitions merge."
+reader: "an operator locating Orbit state files or predicting how machine and workspace definitions merge"
+question: "where does Orbit store its files, and which definition wins when both machine and workspace define one?"
 ---
 
-Orbit keeps state in two places: one root per machine and one `.orbit/`
-directory per repository. Use this page to find a file, or to predict which
-definition wins when both places define one.
+Orbit keeps machine state under `~/.orbit/` and repository state under
+`<repo>/.orbit/`. Workspace files extend or merge over machine definitions by
+artifact type, while executors and skills stay machine-scoped.
 
 ## Where state lives
 
@@ -26,7 +28,7 @@ see [Back up and move state](/how-to/state-and-backup/).
 .orbit/
   auto_tasks/        # auto-task definitions
   frictions/         # workspace friction tag taxonomy (tags.yaml) plus legacy friction records kept for import and rollback
-  resources/         # workspace-local activities/, executors/, jobs/, policies/
+  resources/         # workspace-local activities/, jobs/, policies/, scripts/
   routines/          # routine definitions
   state/
     audit/
@@ -49,4 +51,5 @@ see [Back up and move state](/how-to/state-and-backup/).
 | Audit | Machine | One event trail for the machine. |
 | Activities and jobs | Merged by name | A workspace file adds a new name. A file that reuses a shipped name is ignored, so give your own a new name. |
 | Policies | Merged by name | A workspace profile replaces the machine profile of the same name. Deny rules accumulate. |
+| Executors | Machine | Loaded from `~/.orbit/resources/executors/` only. A checkout's `.orbit/resources/` does not override them. |
 | Skills | Machine | One set lives in `~/.orbit/skills` and is linked into each agent's skills folder. A workspace has no skills of its own to override it. |

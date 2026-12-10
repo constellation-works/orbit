@@ -3,6 +3,8 @@ title: Reference
 description: "Lookup pages for the CLI, configuration, the YAML formats Orbit reads, and where it keeps state."
 ---
 
+These reference pages list Orbit's CLI commands, configuration keys, YAML formats, state layout and resident mandates for engineers configuring or extending Orbit.
+
 <ul class="orbit-index">
   <li><a href="/reference/cli/"><span class="orbit-index-title">CLI commands</span><span class="orbit-index-desc">Every command group and what it does.</span></a></li>
   <li><a href="/reference/config/"><span class="orbit-index-title">Configuration</span><span class="orbit-index-desc"><code>config.toml</code> locations, crews and every settable key.</span></a></li>

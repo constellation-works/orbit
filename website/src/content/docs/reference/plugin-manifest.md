@@ -1,12 +1,11 @@
 ---
 title: Plugin manifest
 description: "Author an Orbit plugin: the manifest, backend contracts, permissions, conformance cases, dashboard panels and migration from external tools."
+reader: "an engineer authoring, testing or migrating an Orbit plugin"
+question: "what goes into plugin.yaml, and what contracts must a plugin backend follow?"
 ---
 
-A plugin bundles tools with their backend, permission requests, settings, skills
-and dashboard panels. Its source keeps `plugin.yaml` and every runtime asset in a
-`.orbit-plugin/` directory, the only directory installed. To install one and
-grant what it requests, see [Install and grant plugins](/how-to/plugins/).
+Define an Orbit plugin in `.orbit-plugin/plugin.yaml` with its exec or MCP backend, permission requests, settings, skills, dashboard panels and conformance cases. A plugin bundles tools with those assets, and `.orbit-plugin/` is the only directory Orbit installs. To install one and grant what it requests, see [Install and grant plugins](/how-to/plugins/).
 
 ## Start with a working plugin
 
@@ -84,7 +83,7 @@ first-party source: no other source can claim the `orbit.*` namespace.
 | Field under spec | Purpose |
 |---|---|
 | requires | Optional: Orbit version range (`orbit`), host API major (`host_api`), supported `platforms`, host `programs` the backend spawns. Operators can [follow a program’s PATH symlink](/how-to/plugins/#follow-a-cli-through-updates) when enabling the plugin. |
-| backend | Required `type` (`exec` or `mcp`) and `command`, relative to the plugin root; optional `args`, `timeout_ms` (capped at 300000) and `sandbox` (`default` or `none`). |
+| backend | Required `type` (`exec` or `mcp`) and `command`, relative to the plugin root or absolute; optional `args`, `timeout_ms` (capped at 300000) and `sandbox` (`default` or `none`). |
 | permissions | What the backend requests. See [Permission and callback boundaries](#permission-and-callback-boundaries). |
 | tools | At least one tool. See [Tools](#tools). |
 | definitions | Glob lists: `activities`, `jobs`, `routines`, `auto_tasks`. Activities and jobs join the plugin's catalog layer; routines and auto-tasks are seeded disabled on enable. |
@@ -247,15 +246,16 @@ and grants no sibling file. Each entry must be:
 - reached without symbolic links, except for the workspace leaf below. Missing
   files, directories, and paths through an unsafe directory are refused.
 
-The leaf alone may be a symbolic link when the call has a workspace: the link
+The leaf alone may be a symbolic link when the call has a workspace. The link
 must sit inside the workspace and resolve, through any further symbolic links,
-to an existing regular file whose canonical path stays inside the same
+to an existing regular file. Its canonical path must stay inside the same
 workspace and outside `.git` and `.orbit` (for example `AGENTS.md` ->
-`middle.md` -> `CLAUDE.md`). The canonical target must pass the same ownership,
-hard-link, and other-write checks, and the sandbox grants that target, so
-writes follow the link and the link stays. A link without a workspace, or
-whose target is missing, leaves the workspace, or lands in `.git` or `.orbit`,
-is refused.
+`middle.md` -> `CLAUDE.md`).
+
+The canonical target must pass the same ownership, hard-link, and other-write
+checks. The sandbox grants that target, so writes follow the link and the link
+stays. A link without a workspace, or whose target is missing, leaves the
+workspace, or lands in `.git` or `.orbit`, is refused.
 
 A scoped `fs=<root>` grant must cover the file or an ancestor directory. A new
 entry, or a templated entry that now points elsewhere, needs consent again.
