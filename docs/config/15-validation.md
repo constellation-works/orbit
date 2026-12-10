@@ -32,7 +32,7 @@ The repair also refuses, before any write, when removing a workspace file's reti
 
 | Deprecated | Translation |
 |---|---|
-| `workflow.system_crew` | Ignored: system work draws from `workflow.<tier>_complexity_crews` ([system work](06-crews.md#system-work-draws-from-the-complexity-pools)). Delete the key and set those pools. |
+| `workflow.system_crew` | Ignored: system work draws from `workflow.<tier>_complexity_crews` ([old pool keys](06-crews.md#old-pool-keys)). Delete the key and set those pools. |
 | `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"`. `after-landing` and `none` turn neither on: after-landing review is the `delivery-code-review` auto-task's own `enabled` flag (`orbit auto-task toggle delivery-code-review on|off`). A `[review]` table in the same file wins. |
 | `operation.review_minutes` | Becomes `review.minutes`, now one candidate's review limit rather than a lineage total. |
 | `operation.review_crew` | Becomes `workflow.purpose_crews.review`, the same crew or pool. |
