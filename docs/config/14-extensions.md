@@ -1,71 +1,316 @@
 ---
 type: context
-summary: "Experiments, workspace seeding and plugins."
+summary: "Settings for experiments ([experiments]), workspace seeding and presets ([seeding]), and plugins (.orbit/plugins.yaml, [plugins.<ns>], [plugin_enablement]), with what each key does."
 created_date: 2026-11-27
+reader: "an operator configuring experiments, workspace seeding, presets or plugins"
+question: "what can I set, and what does each key do?"
 ---
 
 # Experiments, workspace seeding, and plugins
 
-Experiments, workspace seeding and plugins.
+This page lists the settings for experiments (`[experiments]`), workspace seeding and presets (`[seeding]`), and plugins (`.orbit/plugins.yaml`, `[plugins.<ns>]`, `[plugin_enablement]`), and explains what each key does.
 
-## `[experiments]` — experiments over agent treatments
+A *workspace* is a repository registered with Orbit. A *crew* is a named provider and model; see [Crews and crew selection](06-crews.md). *Admission* is when a drain (`orbit run auto`) or `orbit run ship` takes a task and starts a run. A *routine* or *auto-task* is scheduled work Orbit starts for you. A *plugin* is a host-installed add-on that contributes tools, schedules, skills or dashboard panels.
 
-An experiment compares a control arm against one or more treatment arms. Live overlays apply instructions, skills, tools and crew; allowlisted config values are validated and retained for compatibility but have no per-run effect ([design](../design/experiments/1_overview.md)). An operator defines it with `orbit experiment create`, edits it only while it is a draft, and moves it through `start`, `pause`, `resume`, `reweight`, `conclude` or `abandon`; each change is an event with its actor, time and reason, listed by `orbit experiment show`. Agents may show and list experiments but not change them. An operator dashboard session can also create, edit, start, pause and resume experiments on Analytics › Experiments (`POST /api/diagnostics/experiments`, `PATCH /api/diagnostics/experiments/<id>`, and `POST /api/diagnostics/experiments/<id>/start`, `.../pause` or `.../resume`). These routes call the same create, update, start, pause and resume as the CLI, so the rules on this page and their refusal messages apply unchanged. The form offers only `experiments.config_keys` for stored config values and the configured crews for crew pools, and every write records actor `dashboard` with the given reason. `experiments.enabled` false or three experiments already running is answered as HTTP 409 with core's message.
+**On this page**
+
+- [Set experiment options](#set-experiment-options)
+- [Define, run, and delete experiments](#define-run-and-delete-experiments)
+- [How experiment overlays work](#how-experiment-overlays-work)
+- [How enrollment and crew overrides work](#how-enrollment-and-crew-overrides-work)
+- [How experiment readouts and verdicts work](#how-experiment-readouts-and-verdicts-work)
+- [Choose which shipped defaults a workspace seeds](#choose-which-shipped-defaults-a-workspace-seeds)
+- [Apply a workspace preset](#apply-a-workspace-preset)
+- [Pin plugins for a workspace](#pin-plugins-for-a-workspace)
+- [Configure and toggle installed plugins](#configure-and-toggle-installed-plugins)
+
+<a id="experiments--experiments-over-agent-treatments"></a>
+
+## Set experiment options
+
+An experiment compares a control *arm* against one or more treatment arms. Each arm can apply an *overlay* of instructions, skills, tools or a crew pool ([design](../design/experiments/1_overview.md)).
 
 | Key | Default | What it does |
 |---|---|---|
-| `experiments.enabled` | `false` | Allow experiments to start in this workspace. While false, new assignments are disabled and `start` is refused with an error naming this key; drafts can still be defined, edited, shown and abandoned. |
-| `experiments.config_keys` | `[]` | **Advanced.** Config keys an arm may store for compatibility; values are validated but have no per-run effect. A key must also be on the typed code allowlist below. `start` refuses unknown keys, keys absent from either list, and values of the wrong type or outside their bounds. The default allows no config values. |
+| `experiments.enabled` | `false` | Allows experiments to start in this workspace. While false, new assignments stop and `start` refuses. |
+| `experiments.config_keys` | `[]` | **Advanced.** Config keys an arm may store for compatibility. Values validate, with no per-run effect. |
 
 ```toml
 [experiments]
 enabled = true
 ```
 
-At most 3 experiments run at once in a workspace: `start` and `resume` are refused while that many are running, and a paused experiment does not count. A readout gives a verdict only when at least 0.9 of each treatment arm's settled tasks received its treatment (every role its instructions, skills or tools target ran with the overlay and finished successfully); below it the verdict is `withheld`, with the reason `arm <arm> treatment delivered on <n>/<m> runs`. Both are fixed [ORB-22808]; `experiments.max_running` and `experiments.min_delivered_rate` are [deprecated](15-validation.md#validation-and-errors).
+While `experiments.enabled` is false, `start` fails with an error naming `experiments.enabled`. Drafts can still be created, edited, shown and abandoned.
 
-At a task's first delivery admission, running experiments (shadow or live) match complexity, task type, all included tags, no excluded tags and origin. The draw uses the leading eight bytes (big-endian) of `sha256("<salt>:<experiment_id>:<task_id>")` modulo the total active arm weight, walked in arm declaration order. The historical arm and segment survive retries, reweights and experiment conclusion. Historical enrollment is separate from fresh execution authority: concluded or abandoned experiments apply no overlay to a fresh admission. Already admitted owner runs and claim receipts retain their captured treatment for supported surfaces (instructions, skills, tools, crew), including on resume. Allowlisted config values remain stored in the capture for compatibility but have no per-run effect. Paused experiments and retired arms keep their existing-assignment behavior. Later admissions do not reconsider an initially ineligible task, even after an edit makes it match, except that the v70 upgrade reopens every admission-only record once. This includes records from enabled admissions that matched no population, because the stored rows do not distinguish those from rows written while experiments were disabled; rows with an assignment or exclusion stay final. An admission while `experiments.enabled` is false records nothing, so the task's first admission after enabling is its first. Overlapping surfaces are reserved across all arms, including control; later experiments record `surface_conflict` exclusions. A task with an explicit crew (`crew_source: explicit`) is recorded with `explicit_crew` and no arm in an experiment whose arms overlay the crew surface, because every arm would run its explicit crew. An operator can force this `explicit_crew` exclusion into an arm with `orbit.experiment.assign`; that replaces only this exclusion, while an existing arm assignment or another exclusion for the experiment remains sticky and conflicting experiment surfaces still refuse the force. On a fresh admission, a force supersedes an older task pin, while a later audited explicit task crew change or an explicit run crew wins. Assignment and crew-change timestamps determine ordering, with force winning an exact tie. A pin without a recoverable timestamp supersedes ordinary enrollment but does not displace a force. A crew override suppresses the whole crew-bearing arm for that admission, leaving historical rows unchanged; the capture records `live: false` and `crew_selection.experiment_suppressions` records the intended digest and actual crew. A `shadow` experiment records assignments and applies nothing.
+`experiments.config_keys` defaults to an empty list, so no config values are allowed. A listed key must also appear on Orbit's typed code allowlist. `start` refuses unknown keys, keys absent from either list, wrong types and out-of-bounds values.
 
-A `live` experiment applies its arm's instructions, skills, tools, and crew pool. Allowed config values are validated and stored in the capture for compatibility but have no per-run effect. `start` refuses, in either mode, an instruction file or skill bundle missing or inadmissible at the workspace's current base (its base branch as last fetched from `origin`, else the local branch), an unsupported skill provider, an added tool that is not a registered, agent-facing, enabled tool named exactly, and a removed tool that is unknown or that the agent handoff contract needs (`orbit.task.show`, `orbit.task.update`, `orbit.task.artifact` action `put`).
+### Fixed experiment limits
 
-A crew overlay is `{"crew":{"pool":[{"crew":"sol","weight":1},{"crew":"astra","weight":2}]}}`. It replaces the task's normal admission pool, including a crew assigned at task creation. `start` checks that every member exists and is enabled; crews have no per-complexity restrictions, so each may run every tier in the population. Admission still filters members by executor host support and run allowlists. Weekly usage pressure still weighs the pool. Provider holds and limits still apply, including the existing complexity-pool fallback. `crew_selection` records the pool, weights and overlay digest; a changed draw records `deviation` with the intended crew, actual crew and reason. An explicit run crew remains authoritative, recorded with source `explicit`. When treatment selects the crew, write-back records it on `task.crew` as `experiment:<id>/<arm>`. An override retains its own admission provenance rather than being attributed to the experiment; the immutable assignment remains available to intention-to-treat analysis. Claimed leaves freeze the follower's draw and its evidence in pipeline state's `crew_selection` before dispatch. An arm without a crew overlay keeps ordinary routing.
+At most 3 experiments run at once in a workspace. `start` and `resume` refuse while 3 are running; paused experiments do not count.
 
-The current typed config allowlist is:
+A readout gives a verdict only when at least 0.9 of each treatment arm's settled tasks received its treatment. Below 0.9, the verdict is `withheld` with reason `arm <arm> treatment delivered on <n>/<m> runs`.
+
+Both bounds are fixed [ORB-22808]. `experiments.max_running` and `experiments.min_delivered_rate` are [deprecated](15-validation.md#validation-and-errors).
+
+## Define, run, and delete experiments
+
+An operator defines a draft with `orbit experiment create` and edits it only while it is a draft. Lifecycle moves go through `start`, `pause`, `resume`, `reweight`, `conclude` and `abandon`.
+
+Each change appends an event with its actor, time and reason, listed by `orbit experiment show`. Agents can show and list experiments, but cannot change them.
+
+### Use the dashboard
+
+An operator dashboard session can also manage experiments on **Analytics › Experiments**. It calls the same core create, update, start, pause and resume paths as the CLI.
+
+| Action | Route | Notes |
+|---|---|---|
+| Create a draft | `POST /api/diagnostics/experiments` | Form offers `experiments.config_keys` and configured crews |
+| Edit a draft | `PATCH /api/diagnostics/experiments/<id>` | Drafts only |
+| Start a draft | `POST /api/diagnostics/experiments/<id>/start` | Returns HTTP 409 if disabled or 3 running |
+| Pause or resume | `POST /api/diagnostics/experiments/<id>/pause` or `.../resume` | `resume` returns HTTP 409 if 3 running |
+| Conclude | `POST /api/diagnostics/experiments/<id>/conclude` | Operator session only |
+
+Every dashboard write records actor `dashboard` with the submitted reason, and returns core's refusal messages unchanged.
+
+### Assign a task by hand
+
+`orbit experiment assign <experiment> --task <task> --arm <arm>` forces a task into an active arm and records `forced=true`. It works in `shadow` or `live` mode while the experiment is running.
+
+- Draft, paused, concluded and abandoned experiments are refused.
+- A task without an assignment, or with an `explicit_crew` exclusion for that experiment, can be forced.
+- Existing arm assignments and other exclusions for that experiment stay sticky.
+- Overlapping surfaces owned by another experiment still refuse the force.
+
+### Conclude an experiment
+
+`orbit experiment conclude <experiment> [--arm <arm>] --reason <text>` (tool `orbit.experiment.conclude`) concludes a running or paused experiment. Only an operator may conclude.
+
+The conclusion event stores the readout JSON at that moment, which `orbit experiment show` returns. You can read the decision against the numbers it was made on.
+
+Choosing `--arm` files one proposed task in this workspace naming the experiment, arm, readout verdict and overlay. Omitting `--arm` files nothing.
+
+Concluding stops enrollment and changes no config or repository file. Historical assignments stay available to analysis.
+
+Fresh admissions apply no concluded treatment. Already admitted owner runs and *owner-issued claims* (claims pulled by a *follower* in a [distributed drain](../runbooks/RB-07-distributed-drain.md)) keep their frozen capture for instructions, skills, tools and crew, including on resume.
+
+### Delete a finished experiment
+
+`orbit experiment delete <experiment> --reason <text>` removes a draft, concluded or abandoned experiment with its arms, event log and assignment rows. It is operator CLI only, and not advertised over MCP.
+
+| State or history | Allowed? | Why |
+|---|---|---|
+| Draft or abandoned (unapplied) | Yes | Applied no treatment |
+| Shadow, concluded without an arm | Yes | Applied nothing and filed no promotion task |
+| Running or paused | No | Must finish first |
+| Ran `live` and assigned tasks | No | `task.crew` and run captures cite it |
+| Concluded with an arm (shadow or live) | No | Its promotion task names it |
+
+Because the event log is deleted with the experiment, the CLI process logs the deletion with its actor and reason.
+
+## How experiment overlays work
+
+A `shadow` experiment records assignments and applies nothing. A `live` experiment applies its arm's instructions, skills, tools and crew pool. Allowlisted config values are validated and stored in the capture for compatibility, with no per-run effect.
+
+At `start`, Orbit checks these preconditions for both `shadow` and `live` experiments:
+
+- Any instruction file or skill bundle exists and is admissible at the workspace's current base. That base is the base branch last fetched from `origin`, else the local branch.
+- Skill overlays use a supported provider.
+- Every added tool is an exact-named, registered, agent-facing, enabled tool (not run-bound).
+- Every removed tool is known and is not required by the agent handoff contract (`orbit.task.show`, `orbit.task.update`, `orbit.task.artifact` action `put`).
+
+### Instructions
+
+An `instructions` entry maps each role (`implement`, `review` or `recovery`) to a repository file or `false`. Each file must be UTF-8 and at most 8 KiB, read at the run's base revision.
+
+Its text follows any [tag instruction](04-workflow-tags.md#give-tagged-tasks-extra-instructions) in the prompt's tag-instruction section. Setting `false` leaves Orbit's shipped default tag instructions out of that role. A role not listed receives nothing.
+
+### Tools
+
+A `tools` entry lists `add` and `remove` for the roles in `roles` (`["implement"]` by default). Orbit applies it after the activity's tool grant.
+
+Adding a tool never overrides the activity's disallow list or claimed-mode denials. Removing a tool never removes a task's `required_tools`.
+
+### Skills and provider isolation
+
+```json
+{"skills":{"replace":{"orbit":"experiments/skills/orbit"},"roles":["implement"]}}
+```
+
+A `skills` entry replaces each named personal skill for its `roles` (`["implement"]` by default). Orbit reads the bundle directory from the run's base commit, including supporting files and executable bits.
+
+| Requirement | Limit or rule |
+|---|---|
+| Manifest | Must contain UTF-8 `SKILL.md` with YAML frontmatter |
+| Frontmatter | `name` must match the replacement name; `description` must be nonempty; body instructions must be nonempty |
+| Skill name | Lowercase ASCII letters, digits and hyphens, at most 64 characters |
+| Bundle size | At most 256 regular files, 64 KiB raw content, nested at most 16 directories |
+| Unsafe entries | Symlinks, submodules and unsafe paths are refused |
+| Capture cap | Serialized bundles must fit the 256 KiB capture budget, so the raw limit does not guarantee admission |
+
+Skill overlays currently support **Claude on Unix only**. Control invocations keep their original environment and discovery roots.
+
+Each treated Claude invocation gets a private `CLAUDE_CONFIG_DIR` under `.orbit/tmp/`, holding the arm's bundles under `skills/<name>`. Orbit deletes this directory when the provider exits.
+
+Other personal skills and existing provider state (settings, credentials, plugins and session directories) stay linked to their original paths. The default `~/.claude.json` sidecar is linked too. `HOME` and authentication variables keep their values. Orbit never edits shared skill directories or their links. Enterprise skills keep Claude's higher discovery precedence.
+
+Codex, Gemini, Grok, Muse, Copilot, Ollama and Antigravity are refused for skill overlays, as is Windows.
+
+- Codex discovers personal skills outside `CODEX_HOME` and allows duplicate names, so a project skill cannot replace one ([Codex skill discovery](https://developers.openai.com/codex/skills#where-codex-loads-local-skills)).
+- Claude's `--add-dir` namespaces conflicting skills instead of replacing them ([Claude skill discovery](https://code.claude.com/docs/en/skills#resolve-skills-that-share-a-name)).
+- Other providers have no implemented isolation adapter.
+
+For an implementation-only skill overlay with an arm crew pool, `start` checks every crew in that pool. Otherwise it checks every enabled crew, including possible explicit and purpose selections.
+
+Use a Claude-only arm pool on a mixed-provider host. Dispatch checks the actual provider again. A routing change, explicit run override or follower with another provider refuses rather than running without treatment. This check runs at `start` for `shadow` experiments too, even though shadow runs apply no files.
+
+### Crew pool overlays
+
+```json
+{"crew":{"pool":[{"crew":"sol","weight":1},{"crew":"astra","weight":2}]}}
+```
+
+A `crew` overlay replaces the task's normal admission pool, including a crew assigned at task creation. An arm without a crew overlay keeps ordinary routing.
+
+`start` checks that every member exists and is enabled. Crews have no per-complexity restrictions, so each may run every tier in the population.
+
+At admission, Orbit still filters members by executor host support and run allowlists (`--allow-crew`). [Weekly usage pressure](20-provider-limits.md#spend-capacity-that-is-about-to-reset) still weighs the pool. [Provider holds](07-crew-recovery.md#provider-failure-holds) and [usage limits](20-provider-limits.md#stop-sending-work-to-an-account-near-its-limit) still apply, including the complexity-pool fallback.
+
+`crew_selection` records the pool, weights and overlay digest. A changed draw records `deviation` with the intended crew, actual crew and reason.
+
+An explicit run crew stays authoritative, with source `explicit`. When treatment selects the crew, write-back stores the chosen crew on `task.crew` and `experiment:<id>/<arm>` on `task.crew_source`.
+
+An override keeps its own admission provenance rather than being attributed to the experiment. The immutable assignment stays available to intention-to-treat analysis.
+
+Claimed leaves freeze the follower's draw and its evidence in pipeline state's `crew_selection` before dispatch.
+
+### Allowlisted config keys
 
 | Key | JSON type and bounds | Per-run effect |
-| --- | --- | --- |
-| `workflow.explore.max_calls_per_run` | Integer, `1`–`100` | Compatibility only: retained for historical experiment records; ignored since explorer removal. |
-| `visual_review.reviewer` | Boolean | Compatibility only: retained for historical experiment records; ignored since visual review was removed [ORB-22807]. |
+|---|---|---|
+| `workflow.explore.max_calls_per_run` | Integer, `1`–`100` | Compatibility only: retained for historical records; ignored since explorer removal. |
+| `visual_review.reviewer` | Boolean | Compatibility only: retained for historical records; ignored since visual review was removed [ORB-22807]. |
 
 Neither key has a per-run effect today. Values and their overlay digest travel in the task-bound `experiment_capture` on owner runs and in claim receipts. Workspace config is never rewritten.
 
-To opt in another key, add a variant to `orbit-config`'s `ExperimentConfigKey` and its `ALL` list, declare its dotted key, validate its JSON type and bounds, and wire its consumer to the task-bound run capture on owner and claimed paths, applying role filtering when appropriate. Update this table with that change. Adding a key to `experiments.config_keys` alone cannot enable it; both code and workspace permission are required at start.
+To opt in another key:
 
-- **Instructions.** An entry per role (`implement`, `review` or `recovery`) names a repository file, read like a tag instruction (UTF-8, at most 8 KiB) at the run's base revision. Its text follows any tag instruction in the prompt's tag-instruction section. `false` leaves Orbit's shipped default tag instructions out of that role. A role the entry does not name receives nothing.
-- **Skills.** `{"skills":{"replace":{"orbit":"experiments/skills/orbit"},"roles":["implement"]}}` replaces the named personal skill for those roles (`implement` by default). The directory is read from the run's base commit, including supporting files and executable bits. It must contain a UTF-8 `SKILL.md` with YAML frontmatter whose `name` matches the replacement name, a nonempty `description`, and instructions. Names use lowercase ASCII letters, digits and hyphens, at most 64 characters. A bundle holds at most 256 regular files and 64 KiB of raw content, nested at most 16 directories; symlinks, submodules and unsafe paths are refused. Serialized bundles must also fit the experiment capture's 256 KiB budget, so the raw limit alone does not guarantee admission.
-- **Tools.** `add` and `remove` apply to the roles the entry's `roles` lists (`implement` by default), after the activity's tool grant. An addition never overrides the activity's disallow list or the claimed-mode denial; a removal never takes a task's `required_tools`.
+1. Add a variant to `orbit-config`'s `ExperimentConfigKey` and its `ALL` list, and declare its dotted key.
+2. Validate its JSON type and bounds.
+3. Wire its consumer to the task-bound run capture on owner and claimed paths, applying role filtering where appropriate.
+4. Update the table above.
 
-Skill overlays currently support **Claude on Unix only**. Each treated invocation gets a private `CLAUDE_CONFIG_DIR` under `.orbit/tmp/`, with the arm's bundles in `skills/<name>`. Other personal skills and existing provider state (settings, credentials, plugins and session directories) remain linked to their original locations; the default `~/.claude.json` sidecar is linked too. `HOME` and authentication variables retain their values. The private directory lives until the provider exits, then is removed. Control invocations keep their original environment and discovery roots. Orbit never rewrites shared skill directories or their links. Enterprise skills retain Claude's higher discovery precedence.
+Adding a key to `experiments.config_keys` alone cannot enable it; both code and workspace permission are required at `start`.
 
-Codex, Gemini, Grok, Muse, Copilot, Ollama and Antigravity are refused for skill overlays; Windows is also refused. Codex discovers personal skills independently of `CODEX_HOME` and permits duplicate names; an additional project skill therefore does not provide replacement. Claude's `--add-dir` namespaces conflicting skills instead of replacing them. The other provider discovery paths have no implemented isolation adapter. See [Claude skill discovery](https://code.claude.com/docs/en/skills#resolve-skills-that-share-a-name) and [Codex skill discovery](https://developers.openai.com/codex/skills#where-codex-loads-local-skills).
+### Audit rows and `orbit run show`
 
-For an implementation-only skill overlay with an arm crew pool, `start` checks every member of that pool. Otherwise it conservatively checks every enabled crew, including possible explicit and purpose selections. Use a Claude-only arm pool on a mixed-provider host. Dispatch checks the actual provider again, so a later routing change, explicit run override or follower with a different provider refuses rather than silently running without the treatment. This restriction applies to shadow definitions at start too, though shadow runs apply no files.
+Each dispatch changed by a live arm records an `activity.experiment_overlay_applied` audit row. It stores the arm, instruction hash and source, tools added and removed, skill names mapped to bundle digests, and a `sha256:` digest over received surfaces.
 
-Each dispatch a live arm changes records an `activity.experiment_overlay_applied` audit row: the arm, the instruction's hash and source, the tools actually added and removed, a map of skill names to bundle digests, and a `sha256:` digest over the received surfaces. A bundle digest covers sorted relative paths, file contents and executable bits. `orbit run show` prints one `Experiment applied:` line per row, including each skill's digest, after the run's `Tag instructions:` lines; its JSON includes the same map.
+A skill bundle digest covers sorted relative paths, file contents and executable bits.
 
-`orbit experiment assign <experiment> --task <task> --arm <arm>` forces a task without an arm assignment, or one with an `explicit_crew` exclusion for that experiment, into an active arm and records `forced=true`. It works in either shadow or live mode while the experiment is running; a draft, paused, concluded or abandoned experiment is refused. Existing arm assignments and other exclusions for that experiment remain sticky, and overlapping surfaces owned by another experiment still refuse the force. `orbit task show --fields experiments` exposes the assignments and exclusions. `orbit run show` prints each captured arm as `shadow` or `live` with its overlay digest. Owner claims carry a task-bound overlay capture, limited to 256 KiB, with each live arm's instruction files and complete skill bundles read at the claim base; followers apply those captured bytes, refuse missing, malformed or digest-mismatched captures, and never consult local experiment configuration or skill bundle files. A live instruction file the owner cannot read is captured as a refusal that stops the claimed run in that role. An unreadable or oversized skill bundle refuses claim capture itself.
+`orbit run show` prints each captured arm as `shadow` or `live` with its overlay digest. It also prints one `Experiment applied:` line per row, including each skill's digest, after `Tag instructions:`; its JSON includes the same map.
 
-`orbit experiment delete <experiment> --reason <text>` (operator CLI only; not advertised over MCP) removes a draft, concluded or abandoned experiment with its arms, event log and assignment rows. It refuses a running or paused experiment, one that ran live and assigned tasks to arms (their `task.crew` and run captures cite it), and one concluded with an arm (its promotion task names it), including a shadow experiment. Shadow experiments concluded without an arm applied nothing, so they can be deleted once finished. The event log goes with the experiment, so the deletion is logged by the CLI process with its actor and reason.
+## How enrollment and crew overrides work
 
-`orbit experiment readout <experiment> [--metric <name>]` (tool `orbit.experiment.readout`, web `GET /api/diagnostics/experiments/<id>/readout?metric=<name>`) computes each arm's outcomes on read from the assignments, one task per unit, intention-to-treat; forced assignments and exclusions (`surface_conflict_excluded`, `explicit_crew_excluded`, and `interactive_excluded` for a task worked in an interactive session, which reached review or done without a delivery run and so was never treated) are counted and left out. Each metric reports per-arm n, mean and median with seeded bootstrap 95% intervals (Wilson intervals for rates), and the difference from control overall (post-stratified by complexity) and per complexity. The readout also reports crew mix from each task's `task.crew`, a `crew_mismatch` warning naming each task whose crew is outside its arm's crew pool (for an arm without a crew overlay, such as control, the pool recorded at admission for the task's delivery — its frozen crew selection, including any run-level pool override and its admission-tier, purpose or type route — so later workspace pool changes or a complexity rerate neither invent nor erase a historical mismatch; when that recorded admission pool is unavailable, a `crew_mismatch_unavailable` warning reports it instead of a confirmed mismatch) when any arm overlays the crew surface, a sample-ratio chi-square over each segment's weights (p < 0.001 warns and withholds the verdict), a drift warning when an arm saw more than one overlay digest, open lagging outcomes (unfinished tasks and 14-day regression windows), and guardrail checks. Crew treatment delivery requires the latest delivery's frozen experiment selection and digest without a deviation or suppression, or an owner-issued active capture joined to the actual crew reported at claim settlement. An explicit choice of the same crew is not delivered treatment, and a later suppressed admission cannot borrow an older delivery's evidence. Missing admission evidence leaves crew treatment unconfirmed. Any treatment arm with a delivered rate below 0.9 gets verdict `withheld` before the horizon, even when its primary comparison would otherwise be `winner` or `no difference`. When no check withholds the verdict, it is `collecting` until `max_days` have passed or every active arm has `min_sample` settled primary outcomes, then `winner <arm>` when a treatment's primary interval excludes zero in the better direction and no guardrail is breached or undecided, `no difference`, or `inconclusive`. The JSON carries `schema_version`; an unknown experiment or metric is refused. The dashboard's Analytics › Experiments page shows the list with per-arm enrollment and each experiment's readout; its endpoint response adds a `cumulative` per-arm series of the primary metric. An operator session also offers conclude on a running or paused experiment, and New experiment, Edit and Start for drafts.
+At a task's first delivery admission, running experiments (`shadow` or `live`) match complexity, task type, all included tags, no excluded tags and origin.
 
-`orbit experiment conclude <experiment> [--arm <arm>] --reason <text>` (tool `orbit.experiment.conclude`, dashboard `POST /api/diagnostics/experiments/<id>/conclude`) concludes a running or paused experiment. The conclusion event stores the readout JSON at that moment, which `orbit experiment show` returns, so the decision can be read against the numbers it was made on. A chosen arm files one proposed task in this workspace naming the experiment, the arm, the readout verdict and the overlay; omitting the arm files nothing. Enrollment stops and historical assignments remain available to analysis. Fresh admissions apply no concluded treatment; already admitted runs and owner-issued claims keep the capture they froze for supported surfaces (instructions, skills, tools, crew), including on resume. Allowlisted config values remain stored in the capture for compatibility but have no per-run effect. Concluding changes no configuration or repository file. Only an operator may conclude.
+The draw takes the leading 8 bytes (big-endian) of `sha256("<salt>:<experiment_id>:<task_id>")` modulo the total active arm weight. It walks arms in declaration order.
 
-After the horizon, if no treatment wins and any primary comparison lacks an interval, the verdict is `inconclusive`, with a reason naming the treatment and metric. This includes no settled primary outcomes, fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. `no difference` requires a measured comparison; a treatment with a complete winning comparison can still win.
+### Stickiness and re-admission
 
-## `[seeding]` — which shipped defaults a workspace carries
+- Historical arm and segment survive retries, reweights and experiment conclusion.
+- Historical enrollment is separate from fresh execution authority: concluded or abandoned experiments apply no overlay to a fresh admission.
+- Paused experiments and retired arms keep their existing-assignment behavior.
+- Already admitted owner runs and claim receipts keep their captured treatment for supported surfaces (instructions, skills, tools, crew), including on resume.
+- Allowlisted config values remain stored in the capture for compatibility with no per-run effect.
 
-Orbit ships default routines (`.orbit/routines/`) and auto-tasks (`.orbit/auto_tasks/`) and seeds every one into a workspace. Two keys narrow that, per workspace or globally ([design](../design/distributions/1_overview.md)):
+Later admissions do not reconsider an initially ineligible task, even if an edit makes it match.
+
+The `v70` store upgrade is the one exception: it reopens every admission-only record once. That includes records from enabled admissions that matched no population, because stored rows cannot tell them from rows written while disabled. Rows with an assignment or exclusion stay final.
+
+An admission while `experiments.enabled` is false records nothing. The task's first admission after enabling becomes its first.
+
+### Exclusions and crew precedence
+
+Overlapping surfaces are reserved across all arms, including control. Later experiments record `surface_conflict` exclusions.
+
+A task with an explicit crew (`crew_source: explicit`) gets `explicit_crew` and no arm in an experiment that overlays `crew`. Otherwise every arm would run its explicit crew.
+
+An operator can force an `explicit_crew` exclusion into an arm with `orbit.experiment.assign`. That replaces only the exclusion; overlapping surfaces from another experiment still refuse the force.
+
+On a fresh admission, crew precedence follows timestamps:
+
+- A force supersedes an older task pin.
+- A later audited explicit task crew change, or an explicit run crew, wins over a force.
+- On an exact timestamp tie, the force wins.
+- A pin without a recoverable timestamp supersedes ordinary enrollment, but does not displace a force.
+
+A crew override suppresses the whole crew-bearing arm for that admission without changing historical rows. The capture records `live: false`, and `crew_selection.experiment_suppressions` records the intended digest and actual crew.
+
+### Task fields and claimed-leaf captures
+
+`orbit task show --fields experiments` shows a task's assignments and exclusions.
+
+Owner claims carry a task-bound overlay capture limited to 256 KiB. It includes each live arm's instruction files and complete skill bundles read at the claim base.
+
+Followers apply those captured bytes and never consult local experiment config or skill bundle files. Missing, malformed or digest-mismatched captures are refused.
+
+A live instruction file the owner cannot read is captured as a refusal that stops the claimed run in that role. An unreadable or oversized skill bundle refuses claim capture itself.
+
+## How experiment readouts and verdicts work
+
+`orbit experiment readout <experiment> [--metric <name>]` (tool `orbit.experiment.readout`, web `GET /api/diagnostics/experiments/<id>/readout?metric=<name>`) computes each arm's outcomes on read from assignments, one task per unit, intention-to-treat.
+
+The JSON includes `schema_version`. An unknown experiment or metric is refused.
+
+| Category | Included in estimates? | Meaning |
+|---|---|---|
+| Unforced arm assignments | Yes | Analysed intention-to-treat cohort |
+| Forced assignments | No | Counted in `forced_excluded` |
+| `surface_conflict_excluded` | No | Another experiment already owned a surface |
+| `explicit_crew_excluded` | No | Task had an explicit crew on a crew experiment |
+| `interactive_excluded` | No | Worked interactively to `review` or `done` with no delivery run |
+
+### Metrics, intervals, and checks
+
+- Each metric reports per-arm `n`, mean and median with seeded bootstrap 95% intervals (Wilson intervals for rates).
+- Differences from control are reported overall (post-stratified by complexity) and per complexity.
+- Sample-ratio chi-square runs over each *segment*'s weights (a period between reweights or arm retirements); `p < 0.001` warns and withholds the verdict.
+- A `drift` warning fires when an arm saw more than one overlay digest.
+- Lagging counts track open tasks and tasks inside the 14-day regression window.
+- *Guardrails* (safety thresholds an arm must not breach) compare each treatment arm against its control threshold.
+
+### Crew mix and delivery checks
+
+When any arm overlays the crew surface, the readout reports crew mix from each task's `task.crew` and checks for mismatches.
+
+- A `crew_mismatch` warning names any task whose crew is outside its arm's pool.
+- Arms without a crew overlay (such as control) check against the pool recorded at admission for that delivery, including run-level pool overrides and tier, purpose or type routes.
+- Later workspace pool changes or complexity rerates neither invent nor erase historical mismatches.
+- When that recorded admission pool is unavailable, `crew_mismatch_unavailable` warns instead of confirming a mismatch.
+
+Crew treatment delivery requires the latest delivery's frozen experiment selection and digest without a deviation or suppression, or an owner-issued active capture joined to the actual crew reported at claim settlement.
+
+An explicit choice of the same crew does not count as delivered treatment. A later suppressed admission cannot borrow an older delivery's evidence. Missing admission evidence leaves crew treatment unconfirmed.
+
+### Verdicts
+
+| Verdict | When it occurs |
+|---|---|
+| `withheld` | Sample ratio failed, or a treatment arm has a delivered rate below `0.9` (even before the horizon or when primary comparison would pass) |
+| `collecting` | Not withheld, and neither `max_days` has passed nor every active arm has `min_sample` settled primary outcomes |
+| `winner <arm>` | At or after horizon, not withheld, a treatment's primary interval excludes zero in the better direction, and no guardrail is breached or undecided |
+| `no difference` | At or after horizon, every primary comparison is measured, and no treatment wins or lacks an interval |
+| `inconclusive` | At or after horizon, no treatment wins, and at least one primary comparison lacks an interval (reason names treatment and metric) |
+
+A missing interval includes cases with no settled primary outcomes, fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. A treatment with a complete winning comparison can still win even if another arm lacks an interval.
+
+In the dashboard, **Analytics › Experiments** lists experiments with per-arm enrollment and each readout. Its readout endpoint adds a `cumulative` per-arm series of the primary metric. Operator sessions also offer **Conclude** on running or paused experiments, and **New experiment**, **Edit** and **Start** for drafts.
+
+<a id="seeding--which-shipped-defaults-a-workspace-carries"></a>
+
+## Choose which shipped defaults a workspace seeds
+
+Orbit ships default routines (`.orbit/routines/`) and auto-tasks (`.orbit/auto_tasks/`) and seeds all of them into each workspace by default ([design](../design/distributions/1_overview.md)).
 
 | Key | Default | What it does |
 |---|---|---|
@@ -78,16 +323,32 @@ routines = ["worktree_gc", "store_gc"]
 auto_tasks = "none"
 ```
 
-- **Every seeding path honours it.** `orbit workspace init`, `orbit workspace init --force`, `orbit workspace sync` and the create-only seeding `orbit init` runs over registered workspaces after an upgrade all reconcile through the policy. `"all"` also seeds a default a later release adds; `"none"` and a list never do.
-- **Admission.** A list name Orbit has never shipped fails config load, `orbit config set` and every seeding command, naming the key, the name and the shipped names. A name a later release retired or demoted still loads and simply seeds nothing; a demoted auto-task's existing copy stays as a workspace-local definition ([promotion on proven yield](../design/auto-tasks/1_overview.md#promotion-to-the-shipped-defaults)). `orbit config keys` lists both keys.
-- **Narrowing retires by digest.** A default the policy leaves out is retired exactly as a default a release dropped: an unedited file Orbit seeded is removed, and a locally edited one moves under `.orbit/.retired-managed/` with a warning to migrate it under a new user-authored name. A file Orbit never recorded is left alone.
-- **Widening reseeds.** Adding a name back, or returning to `"all"`, seeds the shipped file again on the next sync.
-- **Opt-outs.** An opt-out recorded with `orbit auto-task delete` survives while the policy leaves that auto-task out. `orbit auto-task restore` refuses a left-out name and names the policy. For routines, a list policy is the durable per-name opt-out.
-- **Diagnostics.** `orbit workspace show` prints both policies, the defaults they leave out, and the applied preset (JSON `seeding` and `preset`). `orbit doctor` does not report a left-out default as missing.
+`orbit config keys` lists both keys. Both can be set globally or per workspace.
 
-### Workspace presets
+### How seeding paths apply the policy
 
-`orbit workspace init --preset <file>` applies a preset: a TOML file a distribution ships to set a workspace up in one step. The same flag works with `--force` on a registered workspace.
+| Behavior | Rule |
+|---|---|
+| Sync paths | `orbit workspace init`, `init --force`, `workspace sync` and post-upgrade `orbit init` seeding all follow the policy |
+| Future additions | `"all"` seeds defaults added by later releases; `"none"` and list policies never do |
+| Unknown names | Any name Orbit has never shipped fails config load, `orbit config set` and every seeding command, naming key, name and shipped names |
+| Retired or demoted names | Names a later release retired or demoted still load and seed nothing; demoted auto-task copies stay as workspace-local definitions |
+| Narrowing | Left-out defaults are retired by digest: unedited seeded files are removed; locally edited files move to `.orbit/.retired-managed/` with a warning; unrecorded files stay |
+| Widening | Adding a name back, or returning to `"all"`, seeds the shipped file again on the next sync |
+
+For demoted auto-tasks, see [promotion on proven yield](../design/auto-tasks/1_overview.md#promotion-to-the-shipped-defaults).
+
+### Opt-outs and diagnostics
+
+An opt-out recorded with `orbit auto-task delete` survives while `seeding.auto_tasks` leaves that auto-task out. `orbit auto-task restore` refuses a left-out name and names the policy. For routines, a list policy is the durable per-name opt-out.
+
+`orbit workspace show` prints both policies, the defaults they leave out, and the applied preset (JSON fields `seeding` and `preset`). `orbit doctor` does not report a left-out default as missing.
+
+<a id="workspace-presets"></a>
+
+## Apply a workspace preset
+
+`orbit workspace init --preset <file>` applies a TOML preset file shipped by a distribution to set a workspace up in one step. The same flag works with `--force` on a registered workspace.
 
 ```toml
 name = "graph-distro"            # required: 1-64 of [A-Za-z0-9._-]
@@ -106,16 +367,41 @@ auto_tasks = ["graph-reindex"]
 minutes = 45
 ```
 
-- **Validated whole, before any write.** An unknown field in any table, a `[config]` key or value `orbit config set` refuses for this workspace, a `seeding.*` key under `[config]`, a blank or unseeded `[enable]` name, a plugin-seeded `[enable]` name whose file is missing or does not load (a routine's `job:` target must be a shipped default, a job on disk, or a job an active plugin supplies), or a file over 256 KiB is refused, and nothing is written or registered.
-- **No consent.** A preset never grants plugin permissions or enables a plugin: a `grant`, `grants`, `permissions`, `plugin`, `plugins`, `enable_plugins` or `plugin_enablement` field, at the top level or under `[enable]`, and any `plugin_enablement*` key under `[config]`, is refused. `[enable]` only switches on a definition an already enabled plugin seeded into this workspace (the name `orbit routine list` or `orbit auto-task list` shows), so run `orbit plugin enable <plugin>` first, then `orbit workspace init --force --preset <file>`. Nor does a preset declare or grant a decision apply tool: any key naming `apply_tool` or `apply-tool` (singular or plural, at any depth, including under `[enable]` and `[config]`) is refused. That consent is host-local and given only with `orbit decision apply-tool allow <ns>.<verb>`.
-- **Order.** The `[seeding]` and `[config]` keys are written to `.orbit/config.toml` in one validated save before defaults are seeded, so the first seeding already follows the policy. `[enable]` is applied after seeding.
-- **Provenance.** The preset's `name` and `sha256:` digest of the file bytes are recorded with the apply time in `.orbit/state/workspace-preset.json`. `orbit workspace init` prints them with the definitions it enabled, and `orbit workspace show` reports them.
+### Validation before any write
 
-## Plugins — `.orbit/plugins.yaml` and `[plugins.<ns>]`
+Orbit validates the entire preset before writing or registering anything. It refuses:
 
-Plugins install once per machine (`~/.orbit/plugins/<ns>/<version>/`); enable state and grants are host-local. A checkout keeps only its gitignored pin file, and `orbit plugin sync` installs what it names. Linked Git worktrees share the main checkout's `.orbit/plugins.yaml`: runtime loading, `orbit plugin sync` and `orbit plugin doctor` read that file and ignore a worktree-local one. Operator guide (installs, grants, source builds, workspace toggles): the orbit-setup [plugins reference](../../crates/orbit-core/assets/skills/orbit-setup/references/plugins-install.md). Manifest spec: [plugin standard](../design/plugins/2_design.md).
+- An unknown field in any table, or a file over 256 KiB.
+- Any `[config]` key or value that `orbit config set` refuses for this workspace.
+- Any `seeding.*` key placed under `[config]`.
+- Any blank or unseeded `[enable]` name.
+- Any plugin-seeded `[enable]` name whose file is missing or fails to load. A routine's `job:` target must be a shipped default, a job on disk or a job an active plugin supplies.
 
-Plugin list and show fail with the pin file's path and cause when workspace pins cannot be read or parsed; repair the file before inspecting pin membership. Plugin doctor reports the pin-file problem as a finding.
+### Consent boundaries
+
+A preset never grants plugin permissions or enables a plugin. Orbit refuses `grant`, `grants`, `permissions`, `plugin`, `plugins`, `enable_plugins` or `plugin_enablement` at the top level or under `[enable]`, and any `plugin_enablement*` key under `[config]`.
+
+`[enable]` switches on only definitions that an already enabled plugin seeded into this workspace (names shown by `orbit routine list` or `orbit auto-task list`). Run `orbit plugin enable <plugin>` first, then `orbit workspace init --force --preset <file>`.
+
+A preset also never declares or grants a *decision apply tool* (a tool that applies an answered decision). Orbit refuses any key naming `apply_tool` or `apply-tool` (singular or plural, at any depth, including under `[enable]` and `[config]`). Grant that consent locally with `orbit decision apply-tool allow <ns>.<verb>`.
+
+### Application order and provenance
+
+`[seeding]` and `[config]` keys are written to `.orbit/config.toml` in one validated save before defaults are seeded, so initial seeding follows the policy. `[enable]` runs after seeding.
+
+The preset's `name`, `sha256:` byte digest and apply time are saved in `.orbit/state/workspace-preset.json`. `orbit workspace init` prints them with the enabled definitions, and `orbit workspace show` reports them.
+
+<a id="plugins--orbitpluginsyaml-and-pluginsns"></a>
+
+## Pin plugins for a workspace
+
+Plugins install once per machine under `~/.orbit/plugins/<ns>/<version>/`. Enable state and permission grants are host-local.
+
+A checkout keeps only a gitignored `.orbit/plugins.yaml` pin file, and `orbit plugin sync` installs what it names. Linked Git worktrees share the main checkout's `.orbit/plugins.yaml`: runtime loading, `orbit plugin sync` and `orbit plugin doctor` read that file and ignore a worktree-local one.
+
+For installation, grants, source builds and workspace toggles, see the [plugins reference](../../crates/orbit-core/assets/skills/orbit-setup/references/plugins-install.md). For the manifest spec, see the [plugin standard](../design/plugins/2_design.md).
+
+`orbit plugin list` and `orbit plugin show` fail with the pin file's path and cause if workspace pins cannot be read or parsed; repair the file before inspecting pins. `orbit plugin doctor` reports pin-file problems as a finding.
 
 ```yaml
 # .orbit/plugins.yaml — per-checkout, gitignored
@@ -131,10 +417,39 @@ plugins:
     enabled: true
 ```
 
-- **Sources:** a directory outside the current repo, `git+<url>#<ref>`, a local `.tar.gz`/`.tgz`/`.tar`/`.zip`, or an `https://` archive pinned by `sha256` digest (no trust-on-first-use). Sources containing symlinks are refused.
-- **Grants and builds are per invocation, never config.** A manifest's `spec.permissions` is only a request: `--grant` on `plugin add --enable`, `enable`, `upgrade` or `sync` grants it, an ungranted plugin's tools register inactive, and an upgrade that widens the request disables the plugin until re-granted. A `git+<url>#<full commit id>` source declaring `spec.build` compiles in an isolated build sandbox (Bubblewrap on Linux, `sandbox-exec` on macOS) and needs `--allow-build` on that `orbit plugin add` or `upgrade` (else `build_consent_required`, showing the build plan); consent never comes from pins, `config.toml`, the environment or MCP, and managed runs and routines cannot give it (`build_consent_unavailable`).
-- **`[plugins.<ns>]`** holds the plugin's settings, validated against its `spec.config.schema` over its defaults, layered workspace over global. `orbit config get`/`set`/`unset plugins.<ns>.<key>` admits additional keys in open schemas (including when `additionalProperties` is omitted) and keys allowed by `patternProperties`. An unconditional `additionalProperties: false` (including through references and `allOf`) refuses unmatched keys with named properties/defaults as suggestions. Value-dependent and alternative-branch constraints are checked on writes against the entire effective section, including defaults. An invalid value disables only that plugin. A section for a plugin not installed here is warned about and ignored.
-- **`[plugin_enablement]`** (workspace file only) switches a host-enabled plugin off here with `<ns> = false`; write it with `orbit plugin disable|enable <ns> --scope workspace`. An unset entry inherits the host state, and `true` never enables a plugin the host has disabled (`enable --scope workspace` refuses instead). `orbit plugin sync` applies a pin's `enabled: false` here, never to the host row. Values must be booleans keyed by namespace.
+### Allowed plugin sources
+
+Sources containing symlinks are refused.
+
+| Source | Rules |
+|---|---|
+| Local directory | Must sit outside the current repository |
+| Git reference | `git+<url>#<ref>` |
+| Local archive | `.tar.gz`, `.tgz`, `.tar` or `.zip` |
+| Remote archive | `https://` archive pinned by `sha256` `digest` (required; no trust-on-first-use) |
+
+### Grants and install-time builds
+
+Grants and build consent are per invocation, never config:
+
+- A manifest's `spec.permissions` is only a request. Passing `--grant` on `plugin add --enable`, `enable`, `upgrade` or `sync` grants it.
+- An ungranted plugin's tools register inactive. An upgrade that widens `spec.permissions` disables the plugin until re-granted.
+- A `git+<url>#<full commit id>` source declaring `spec.build` compiles in an isolated build sandbox (Bubblewrap on Linux, `sandbox-exec` on macOS).
+- Building needs `--allow-build` on `orbit plugin add` or `upgrade` (else `build_consent_required`, showing the build plan).
+- Consent never comes from pins, `config.toml`, environment variables or MCP. Managed runs and routines cannot give it (`build_consent_unavailable`).
+
+## Configure and toggle installed plugins
+
+`[plugins.<ns>]` holds a plugin's settings, validated against its `spec.config.schema` over its `spec.config.defaults` and layered workspace over global.
+
+| Rule | Behavior |
+|---|---|
+| Open schemas | `orbit config get`/`set`/`unset plugins.<ns>.<key>` admits additional keys when open (including omitted `additionalProperties`) or matching `patternProperties` |
+| Closed schemas | Unconditional `additionalProperties: false` (including through `$ref` and `allOf`) refuses unmatched keys and suggests named properties or defaults |
+| Cross-field rules | Value-dependent and alternative-branch constraints check writes against the full effective section, including defaults |
+| Invalid or inactive | An invalid value disables only that plugin. A section for a plugin not installed and enabled on this host warns and is ignored |
+
+`[plugin_enablement]` is workspace-only and switches a host-enabled plugin off for this workspace with `<ns> = false`. Write it with `orbit plugin disable|enable <ns> --scope workspace`.
 
 ```toml
 # .orbit/config.toml — this workspace only
@@ -142,4 +457,7 @@ plugins:
 graph = false
 ```
 
----
+- Values must be booleans keyed by plugin namespace.
+- An unset entry inherits the host enable state.
+- Setting `true` never enables a plugin that is disabled on the host (`enable --scope workspace` refuses instead).
+- `orbit plugin sync` applies a pin's `enabled: false` here, never to the host row.
