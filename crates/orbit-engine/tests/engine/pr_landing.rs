@@ -8,6 +8,8 @@
 
 mod absent_check_runs;
 mod absent_context;
+#[path = "pr_landing_fixture/accepted_landing.rs"]
+mod accepted_landing;
 #[path = "pr_landing/auto_fix/scenarios.rs"]
 mod auto_fix;
 mod check_annotations;

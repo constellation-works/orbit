@@ -14,7 +14,7 @@ fn unreadable_prerequisite_retries_until_green_or_the_original_deadline() {
         |sandbox| {
             for persistent in [false, true] {
                 in_fresh_row(sandbox, |row| {
-                    let (fx, host) = absent_context::setup(row, absent_context::NEW);
+                    let (fx, host) = accepted_landing::setup(row, accepted_landing::NEW);
                     // The first required check is pending. Once it settles, a
                     // malformed prerequisite observation interrupts the next poll.
                     fs::write(fx.forge.join("pending-before-emission"), "pending").unwrap();
@@ -301,7 +301,7 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
 
             // 3. Prior `operation: "rebase"` + transient `resolved_capabilities` failure -> held.
             in_fresh_row(sandbox, |row| {
-                let (fx, host) = absent_context::setup(row, absent_context::NEW);
+                let (fx, host) = accepted_landing::setup(row, accepted_landing::NEW);
                 fs::write(fx.forge.join("base-applied"), "current").unwrap();
                 fs::write(fx.forge.join("fault-match"), "autoMergeAllowed").unwrap();
                 fs::write(fx.forge.join("fault-stderr"), TLS).unwrap();
