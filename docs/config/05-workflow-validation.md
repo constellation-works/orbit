@@ -463,7 +463,7 @@ The hold's `failures` record keeps up to 20 failure identities the base output n
 
 Except for the named guard comparison above, the fingerprint hashes the complete output after stripping ANSI codes, collapsing whitespace, replacing workspace/worktree roots and temporary paths, removing PATH lines and elapsed-time tokens, and sorting lines. Empty normalized output has no fingerprint. The hold records a readable SHA-256 fingerprint identity; legacy holds without identities retain up to 5 output lines instead. Older cached results without fingerprints remain readable but cannot establish identity-less reproduction from bounded logs.
 
-Admission withholds the task; `orbit run readiness --json` reports `reason: "baseline_red_hold"`, and its `detail`, like each hold verdict, names the failing tests. Operator steps: [stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-task-held-for-a-red-base).
+Admission withholds the task; `orbit run readiness --json` reports `reason: "baseline_red_hold"`, and its `detail`, like each hold verdict, names the failing tests. Operator steps: [stuck job runs](../runbooks/RB-30-environment-and-provider-holds.md#a-task-held-for-a-red-base).
 
 ### How Orbit tracks a red-base repair
 
@@ -537,7 +537,7 @@ An implementer that cannot proceed returns `blocker: {kind, evidence}` (a short 
 
 On the PR pipeline the handoff commits, pushes and opens nothing, blocks the task under `task_blocked_by_agent` with the kind, and leaves the worktree as the implementer left it, uncommitted files included. `orbit job resume` refuses the held run and does not move the task back.
 
-Once the blocker is resolved, an operator saves the uncommitted candidate from the worktree, attaches it to the task and returns the task to backlog with `orbit task requeue` once the run has stopped (requeue is refused while it still runs); the next run starts fresh ([stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-task-blocked-by-an-implementers-blocker)). An implementation activity cannot set status `blocked` itself (operators and other activities can). A claimed leaf stops before its next step and final recovery.
+Once the blocker is resolved, an operator saves the uncommitted candidate from the worktree, attaches it to the task and returns the task to backlog with `orbit task requeue` once the run has stopped (requeue is refused while it still runs); the next run starts fresh ([stuck job runs](../runbooks/RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker)). An implementation activity cannot set status `blocked` itself (operators and other activities can). A claimed leaf stops before its next step and final recovery.
 
 Blocked-task recovery skips a marked failure note, or for a claimed leaf, a marker in the execution summary.
 
@@ -569,7 +569,7 @@ On the PR pipeline the handoff (`held_owner_signoff`) commits the candidate on t
 
 If the push fails, the comment says the candidate is host-local and includes the source machine and failure; a run on another host cannot fetch it, so recover or push the named head before routing a run there. Run finalization blocks the task with the declared message under a `workflow run held:` note (not `workflow run failed:`), and the blocked-task recovery backstop does not recover that block. `orbit job resume` refuses this held run.
 
-Once the approval is recorded on the task, move the task back to `backlog` (or `in-progress`) and start a new delivery run: `candidate_resume` treats `held_owner_signoff` as preserving, so that run resumes the held candidate instead of implementing afresh (an implement-step candidate resumes as a repair for the implementer to finish). Operator steps: [stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-task-held-for-owner-sign-off).
+Once the approval is recorded on the task, move the task back to `backlog` (or `in-progress`) and start a new delivery run: `candidate_resume` treats `held_owner_signoff` as preserving, so that run resumes the held candidate instead of implementing afresh (an implement-step candidate resumes as a repair for the implementer to finish). Operator steps: [stuck job runs](../runbooks/RB-31-operator-decision-holds.md#a-task-held-for-owner-sign-off).
 
 ---
 
@@ -599,7 +599,7 @@ A check the required list also names runs once, at its post-sync position ahead 
 
 ### Post-sync check receipts
 
-Each executed check has its own host-written receipt, ahead of the required ones in order, even when `workflow.required_validation_commands` is empty. A retry of a transient pull-request read on the unchanged published head authenticates that whole ordered list, so a rewritten head is checked against the post-sync receipts as well as the required ones; the captured completion policy binds `workflow.post_sync_check_commands`, and a changed list or a missing or mismatched receipt keeps the governed recovery route ([completion retry](../runbooks/RB-18-stuck-job-runs.md#an-unchanged-published-completion-observation)).
+Each executed check has its own host-written receipt, ahead of the required ones in order, even when `workflow.required_validation_commands` is empty. A retry of a transient pull-request read on the unchanged published head authenticates that whole ordered list, so a rewritten head is checked against the post-sync receipts as well as the required ones; the captured completion policy binds `workflow.post_sync_check_commands`, and a changed list or a missing or mismatched receipt keeps the governed recovery route ([completion retry](../runbooks/RB-26-resume-and-replay-runs.md#an-unchanged-published-completion-observation)).
 
 ---
 

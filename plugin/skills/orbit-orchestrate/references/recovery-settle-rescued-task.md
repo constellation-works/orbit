@@ -128,7 +128,7 @@ the same files does not refuse it.
 
 History records `external_merge_settled` with a landing note naming the PR and
 merge commit
-([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit)).
+([settle merged delivery PRs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit)).
 
 Settling to `done` also closes the task's other open Orbit-authored delivery and
 preservation PRs, each with a `superseded by #N` comment naming the landing PR

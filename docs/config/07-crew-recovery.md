@@ -223,7 +223,7 @@ local to the host.
 - An explicit run-input `crew` ignores the hold.
 - Any later status change ends the hold.
 - Step-by-step operator steps are in the runbook:
-  [a task held after a provider failure](../runbooks/RB-18-stuck-job-runs.md#a-task-held-after-a-provider-failure).
+  [a task held after a provider failure](../runbooks/RB-30-environment-and-provider-holds.md#a-task-held-after-a-provider-failure).
 
 ## When a login fails on this host
 
@@ -244,7 +244,7 @@ covers every crew of the account, not only the held one, whatever became of the 
 - Followers and their pull drains are not affected. Their own crew window handles their
   own logins.
 
-Operator steps: [stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-task-held-after-a-provider-failure).
+Operator steps: [stuck job runs](../runbooks/RB-30-environment-and-provider-holds.md#a-task-held-after-a-provider-failure).
 
 ## When the task-pilot routine waits for a provider
 
@@ -610,7 +610,7 @@ resumes that leaf from its checkpoints.
 The watcher then repairs the same pull request and head, under the run's retry lineage and
 attempt ledger. The resumed run's crew comes from the leaf's own input, not the adopting
 drain's `--allow-crew`. See
-[adopting a dead leaf's pull request](../runbooks/RB-18-stuck-job-runs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
+[adopting a dead leaf's pull request](../runbooks/RB-32-unwatched-delivery-prs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
 
 ## Repair pull requests no run is watching
 
@@ -659,7 +659,7 @@ whose leaf lacked `--complete`.
 - `orbit run show <drain-run> --step adopt_orphans --json` exposes the persisted pass in
   `step_output`, including `auto_fix.skipped`.
 
-See [a conflicting or red pull request no run is watching](../runbooks/RB-18-stuck-job-runs.md#a-conflicting-or-red-pull-request-no-run-is-watching).
+See [a conflicting or red pull request no run is watching](../runbooks/RB-32-unwatched-delivery-prs.md#a-conflicting-or-red-pull-request-no-run-is-watching).
 
 ### Held deliveries a fresh read can clear
 
@@ -723,7 +723,7 @@ these holds:
 Otherwise it is disabled, with the reason in its title. A refused start answers `409` with
 code `task_auto_fix_<reason>`, using the drain's reasons plus the single-task ones.
 Nothing starts. See the
-[runbook](../runbooks/RB-18-stuck-job-runs.md#a-conflicting-or-red-pull-request-no-run-is-watching)
+[runbook](../runbooks/RB-32-unwatched-delivery-prs.md#a-conflicting-or-red-pull-request-no-run-is-watching)
 for the reasons.
 
 ### Watch a delivery that did not merge
@@ -1045,7 +1045,7 @@ keep the granted deadline and marker.
 This admission creates a repair-only attempt, under current validation and review policy.
 It preserves the old records, and inherits no completion, merge or automatic-fix
 authority. See
-[repairing a kept inline publication](../runbooks/RB-18-stuck-job-runs.md#repair-a-kept-inline-publication-after-completion-expired).
+[repairing a kept inline publication](../runbooks/RB-28-source-repair-published-pr.md#repair-a-kept-inline-publication-after-completion-expired).
 
 ### Auto-fix details
 

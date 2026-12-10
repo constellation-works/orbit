@@ -626,7 +626,7 @@
   },
   {
     "identifier": "published_candidate",
-    "doc": "docs/runbooks/RB-18-stuck-job-runs.md",
+    "doc": "docs/runbooks/RB-27-requeue-published-candidate.md",
     "reason": "Names the task-detail JSON field `published_candidate`, not the removed private helper in requeue_route.rs."
   }
 ]

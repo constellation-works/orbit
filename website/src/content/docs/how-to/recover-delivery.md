@@ -93,7 +93,7 @@ the decision card until you dismiss it or it expires.
 
 A run stuck `pending` with no live worker still holds its task reservations.
 Cancel it in **Jobs** or with `orbit run cancel "$RUN_ID" --confirm`. The
-[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md)
+[orphaned and stuck runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-25-orphaned-and-stuck-runs.md)
 explains how to tell a stuck run from a slow one.
 
 ## Repair a cancelled owner-local published PR
@@ -140,5 +140,5 @@ claim, add its `claim_token` as a top-level field in both requests.
 
 The new run continues the saved candidate, reruns your required validation,
 and stops at `review` with auto-fix off. The
-[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md)
+[source-repair recovery runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-29-source-repair-recovery.md)
 covers refusals and edge cases.

@@ -585,7 +585,7 @@ Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and
 
 Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records missed past-grace slots with `detail` `missed_run: skip` (in `orbit routine list --json` and `orbit routine show`). `routine-freshness` warns past 3× an enabled routine's interval.
 
-If an `overlap: forbid` routine stays `overlap_in_flight` after a restart, run `orbit clock tick --json` and inspect the named run. The tick releases the fire immediately only when the recorded owner process is conclusively gone; live or unprobeable owners stay protected until completion or routine timeout. Use `orbit doctor` and [RB-18](./RB-18-stuck-job-runs.md) if the run is orphaned.
+If an `overlap: forbid` routine stays `overlap_in_flight` after a restart, run `orbit clock tick --json` and inspect the named run. The tick releases the fire immediately only when the recorded owner process is conclusively gone; live or unprobeable owners stay protected until completion or routine timeout. Use `orbit doctor` and [RB-25](./RB-25-orphaned-and-stuck-runs.md) if the run is orphaned.
 
 The dashboard also serves `GET /api/routines`. `qa-sweep` and other auto-task files under `.orbit/auto_tasks/` run in-process during the host tick and mint due tasks. The tick creates no scheduler run and edits no docs, design records, learnings, frictions or comments.
 
@@ -596,4 +596,4 @@ The dashboard also serves `GET /api/routines`. `qa-sweep` and other auto-task fi
 Before changing state or escalating, record the failing check name, full details, `orbit --version`, config path, workspace selector and active `ORBIT_*` environment overrides.
 
 - For SQLite open or integrity failures, follow [Recover a corrupted database](./RB-06-database-recovery.md).
-- For orphaned `pending` or `running` runs, follow [Recover stuck job runs](./RB-18-stuck-job-runs.md).
+- For orphaned `pending` or `running` runs, follow [Diagnose and cancel stuck or orphaned runs](./RB-25-orphaned-and-stuck-runs.md).

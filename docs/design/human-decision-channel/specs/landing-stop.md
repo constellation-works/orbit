@@ -34,7 +34,7 @@ task in `review`. The owner sweep then tries to merge that pull request on every
 `crates/orbit-core/src/app/task/external_merge/auto_land.rs`). When it cannot, it appends one
 `landing_follow_up` entry to the task's history: a typed `code`, `owner: operator`, the pull
 request and its head, once per code and head ([ORB-25966]). The
-[runbook](../../../runbooks/RB-18-stuck-job-runs.md#a-delivered-pull-request-whose-checks-passed-and-nobody-is-left-to-merge-it)
+[runbook](../../../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivered-pull-request-whose-checks-passed-and-nobody-is-left-to-merge-it)
 gives each code its next step.
 
 Nothing carries that entry to the person it names.
