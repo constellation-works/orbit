@@ -1067,7 +1067,7 @@
       },
       {
         "name": "options",
-        "description": "raise: 2-4 {label, consequence, recommended, risk_tier?, acts?} objects (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool|script, input, reason}).",
+        "description": "raise: 2-4 {label, consequence, recommended, risk_tier?, acts?} (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool or script, input, reason}).",
         "param_type": "object_array",
         "required": false
       }
