@@ -1,12 +1,16 @@
 ---
 title: Open the MCP Apps control center
 description: "Open Orbit's embedded control center from an MCP client, inspect a task or run, and know what its actions require."
+reader: "an operator or agent user opening Orbit's control center from an MCP client"
+question: "how do I enable and open the MCP Apps control center, and what can it do?"
 ---
 
-Orbit's MCP server serves a small control center as an MCP Apps resource. A
-client that renders MCP Apps shows it in or beside the conversation: the Tasks,
-Runs, Auto-drain and Automation views of a workspace, without leaving the agent
-session. The `orbit_ui` tool opens it.
+Enable the `ui` [toolset](/how-to/mcp-integration/#toolsets) and call `orbit_ui`
+to open Orbit's embedded control center in an MCP client that renders MCP Apps.
+It shows the [Tasks](/concepts/tasks/), [Runs](/concepts/activities-jobs/),
+[Auto-drain](/how-to/continuous-delivery/) and
+[Automation](/concepts/scheduling/) views of a workspace in or beside your
+conversation, without leaving the agent session.
 
 The [desktop app](/how-to/desktop/) opens the [dashboard](/how-to/dashboard/)
 in a native window. The [Claude Code mod](/how-to/claude-code/) adds dashboard
@@ -21,11 +25,12 @@ JSON. See [When it does not render](#when-it-does-not-render).
 
 ## Prerequisites
 
-[Connect your agent](/how-to/mcp-integration/) first. The `ui` toolset must be
-enabled for `orbit_ui` to appear in `tools/list` with the actions `open` and
-`inspect`, and the session must also include the read-only task read. The
-operator profile already includes task reads and writes, runs, dispatch (ship
-and auto-drain) and routines. `ui` is opt-in. Two Automation actions need
+[Connect your agent](/how-to/mcp-integration/) first. Enable the `ui` toolset so
+`orbit_ui` appears in `tools/list` with the `open` and `inspect` actions. The
+session must also include the read-only task read.
+
+The operator profile already includes task reads and writes, runs, dispatch
+(ship and auto-drain) and routines. `ui` is opt-in. Two Automation actions need
 further toolsets the operator profile does not include:
 
 | Panel action | Tool | Toolset |
@@ -49,10 +54,11 @@ reopen the panel.
 `machine.mcp.toolsets` is the host-wide default for `orbit mcp serve` launches
 that do not pass `--toolset`. An explicit flag supplies that launch's toolsets
 instead of the host list; the operator role still applies. Changing the host
-setting will not add `automation` or `pipelines` to `--toolset ui`. A managed
-run uses the toolsets Orbit stamped for that run. See the [toolset precedence
-rules in MCP Integration](/how-to/mcp-integration/#choose-toolsets). Restart
-the MCP server or client session to load the updated tool list.
+setting will not add `automation` or `pipelines` to `--toolset ui`.
+
+A managed run uses the toolsets Orbit stamped for that run. See the [toolset
+precedence rules in MCP Integration](/how-to/mcp-integration/#choose-toolsets).
+Restart the MCP server or client session to load the updated tool list.
 
 A client that renders the panel reads the resource
 `ui://orbit/control-center/v1/index.html` (MIME type
@@ -155,10 +161,13 @@ The panel has a rail with a workspace selector and four views.
 
 | View | What it shows |
 |---|---|
-| **Tasks** | Tasks grouped by status, with search and a priority filter. It opens on In progress, Review, Blocked and Backlog. **Active work** restores that set and **All** includes every status. A row opens its detail, with paged comments, history and artifact metadata. |
+| **Tasks** | Tasks grouped by status, with search and a priority filter. Opens on In progress, Review, Blocked and Backlog; **Active work** restores that set and **All** includes every status. |
 | **Runs** | Workflow runs with a state filter. A run's detail has its state and paged log excerpts. In-progress task rows link to their run. |
 | **Auto-drain** | Backlog readiness, the current delivery window and its workers. |
 | **Automation** | Routines and auto-tasks, with the next evaluation time when one is scheduled and their state otherwise. Job rows show their step count and parallel-run limit. Auto-tasks need the `automation` toolset. Run job needs the `pipelines` toolset. |
+
+Selecting a task row opens its detail, with paged comments, history and artifact
+metadata.
 
 **Send context to chat** puts a short reference into the conversation: the
 destination, the task or run ID, the observed revision and the title. It
@@ -173,12 +182,16 @@ authority, workspace policy and audit.
 
 | Area | What the panel can do | Needs |
 |---|---|---|
-| Tasks | **New task** files a proposed task with acceptance criteria. Nothing runs until it is dispatched. One edit can change title, description, acceptance criteria, priority and crew together. Status, a comment, and a review verdict are each a separate write. | An edit is refused if the task changed since it was read. |
+| Tasks | **New task** files a proposed task with acceptance criteria. Nothing runs until it is dispatched. | An edit is refused if the task changed since it was read. |
 | Review | Records criterion outcomes and evidence against the current revision and the run or pull-request head. Requesting changes and recording acceptance keep the task in review. **Accept and mark done** never merges, publishes or dispatches. | **Accept and mark done** needs fresh eligible state and operator authority. |
 | Ship and auto-drain | Ship a backlog row, or start or stop an auto-drain window. A drain's **Complete automatically** option is off by default. Turning it on authorizes completion of every task admitted during that window. | Operator authority and an explicit workspace. Dispatch is in the operator profile. |
 | Routines | Enable or disable a routine definition. | Operator authority and an explicit workspace. The routines toolset is in the operator profile. |
 | Auto-tasks | List definitions, enable or disable one, or mint one task. Mint ignores the schedule and does not dispatch. | The `automation` toolset, operator authority and an explicit workspace. |
 | Run job | Submit a job that accepts its default input. | The `pipelines` toolset, operator authority and an explicit workspace. |
+
+One task edit can change title, description, acceptance criteria, priority and
+[crew](/concepts/agents/) together. Status, a comment, and a review verdict are
+each a separate write.
 
 An agent-only session (`orbit mcp init`) that has the `ui` toolset enabled can
 read through the panel and make the task edits an agent may make. It is refused the operator actions. A session

@@ -1,11 +1,16 @@
 ---
 title: Connect your agent
 description: "Connect Claude Code, Codex, Cursor, and other agent clients to Orbit over MCP, and choose which tools each session gets."
+reader: "an engineer connecting an AI coding client to Orbit over MCP"
+question: "how do I connect an agent client to Orbit over MCP, choose its tools and hosts, and call operator tools?"
 ---
 
-Connect your agent to Orbit over MCP so it can file tasks, ship them, and run
-drains. The second half of this page is reference: tool families, toolsets,
-roles, operator tools, and response shapes.
+Run `orbit workspace init --mcp` or `orbit mcp init` to connect your agent
+client to Orbit over MCP so it can file [tasks](/concepts/tasks/),
+[ship](/getting-started/workflows/) them, and run
+[drains](/how-to/continuous-delivery/). Use roles and toolsets to choose which
+tools each session gets, and federated mode to reach remote
+[hosts](/how-to/multi-host/).
 
 :::tip
 Ask your agent to **set up Orbit for this repo**. The `orbit-setup` skill
@@ -107,10 +112,11 @@ An older `~/.orbit/mcp-destinations.toml` is still present. Move it aside, run
 orbit mcp serve --workspace <selector> --orchestrator <crew>
 ```
 
-Tasks the session creates are recorded as filed by that crew, unless a call
-passes its own `orchestrator`. This is attribution only: it grants no
-authority and does not choose the crew that executes a task. The flag also
-works with `--mode remote <ssh-host>` and `--mode federated`.
+Tasks the session creates are recorded as filed by that
+[crew](/concepts/agents/), unless a call passes its own `orchestrator`. This is
+attribution only: it grants no authority and does not choose the crew that
+executes a task. The flag also works with `--mode remote <ssh-host>` and
+`--mode federated`.
 
 ## Serve on a socket
 
@@ -122,7 +128,7 @@ The listener serves the same tools over TCP, one session per connection, for
 setups such as a server-side Orbit reached through an SSH tunnel.
 
 It accepts a connection only from the user that runs the server, so a remote
-TCP client is refused: reach the listener through an SSH tunnel as that user.
+TCP client is refused. Reach the listener through an SSH tunnel as that user.
 It binds loopback unless you pass `--allow-non-loopback`, and that flag does
 not admit other users.
 
@@ -246,10 +252,16 @@ toolsets below hold eight of them. Add them to enable those eight:
 | `task-triage` | `orbit.task.block_triage` |
 | `ui` | `orbit.ui` (`orbit_ui`) |
 
-The other five omitted toolsets, `experiments` (13 tools), `analytics` (3),
-`decision-channel` (2), `notice` (4) and `resident` (7 of its 8 tools, since the
-operator role serves `orbit.resident.control`), hold the remaining 29. Name them
-with `--toolset` the same way.
+The other five omitted toolsets hold the remaining 29 tools. Name them with
+`--toolset` the same way:
+
+| Toolset | Omitted tools |
+|---|---|
+| `experiments` | 13 tools |
+| `analytics` | 3 tools |
+| `decision-channel` | 2 tools |
+| `notice` | 4 tools |
+| `resident` | 7 of its 8 tools (`operator` serves `orbit.resident.control`) |
 
 For one server, add the five toolsets to the operator profile:
 
@@ -284,9 +296,9 @@ individual tools:
 | `reader` | `tasks-read`, `runs`, `codebase`, `search` |
 
 The `operator` role also grants `orbit.resident.control` alone. An operator
-session, `orbit mcp serve --operator` with no `--role`, can pause, resume, stop
-or wake a resident mandate without the `resident` toolset; the other seven
-`resident` tools stay opt-in.
+session (`orbit mcp serve --operator` with no `--role`) can pause, resume, stop
+or wake a [resident mandate](/reference/resident-mandates/) without the
+`resident` toolset. The other seven `resident` tools stay opt-in.
 
 ```bash
 orbit mcp serve --role reader
@@ -362,9 +374,10 @@ A completed tool call is not a successful command: read `success` and
 durable `run_id`. The job has been accepted, not finished. Pass `input` as a
 JSON object that matches the job's input contract, even when it is `{}`. This
 example assumes a job named `example_check` that accepts `directory`.
-`pipelines` is not in the operator profile by default, so enable it for this
-server with `--toolset pipelines` or include it in the host's
-`machine.mcp.toolsets` setting before using either job-submission example:
+
+`pipelines` is not in the operator profile by default. Enable it for this server
+with `--toolset pipelines`, or include it in the host's `machine.mcp.toolsets`
+setting before using either job-submission example:
 
 ```bash
 orbit mcp serve --operator --toolset pipelines
@@ -440,12 +453,12 @@ The first call may already have created a run.
 
 ## Response shapes
 
-| Tool | Returns |
-|---|---|
-| `orbit_task_list` | `{ tasks, total, truncated }` with compact rows: `id`, `title`, `status`, `priority`, `type`, `dependencies`, `resolved_dependencies`, `implemented_by`, `not_before`, `created_at`, `updated_at`, `workspace`. Pass `fields` to choose fields, including long text such as `description` or `plan`. |
-| `orbit_task_eligible` | `{ tasks, total, truncated }`: the `backlog` and `proposed` tasks whose files overlap no running or in-review task. Rows hold `id`, `title`, `type`, `status`, `priority`, and `complexity`; there is no `fields` option. With `explain: true`, `conflicting` lists each held-back task, the overlapping file, and the task holding it. |
-| `orbit_task_show` | Ordinary mode returns the full task record (including `not_before`, `started_at`, and `scheduled_hold`), the task-record fields named in `fields`/`field`, or delivery evidence with `field: "delivery"` (plus optional `run_id`). With `snapshot: true`, returns a bounded versioned snapshot (`schema_version`, `observed_at`, `revision`, `task`, `actions`, `comments`, `history`, `artifacts`, `comments_total`, `history_total`, `artifacts_total`, `reviewed_head`, `reviewed_head_reason`, `truncated_fields`, `content_truncated`, `review`, `review_reason`, `workspace`) or `fields`/`field` projections over those snapshot fields; a supplied `limit` is ignored and adds `note`. With `view: "bounded"`, returns a paginated bounded snapshot and rejects projections (`fields`, `field`, `run_id`) and `snapshot`. Claimed pagination (`limit` or offsets without `snapshot`/`view`) also rejects projections. |
-| `orbit_task_add`, `orbit_task_update` | Ordinary writes return the task without `comments` and `history`, unless named in `fields`/`field` (or projected task fields). Guarded creation, edit, and comment (`request_id`) reject `fields`/`field`; guarded review (`orbit_task_update` with `request_id`, `expected_revision`, `verdict`, and optional `complete`) accepts `fields`/`field` over `snapshot`, `replayed`, `conflict`, `mutation_applied`, `refusal`, `accepted`, `task_id`, `refresh_error`, `workspace` (conflicts, pre-mutation refusals, and refresh-failed accepted writes always return the complete outcome receipt). |
+### List tasks (`orbit_task_list`)
+
+Returns `{ tasks, total, truncated }` with compact rows: `id`, `title`,
+`status`, `priority`, `type`, `dependencies`, `resolved_dependencies`,
+`implemented_by`, `not_before`, `created_at`, `updated_at`, `workspace`. Pass
+`fields` to choose fields, including long text such as `description` or `plan`.
 
 Schedule filters on `orbit_task_list`:
 
@@ -457,3 +470,38 @@ Schedule filters on `orbit_task_list`:
 Set a schedule with `not_before` on `orbit_task_add` or `orbit_task_update`.
 On update, an empty string clears it and null leaves it unchanged. A schedule
 is the earliest start, not an exact time.
+
+### List eligible tasks (`orbit_task_eligible`)
+
+Returns `{ tasks, total, truncated }`: the `backlog` and `proposed` tasks whose
+files overlap no running or in-review task. Rows hold `id`, `title`, `type`,
+`status`, `priority`, and `complexity`; there is no `fields` option. With
+`explain: true`, `conflicting` lists each held-back task, the overlapping file,
+and the task holding it.
+
+### Show a task (`orbit_task_show`)
+
+| Mode | Returns |
+|---|---|
+| Ordinary | Full task record (including `not_before`, `started_at`, and `scheduled_hold`), the task-record fields named in `fields`/`field`, or delivery evidence with `field: "delivery"` (plus optional `run_id`). |
+| `snapshot: true` | Bounded versioned snapshot, or `fields`/`field` projections over the snapshot fields below. A supplied `limit` is ignored and adds `note`. |
+| `view: "bounded"` | Paginated bounded snapshot. Rejects projections (`fields`, `field`, `run_id`) and `snapshot`. |
+| Claimed pagination (`limit` or offsets without `snapshot`/`view`) | Paginated task read. Rejects projections. |
+
+Snapshot fields: `schema_version`, `observed_at`, `revision`, `task`, `actions`,
+`comments`, `history`, `artifacts`, `comments_total`, `history_total`,
+`artifacts_total`, `reviewed_head`, `reviewed_head_reason`, `truncated_fields`,
+`content_truncated`, `review`, `review_reason`, `workspace`.
+
+### Create or update a task (`orbit_task_add`, `orbit_task_update`)
+
+| Mode | Returns |
+|---|---|
+| Ordinary write | The task without `comments` and `history`, unless named in `fields`/`field` (or projected task fields). |
+| Guarded create, edit, or comment (`request_id`) | Guarded write outcome. Rejects `fields`/`field`. |
+| Guarded review (`orbit_task_update` with `request_id`, `expected_revision`, `verdict`, optional `complete`) | Guarded review outcome. Accepts `fields`/`field` over the review fields below. |
+
+Guarded review fields: `snapshot`, `replayed`, `conflict`, `mutation_applied`,
+`refusal`, `accepted`, `task_id`, `refresh_error`, `workspace`. Conflicts,
+pre-mutation refusals, and refresh-failed accepted writes always return the
+complete outcome receipt.
