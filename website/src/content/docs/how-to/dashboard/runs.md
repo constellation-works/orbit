@@ -29,7 +29,7 @@ To start a window:
 |---|---|
 | **Window length** | Whole hours from 1 to 24 (`--for`). The default is `1h`. |
 | **Parallel tasks** | The maximum number of tasks at once. Blank uses the drain job's default (5 in the shipped job); the forecast may admit fewer. |
-| **Mark shipped tasks done** | Off (default) leaves shipped tasks in `review`. On moves every task the window ships to `done` (`--complete`). |
+| **Mark shipped tasks done** | Off (default) leaves shipped tasks in `review`. On grants completion authority (`--complete`): each change the window ships may land, and its task moves to `done` unless a completion hold keeps it in `review`. |
 | **Approve qualifying proposals** | Off (default) leaves `proposed` tasks for you. On (`--approve-proposed`) lets each pass approve proposed tasks that have context files and an assessed complexity, or the `no-diff-expected` tag, and a clean task-pilot verification. Tasks tagged `no-drain` or `no-auto-approve` are skipped. |
 | **Auto-fix PR blockers** | Off by default. On (`--auto-fix`) repairs failed required checks and merge conflicts on the window's own pull requests. It does not merge or approve anything. |
 | **Review before landing** | On adds before-landing review to this window only (`--review before-landing`). A window can add review, never remove it. See [Review layers](/concepts/tasks/#adding-review-to-one-run). |
@@ -38,6 +38,14 @@ To start a window:
 When workspace policy already sets `review.timing`, the **Review before
 landing** switch is on and locked. It is refused when no reviewer crew is
 configured and for local-only delivery.
+
+**Mark shipped tasks done** grants completion authority; it does not make every
+shipped task `done`. A landed task with an active completion hold stays in
+`review`. Two sources set a hold: the implementer reported an acceptance
+criterion unmet or partly met and the pipeline did not confirm it, or a
+[`completion.hold`](/reference/config/) rule matches the change, which leaves
+its pull request open and unmerged. Decide a held task from **Tasks**, as for
+any task in `review`.
 
 **Mark shipped tasks done**, **Approve qualifying proposals**, **Auto-fix PR
 blockers**, and **Stop** need an [operator session](/how-to/dashboard/access/#authorization). Without

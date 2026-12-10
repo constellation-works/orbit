@@ -41,7 +41,7 @@ const AUTO_DRAIN_DURATION_MIN_HOURS = 1;
 const AUTO_DRAIN_DURATION_MAX_HOURS = 24;
 const AUTO_DRAIN_DURATION_PROBLEM = "Window length must be a whole number of hours, 1 to 24 (for example, 3h).";
 const AUTO_DRAIN_APPROVE_WARNING = "The window will approve qualifying proposed tasks, including ones filed while it runs.";
-const AUTO_DRAIN_COMPLETE_WARNING = "Also marks every task this window ships as done (review -> done), not only the ones eligible right now.";
+const AUTO_DRAIN_COMPLETE_WARNING = "Grants completion authority: a shipped change may land and its task moves to done. A landed task with an active completion hold stays in review.";
 // Window length, parallel tasks and the four toggles belong to the selected
 // host. The first visit uses the defaults; a later visit keeps that host's
 // choices. Another host never sees them. A same-host workspace change keeps
