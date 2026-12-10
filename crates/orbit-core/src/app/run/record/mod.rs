@@ -74,8 +74,9 @@ pub use action::{
 pub(crate) use action::{read_run_state_json, read_run_state_jsons};
 pub(crate) use admissions_stop::drain_admissions_stopped;
 pub use admissions_stop::{
-    DrainAdmissionsStopChange, DrainAdmissionsStopOutcome, DrainAdmissionsStopRequest,
-    DrainAdmissionsStopResult, RemainingDrainChild, stop_workspace_auto_admissions,
+    DrainAdmissionsStopChange, DrainAdmissionsStopIntent, DrainAdmissionsStopOutcome,
+    DrainAdmissionsStopRequest, DrainAdmissionsStopResult, RemainingDrainChild,
+    stop_workspace_auto_admissions,
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use audit_record::watchdog_diagnostic_step;
