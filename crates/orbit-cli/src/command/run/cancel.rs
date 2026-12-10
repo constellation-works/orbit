@@ -12,8 +12,8 @@ use crate::command::{CommandOut, ExecuteCore, Payload, require_confirmation};
     about = "Cancel a job run, or report its existing terminal outcome",
     after_help = "Stops a pending, running or retrying run and marks it cancelled. Without \
                   --confirm it changes nothing. A finished run reports `already_terminal`. A \
-                  cancelled task leaf returns to the backlog unless `--block`. Exits 1 if a \
-                  stop cannot be confirmed.\n\n\
+                  cancelled task leaf returns its task to the backlog unless `--block`, or \
+                  `review` if its delivery landed. Exits 1 if a stop cannot be confirmed.\n\n\
                   Examples:\n  \
                   orbit run cancel jrun-20260706-0120-2 --confirm\n  \
                   orbit run cancel jrun-20260706-0120-2 --confirm --block \
@@ -23,11 +23,18 @@ use crate::command::{CommandOut, ExecuteCore, Payload, require_confirmation};
                   orbit run cancel jrun-20260706-0120-2 --confirm --json",
     after_long_help = "Stops a pending, running or retrying run, releases its task reservations \
                        and marks it `cancelled`. Without --confirm it changes nothing. A finished \
-                       run reports `already_terminal`. A cancelled task leaf returns its task to \
-                       the backlog unless `--block`. Exits 1 if a stop cannot be confirmed.\n\n\
-                       A pull drain waits for launched leaves unless `--force`. What `--force` \
-                       also stops: installed orbit-orchestrate skill \
-                       `references/workflows-cancel-and-diagnose.md`.\n\n\
+                       run reports `already_terminal`. Exits 1 if a stop cannot be confirmed.\n\n\
+                       A cancelled task leaf's task ends in one of three states:\n  \
+                       - backlog (default): returned with the cancellation reason, its candidate \
+                       kept for a later resume\n  \
+                       - review: an owner-local task whose delivery already landed, as a local \
+                       fast-forward or a merged pull request on its delivery branch\n  \
+                       - blocked (`--block`): kept for manual recovery, even when its delivery \
+                       landed\n\n\
+                       A pull drain's released claims return to the owner's backlog, not to \
+                       review; with `--block` they are blocked instead. A pull drain waits for \
+                       launched leaves unless `--force`. What `--force` also stops: installed \
+                       orbit-orchestrate skill `references/workflows-cancel-and-diagnose.md`.\n\n\
                        Examples:\n  \
                        orbit run cancel jrun-20260706-0120-2 --confirm\n  \
                        orbit run cancel jrun-20260706-0120-2 --confirm --block \
@@ -53,7 +60,7 @@ pub struct RunCancelArgs {
     #[arg(long)]
     pub force: bool,
 
-    /// Keep a cancelled task leaf blocked instead of returning it to the backlog
+    /// Keep a cancelled task leaf blocked instead of returning it to the backlog or review
     #[arg(long)]
     pub block: bool,
 }

@@ -355,8 +355,10 @@ orbit run cancel "$CHILD_RUN_ID" --confirm
 ```
 
 A cancelled task returns to `backlog` with the reason, and its candidate stays
-available to resume. Add `--block` to keep the task `blocked` for manual
-recovery instead.
+available to resume. If its delivery already landed (a local fast-forward, or a
+merged pull request on the task's delivery branch), the task moves to `review`
+instead. Add `--block` to keep the task `blocked` for manual recovery in either
+case.
 
 Cancelling a local drain's own run leaves its children running. To stop the
 drain and every task run it started:
@@ -365,10 +367,12 @@ drain and every task run it started:
 orbit run cancel "$AUTO_RUN_ID" --confirm --force
 ```
 
-The command exits 1 when a child's stop cannot be confirmed. Cancelling a
+Each stopped child's task takes the same outcome as above. The command exits 1
+when a child's stop cannot be confirmed. Cancelling a
 [pull drain](/how-to/distributed-drain/#stop-cancel-and-settle) is graceful:
 unlaunched claims return to the owner's backlog and launched tasks finish.
-`--force` stops those too.
+`--force` stops those too. Claims a pull drain releases return to the owner's
+backlog; the review outcome applies only to owner-local tasks.
 
 ## 7. Recover from a failed delivery
 
