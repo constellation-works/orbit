@@ -113,7 +113,7 @@ Choose a recovery action from the evidence:
 Recovery conditions and holds:
 
 - **Blocked reasons:** **Resume candidate** and **Discard and re-implement** appear on `blocked` tasks and require a reason saved in history; an empty reason shows `[requeue_reason_required]`. **Settle merged PR** also appears on `in-progress` and `review` tasks.
-- **Unmet-criteria hold:** a merged PR stays unsettled while the newest unmet-criteria report names an unmet or partial criterion, or cannot be read. Settlement refuses with the hold until a later handoff reports every criterion met.
+- **Unmet-criteria hold:** a merged PR stays unsettled while the newest unmet-criteria report cannot be read or still has an unmet or partial criterion that observed evidence did not clear. Ordinary external settlement observes `merged` (never `required_checks` or `base_ci`) and records `merged`-owed partials met, while a stopped or revoked `handed_off` claim observes none. For an unclaimed `review` task with no `unmet_criteria_held` on that report whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold; independent holds such as outstanding post-deploy criteria still keep the task open. Otherwise settlement refuses with the remaining criteria until you approve an eligible `review` task, recover a `handed_off` claim, or a later handoff reports every criterion met.
 - **Review approval and claims:** approving an unclaimed `review` task completes it directly without settling. Approval is refused while an execution claim protects the task; recover a `handed_off` claim instead.
 
 The same three actions from the command line:

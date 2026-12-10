@@ -125,11 +125,28 @@ met). For execution mechanics, see
 [Distributed drain](../../orbit/references/setup/distributed-drain-setup.md).
 
 The owner also reads the newest unmet-criteria report when it lands a claimed
-leaf. A report that names an unmet or partly met criterion, or cannot be read,
-does not stop the merge: the owner lands the candidate and the task stays in
-`review` with an `unmet_criteria_held` entry. An operator's approval of the
-handoff is exempt from that hold, but outstanding post-deploy measurements still
-hold completion.
+leaf under `workflow.distributed_completion = "done"`. On a claimed PR
+landing (ordinary or intent reconciliation), the owner attaches observed
+post-handoff evidence: `merged`, and `required_checks` when owed and a fresh
+read shows every required check passed on the merged head (a skipped or
+neutral check counts only when complete history shows it never failed there).
+
+Each `partial` owed to observed evidence is recorded met in
+`unmet_criteria_met_by_pipeline` instead of holding. When every reported
+criterion is met this way, the task reaches `done` unless an independent hold
+such as an outstanding post-deploy measurement still applies.
+
+Any remaining `unmet` criterion, `partial` without `owed_to`, `partial` owed
+to unobserved or unreadable evidence (`base_ci`, absent or malformed
+`post_handoff_evidence`, or non-PR local, no-diff and already-landed owner
+landings), or unreadable newest report does not stop the merge: the owner
+lands the candidate and leaves the task in `review` with `unmet_criteria_held`
+naming only the remaining criteria or unreadability.
+
+An operator's approval of the handoff (`review` policy or **Approve handoff**)
+is exempt from the unmet-criteria hold and writes no
+`unmet_criteria_met_by_pipeline` entry, while outstanding post-deploy
+measurements still hold completion in `review`.
 
 Verify the readback and the effective layer:
 
