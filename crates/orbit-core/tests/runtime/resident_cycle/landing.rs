@@ -57,7 +57,7 @@ impl LandingForge {
         }
     }
 
-    fn open(&self, number: u64, task: &str) {
+    pub(super) fn open(&self, number: u64, task: &str) {
         let pull = Self::delivery(number, task);
         self.0.lock().unwrap().open.insert(number, pull);
     }

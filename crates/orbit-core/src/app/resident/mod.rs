@@ -21,6 +21,7 @@
 //!
 //! Tier: composing. Names: task, run, automation, notice.
 
+mod archive;
 mod assignment;
 mod attention_port;
 mod automation_port;

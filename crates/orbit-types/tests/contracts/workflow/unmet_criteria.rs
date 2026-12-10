@@ -393,17 +393,27 @@ fn shortfall_acceptances_must_cover_exactly_the_held_partial_criteria() {
 }
 
 #[test]
-fn accept_shortfall_is_the_last_right_in_contract_order() {
+fn accept_shortfall_and_archive_superseded_close_the_contract_order() {
     assert_eq!(
-        ResidentRight::ALL.last(),
-        Some(&ResidentRight::AcceptShortfall)
+        ResidentRight::ALL[ResidentRight::ALL.len() - 2..],
+        [
+            ResidentRight::AcceptShortfall,
+            ResidentRight::ArchiveSuperseded
+        ]
     );
-    assert_eq!(ResidentRight::ALL_NAMES.last(), Some(&"accept_shortfall"));
+    assert_eq!(
+        ResidentRight::ALL_NAMES[ResidentRight::ALL_NAMES.len() - 2..],
+        ["accept_shortfall", "archive_superseded"]
+    );
     assert_eq!(
         ResidentRight::parse("accept_shortfall"),
         Some(ResidentRight::AcceptShortfall)
     );
-    assert!(ResidentRight::NAMES.ends_with("auto_task or accept_shortfall"));
+    assert_eq!(
+        ResidentRight::parse("archive_superseded"),
+        Some(ResidentRight::ArchiveSuperseded)
+    );
+    assert!(ResidentRight::NAMES.ends_with("auto_task, accept_shortfall or archive_superseded"));
     for (right, name) in ResidentRight::ALL.iter().zip(ResidentRight::ALL_NAMES) {
         assert_eq!(right.as_str(), name);
     }

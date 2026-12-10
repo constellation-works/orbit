@@ -84,7 +84,7 @@ resident that quietly works around a gap hides it. The manager digest and fricti
   workspaces, crew and cadence, held as a versioned artifact on an `[orchestration]` assignment
   task ([specs/mandate-and-authority.md](./specs/mandate-and-authority.md)).
 - **Authority** — the rights a mandate grants (`dispatch`, `promote`, `merge`, `plugin_upgrade`,
-  `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`) over its
+  `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`, `archive_superseded`) over its
   covered workspaces. Only the human widens it; the human or the manager narrows it. A model cycle is refused
   `orbit.resident.grant`, relay and control.
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,

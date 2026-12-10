@@ -30,6 +30,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done`, unless completion holds it in review on its implementer's unmet-criteria report |
 | `accept_shortfall` | Complete a landed `review` task held on partly met criteria with `orbit.task.update`, `status: "done"` and `accept_shortfall` (see below) |
+| `archive_superseded` | Archive a `proposed`, `backlog` or `blocked` task the base branch already resolved with `orbit.task.update`, `status: "archived"` and `archive_superseded` (see below) |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers or no recommended answer, the request or its recommended answer has risk outside routine or reversible, it asks for a human action, its recommended answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
@@ -51,6 +52,18 @@ task exists, the task carries none of `no-auto-approve`, `breaking-change`,
 `security` and `design`, and your grant covers its workspace. An unmet
 criterion stays with the operator. The history records each acceptance with
 your action key.
+
+To archive superseded work, pass `status: "archived"`, `archive_superseded` as
+a commit on the base branch (7 to 40 hex characters) or a `done` task ID, and
+a one-line reason as `note`.
+
+Orbit refuses it as `resident_right_refused`, naming the condition, unless the
+task is `proposed`, `backlog` or `blocked`, no run or open pull request holds
+it, the evidence checks out, the task has no hold, no human crew and none of
+`no-auto-approve`, `breaking-change`, `security` and `design`, no person
+created it or asked for it, and your grant covers its workspace. The archive
+note records the evidence, the reason and your action key. Rejecting a task
+stays with the operator.
 
 Held promotion requires a bug, refactor or chore with a current task-pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and

@@ -8,7 +8,7 @@ status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, resident-consensus, standing-residents, spec]
 related_features: [resident-consensus, standing-residents, resident-orchestrator, operator-attention, federated-mcp]
-related_artifacts: [ORB-33806, ORB-34717]
+related_artifacts: [ORB-33806, ORB-34717, ORB-34718]
 last_updated: 2026-12-10
 ---
 
@@ -74,7 +74,7 @@ answer carries.
 
 | Kind | An answer of this kind | Today |
 |---|---|---|
-| `irreversible` | Deletes, publishes, releases, tags, or archives, rejects or lands a task | Tier, exists |
+| `irreversible` | Deletes, publishes, releases, tags, or archives, rejects or lands a task. Carve-out: a resident holding `archive_superseded` archives a queued task the base branch already resolved (§2) | Tier, exists |
 | `spend` | Spends money or quota past a set budget | Tier, exists |
 | `authority` | Changes who may decide or act: a grant, an allowlist entry, a credential, a sign-in | Tier, exists |
 | `direction` | Sets or changes a design, a breaking change, scope, architecture or security posture | New |
@@ -105,11 +105,24 @@ can.
 
 | Source | Rule |
 |---|---|
-| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible` |
+| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible`, except a resident's archive under `archive_superseded` with recorded evidence (below) |
 | The gate | As today: `review_approval` is `irreversible`; `proposed_approval`, `pilot_admission`, `resident_authority`, `script_grant`, `plugin_request` and `consensus_call` are `authority` |
 | The task's tags | New. A request on a task tagged `design`, `breaking-change` or `security` is `direction` as a whole, whatever its answers say |
 | The asker | For `agent_request`: one kind per option, as `risk_tier` is declared today. Omitted stays `unknown` |
 | A reader | May raise a request's kind and never lower it (§3.3) |
+
+**The `archive_superseded` carve-out.** Stage 2's `irreversible` archive stays operator-only
+except for one case. A resident whose cycle holds the `archive_superseded` right may archive a
+`proposed`, `backlog` or `blocked` task that no run owns and no open pull request is bound to,
+when it names the superseding evidence (a commit on the workspace's base branch, or a `done`
+task) and a one-line reason, and the task carries no hold, no human crew, none of
+`no-auto-approve`, `breaking-change`, `security` and `design`, and was not created by a human or
+on an operator's request
+([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#archiving-superseded-work)).
+Core verifies the evidence and records it, the reason and the cycle's action key in the archive
+note. That archive is not `irreversible` for the operator. Any other archive, every rejection and
+every landing stay `irreversible`. The operator confirmed this carve-out on 2026-12-10
+([ORB-34679]); [ORB-34718] built it.
 
 An asker that marks a waiver `reversible` is the failure the sample shows seven times. Three
 things stand against it: the raise guidance names the three new kinds with the sampled cases as
@@ -144,7 +157,7 @@ Shipped defaults for the kinds core defines, which the operator overrides in `[c
 | `no_approval` | `routine` |
 | `leader_approval` (one reader) | `reversible` |
 | `quorum_approval` | none |
-| `operator_only` | `irreversible`, `spend`, `authority`, `direction`, `exception`, `taste`, `unknown`. A partial criterion on a landed task is not `exception` for a resident holding `accept_shortfall` (§1) |
+| `operator_only` | `irreversible`, `spend`, `authority`, `direction`, `exception`, `taste`, `unknown`. A partial criterion on a landed task is not `exception` for a resident holding `accept_shortfall` (§1), and an evidenced archive of superseded work is not `irreversible` for a resident holding `archive_superseded` (§2) |
 
 The operator's own tags (`design`, `priority`, `release` and the rest) keep working as they do.
 
@@ -435,6 +448,7 @@ override can go once stage 5 is live.
 - [ORB-32037] — designed standing residents and resident consensus, whose lists this reuses.
 - [ORB-26169] — the authenticated resident broker.
 - [ORB-34717] — carved a resident's `accept_shortfall` of a partial criterion on a landed task out of `exception`.
-- [ORB-34679] — records the operator's approval of that carve-out.
+- [ORB-34718] — carved a resident's evidenced `archive_superseded` archive of superseded work out of `irreversible`.
+- [ORB-34679] — records the operator's approval of both carve-outs.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

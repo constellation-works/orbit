@@ -8,7 +8,8 @@
 //! answers a qualifying final-recovery triage request, and `jobs` invokes
 //! catalog jobs or cancels runs, `config` sets one configuration key, and
 //! `accept_shortfall` moves a landed task held on partly met criteria to
-//! `done` (`merge` moves any other). Filing a `proposed` task,
+//! `done` (`merge` moves any other), and `archive_superseded` archives a
+//! queued task the base branch already resolved. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -58,6 +59,7 @@ fn task_update_class(input: &Value) -> ResidentCallClass {
         Some("backlog") => ResidentCallClass::PromoteTask,
         Some("in-progress") => ResidentCallClass::Gated(ResidentRight::Dispatch),
         Some("done") => ResidentCallClass::CompleteTask,
+        Some("archived") => ResidentCallClass::ArchiveTask,
         // Refused with the route that does it: a `handoff` checkpoint.
         Some("review") => ResidentCallClass::Handoff,
         Some(_) => ResidentCallClass::Refused,

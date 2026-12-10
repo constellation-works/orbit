@@ -6,7 +6,7 @@
 //!
 //! - MCP-only parameters: guarded writes (`request_id`, `expected_revision`,
 //!   `verdict`, `complete`), typed `relations`, a resident cycle's
-//!   `accept_shortfall` and response projections. The
+//!   `accept_shortfall` and `archive_superseded`, and response projections. The
 //!   JSON Schema conditionals guarded writes need live in `orbit-tools`'
 //!   schema-extension table.
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
@@ -137,7 +137,10 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     verb: TaskVerb::Add,
     cli_path: &["add"],
     tool_name: "orbit.task.add",
-    tool_description: "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    tool_description: concat!(
+        "Create a task and return its JSON; rules: installed Orbit skill ",
+        "`references/task-fields-*.md`.",
+    ),
     cli_about: "Create a new task",
     cli_help: CliHelp {
         long_about: None,
@@ -403,7 +406,10 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     verb: TaskVerb::Update,
     cli_path: &["update"],
     tool_name: "orbit.task.update",
-    tool_description: "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    tool_description: concat!(
+        "Update a task and return its JSON; rules: installed Orbit skill ",
+        "`references/task-fields-*.md`.",
+    ),
     cli_about: "Update task fields, or take the next approval step with `--approve` (proposed -> backlog, review -> done)",
     cli_help: CliHelp {
         long_about: None,
@@ -502,6 +508,11 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "accept_shortfall",
                 ParamType::Array,
                 "Resident: accept partial criteria.",
+            ),
+            mcp_only(
+                "archive_superseded",
+                ParamType::String,
+                "Resident: superseding commit or task.",
             ),
             both(
                 "tags",

@@ -8,6 +8,7 @@
 
 mod accept_shortfall;
 mod answer_triage;
+mod archive_superseded;
 mod assignment_lifecycle;
 mod attention_read;
 mod auto_task_right;

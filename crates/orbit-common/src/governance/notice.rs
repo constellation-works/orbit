@@ -172,7 +172,12 @@ const POST: OperationSpec<NoticeVerb> = OperationSpec {
     verb: NoticeVerb::Post,
     cli_path: &["post"],
     tool_name: "orbit.notice.post",
-    tool_description: "Post a fleet notice: a short, scoped note every agent and operator in its scope should see until it stops being true. A repeated dedupe_key updates or corroborates the open one. Poster classes, expiry caps and refusals: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    tool_description: concat!(
+        "Post a fleet notice: a short, scoped note every agent and operator in its scope ",
+        "should see until it stops being true. A repeated dedupe_key updates or corroborates ",
+        "the open one. Poster classes, expiry caps and refusals: ",
+        "the orbit skill's tool-surface-notices.md reference.",
+    ),
     cli_about: "Post a fleet notice, or update or corroborate the open one with its key",
     cli_help: CliHelp {
         long_about: None,
@@ -220,7 +225,11 @@ const CLOSE: OperationSpec<NoticeVerb> = OperationSpec {
     verb: NoticeVerb::Close,
     cli_path: &["close"],
     tool_name: "orbit.notice.close",
-    tool_description: "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    tool_description: concat!(
+        "Close a fleet notice by id or dedupe_key with a reason. ",
+        "Permissions and inactive-notice behavior: ",
+        "the orbit skill's tool-surface-notices.md reference.",
+    ),
     cli_about: "Close a fleet notice",
     cli_help: CliHelp {
         long_about: None,

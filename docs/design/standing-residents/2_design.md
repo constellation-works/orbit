@@ -118,6 +118,7 @@ Three reasons start a cycle. A wake the resident plans itself (`next_wake`) is u
 | `promote`, `promote_held` | `orbit.task.update` to `backlog`, `orbit.task.add` in `backlog` | none today (`proposed` tasks are not an attention kind; `promote_held` refuses holds and warnings) |
 | `plugin_upgrade` | none | none |
 | `accept_shortfall` | `orbit.task.update` to `done` with `accept_shortfall` (a landed task held on partly met criteria) | none today (`review_waiting` on `completion_hold` still waits on the human) |
+| `archive_superseded` | `orbit.task.update` to `archived` with `archive_superseded` (a queued task the base branch already resolved) | none today (no attention kind names superseded work) |
 
 Every line was checked against the right's tools ([ORB-32065]), correcting the initial name-based draft: `run_failed` and `run_stuck` stay out because `orbit.run.resume` is operator-only and `recover_claim` refuses live runs; `delivery_stale_base` and `ci_red` stay out of `refresh` because `orbit.workflow` `refresh` merges the base branch into a task's PR head and cannot reconcile the owner checkout or fix red base CI; and `pilot_warning` plus stale `pilot_hold` move from `promote`/`promote_held` to `dispatch` (`repilot`). Kinds that wait on the human (`decision_open` on other gates, `host_unhealthy`, `drain_paused`, `drain_breaker_open`, `routine_tripped`, `held_ready`, `provider_limit_wait`, `review_waiting` on `review_budget` or `completion_hold`, non-stale `pilot_hold`) wake nobody.
 

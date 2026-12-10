@@ -13,7 +13,10 @@
 //! an open one. Moving a task held in review on its implementer's
 //! unmet-criteria report to `done` waives those criteria: it needs the
 //! `accept_shortfall` right and the call's acceptance of each held, partly
-//! met criterion, judged under the task's write lock. Each admitted write gets the next
+//! met criterion, judged under the task's write lock. Moving a task to
+//! `archived` needs the `archive_superseded` right and no open pull request
+//! bound to the task; the task's write lock judges the rest. Each admitted
+//! write gets the next
 //! `resident:<mandate>:<cycle>:<n>` key and a `started` row before it runs,
 //! then one result row. In a recovery cycle, a call identical (tool and
 //! canonical input) to one the dead cycle completed returns `already_done`
@@ -91,6 +94,9 @@ pub(crate) enum ResidentCallClass {
     /// when the call accepts a held task's shortfall, and no open pull
     /// request recorded for the task.
     CompleteTask,
+    /// Moving a task to `archived`: needs the `archive_superseded` right and
+    /// no open pull request recorded for the task.
+    ArchiveTask,
     /// Moving a task to `review`: refused, naming the route that does it.
     Handoff,
     /// A write no resident cycle may make.
@@ -573,6 +579,7 @@ fn check_resident_cycle_grant_for(
         ResidentCallClass::Gated(_)
             | ResidentCallClass::PromoteTask
             | ResidentCallClass::CompleteTask
+            | ResidentCallClass::ArchiveTask
     ) {
         let mandate = super::resident_mandate_from_artifact(rt, &task_id)?
             .map_err(OrbitError::InvalidInput)?;
@@ -657,6 +664,11 @@ fn check_resident_cycle_grant_for(
             };
             require_right(&grant, tool, right)?;
             refuse_done_with_open_pull_request(rt.host(), input)?;
+        }
+        ResidentCallClass::ArchiveTask => {
+            // The task write's locked audit judges the task and the evidence.
+            require_right(&grant, tool, ResidentRight::ArchiveSuperseded)?;
+            super::archive::refuse_archive_with_open_pull_request(rt.host(), input)?;
         }
         ResidentCallClass::Refused => {
             return Err(refused(

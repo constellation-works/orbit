@@ -382,7 +382,7 @@
   },
   {
     "name": "orbit_task_add",
-    "description": "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Create a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -894,7 +894,7 @@
   },
   {
     "name": "orbit_task_update",
-    "description": "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -941,6 +941,10 @@
             "type": "object"
           },
           "description": "Resident: accept partial criteria."
+        },
+        "archive_superseded": {
+          "type": "string",
+          "description": "Resident: superseding commit or task."
         },
         "tags": {
           "type": "array",

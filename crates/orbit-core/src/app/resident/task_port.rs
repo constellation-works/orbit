@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 
+use super::archive::resident_task_archive_audit;
 use super::assignment::finish_resident_mandate_attachment;
 use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_comment_write};
 use super::consensus_hold::ConsensusHold;
@@ -14,7 +15,7 @@ use crate::OrbitRuntime;
 use crate::app::task::{
     ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort, TaskResidentTicket,
 };
-use crate::runtime::Stored;
+use crate::runtime::{Host, Stored};
 
 /// Binds task's resident policy to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
@@ -143,5 +144,15 @@ impl TaskResidentTicket for ResidentActionTicket {
         landed_commit: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError> {
         resident_task_done_audit(self, rt, task, accept_shortfall, landed_commit)
+    }
+
+    fn task_archive_audit(
+        &self,
+        rt: &Host,
+        task: &Task,
+        evidence: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<String, OrbitError> {
+        resident_task_archive_audit(self, rt, task, evidence, reason)
     }
 }

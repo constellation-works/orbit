@@ -190,6 +190,19 @@ pub(crate) trait TaskResidentTicket {
         accept_shortfall: Option<&Value>,
         landed_commit: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError>;
+
+    /// Check the resident's authority to move the locked `task` to
+    /// `archived`. `evidence` is the call's `archive_superseded` (a commit
+    /// on the base branch or a `done` task ID) and `reason` its `note`.
+    /// Return the archive note: the verified evidence, the reason and the
+    /// call's action key.
+    fn task_archive_audit(
+        &self,
+        rt: &crate::runtime::Host,
+        task: &Task,
+        evidence: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<String, OrbitError>;
 }
 
 /// A resident's recorded acceptance of a held task's shortfall: the
