@@ -296,7 +296,7 @@ An explicit choice of the same crew does not count as delivered treatment. A lat
 
 | Verdict | When it occurs |
 |---|---|
-| `withheld` | Sample ratio failed, or a treatment arm has a delivered rate below `0.9` (even before the horizon or when primary comparison would pass) |
+| `withheld` | Sample ratio failed; a treatment arm has a delivered rate below `0.9` (even before the horizon or when the primary comparison would pass); or the horizon has been reached with assignments but no settled delivery for a treatment arm |
 | `collecting` | Not withheld, and neither `max_days` has passed nor every active arm has `min_sample` settled primary outcomes |
 | `winner <arm>` | At or after horizon, not withheld, a treatment's primary interval excludes zero in the better direction, and all its guardrails are `ok`; the best eligible treatment wins |
 | `no difference` | At or after horizon, every treatment has a primary interval, and none excludes zero in the better direction |
