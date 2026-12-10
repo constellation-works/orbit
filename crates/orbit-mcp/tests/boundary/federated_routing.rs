@@ -1603,3 +1603,96 @@ fn federated_workspace_and_workspaceless_notice_list_refuse_unknown_fields() {
         log.calls()
     );
 }
+
+#[test]
+fn workspace_list_accepts_model_attribution_key() {
+    use orbit_mcp::workspace_list_includes_crews;
+
+    // The direct gate shared by `list_workspaces` and
+    // `list_federated_workspaces`: `model` is allowed and does not change
+    // the crews decision.
+    assert!(!workspace_list_includes_crews(&json!({})).unwrap());
+    assert!(
+        !workspace_list_includes_crews(&json!({ "model": "claude" })).unwrap(),
+        "`model` must be accepted and ignored on the direct gate"
+    );
+    assert!(workspace_list_includes_crews(&json!({ "include": ["crews"] })).unwrap());
+    assert!(
+        workspace_list_includes_crews(&json!({ "include": ["crews"], "model": "claude" })).unwrap(),
+        "`model` must not change the crews decision"
+    );
+    let direct_err = workspace_list_includes_crews(&json!({ "bogus_field": 1 }))
+        .expect_err("an undeclared field is still refused on the direct gate");
+    assert!(
+        matches!(direct_err, OrbitError::InvalidInput(_))
+            && direct_err
+                .to_string()
+                .contains("unknown field 'bogus_field'"),
+        "{direct_err:?}"
+    );
+
+    // The federated route answers the same listing with and without `model`.
+    let probe = ScriptedProbe::new().answering(
+        OWNER_MACHINE,
+        DestinationSnapshot {
+            machine_id: OWNER_MACHINE.into(),
+            workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+            crews: Default::default(),
+            host: Default::default(),
+        },
+    );
+    let mux = FederatedMcpHost::new(
+        vec![destination("orbit-owner", OWNER_MACHINE)],
+        Arc::new(probe),
+    );
+    let plain = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({}),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    let with_model = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "model": "claude" }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        plain, with_model,
+        "`model` must not change the federated listing"
+    );
+    let plain_crews = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "include": ["crews"] }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    let model_crews = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "include": ["crews"], "model": "claude" }),
+            ToolSessionContext::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        plain_crews, model_crews,
+        "`model` must not change the federated crews listing"
+    );
+    let federated_err = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "bogus_field": 1 }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("an undeclared field is still refused on the federated route");
+    assert!(
+        matches!(federated_err, OrbitError::InvalidInput(_))
+            && federated_err
+                .to_string()
+                .contains("unknown field 'bogus_field'"),
+        "{federated_err:?}"
+    );
+}
