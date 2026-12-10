@@ -14,7 +14,10 @@ spec:
     the certificate and settle the ledger. `accept` and `accept_with_fixes`
     return the reviewed head and base the PR steps recheck; with fixes,
     `reviewer_fixed` asks the pipeline to revalidate the new head and
-    `review_fixes` carries the PR body sections for fixes, raw validation
+    push it; a before-landing review sets it whenever the reviewed head
+    differs from the head the pull request publishes, whichever attempt
+    committed the change, and then `implementation_head_sha` is the published
+    head. `review_fixes` carries the PR body sections for fixes, raw validation
     records, and any failed out-of-scope diagnostics the review does not cover.
     A verdict needing only named external evidence ends the run as `held`,
     preserves `review_awaiting_evidence` on the task, and bypasses recovery and
@@ -69,12 +72,12 @@ spec:
         type: string
       implementation_head_sha:
         type: string
-        description: The implementation head the reviewer examined, before its commit.
+        description: The head the reviewer examined before its commit; for a before-landing review, the head the pull request publishes.
       final_candidate_tree:
         type: string
       reviewer_fixed:
         type: boolean
-        description: Whether the reviewer committed fixes that owner validation must rerun on.
+        description: Whether the reviewed head is one the pull request does not publish yet, so owner validation must rerun on it and it must be pushed.
       review_fixes:
         type: string
         description: The PR body's review sections for fixes, raw validation records, and failed diagnostics; empty when none apply.

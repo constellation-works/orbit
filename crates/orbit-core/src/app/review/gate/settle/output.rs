@@ -124,7 +124,8 @@ pub(super) fn settled_outcome(
         return Ok(Settled::Blocked(Box::new(certificate)));
     }
     apply_mutation_proposals(runtime, context, &certificate)?;
-    let mut output = passed_output(&certificate);
+    let published = published_head(runtime.stored(), context)?;
+    let mut output = passed_output(&certificate, published.as_deref());
     if context.claimed {
         output["handoff_evidence"] =
             serde_json::to_value(handoff_evidence(runtime.stored(), context, &certificate)?)
@@ -234,10 +235,52 @@ fn handoff_evidence(
     })
 }
 
+/// The head a before-landing review's pull request already publishes: the
+/// `push` step's recorded head. Read from the run's checkpoint, not a step
+/// input, so a run that skipped `push` (a checked no-diff exemption) renders
+/// no reference to it. `None` for any other review or a run with no record.
+fn published_head(runtime: &Stored, context: &GateContext) -> Result<Option<String>, OrbitError> {
+    if !context
+        .admission
+        .as_ref()
+        .is_some_and(|admission| admission.gates_landing())
+    {
+        return Ok(None);
+    }
+    Ok(runtime
+        .stores()
+        .jobs()
+        .read_run_state(&context.run_id)?
+        .and_then(|state| {
+            state
+                .pipeline
+                .get("push")?
+                .get("local_sha")?
+                .as_str()
+                .map(str::trim)
+                .filter(|sha| !sha.is_empty())
+                .map(ToOwned::to_owned)
+        }))
+}
+
 /// What the PR steps read from an accept. `reviewer_fixed` gates the owner
-/// revalidation of the reviewer's commit, whose paths are checked from
-/// `implementation_head_sha`; `review_fixes` is the PR body section.
-fn passed_output(certificate: &ReviewCertificate) -> Value {
+/// revalidation and push of a head the pull request does not publish yet,
+/// whose paths are checked from `implementation_head_sha`; `review_fixes` is
+/// the PR body section.
+///
+/// With the published head supplied, that head is `implementation_head_sha` and
+/// `reviewer_fixed` holds whenever the reviewed head differs from it, so an
+/// earlier attempt's reviewer commit that this attempt only accepted is still
+/// validated and pushed. Without it, the reviewed candidate and this attempt's
+/// own repair commits decide.
+fn passed_output(certificate: &ReviewCertificate, published_head: Option<&str>) -> Value {
+    let (implementation_head, unpublished) = match published_head {
+        Some(published) => (published, published != certificate.final_candidate.commit),
+        None => (
+            certificate.reviewed_candidate.commit.as_str(),
+            !certificate.repair_commits.is_empty(),
+        ),
+    };
     json!({
         "gate": "passed",
         "verdict": certificate.verdict.as_str(),
@@ -249,11 +292,11 @@ fn passed_output(certificate: &ReviewCertificate) -> Value {
         "selective_selection_head_sha": "",
         "selective_receipt": null,
         "reviewed_base_sha": certificate.base.commit,
-        "implementation_head_sha": certificate.reviewed_candidate.commit,
+        "implementation_head_sha": implementation_head,
         "final_candidate_tree": certificate.final_candidate.tree,
         "implementation_commits": certificate.implementation_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
         "repair_commits": certificate.repair_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
-        "reviewer_fixed": !certificate.repair_commits.is_empty(),
+        "reviewer_fixed": unpublished,
         "review_fixes": review_fixes_section(certificate).unwrap_or_default(),
         "owed_hosted_checks": certificate
             .owner_owed_evidence

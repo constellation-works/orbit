@@ -496,6 +496,10 @@ spec:
     # `landing_review_validate` reruns owner validation and the
     # ownership check on that commit, and `landing_push` pushes it to the PR
     # branch under a lease on the published head, which restarts hosted CI.
+    # Both follow from the reviewed head differing from the published one
+    # (`reviewer_fixed`), so a head an earlier attempt committed and this one
+    # only accepted is revalidated and pushed too; the ownership check then
+    # measures from the published head.
     # `complete_pr` merges only the head this settle reviewed. Every step
     # here is completion-stage: a reject, incomplete, timeout, lost lease or
     # settle error keeps the PR open and unmerged and the task in review with

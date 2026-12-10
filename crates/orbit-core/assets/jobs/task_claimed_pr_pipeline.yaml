@@ -491,8 +491,9 @@ spec:
         base_sync: "{{ input.base_sync }}"
         admission: "{{ steps.landing_review_gate_admit.output }}"
 
-    # Carries `validate`'s output through unchanged unless the reviewer
-    # committed a fix; then the required commands run on that new head, still
+    # Carries `validate`'s output through unchanged unless the reviewed head
+    # differs from the published one (a reviewer fix, this attempt's or an
+    # earlier one's); then the required commands run on that head, still
     # unpublished. No step recovery: a failing fix is the review's reject.
     - id: landing_review_validate
       when: "{{ steps.commit.output.skipped_no_diff_expected }} != true"
