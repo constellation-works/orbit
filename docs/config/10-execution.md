@@ -215,7 +215,20 @@ An explicit worker edit, such as a toolchain `PATH` or removing `ORBIT_ROOT`, wi
 
 ## Clock-started runs
 
-launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with no login environment. The tick reads `~/.orbit/clock.env`, which `orbit routine init --install-clock` creates comment-only, with mode `0600`.
+launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with no login environment. The tick reads `~/.orbit/clock.env`, which `orbit routine init --install-clock` creates when it is absent, comment-only, with mode `0600`. There is no workspace `clock.env`.
+
+```ini
+# ~/.orbit/clock.env — placeholders; put real values only in the file
+CLAUDE_CODE_OAUTH_TOKEN=<token-from-claude-setup-token>
+ANTHROPIC_CREDITS_API_KEY_1=<api-key-for-the-credits-crew>
+GITHUB_TOKEN=<github-token>
+```
+
+The file holds one `NAME=value` per line.
+
+- Blank lines, `#` comments, a leading `export ` and one pair of surrounding quotes are accepted.
+- Nothing is expanded.
+- Empty values and names starting with `ORBIT_` are dropped.
 
 For each discovered workspace, the tick gives its runs these as child-environment defaults:
 
@@ -227,7 +240,8 @@ The tick's own process environment is never changed.
 - A non-empty value already in the tick's environment wins. An empty one can be filled from the file.
 - A dry run loads nothing.
 - Unit files never contain a secret.
-- A `clock.env` that is a symlink, owned by another user, or group- or world-readable is refused as a load error. The tick still runs.
+- `clock.env` must be a regular file owned by the user running the tick, with mode `600`. A symlink, another owner, or group or world read access is refused as a load error that names the fix, such as `chmod 600 ~/.orbit/clock.env`. The tick still runs, but loads nothing from the file.
+- The web service does not read `clock.env`.
 - `orbit clock tick --json` reports loaded names as `clock_env_loaded`, never values.
 - Sandboxed agents can't read `clock.env` itself. See [SECURITY.md](../../SECURITY.md#sandbox-model-and-known-limits).
 
@@ -236,6 +250,8 @@ The tick's own process environment is never changed.
 A Claude activity with neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` in its environment is refused before `claude` starts. Orbit does not fall back to the Claude Desktop login, which the Desktop revokes mid-run.
 
 The check reads the crew's composed environment. A crew whose [`env`](19-crew-accounts.md#per-crew-credentials-env) maps its own `ANTHROPIC_API_KEY` runs without the shared token.
+
+To fix it, create a token with `claude setup-token` and admit `CLAUDE_CODE_OAUTH_TOKEN` through `pass` or a crew's `env`.
 
 ### What a drain does on such a host
 

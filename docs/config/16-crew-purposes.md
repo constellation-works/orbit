@@ -129,6 +129,9 @@ still wins. For `delivery-code-review`, a set `workflow.purpose_crews.review` wi
 both. The definition's own crew applies only while that key is unset, and
 `orbit auto-task show` and `update` say so when it names one.
 
+Recovery never inherits the failed task's crew: it draws from its own pool. A repair
+whose pool the run cannot use stops instead of escalating to another pool.
+
 How these activities draw and which crews can pilot are under
 [How an activity draws from a pool](21-crew-details.md#how-an-activity-draws-from-a-pool). Renamed and
 retired pool keys are under [Old pool keys](21-crew-details.md#old-pool-keys).

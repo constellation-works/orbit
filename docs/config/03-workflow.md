@@ -448,7 +448,7 @@ non_code_paths = [
 
 ### Leave lines out of the reviewable count
 
-`workflow.non_reviewable_paths` is a separate exclusion, for the reviewable-lines denominator used by the per-line experiment metrics. It uses the same glob syntax.
+`workflow.non_reviewable_paths` is a separate exclusion, for the reviewable-lines denominator used by the per-line experiment metrics, `cost_per_line` and `lead_time_per_line`. It uses the same glob syntax.
 
 ```toml
 [workflow]

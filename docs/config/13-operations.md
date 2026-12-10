@@ -127,7 +127,8 @@ Setting `tasks.id_start` lets separate machines hold disjoint task-ID ranges. Fo
 - An explicit `worktree.reclaim` list replaces earlier config layers rather than appending to them.
 - `*` stays within one path component, and a whole-component `**` spans components.
 - Absolute, parent (`..`) or root-matching patterns fail config load.
-- Registration, worker, symlink, confinement and Git content gates protect candidates and tracked files.
+- Registration, worker, symlink, confinement and Git content gates protect candidates and tracked files. Only ignored or untracked paths are deleted.
+- Inspect what would go with `orbit gc worktrees --reclaim`, and delete it by adding `--confirm`.
 - When `worktree.reclaim_below_free_mib` triggers during admission, Orbit reclaims the oldest terminal worktrees first and keeps active runs protected.
 
 See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md).
@@ -231,7 +232,7 @@ enabled = false
 | `resident.seats` | `{}` | Table mapping owned workspace names to accepted crew references (including effort suffixes such as `sol@high`) |
 | `resident.shift_start` | `"07:00"` | Local 24-hour time of day (`HH:MM`) when the first seat in workspace-name order starts; each later seat starts one hour later |
 | `resident.keeper.enabled` | `false` | Whether the owner clock opens standing resident shifts for configured seats; off reads and writes nothing |
-| `resident.shortfall_deferral_warn_cycles` | `3` | **Advanced.** Consecutive cycle deferrals (`1..=100`) of an eligible partial shortfall (`unmet_criteria_held`) under `accept_shortfall` before one warn is posted on the task |
+| `resident.shortfall_deferral_warn_cycles` | `3` | **Advanced.** Consecutive cycle deferrals (`1..=100`) of an eligible partial shortfall (`unmet_criteria_held`) under `accept_shortfall` before one warn is posted on the task, without posting it again each cycle |
 
 `resident.seats` refuses workspaces this host does not own and crew references Orbit does not accept.
 

@@ -123,6 +123,8 @@ These keys still load, warn and translate, or are ignored.
 | `machine.worker_containment_strict` | Becomes `machine.worker_containment`. See [the containment keys](#the-containment-keys). The key is removed |
 | `machine.worker_containment = true` or `false` (boolean) | Not removed. Rewritten in place. See [the containment keys](#the-containment-keys). The key stays settable |
 | `workflow.crew_performance_types` | Becomes `workflow.task_types`, the same ordered entries. Recognised until 2026-12-07 |
+| `crew_memory.enabled` | Ignored, because crew memory was retired. Remove the key |
+| `[workflow.agent_corpus]` | Loads with a warning. See [the deprecated corpus table](03-workflow.md#deprecated-workflowagent_corpus) |
 
 The date for `workflow.crew_performance_types` has passed, but the code still translates the key.
 
@@ -143,9 +145,13 @@ The date for `workflow.crew_performance_types` has passed, but the code still tr
 
 A `config.toml` that still sets such a key loads with the unknown-key warning. `orbit config get` and `set` report an unknown key. `orbit doctor --fix-retired-config-keys` removes it.
 
-These keys are ordinary unknown settings too:
+These keys are ordinary unknown settings too. The feature was removed or its value fixed, so delete them:
 
-- The fixed tuning keys.
-- The `[notice]`, `[lease]` and `[assistance]` tables.
-- The browser-session keys.
+- The fixed tuning keys under `pr`, `commit`, `workflow`, `machine`, `execution`, `experiments`, `retention`, `automation`, `ci_failure`, `jobs`, `security_alert_sweep` and `worktree`.
+- The `[notice]`, `[lease]`, `[assistance]` and `[attention]` tables.
+- The browser-session keys: `[machine.web_terminal]` and `[machine.web_session]`.
+- The `[visual_review]`, `[ux_rules]` and `[review.selective_before_landing]` tables, and `review.verify_findings`.
+- The `[workflow.crew_ladder]`, `[workflow.regression_risk]` and `[workflow.explore_brief]` tables, the `workflow.explore.*` keys, and `workflow.crew_performance` with its `_strength`, `_cap` and `_window_days` keys.
+- The `visual_review` and `explorer` purpose pools under `workflow.purpose_crews`.
+- The `publication.routine_*` keys and the `[runtime]` log keys.
 - The `resident.evolution.*` keys: `min_occurrences`, `min_distinct_cycles`, `min_distinct_mandates`, `min_cost_minutes`, `max_proposals`, `window_days` and `decline_suppress_days`. The evolution ledger, `orbit evolution` and the `orbit.evolution.*` tools were removed.

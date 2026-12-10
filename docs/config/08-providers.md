@@ -50,6 +50,7 @@ Every `provider` string goes through one parser: a crew's, an activity's inline 
 
 - Parsing ignores case and surrounding whitespace.
 - `copilot`, `antigravity` and `muse` have no aliases.
+- A crew naming `ollama` or `openai_compat` loads, because both are recognized provider IDs with no shipped executor. It then fails at dispatch.
 - The model vendor a lane runs, such as a Claude model through Copilot, never changes the provider.
 - The cross-repo Worker executor runs only `claude`, `codex`, `gemini` and `grok`. A Worker-routed step naming another lane is refused, not re-pointed.
 

@@ -126,15 +126,17 @@ The legacy Gemini CLI lane has no built-in crew. To use it, define one under
 
 - `model` and `provider` must not be empty.
 - `workflow.default_crew` must name a defined crew. Left unset while crews are defined,
-  it is `opus`. Without an `opus` crew, the config refuses to load.
+  it is `opus`. Without an `opus` crew, the config refuses to load, and the error lists
+  the crews you can choose.
 - A crew name may not contain `:` or `@`. The [crew-reference grammar](17-crew-effort.md#name-the-effort-with-the-crew)
   reserves them. To repair a config that already uses one, see
   [Fix a crew name that contains a colon](#fix-a-crew-name-that-contains-a-colon).
 - An Antigravity crew needs a model slug from `agy models`. A bare Gemini CLI ID, such as
   `gemini-3.8-flash`, fails with migration guidance.
-- The retired `backend` key fails load with migration guidance. `cli` is ignored, and
-  `http` and `auto` are refused. The same holds in `ORBIT_BACKEND` and `[runtime] backend`.
-  Remove the key.
+- Agent activities always run through the provider's CLI. For the retired `backend`
+  setting, in `[crews.<name>]`, `[runtime]` or `ORBIT_BACKEND`, an old `cli` value is
+  accepted and ignored, and `http` and `auto` fail load with migration guidance. Remove
+  the setting. The `--backend` flag was removed too.
 
 <a id="automatic-crew-pools-by-complexity"></a>
 

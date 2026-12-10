@@ -1230,10 +1230,11 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
         .join("../../website/src/content/docs/reference/config.md");
     let page = std::fs::read_to_string(&page)
         .unwrap_or_else(|error| panic!("read {}: {error}", page.display()));
-    let row = page
-        .lines()
-        .find(|line| line.starts_with("| `resident.default_rights` |"))
-        .expect("config reference has a `resident.default_rights` row");
+    let (_, section) = page
+        .split_once("\n#### Resident default rights\n")
+        .expect("config reference has a `Resident default rights` heading");
+    let section = section.split("\n#").next().unwrap_or_default();
+    let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
 
     for required_text in [
         "writing one into a config file that does not already hold it",
@@ -1242,8 +1243,8 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
         "any other caller raises a `resident_authority` decision request and leaves the key unchanged until the human answers",
     ] {
         assert!(
-            row.contains(required_text),
-            "resident.default_rights row is missing {required_text:?}: {row}"
+            section.contains(required_text),
+            "Resident default rights section is missing {required_text:?}: {section}"
         );
     }
 }

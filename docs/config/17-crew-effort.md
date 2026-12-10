@@ -21,12 +21,13 @@ model reasons before it answers.
 | `antigravity` | `low`, `medium`, `high` | `--effort` |
 | `grok` (`grok-4.7`, `grok-4.6`) | `low`, `medium`, `high`, `xhigh` | `--reasoning-effort` |
 | `grok` (`grok-4.5`) | `low`, `medium`, `high` | `--reasoning-effort` |
-| others | none | — |
+| `grok` with any other model, and every other provider | none | — |
 
 A crew's `effort` that its provider does not accept is ignored for that crew, never
 remapped. Examples are `max` on Grok, or `effort = "hard"`. A warning names the file, the
-crew, the value and the accepted values. `orbit doctor` lists ignored properties, and
-`orbit config set` refuses a value that load would drop.
+crew, the value and the accepted values. `orbit doctor` lists ignored properties with the
+fix, and `orbit config set` refuses a value that load would drop. The provider can still
+reject an accepted value for one particular model.
 
 A selected crew's provider, model and effort each override an activity's inline
 baseline.
