@@ -1560,3 +1560,46 @@ fn workspace_discovery_redacts_older_peer_descriptors() {
         assert_eq!(Value::Object(workspace_fields), *expected);
     }
 }
+
+#[test]
+fn federated_workspace_and_workspaceless_notice_list_refuse_unknown_fields() {
+    let probe = ScriptedProbe::new();
+    let log = probe.call_log();
+    let mux = FederatedMcpHost::new(
+        vec![destination("orbit-owner", OWNER_MACHINE)],
+        Arc::new(probe),
+    );
+
+    let ws_err = mux
+        .call_tool(
+            "orbit.workspace.list",
+            json!({ "bogus_field": 1 }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("unknown field on federated workspace list must be refused");
+    assert!(
+        matches!(ws_err, OrbitError::InvalidInput(_))
+            && ws_err.to_string().contains("unknown field 'bogus_field'"),
+        "{ws_err:?}"
+    );
+
+    let notice_err = mux
+        .call_tool(
+            "orbit.notice.list",
+            json!({ "bogus_field": 1 }),
+            ToolSessionContext::default(),
+        )
+        .expect_err("unknown field on workspace-less federated notice list must be refused");
+    assert!(
+        matches!(notice_err, OrbitError::InvalidInput(_))
+            && notice_err
+                .to_string()
+                .contains("unknown field 'bogus_field'"),
+        "{notice_err:?}"
+    );
+    assert!(
+        log.calls().is_empty(),
+        "unknown-field refusal must happen before fanning out to owners: {:?}",
+        log.calls()
+    );
+}

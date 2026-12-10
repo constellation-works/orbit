@@ -2,8 +2,8 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-04
-last_validated: 2026-12-04
+updated_date: 2026-12-10
+last_validated: 2026-12-10
 status: Accepted
 feature: operations-as-data
 doc_role: design
@@ -21,9 +21,10 @@ This doc describes the friction implementation and the revisions accepted on
 2026-10-12 for every noun that migrates after it. Each section says whether it
 is **Implemented** (true of the code today, on the migrated nouns) or
 **Planned** (accepted but not yet built). Kernel v2's structure, its richer
-parameter kinds and its input validation are implemented. Every task operation,
-search, and `orbit.workflow` action `auto` refuse unknown fields. Other migrated
-operations can warn (§4). Both modes follow the rules in
+parameter kinds and its input validation are implemented. Every migrated noun
+refuses unknown fields except friction (tracked by [ORB-31428]) and drain
+(non-MCP cross-machine RPC), which stay in warn mode and surface warnings in
+stderr and JSON object results (§4). Both modes follow the rules in
 [4_decisions.md](./4_decisions.md). As a phase lands, its sections move from
 Planned to Implemented. The order in which nouns migrate is in §9;
 forward-looking questions are in
@@ -312,15 +313,19 @@ enum order and `--help` order. The noun's `NounSpec` const sits beside it.
 
 ## 4. Input validation at the tool entry
 
-**Implemented (warn mode)** on friction, auto-task, drain, workspace claim
-and the workflow-run tools other than `orbit.workflow` action `auto`:
-unknown fields are reported, not yet refused. Every task operation, including
-inactive operations, search, and `orbit.workflow` action `auto` declare
-`unknown_fields: Refuse`. Task specs preserve the refusal previously enforced
-by a second validator in the generic tool registry. The shared refusal names
-each unknown field and suggests a close match when available. Otherwise it
-lists the declared schema fields when the schema provides them. The registry
-carries no task-specific input validation.
+**Implemented (refuse mode)** on task, search, attention, workflow (`orbit.run`
+and `orbit.workflow`), decision, auto-task, notice, agents, experiment,
+resident, codebase, automation, and workspace claim (plus direct and federated
+`orbit.workspace.list`): every operation declares `unknown_fields: Refuse` (or
+enforces `reject_unknown_tool_fields`). **Warn mode** remains only on friction
+(tracked separately by [ORB-31428]) and drain (non-MCP internal cross-machine
+RPC that tolerates additive follower fields across rolling upgrades). Task specs
+preserve the refusal previously enforced by a second validator in the generic
+tool registry. The shared refusal names each unknown field and suggests a close
+match or prioritized synonym (`task` → `task_id`/`task_ids`/`id`, `run_id` →
+`run`/`id`) when available. Otherwise it lists the declared schema fields when
+the schema provides them. The registry carries no task-specific input
+validation.
 
 `OperationSpec::parse_input(&self, input: Value) -> Result<OperationInput,
 OrbitError>` in `orbit-common` checks a call against its spec, reusing the
@@ -370,12 +375,16 @@ canonical input.
 Refusing unknown fields is a wire change for any caller that sends extra fields
 today. Each noun turns it on in two steps: first a `warn!` and an audit row per
 unknown field, then refusal after the 30-day compatibility window. In warn mode
-the tool entry logs `<tool> ignored unknown input field `<field>`` and writes
-one system audit row per field (`command` `tool_input`, `subcommand`
-`unknown_field`, `tool_name` the tool, arguments naming the tool, field and
-actor), then runs the call. The field stays in the input during warn mode, so
-behaviour that already read it, such as a claimed worker's argument binding
-check, is unchanged. See
+the tool entry logs `<public tool> ignored unknown input field `<field>``
+(naming the caller's public family tool and action, plus any close-field
+suggestion, rather than only the internal operation id), attaches the same
+warning lines to `warnings` on JSON object results so callers see ignored
+fields in the response itself, and writes one system audit row per field
+(`command` `tool_input`, `subcommand` `unknown_field`, `tool_name` the
+canonical operation id, arguments naming the tool, field and actor), then runs
+the call. The field stays in the input during warn mode, so behaviour that
+already read it, such as a claimed worker's argument binding check, is
+unchanged. See
 [Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry](./4_decisions.md#declare-effect-aliases-and-redaction-in-the-spec-and-validate-input-once-at-the-tool-entry).
 
 The claimed-worker artifact-put route removes the family action before parsing

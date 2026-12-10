@@ -991,11 +991,21 @@ fn friction_unknown_tool_fields_warn_and_audit_without_refusing() {
         .success();
     let stderr = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
     assert!(
-        stderr.contains("orbit.friction.add ignored unknown input field `severity`"),
-        "the call warns about the unknown field: {stderr}"
+        stderr.contains("`orbit.friction` action `add` ignored unknown input field `severity`"),
+        "the call warns about the unknown field naming the public tool: {stderr}"
     );
     let created: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
     assert_eq!(created["body"], "Unknown field fixture");
+    assert!(
+        created["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning.as_str().is_some_and(|text| {
+                    text.contains("`orbit.friction` action `add`") && text.contains("`severity`")
+                })
+            })
+        }),
+        "warn-mode response must carry the unknown-field warning: {created}"
+    );
 
     let audit = fixture.json(&["audit", "list", "--json"]);
     let rows = audit

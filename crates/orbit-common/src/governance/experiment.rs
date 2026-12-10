@@ -162,7 +162,7 @@ const CREATE: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[CREATE_NAME, DEFINITION, OPTIONAL_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -196,7 +196,7 @@ const UPDATE: OperationSpec<ExperimentVerb> = OperationSpec {
         "mode",
     ],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -222,7 +222,7 @@ const CLONE: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, CLONE_NAME, OPTIONAL_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -240,7 +240,7 @@ const START: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, OPTIONAL_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -258,7 +258,7 @@ const PAUSE: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, REQUIRED_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -276,7 +276,7 @@ const RESUME: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, OPTIONAL_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -311,7 +311,7 @@ const REWEIGHT: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, REWEIGHT_PARAMS, REQUIRED_REASON],
     at_least_one_of: &["weights", "retire"],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -337,7 +337,7 @@ const CONCLUDE: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, CONCLUDE_ARM, REQUIRED_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -360,7 +360,7 @@ const ABANDON: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, REQUIRED_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -378,7 +378,7 @@ const DELETE: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, REQUIRED_REASON],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -396,7 +396,7 @@ const SHOW: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -422,7 +422,7 @@ const LIST: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[LIST_FILTER],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -455,7 +455,7 @@ const ASSIGN: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, ASSIGN_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",
@@ -481,7 +481,7 @@ const READOUT: OperationSpec<ExperimentVerb> = OperationSpec {
     params: &[ID, READOUT_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "an experiment id is workspace-local and carries no host prefix",

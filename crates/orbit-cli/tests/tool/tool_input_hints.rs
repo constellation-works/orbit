@@ -673,3 +673,110 @@ fn tool_run_accepts_task_id_alias_and_refuses_conflicting_ids() {
         "conflict refusal must name both `id` and `task_id`: {conflict}"
     );
 }
+
+#[test]
+fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "tool-run-unknown-fields"])
+        .assert()
+        .success();
+
+    let run_operator_refusal = |tool: &str, input: &Value| {
+        let output = orbit_command(&work, &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["tool", "run", tool, "--input", &input.to_string(), "--json"])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{tool}: {output:?}");
+        serde_json::from_slice::<Value>(&output.stderr).expect("JSON tool error")
+    };
+
+    // `orbit.run` action `list` with `task` refuses and suggests `task_id`.
+    let run_list =
+        run_operator_refusal("orbit.run", &json!({"action": "list", "task": "UXS-99999"}));
+    assert_eq!(run_list["code"], "invalid_input", "{run_list}");
+    assert_eq!(run_list["did_you_mean"], json!(["task_id"]), "{run_list}");
+    let run_list_err = run_list["error"].as_str().expect("error string");
+    assert!(
+        run_list_err.contains("'task'") && run_list_err.contains("did you mean 'task_id'"),
+        "{run_list_err}"
+    );
+
+    // `orbit.run` action `show` with `run_id` refuses and suggests `id`.
+    let run_show = run_operator_refusal(
+        "orbit.run",
+        &json!({"action": "show", "run_id": "jrun-missing"}),
+    );
+    assert_eq!(run_show["code"], "invalid_input", "{run_show}");
+    assert_eq!(run_show["did_you_mean"], json!(["id"]), "{run_show}");
+    let run_show_err = run_show["error"].as_str().expect("error string");
+    assert!(
+        run_show_err.contains("'run_id'") && run_show_err.contains("did you mean 'id'"),
+        "{run_show_err}"
+    );
+
+    // Every switched noun refuses `bogus_field` through `orbit tool run`.
+    for (tool, input) in [
+        ("orbit.run", json!({"action": "list", "bogus_field": 1})),
+        (
+            "orbit.decision",
+            json!({"action": "list", "bogus_field": 1}),
+        ),
+        (
+            "orbit.auto_task",
+            json!({"action": "list", "bogus_field": 1}),
+        ),
+        ("orbit.notice.list", json!({"bogus_field": 1})),
+        ("orbit.agents.ci_failures", json!({"bogus_field": 1})),
+        ("orbit.experiment.list", json!({"bogus_field": 1})),
+        ("orbit.resident.list", json!({"bogus_field": 1})),
+    ] {
+        let error = run_operator_refusal(tool, &input);
+        assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.contains("unknown field 'bogus_field'"),
+            "{tool} must refuse `bogus_field`: {message}"
+        );
+    }
+
+    // Remaining Warn-mode `orbit.friction` names the public tool (`orbit.friction`)
+    // in both stderr warning and JSON result `warnings`, not only the internal op id.
+    let warn_output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.friction",
+            "--input",
+            &json!({"action": "stats", "bogus_field": 1}).to_string(),
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let stderr_text = String::from_utf8_lossy(&warn_output.stderr);
+    assert!(
+        stderr_text
+            .contains("`orbit.friction` action `stats` ignored unknown input field `bogus_field`"),
+        "stderr warning must name the public tool `orbit.friction`: {stderr_text}"
+    );
+    let body: Value = serde_json::from_slice(&warn_output.stdout).expect("JSON stats output");
+    let warnings = body["warnings"]
+        .as_array()
+        .expect("warn-mode result must carry warnings");
+    assert!(
+        warnings.iter().any(|warning| {
+            warning.as_str().is_some_and(|text| {
+                text.contains("`orbit.friction` action `stats`") && text.contains("`bogus_field`")
+            })
+        }),
+        "result warnings must name public tool and ignored field: {body}"
+    );
+}

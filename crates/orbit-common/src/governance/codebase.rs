@@ -150,7 +150,7 @@ const ANALYTICS: OperationSpec<CodebaseVerb> = OperationSpec {
     params: &[SELECTION, REGRESSION_FILTER],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -174,7 +174,7 @@ const SHOW: OperationSpec<CodebaseVerb> = OperationSpec {
     params: &[PATH, SELECTION, REGRESSION_FILTER],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -223,7 +223,7 @@ const RELATED: OperationSpec<CodebaseVerb> = OperationSpec {
     params: &[RELATED_PATH, RELATED_SELECTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

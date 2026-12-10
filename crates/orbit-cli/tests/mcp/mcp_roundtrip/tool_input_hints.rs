@@ -733,3 +733,92 @@ fn mcp_action_checks_precede_id_routing_and_other_required_fields() {
         assert!(text.contains(expected), "{tool} {input}: {text}");
     }
 }
+
+#[test]
+fn mcp_unknown_fields_are_refused_with_suggestions_across_nouns() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
+
+    // `orbit_run` action `list` with undeclared `task` refuses and suggests `task_id`.
+    let run_list =
+        client.call_tool_err("orbit_run", json!({"action": "list", "task": "UXS-99999"}));
+    assert_eq!(run_list["code"], "invalid_input", "{run_list}");
+    assert_eq!(run_list["did_you_mean"], json!(["task_id"]), "{run_list}");
+    let run_list_message = run_list["message"].as_str().expect("error message");
+    assert!(
+        run_list_message.contains("'task'") && run_list_message.contains("did you mean 'task_id'"),
+        "{run_list_message}"
+    );
+
+    // `orbit_run` action `show` with `run_id` refuses before required-field checks and names `id`.
+    let run_show = client.call_tool_err(
+        "orbit_run",
+        json!({"action": "show", "run_id": "jrun-missing"}),
+    );
+    assert_eq!(run_show["code"], "invalid_input", "{run_show}");
+    assert_eq!(run_show["did_you_mean"], json!(["id"]), "{run_show}");
+    let run_show_message = run_show["message"].as_str().expect("error message");
+    assert!(
+        run_show_message.contains("'run_id'") && run_show_message.contains("did you mean 'id'"),
+        "{run_show_message}"
+    );
+
+    // Every past-window noun refuses undeclared `bogus_field`.
+    for (tool, input) in [
+        ("orbit_run", json!({"action": "list", "bogus_field": 1})),
+        (
+            "orbit_decision",
+            json!({"action": "list", "bogus_field": 1}),
+        ),
+        (
+            "orbit_auto_task",
+            json!({"action": "list", "bogus_field": 1}),
+        ),
+        ("orbit_notice_list", json!({"bogus_field": 1})),
+        ("orbit_agents_ci_failures", json!({"bogus_field": 1})),
+        ("orbit_experiment_list", json!({"bogus_field": 1})),
+        ("orbit_resident_list", json!({"bogus_field": 1})),
+        ("orbit_workspace_list", json!({"bogus_field": 1})),
+        (
+            "orbit_codebase",
+            json!({"action": "analytics", "bogus_field": 1}),
+        ),
+        (
+            "orbit_automation_explain",
+            json!({"definition": "x", "bogus_field": 1}),
+        ),
+    ] {
+        let error = client.call_tool_err(tool, input);
+        assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+        let message = error["message"].as_str().expect("error message");
+        assert!(
+            message.contains("unknown field 'bogus_field'"),
+            "{tool} must refuse unknown field `bogus_field`: {message}"
+        );
+    }
+
+    // `orbit_workspace_list` suggests `include` for close misspellings.
+    let ws_typo = client.call_tool_err("orbit_workspace_list", json!({"includes": ["crews"]}));
+    assert_eq!(ws_typo["code"], "invalid_input", "{ws_typo}");
+    assert_eq!(ws_typo["did_you_mean"], json!(["include"]), "{ws_typo}");
+
+    // `orbit_friction` stays in warn mode (ORB-31428), but surfaces a warning
+    // naming the public MCP tool and ignored field in the response itself.
+    let friction_stats = client.call_tool_ok(
+        "orbit_friction",
+        json!({"action": "stats", "bogus_field": 1}),
+    );
+    let warnings = friction_stats["warnings"]
+        .as_array()
+        .expect("warn-mode friction result must carry warnings");
+    assert!(
+        warnings.iter().any(|warning| {
+            warning.as_str().is_some_and(|text| {
+                text.contains("`orbit_friction` action `stats`")
+                    && text.contains("`bogus_field`")
+                    && dotted_tool_names(text).is_empty()
+            })
+        }),
+        "friction warn-mode result must name public MCP tool and ignored field: {friction_stats}"
+    );
+}

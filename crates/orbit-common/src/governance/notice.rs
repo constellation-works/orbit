@@ -5,8 +5,8 @@
 //! On MCP the noun registers in the opt-in `notice` toolset; `orbit tool
 //! run`, the CLI and activities reach the tools whatever the toolset. The
 //! poster class (operator, orchestrator or agent) is derived from the
-//! caller's session in core, never from input, which is why post and close
-//! refuse unknown fields.
+//! caller's session in core, never from input, and every notice operation
+//! refuses unknown fields.
 
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use serde_json::{Value, json};
@@ -324,7 +324,7 @@ const LIST: OperationSpec<NoticeVerb> = OperationSpec {
     params: &[LIST_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -348,7 +348,7 @@ const SHOW: OperationSpec<NoticeVerb> = OperationSpec {
     params: &[SHOW_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a notice id is workspace-local and carries no host prefix",

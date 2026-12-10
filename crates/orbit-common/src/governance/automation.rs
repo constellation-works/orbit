@@ -63,7 +63,7 @@ const EXPLAIN: OperationSpec<AutomationVerb> = OperationSpec {
     params: &[EXPLAIN_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -103,7 +103,7 @@ const CLEAR_STALL: OperationSpec<AutomationVerb> = OperationSpec {
     params: &[CLEAR_STALL_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

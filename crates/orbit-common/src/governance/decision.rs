@@ -155,7 +155,7 @@ const LIST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[LIST_FILTER],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -179,7 +179,7 @@ const SHOW: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -241,7 +241,7 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[RAISE_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -290,7 +290,7 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID, ANSWER_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -309,7 +309,7 @@ const REVERSE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -346,7 +346,7 @@ const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[RULE_REF, AUTO_SETTING],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -414,7 +414,7 @@ const SUBMIT: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[REQUEST_ID, SUBMIT_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::WorkspaceLocal(
         "a decision request id is workspace-local and carries no host prefix",
@@ -440,7 +440,7 @@ const DIGEST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[DIGEST_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -500,7 +500,7 @@ const PLUGIN_RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[PLUGIN_RAISE_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -555,7 +555,7 @@ const CHANNEL_REGISTER: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[CHANNEL_NAME, CHANNEL_REGISTER_PARAMS],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -571,7 +571,7 @@ const CHANNEL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -587,7 +587,7 @@ const CHANNEL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[CHANNEL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -603,7 +603,7 @@ const CHANNEL_ROTATE_KEY: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[CHANNEL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -631,7 +631,7 @@ const APPLY_TOOL_ALLOW: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[APPLY_TOOL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -651,7 +651,7 @@ const APPLY_TOOL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[APPLY_TOOL_NAME],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -671,7 +671,7 @@ const APPLY_TOOL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
     params: &[],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };

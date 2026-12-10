@@ -33,11 +33,12 @@ into `id`, and write `id` in every call and example. The runtime also accepts
 `task_id` as an unadvertised alias of `id` on id-keyed task tools, but a call
 that sends both is refused.
 
-Unknown fields are rejected with suggestions, except declared wire aliases such
-as `task_id` for `id`. GitHub run tools take `run` despite returning
-`run_id`; task authoring takes `type` (feature, bug, refactor, or chore).
-Search statuses require the corpus prefix, such as `task:rejected` or
-`friction:resolved`, including when `kind` is supplied separately.
+Unknown fields are rejected with suggestions, except declared wire aliases
+(`task_id` for `id`); `orbit.friction` still warns (reporting ignored fields in
+result `warnings` and stderr). `orbit.run` takes `id` (`task_id` on `list`),
+GitHub run tools take `run`, and task authoring takes `type` (`feature`, `bug`,
+`refactor`, or `chore`). Search statuses require the corpus prefix
+(`task:rejected`, `friction:resolved`), even with `kind` set.
 
 To attach evidence, write a local file under `.orbit/tmp/` and use:
 

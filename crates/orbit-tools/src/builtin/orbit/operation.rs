@@ -166,10 +166,15 @@ where
         if let Some(served) = self.0.verb.guarded_mode(ctx, &input) {
             return served;
         }
-        super::report_unknown_fields(ctx, self.0.tool_name, &input);
+        let unknown_warnings =
+            super::report_unknown_fields(ctx, self.0.tool_name, &input, |field| {
+                self.0.suggest_unknown_field(field)
+            });
         let mut input = input.into_value();
         self.0.verb.shape_input(ctx, &mut input)?;
-        super::execute_host_action(ctx, input, self.0.verb.into())
+        let mut output = super::execute_host_action(ctx, input, self.0.verb.into())?;
+        super::attach_unknown_field_warnings(&mut output, unknown_warnings);
+        Ok(output)
     }
 }
 

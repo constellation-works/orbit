@@ -134,7 +134,7 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
     params: &[ROLE, SELECTION, BY_TYPE, PER_TASK],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -190,7 +190,7 @@ const SHOW: OperationSpec<AgentsVerb> = OperationSpec {
     params: &[ROLE, ROW, SELECTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -255,7 +255,7 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     params: &[CI_FAILURE_SELECTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };

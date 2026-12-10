@@ -154,7 +154,7 @@ const SHOW: OperationSpec<ResidentVerb> = OperationSpec {
     params: &[&[SHOW_TARGET], ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -183,7 +183,7 @@ const LIST: OperationSpec<ResidentVerb> = OperationSpec {
     params: &[LIST_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -239,7 +239,7 @@ const METRICS: OperationSpec<ResidentVerb> = OperationSpec {
     params: &[METRICS_PARAMS, ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
@@ -286,7 +286,7 @@ const DIGEST: OperationSpec<ResidentVerb> = OperationSpec {
     ],
     at_least_one_of: &[],
     retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
+    unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
