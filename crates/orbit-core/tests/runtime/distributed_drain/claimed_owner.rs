@@ -154,14 +154,23 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
             .is_err()
         );
     }
-    for tool in ["orbit.search", "orbit.task.list"] {
+    // Each tool's own schema-valid input (search takes `query`, list takes
+    // `search`) works as sent, so naming another workspace is what is refused.
+    for (tool, input) in [
+        ("orbit.search", json!({"query": "duplicate"})),
+        ("orbit.task.list", json!({"search": "duplicate"})),
+    ] {
+        orbit_core::adapter::tool_execution::run_tool(&leaf.bound, tool, input.clone())
+            .unwrap_or_else(|error| panic!("{tool} accepts {input}: {error}"));
+        let mut widened = input;
+        widened["workspace"] = json!("ws_other");
+        let error =
+            orbit_core::adapter::tool_execution::run_tool(&leaf.bound, tool, widened.clone())
+                .expect_err("a claimed worker cannot name another workspace");
+        let message = error.to_string();
         assert!(
-            orbit_core::adapter::tool_execution::run_tool(
-                &leaf.bound,
-                tool,
-                json!({"query": "duplicate", "workspace": "ws_other"})
-            )
-            .is_err()
+            message.contains("workspace"),
+            "{tool} {widened} is refused by the workspace binding: {message}"
         );
     }
 }

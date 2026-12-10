@@ -1216,6 +1216,9 @@ struct Worker {
     exited: std::sync::mpsc::Receiver<()>,
     shutdown: std::sync::mpsc::Sender<()>,
     reaper: Option<std::thread::JoinHandle<()>>,
+    /// A second binding of the same process, kept for OS liveness reads.
+    #[cfg(unix)]
+    identity: Option<orbit_common::process::signal::BoundProcess>,
 }
 
 const WORKER_WAIT_BUDGET: Duration = Duration::from_secs(5);
@@ -1267,6 +1270,9 @@ impl Worker {
                 let _ = child.wait();
                 panic!("bind owned worker: {error}");
             });
+        #[cfg(unix)]
+        let identity = orbit_common::process::signal::BoundProcess::bind(pid, None)
+            .expect("bind worker identity");
         let completion = Arc::new(std::sync::OnceLock::new());
         let completed = Arc::clone(&completion);
         let (exited, on_exit) = std::sync::mpsc::channel();
@@ -1305,6 +1311,8 @@ impl Worker {
             exited: on_exit,
             shutdown,
             reaper: Some(reaper),
+            #[cfg(unix)]
+            identity,
         }
     }
 
@@ -1319,6 +1327,16 @@ impl Worker {
 
     fn running(&self) -> bool {
         self.completion.get().is_none()
+    }
+
+    /// Whether the OS still runs this worker. Unlike `running`, which only
+    /// says the reaper has not stored a result yet (it polls every 20 ms), a
+    /// killed worker reads as gone here as soon as it exits.
+    #[cfg(unix)]
+    fn os_alive(&self) -> bool {
+        self.identity
+            .as_ref()
+            .is_some_and(|process| process.is_alive().expect("worker liveness"))
     }
 }
 

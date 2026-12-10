@@ -280,8 +280,9 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
     );
 }
 
-/// A follower's pull request carries no reference on the owner's task: the
-/// owner's accepted handoff is what names the task it delivered. Once that PR
+/// A follower's pull request carries no reference on the owner's task (the
+/// test strips the one acceptance stamps, as on an owner that predates it):
+/// the owner's accepted handoff is what names the task it delivered. Once that PR
 /// lands, the owner's next review batch lists it under the claimed task. An
 /// owner-run PR keeps the task its promotion stamped, an owner-local handoff
 /// that fast-forwards keeps the task its landing intent names, even across a
@@ -297,6 +298,18 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     assert_eq!(pair.owner_status(&claimed), "review");
+    // Acceptance stamps the PR on the task, which would attribute #42 by
+    // reference alone. Strip it so only the accepted handoff names the task.
+    super::desktop_completion::retain_legacy_missing_pr_ref(owner, &claimed);
+    let stripped = task::get_task(owner.stored(), &claimed).unwrap();
+    assert!(
+        stripped
+            .external_refs
+            .iter()
+            .all(|reference| reference.system != "github-pr"),
+        "the claimed task carries no PR reference: {:?}",
+        stripped.external_refs
+    );
 
     // Promotion stamps an owner-run PR on the task it delivers.
     let owner_run = task::add_task(

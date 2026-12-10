@@ -96,17 +96,25 @@ fn run_leaf(pair: &Pair, leaf: &str) -> Result<DispatchOutcome, orbit_engine::Di
     )
 }
 
-fn due(pair: &Pair, drain: &str) {
+/// Make every unrecovered recorded incident's probe due now, returning how
+/// many incidents the run recorded. An undeclared provider gets a due time
+/// too, so the pass reaches the no-declared-probe skip.
+fn make_due(pair: &Pair, drain: &str) -> usize {
     let mut state = orbit_core::app::run::read_run_state(pair.follower.stored(), drain)
         .unwrap()
         .unwrap();
-    assert!(!state.pull_drain.pull_auth_recovery.is_empty());
     for incident in state.pull_drain.pull_auth_recovery.values_mut() {
         if incident.recovered_at.is_none() {
             incident.exclusion.next_probe_at = Some(Utc::now() - chrono::Duration::seconds(1));
         }
     }
+    let recorded = state.pull_drain.pull_auth_recovery.len();
     orbit_core::app::run::write_run_state(pair.follower.stored(), drain, &state).unwrap();
+    recorded
+}
+
+fn due(pair: &Pair, drain: &str) {
+    assert!(make_due(pair, drain) > 0, "an auth incident is recorded");
 }
 
 fn auth_probe_backoff_recovery_and_later_leaf_run_in_the_same_drain() {
@@ -327,8 +335,16 @@ fn only_declared_auth_exclusions_probe_and_timeout_keeps_them_excluded() {
         pair.leaf_fails_with(&leaf, diagnostic);
         pair.pass(&drain);
         pair.pass(&drain);
+        // Every row's probe is due, so only the failure class and the
+        // declaration decide whether a probe runs. Only an authentication
+        // failure records an incident at all.
+        let recorded = make_due(&pair, &drain);
+        assert_eq!(
+            recorded,
+            usize::from(diagnostic.contains("authentication failure")),
+            "{diagnostic}: only an authentication failure records an incident"
+        );
         if expect_probe {
-            due(&pair, &drain);
             std::fs::write(pair.follower_repo.join("probe-hang"), "hang").unwrap();
         }
         // Freeze the supervisor clock until the real child has validated its
@@ -368,6 +384,22 @@ fn only_declared_auth_exclusions_probe_and_timeout_keeps_them_excluded() {
             assert_eq!(window.auth_exclusions.len(), 1);
             assert_eq!(window.auth_exclusions[0].attempts, 1);
             assert!(window.auth_exclusions[0].next_probe_at.unwrap() > Utc::now());
+        } else {
+            let window =
+                orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+                    .unwrap()
+                    .unwrap();
+            // A non-auth failure never records an exclusion; an undeclared
+            // provider's exclusion stays, unprobed and unreserved.
+            assert_eq!(
+                window.auth_exclusions.len(),
+                usize::from(recorded > 0),
+                "{diagnostic}"
+            );
+            assert!(
+                window.auth_exclusions.iter().all(|e| e.attempts == 0),
+                "{diagnostic}: no probe was reserved"
+            );
         }
     }
 }
