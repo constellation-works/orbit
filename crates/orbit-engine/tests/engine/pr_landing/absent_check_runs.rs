@@ -11,7 +11,7 @@ const RETRIGGER_EVENT: &str = "pr_checks_retrigger_requested";
 /// optional check and no workflow run, while branch policy requires
 /// `Protected (rust)`.
 fn absent_check_runs(sandbox: &Path) -> (Fixture, DeliveryHost, Value) {
-    let (fx, host) = absent_context::setup(sandbox, absent_context::NEW);
+    let (fx, host) = accepted_landing::setup(sandbox, accepted_landing::NEW);
     fs::write(fx.forge.join("no-runs"), "none").unwrap();
     let mut input = fx.complete_input();
     input["max_wait_seconds"] = json!(3600);
