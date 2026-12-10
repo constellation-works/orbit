@@ -2,6 +2,8 @@
 id: RB-06-database-recovery
 type: runbook
 summary: Recover a corrupted Orbit SQLite database from backup, salvage, or regeneration.
+reader: "an operator whose Orbit database fails its integrity check or will not open"
+question: "how do I get a working database back, and what history do I lose?"
 tags: [operations, sqlite, corruption, recovery]
 paths: ["crates/orbit-store/**", "crates/orbit-core/src/app/doctor/mod.rs"]
 related_features: [orbit-core]
@@ -11,79 +13,104 @@ last_validated: 2026-10-19
 
 # Recover a Corrupted Database
 
-Use this runbook when `orbit doctor --deep` reports a failed SQLite integrity check or Orbit cannot
-open one of its databases.
-
-## Recognize the failure
-
-`orbit doctor --deep` runs `PRAGMA quick_check` on the store DB (`~/.orbit/orbit.db`). Both common
-failure shapes exit 1:
-
-```text
-# Page-level corruption; the store still opens:
-│ database         ERROR     integrity check failed: store error: quick_check: database disk image is malformed │
-
-# Severe corruption; the store cannot open and doctor aborts before the table:
-error: store error: database disk image is malformed
-```
-
-## Safety prerequisites
-
-Stop Orbit workers, MCP servers, timers, and dashboards before replacing a database. Preserve
-the damaged main file and any `-wal` and `-shm` sidecars together before attempting salvage.
-Do not overwrite the last known-good backup.
-
-Do not open and close an extra ordinary descriptor to an active SQLite database for
-header inspection or permission repair. POSIX record locks belong to the process, so an
-uncoordinated close can cancel locks held by another connection. Orbit's header inspection
-uses SQLite-owned VFS handles; safe permission repair is platform-limited, with an explicit
-offline-repair refusal where unsupported. See [private SQLite permissions](./RB-17-state-and-backup.md#private-sqlite-permissions).
-Removing such a source-level hazard does not establish the cause of an observed corruption
-incident, and a structurally valid salvage is not evidence that every payload survived.
-
-## Recover in priority order
-
-### 1. Restore from backup
-
-Prefer a consistent backup for `~/.orbit/orbit.db` because audit and run history are
-authoritative and cannot be regenerated. Follow
-[Inventory and protect Orbit state](./RB-17-state-and-backup.md), then run `orbit doctor --deep`.
-
-### 2. Salvage with `sqlite3`
-
-Use salvage only when no suitable backup exists. Rows on corrupted pages are lost; in one
-verified test, a corrupted `job_runs` table came back empty while other tables survived.
+This restores a working Orbit database from a backup, a salvage or a rebuild. Use it when `orbit doctor --deep` reports a failed SQLite integrity check, or Orbit cannot open one of its databases.
 
 ```sh
-sqlite3 ~/.orbit/orbit.db ".recover" | sqlite3 ~/.orbit/orbit.recovered.db
-sqlite3 ~/.orbit/orbit.recovered.db "PRAGMA integrity_check;"   # expect: ok
-
-# The next commands replace the active store. Keep the damaged backup made above.
-mv ~/.orbit/orbit.recovered.db ~/.orbit/orbit.db
-rm -f ~/.orbit/orbit.db-wal ~/.orbit/orbit.db-shm
 orbit doctor --deep
 ```
 
-Do not install the recovered database unless `PRAGMA integrity_check` returns `ok`.
+## Recognize the failure
+
+`orbit doctor --deep` runs `PRAGMA quick_check` on the store database, `~/.orbit/orbit.db`. Both common failure shapes exit 1.
+
+Page-level corruption, where the store still opens:
+
+```text
+│ database         ERROR     integrity check failed: store error: quick_check: database disk image is malformed │
+```
+
+Severe corruption, where the store cannot open and doctor aborts before it prints the table:
+
+```text
+error: store error: database disk image is malformed
+```
+
+<a id="safety-prerequisites"></a>
+
+## Before you replace anything
+
+Stop Orbit workers, MCP servers, timers and dashboards before you replace a database.
+
+Keep the damaged main file and any `-wal` and `-shm` files together, before you try a salvage. Do not overwrite the last known-good backup.
+
+Do not open and close an extra ordinary file descriptor on an active SQLite database. That applies to header inspection and to permission repair. POSIX record locks belong to the process, so an uncoordinated close can cancel locks that another connection holds.
+
+Orbit's own header inspection uses handles that SQLite owns. Safe permission repair depends on the platform, and Orbit refuses with an offline-repair message where it cannot do it. See [private SQLite permissions](./RB-17-state-and-backup.md#private-sqlite-permissions).
+
+Removing that hazard from the source does not establish the cause of a corruption you saw. A salvaged database that is structurally valid does not prove every payload survived.
+
+## Recover in priority order
+
+Work through these in order and stop at the first one that works.
+
+### 1. Restore from backup
+
+Prefer a consistent backup of `~/.orbit/orbit.db`. Audit and run history are authoritative and cannot be regenerated.
+
+1. Follow [Inventory and protect Orbit state](./RB-17-state-and-backup.md).
+2. Run `orbit doctor --deep`.
+
+### 2. Salvage with `sqlite3`
+
+Use salvage only when no suitable backup exists. Rows on corrupted pages are lost. In one verified test, a corrupted `job_runs` table came back empty while the other tables survived.
+
+1. Recover the readable rows into a new file:
+
+   ```sh
+   sqlite3 ~/.orbit/orbit.db ".recover" | sqlite3 ~/.orbit/orbit.recovered.db
+   ```
+
+2. Check the new file. The expected answer is `ok`:
+
+   ```sh
+   sqlite3 ~/.orbit/orbit.recovered.db "PRAGMA integrity_check;"   # expect: ok
+   ```
+
+3. Do not install the recovered database unless `PRAGMA integrity_check` returns `ok`.
+
+4. The next commands replace the active store, and `rm` deletes the old `-wal` and `-shm` files. Keep the damaged copy you made above, then run them:
+
+   ```sh
+   # The next commands replace the active store. Keep the damaged backup made above.
+   mv ~/.orbit/orbit.recovered.db ~/.orbit/orbit.db
+   rm -f ~/.orbit/orbit.db-wal ~/.orbit/orbit.db-shm
+   orbit doctor --deep
+   ```
 
 ### 3. Regenerate a derivable database
 
-| DB | Derivable? | Rebuild |
+Only some databases can be rebuilt from other state.
+
+| Database | Can it be rebuilt? | How |
 |---|---|---|
-| `<ws>/.orbit/state/semantic.db` | yes | delete the file, then `orbit search reindex` |
-| `~/.orbit/tasks/index.sqlite` | index rows yes; the allocator high-water mark no | drift: `orbit task reindex`. Loss: restore it, or follow the [registry-loss procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
-| `~/.orbit/orbit.db` | **no**—audit + run history | restore or salvage; deleting it is a last resort that loses history, although task content survives in file bundles and decision reasoning survives in `docs/` |
+| `<ws>/.orbit/state/semantic.db` | Yes | Delete the file, then run `orbit search reindex`. |
+| `~/.orbit/tasks/index.sqlite` | The index rows, yes. The allocator high-water mark, no. | For drift, run `orbit task reindex`. After a loss, restore it, or follow the [registry-loss procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry). |
+| `~/.orbit/orbit.db` | **No**: it holds audit and run history. | Restore or salvage it. Deleting it is a last resort that loses history, although task content survives in file bundles and decision reasoning survives in `docs/`. |
 
-Graph is not a recoverable database subsystem: the "Retire and delete Orbit's code-graph subsystem" decision ([ORB-10491]) retired it. If an older checkout left
-`.orbit/graph` or shared `.orbit/knowledge/graph` state behind, remove both through
-`orbit doctor --remove-graph`. The command is explicit and idempotent; ordinary `orbit doctor`
-does not read or modify either location. Task symbol selectors continue to work from their
-workspace-contained file anchors alone, with symbol/kind text treated as opaque metadata.
+## Remove leftover graph state
 
-## Verification
+Graph is not a recoverable database subsystem. The "Retire and delete Orbit's code-graph subsystem" decision ([ORB-10491]) retired it.
 
-Run `orbit doctor --deep` and require the `database` check to report `ok`. Then inspect a known task
-and recent run or audit record to determine which authoritative history survived.
+An older checkout may have left `.orbit/graph` or shared `.orbit/knowledge/graph` state behind. Remove both with `orbit doctor --remove-graph`. The command is explicit and idempotent. Ordinary `orbit doctor` does not read or modify either location.
+
+Task symbol selectors keep working from their workspace-contained file anchors alone. Orbit treats the symbol and kind text as opaque metadata.
+
+<a id="verification"></a>
+
+## Verify the recovery
+
+1. Run `orbit doctor --deep` and require the `database` check to report `ok`.
+2. Inspect a known task, and a recent run or audit record, to see which authoritative history survived.
 
 Related: [Check Orbit health](./RB-10-health-checks.md) ·
 [Inspect the audit trail](./RB-01-audit-trail.md).

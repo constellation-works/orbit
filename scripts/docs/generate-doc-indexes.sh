@@ -241,12 +241,13 @@ check_docs_root() {
   return "$failed"
 }
 
-# Check every runbook file, including untracked files; templates and metadata are exempt.
+# Check every runbook file, including untracked files; the folder's README.md, the
+# authoring guide, templates and metadata are exempt.
 check_runbook_names() {
   local file name stem id
   while IFS= read -r -d '' file; do
     name="${file##*/}"
-    case "$name" in CONVENTIONS.md | *.json | _template*) continue ;; esac
+    case "$name" in CONVENTIONS.md | README.md | *.json | _template*) continue ;; esac
     if [[ ! "$name" =~ ^RB-[0-9]{2}-[a-z0-9-]+\.md$ ]]; then
       echo "error: invalid runbook filename: $file" >&2
       return 1
@@ -282,7 +283,7 @@ render_runbook_rows() {
   local relative
 
   while IFS= read -r file; do
-    if [[ "${file##*/}" == _template* ]] || ! is_versioned "$file"; then
+    if [[ "${file##*/}" == _template* || "${file##*/}" == README.md ]] || ! is_versioned "$file"; then
       continue
     fi
 
