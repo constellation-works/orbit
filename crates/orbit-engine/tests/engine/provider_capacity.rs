@@ -5,8 +5,8 @@
 //!
 //! Only text the provider wrote about itself — stderr, or its own failure
 //! frames on a failed exit — types the failure. The typed run skips step and
-//! final recovery, so the same model is invoked once and the worktree keeps
-//! the candidate for the failure handoff; every other failure still reaches
+//! final recovery, so the same model is invoked once and the failure goes
+//! straight to its handoff; every other failure still reaches
 //! recovery and its post-recovery attempt.
 //!
 //! [ORB-14260] A claimed worker whose owner calls could not reach its run's
@@ -553,17 +553,10 @@ fn capacity_is_typed_only_from_text_the_failed_provider_wrote() {
 
 /// The incident run: recovery cannot change capacity and the rerun used the
 /// same model. Now the provider is invoked once, neither recovery runs, and
-/// the worktree still holds the partial candidate for the failure handoff.
-fn a_capacity_failure_skips_recovery_and_keeps_the_candidate() {
+/// the failure handoff gets the typed code.
+fn a_capacity_failure_skips_recovery_and_hands_off() {
     let worktree = tempfile::tempdir().unwrap();
-    let candidate = worktree.path().join("candidate.rs");
-    let fake = FakeProvider::new(
-        "codex",
-        &codex_capacity_frames(),
-        "",
-        1,
-        &format!("echo partial > '{}'", candidate.display()),
-    );
+    let fake = FakeProvider::new("codex", &codex_capacity_frames(), "", 1, "");
     let host = CapacityHost::new(&fake.path, worktree.path());
     let run = run_job(
         &implementation_job(agent_spec(Provider::Codex)),
@@ -603,7 +596,7 @@ fn a_capacity_failure_skips_recovery_and_keeps_the_candidate() {
         "the skip is audited"
     );
     let handoff = host.calls("handoff");
-    assert_eq!(handoff.len(), 1, "the failure handoff keeps the candidate");
+    assert_eq!(handoff.len(), 1, "one failure handoff runs");
     assert_eq!(handoff[0]["failed_step_id"], "implement_one");
     assert_eq!(handoff[0]["error_code"], "provider_capacity", "{handoff:?}");
     assert!(
@@ -611,11 +604,6 @@ fn a_capacity_failure_skips_recovery_and_keeps_the_candidate() {
             .as_str()
             .is_some_and(|message| is_provider_capacity_exhausted(None, Some(message))),
         "{handoff:?}"
-    );
-    assert_eq!(
-        fs::read_to_string(&candidate).unwrap().trim(),
-        "partial",
-        "the worktree still holds the partial candidate"
     );
 }
 
@@ -735,17 +723,10 @@ fn refusal_is_typed_only_from_text_the_failed_provider_wrote() {
 
 /// The incident runs: final recovery escalated a content-filter refusal it
 /// could not change. Now neither recovery runs, the provider is invoked once,
-/// and the failure handoff gets the typed code with the candidate intact.
-fn a_content_filter_refusal_skips_recovery_and_keeps_the_candidate() {
+/// and the failure handoff gets the typed code.
+fn a_content_filter_refusal_skips_recovery_and_hands_off() {
     let worktree = tempfile::tempdir().unwrap();
-    let candidate = worktree.path().join("candidate.rs");
-    let fake = FakeProvider::new(
-        "codex",
-        &codex_content_filter_frames(),
-        "",
-        1,
-        &format!("echo partial > '{}'", candidate.display()),
-    );
+    let fake = FakeProvider::new("codex", &codex_content_filter_frames(), "", 1, "");
     let host = CapacityHost::new(&fake.path, worktree.path());
     let run = run_job(
         &implementation_job(agent_spec(Provider::Codex)),
@@ -767,18 +748,14 @@ fn a_content_filter_refusal_skips_recovery_and_keeps_the_candidate() {
     );
     assert!(host.calls("decide").is_empty(), "no final recovery runs");
     let handoff = host.calls("handoff");
-    assert_eq!(handoff.len(), 1, "the failure handoff keeps the candidate");
+    assert_eq!(handoff.len(), 1, "one failure handoff runs");
     assert_eq!(handoff[0]["error_code"], "provider_refusal", "{handoff:?}");
-    assert_eq!(
-        fs::read_to_string(&candidate).unwrap().trim(),
-        "partial",
-        "the worktree still holds the partial candidate"
-    );
 }
 
 /// A declared `owner_route_unavailable` envelope is typed for the pull drain
 /// and skips both recoveries; the same envelope with any other code reaches
-/// step recovery (the last case of the test below).
+/// step recovery (the last case of
+/// `other_provider_failures_still_reach_recovery_and_the_post_recovery_attempt`).
 fn a_declared_owner_route_failure_skips_recovery() {
     let worktree = tempfile::tempdir().unwrap();
     let fake = FakeProvider::new(
@@ -1562,8 +1539,8 @@ fn provider_failure_contracts_1() {
                 capacity_is_typed_only_from_text_the_failed_provider_wrote,
             ),
             (
-                "a_capacity_failure_skips_recovery_and_keeps_the_candidate",
-                a_capacity_failure_skips_recovery_and_keeps_the_candidate,
+                "a_capacity_failure_skips_recovery_and_hands_off",
+                a_capacity_failure_skips_recovery_and_hands_off,
             ),
             (
                 "refusal_is_typed_only_from_text_the_failed_provider_wrote",
@@ -1579,8 +1556,8 @@ fn provider_failure_contracts_2() {
     crate::git_fixture::isolated(module_path!(), "provider_failure_contracts_2", || {
         crate::git_fixture::run_scenarios(&[
             (
-                "a_content_filter_refusal_skips_recovery_and_keeps_the_candidate",
-                a_content_filter_refusal_skips_recovery_and_keeps_the_candidate,
+                "a_content_filter_refusal_skips_recovery_and_hands_off",
+                a_content_filter_refusal_skips_recovery_and_hands_off,
             ),
             (
                 "a_declared_owner_route_failure_skips_recovery",

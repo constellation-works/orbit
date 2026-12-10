@@ -633,9 +633,9 @@ fn pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr(sand
 }
 
 fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
-    for (case, live_base, omit_base) in rows_by_name! {
-        "retargeted" => (Some("other-base"), false);
-        "unknown" => (None, true)
+    for (case, live_base) in rows_by_name! {
+        "retargeted" => (Some("other-base"));
+        "unknown" => (None)
     } {
         let (fx, host) = fx_host(sandbox);
         fx.write_forge("pr-head", format!("{BRANCH}\n"));
@@ -645,7 +645,6 @@ fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
             fx.write_forge("pr-base", format!("{BASE}\n"));
             fx.write_forge("omit-pr-base", "");
         }
-        let _ = omit_base;
         let error = action_err(
             &host,
             "pr_open",

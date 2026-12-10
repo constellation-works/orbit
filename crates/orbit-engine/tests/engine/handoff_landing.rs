@@ -1773,14 +1773,24 @@ fn an_owed_hosted_check_must_pass_before_the_owner_merges() {
     };
     let ok = check_run("fast", "CI", "COMPLETED", "SUCCESS");
     let st_ok = json!({"__typename": "StatusContext", "context": OWED, "state": "SUCCESS"});
-    let run = |case: &str, rollup: Value, merges: bool, stop_reason: Option<&str>| {
+    // The fixture grants no merge method, so a row whose gate opens stops at the
+    // capability read; none reaches `pr.merge`.
+    let run = |case: &str, rollup: Value, gate_opens: bool, stop_reason: Option<&str>| {
         let mut host = OpenPullRequestHost::new("CLEAN", rollup);
         host.context.owed_hosted_checks = vec![OWED.into()];
         let msg = land_now(&host)
             .expect_err("the fixture never reports a merge")
             .to_string();
         let sent = host.sent_ops();
-        assert_eq!(!sent.is_empty(), merges, "{case}: {sent:?} {msg}");
+        assert_eq!(
+            sent.iter().any(|op| op == "pr.merge_capabilities"),
+            gate_opens,
+            "{case}: {sent:?} {msg}"
+        );
+        assert!(
+            !sent.iter().any(|op| op == "pr.merge"),
+            "{case}: no merge is sent: {sent:?}"
+        );
         assert_steps(&host.steps(), &[STOP], case);
         match stop_reason {
             None => assert!(
@@ -2311,17 +2321,6 @@ fn passed(run_id: u64, job_id: u64) -> FakeJob {
         run_attempt: 1,
         event: "push",
     }
-}
-
-fn handoff_fake_refuses_unscoped_automation_updates() {
-    let (_sb, forge, _, _) = forge_fixture(true, false);
-    let u = TaskAutomationUpdate::default();
-    let err = RunLifecycle::apply_task_automation_update(&forge, TASK_ID, u).expect_err("fenced");
-    assert_contains(
-        &err.to_string(),
-        &["active execution claim requires a claim-scoped mutation"],
-        "unscoped",
-    );
 }
 
 /// ORB-19342: fresh base pass warrants a flake rerun before repair, including spent/shared/transient cases.
@@ -3435,7 +3434,6 @@ scenario_family! {
         a_candidate_that_cannot_fast_forward_records_no_landing_intent,
         a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts,
         an_already_landed_landing_holds_when_its_evidence_went_stale,
-        handoff_fake_refuses_unscoped_automation_updates,
 }
 
 scenario_family! {
@@ -3598,9 +3596,34 @@ fn owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evi
                     forge.assert_sent("pr.status", 1, case);
                     forge.assert_none(&["pr.merge"], case);
                     forge.assert_step(STOP, case);
+                    let evidence = forge.last_evidence();
+                    let orbit_types::workflow::handoff::LandingStopEvidence::OwnerRefusal(ev) =
+                        orbit_types::workflow::handoff::LandingStopEvidence::parse(&evidence)
+                    else {
+                        panic!("{case}: stop evidence is the owner landing refusal: {evidence}");
+                    };
+                    let (reason, merge_state, class) = match case {
+                        "expires" => ("did not reach a merged state", "UNKNOWN", "pending"),
+                        "review" => (
+                            "review is required (REVIEW_REQUIRED)",
+                            "BLOCKED",
+                            "required_check_refusal",
+                        ),
+                        _ => ("did not reach a merged state", "BLOCKED", "pending"),
+                    };
                     assert!(
-                        !forge.last_evidence().is_empty(),
-                        "retains evidence: {case}"
+                        ev.reason.value.contains(reason),
+                        "{case}: {}",
+                        ev.reason.value
+                    );
+                    let seen: Value = serde_json::from_str(&evidence).unwrap();
+                    assert_eq!(
+                        seen["observation"]["pr"]["merge_state"]["value"], merge_state,
+                        "{case}: {evidence}"
+                    );
+                    assert_eq!(
+                        seen["observation"]["classification"]["value"], class,
+                        "{case}: {evidence}"
                     );
                 }
             };

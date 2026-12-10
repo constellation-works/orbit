@@ -111,6 +111,7 @@ The shared checkout, substitute forge, delivery host, and child harness live in
 
 - `worktree_setup_uses_the_branch_not_a_same_named_tag`
 - `worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched`
+- `worktree_setup_checks_native_linked_metadata_writes`
 - `worktree_setup_names_a_templated_branch_stably_and_refuses_an_unsafe_render`
 - `worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps_its_edits`
 - `local_landing_precheck_uses_the_normalized_base_checkout`
@@ -182,6 +183,7 @@ certifies the repaired head as both the original head and publication lease.
 - `repeated_dirty_integrity_failures_keep_current_content_and_prune_old_attempts`
 - `primary_returned_to_the_base_branch_mid_run_is_not_drift`
 - `primary_moves_off_the_base_branch_still_fail_closed`
+- `primary_drift_message_names_changed_paths_and_head_state`
 
 ### `v2_worktree_lifecycle::preparation::preparation_contracts`
 
@@ -355,12 +357,12 @@ certifies the repaired head as both the original head and publication lease.
 ### `provider_capacity::provider_failure_contracts_1`
 
 - `capacity_is_typed_only_from_text_the_failed_provider_wrote`
-- `a_capacity_failure_skips_recovery_and_keeps_the_candidate`
+- `a_capacity_failure_skips_recovery_and_hands_off`
 - `refusal_is_typed_only_from_text_the_failed_provider_wrote`
 
 ### `provider_capacity::provider_failure_contracts_2`
 
-- `a_content_filter_refusal_skips_recovery_and_keeps_the_candidate`
+- `a_content_filter_refusal_skips_recovery_and_hands_off`
 - `a_declared_owner_route_failure_skips_recovery`
 - `a_declared_validation_route_failure_skips_recovery`
 - `other_provider_failures_still_reach_recovery_and_the_post_recovery_attempt`
@@ -376,7 +378,7 @@ certifies the repaired head as both the original head and publication lease.
 - `usage_limits_are_typed_only_from_text_the_failed_provider_wrote`
 - `an_antigravity_error_result_on_exit_zero_is_a_usage_limit`
 - `reported_resets_and_windows_are_read_from_the_providers_own_words`
-- `a_usage_limit_skips_recovery_and_keeps_the_candidate`
+- `a_usage_limit_skips_recovery_and_hands_off`
 
 ### `provider_usage_window::usage_window_contracts_1`
 
@@ -427,7 +429,6 @@ certifies the repaired head as both the original head and publication lease.
 - `a_candidate_that_cannot_fast_forward_records_no_landing_intent`
 - `a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts`
 - `an_already_landed_landing_holds_when_its_evidence_went_stale`
-- `handoff_fake_refuses_unscoped_automation_updates`
 
 ### `handoff_landing::handoff_landing_contracts_2`
 
@@ -912,7 +913,7 @@ remain pipeline-owned; full CI is separately run on the PR.
 
 ## Worktree lifecycle shared setup
 
-`worktree_families!` registers all 50 named rows in `landing_identity` and the
+`worktree_families!` registers all 51 named rows in `landing_identity` and the
 nine `worktree_contracts_N` tests. Each family retains its row order and platform
 gates and runs in an isolated child under the shared deadline. The upgrade
 refusal and wait timeout rows call `assert_held_candidate_resumes_carried` with

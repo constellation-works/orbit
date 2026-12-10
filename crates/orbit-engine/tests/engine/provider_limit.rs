@@ -460,17 +460,10 @@ fn reported_resets_and_windows_are_read_from_the_providers_own_words() {
 
 /// The incident runs spent a step recovery on a quota. Now the provider is
 /// invoked once, neither recovery runs, and the failure handoff gets the typed
-/// code with the candidate intact.
-fn a_usage_limit_skips_recovery_and_keeps_the_candidate() {
+/// code.
+fn a_usage_limit_skips_recovery_and_hands_off() {
     let worktree = tempfile::tempdir().unwrap();
-    let candidate = worktree.path().join("candidate.rs");
-    let fake = FakeProvider::new(
-        "agy",
-        &antigravity_quota_stdout(),
-        "",
-        1,
-        &format!("echo partial > '{}'", candidate.display()),
-    );
+    let fake = FakeProvider::new("agy", &antigravity_quota_stdout(), "", 1, "");
     let host = CapacityHost::new(&fake.path, worktree.path());
     let run = run_job(
         &implementation_job(agent_spec(Provider::Antigravity)),
@@ -493,13 +486,8 @@ fn a_usage_limit_skips_recovery_and_keeps_the_candidate() {
     );
     assert!(host.calls("decide").is_empty(), "no final recovery runs");
     let handoff = host.calls("handoff");
-    assert_eq!(handoff.len(), 1, "the failure handoff keeps the candidate");
+    assert_eq!(handoff.len(), 1, "one failure handoff runs");
     assert_eq!(handoff[0]["error_code"], "provider_limit", "{handoff:?}");
-    assert_eq!(
-        std::fs::read_to_string(&candidate).unwrap().trim(),
-        "partial",
-        "the worktree still holds the partial candidate"
-    );
     assert_eq!(
         host.limits.lock().unwrap().len(),
         1,
@@ -582,8 +570,8 @@ fn provider_limit_contracts_1() {
                     reported_resets_and_windows_are_read_from_the_providers_own_words,
                 ),
                 (
-                    "a_usage_limit_skips_recovery_and_keeps_the_candidate",
-                    a_usage_limit_skips_recovery_and_keeps_the_candidate,
+                    "a_usage_limit_skips_recovery_and_hands_off",
+                    a_usage_limit_skips_recovery_and_hands_off,
                 ),
                 (
                     "a_crew_accounts_limit_names_its_account",

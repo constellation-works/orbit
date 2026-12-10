@@ -1,9 +1,17 @@
-//! Activity dispatch and the engine's deterministic actions: v2 agent and
-//! local-shell dispatch, provider capacity, limits and usage windows, name
-//! resolution, worktree lifecycle, PR and handoff landing, the shipped PR
-//! pipeline's before-PR review fixes, its before-landing review, completion
-//! re-review rounds and candidate resume, a re-claim's reuse of its earlier
-//! claim's pull request, and history notes.
+//! Activity dispatch and the engine's deterministic actions, by area:
+//!
+//! - dispatch and providers: v2 agent, local-shell and sandboxed CLI dispatch,
+//!   name resolution, provider capacity, limits and usage windows, the
+//!   source-inspection read surface, script steps and reviewer wall clock;
+//! - recovery and resume: step and final recovery, recovery evidence, forge
+//!   holds, candidate resume and the claimed candidate's paths;
+//! - delivery: base sync, commit verification, local completion push, the
+//!   pre-push probe, PR landing and handoff landing, a re-claim's reuse of its
+//!   earlier pull request, the before-PR review fixes, the before-landing
+//!   review, completion re-review rounds and the review gate's paths;
+//! - collection and bookkeeping: CI and Dependabot collection, guarded `gh`
+//!   reads, prerequisite snapshots, admission audit, history notes, batch
+//!   task completion and worktree lifecycle.
 //!
 //! One integration-test binary per area keeps link cost down; add a module
 //! here rather than a new top-level `tests/*.rs` file
