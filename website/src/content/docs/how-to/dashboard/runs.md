@@ -86,7 +86,7 @@ Click one to filter the list.
 ## Residents
 
 **Residents** is a tab on the Tasks dock (**Tasks dock > Residents**). It sets
-up and steers [resident mandates](/reference/resident-mandates/) and standing
+up and steers [resident mandates](/how-to/run-a-resident/) and standing
 seats in the selected workspace. `#tasks/residents` (or `#operations/residents`)
 opens Tasks with this tab selected.
 

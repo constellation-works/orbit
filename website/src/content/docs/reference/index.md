@@ -3,7 +3,7 @@ title: Reference
 description: "Lookup pages for the CLI, configuration, the YAML formats Orbit reads, and where it keeps state."
 ---
 
-These reference pages list Orbit's CLI commands, configuration keys, YAML formats, state layout and resident mandates for engineers configuring or extending Orbit.
+These reference pages list Orbit's CLI commands, configuration keys, YAML formats, state layout, resident mandates and resident authority for engineers configuring or extending Orbit.
 
 <ul class="orbit-index">
   <li><a href="/reference/cli/"><span class="orbit-index-title">CLI commands</span><span class="orbit-index-desc">Every command group and what it does.</span></a></li>
@@ -18,5 +18,6 @@ These reference pages list Orbit's CLI commands, configuration keys, YAML format
   <li><a href="/reference/executor-yaml/"><span class="orbit-index-title">Executor YAML</span><span class="orbit-index-desc">Override how a shipped agent CLI is launched and sandboxed.</span></a></li>
   <li><a href="/reference/plugin-manifest/"><span class="orbit-index-title">Plugin manifest</span><span class="orbit-index-desc">Author a plugin: tools, permissions, conformance cases and panels.</span></a></li>
   <li><a href="/reference/scoping/"><span class="orbit-index-title">Where state lives</span><span class="orbit-index-desc">What Orbit keeps per machine and per repository, and how the two merge.</span></a></li>
-  <li><a href="/reference/resident-mandates/"><span class="orbit-index-title">Resident mandates</span><span class="orbit-index-desc">The mandate a resident orchestrator works under, and the commands that manage it.</span></a></li>
+  <li><a href="/reference/resident-mandates/"><span class="orbit-index-title">Resident mandates</span><span class="orbit-index-desc">The fields a resident's mandate accepts, how to inspect one, and standing seats.</span></a></li>
+  <li><a href="/reference/resident-authority/"><span class="orbit-index-title">Resident authority</span><span class="orbit-index-desc">The rights a resident can hold, who widens or narrows them, and relaying a human's words.</span></a></li>
 </ul>

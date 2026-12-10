@@ -17,6 +17,7 @@ the bundled `orbit-setup` and `orbit-orchestrate` skills.
   <li><a href="/how-to/attention/"><span class="orbit-index-title">Find what needs attention</span><span class="orbit-index-desc">List what waits on you across workspaces and hosts.</span></a></li>
   <li><a href="/how-to/decision-channels/"><span class="orbit-index-title">Decision channels</span><span class="orbit-index-desc">Have held work ask you for a decision, and answer it.</span></a></li>
   <li><a href="/how-to/fleet-notices/"><span class="orbit-index-title">Fleet notices</span><span class="orbit-index-desc">Tell agents and operators about a temporary condition, then retire the notice.</span></a></li>
+  <li><a href="/how-to/run-a-resident/"><span class="orbit-index-title">Run a resident</span><span class="orbit-index-desc">Start a resident, enable its cycle routine, pause or stop it, and read its digest and metrics.</span></a></li>
 </ul>
 
 ## Interfaces
