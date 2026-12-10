@@ -96,7 +96,7 @@ token on that host.
 |---|---|---|
 | Laptop, the server opens the browser | It opens a ticket URL. The launcher is given a private file that redirects to it, so the ticket is not in a process's arguments. A tab opened before a restart keeps its token | None |
 | `orbit web connect` | Connect fetches a ticket over `ssh <host> orbit web open --no-open` and opens that URL, as it did before the removal | None |
-| A browser the server did not open | `orbit web open` on that host prints or opens a ticket URL. `--host <name>` writes it for a trusted host name | One command, once for each browser |
+| A browser the server did not open | `orbit web open` on that host prints or opens a ticket URL. `--host <name>` writes it for a trusted host name, `--bind ::1` for a dashboard on the IPv6 loopback | One command, once for each browser |
 | A phone | An enrolled dashboard shows "Add a browser": the ticket URL for the trusted host name, as text and as a code to scan. From the laptop this goes through the forward to the server host | One scan, once |
 | Desktop app | The app loads the ticket URL its own server gives it | None |
 

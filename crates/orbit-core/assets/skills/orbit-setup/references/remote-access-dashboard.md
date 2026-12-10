@@ -19,6 +19,7 @@ orbit web connect <ssh-host> --remote-port 7878 --port 9000
 orbit web connect <ssh-host> --workspace <remote-workspace-selector>
 orbit web open --no-open
 orbit web open --host <trusted-host> --no-open
+orbit web open --bind ::1 --port 8080 --no-open
 ```
 
 `orbit --root <ROOT> web serve` serves `<ROOT>/workspaces.json` and nothing
@@ -47,6 +48,9 @@ appended (everything after the `#`).
 `--host` writes the URL for a name in `machine.web.trusted_hosts`, and
 `--reset` replaces the host's press key, so every browser must enrol again.
 The dashboard does not yet refuse a write from a browser that is not enrolled.
+
+`--bind ::1` writes the URL for a dashboard started with `orbit web serve
+--host ::1`; the default is `127.0.0.1`.
 
 On a host with several owned workspaces the browser picks, in order: a valid
 `?workspace=` link (including `?workspace=all`), the choice remembered for that

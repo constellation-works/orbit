@@ -6,7 +6,7 @@ use reqwest::blocking::{Client, Response};
 use serde_json::json;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,6 +38,7 @@ fn open_ticket(fixture: &Fixture, reset: bool) -> String {
         no_open: true,
         host: None,
         port: 7878,
+        bind: Ipv4Addr::LOCALHOST.into(),
         reset,
     };
     let receipt = orbit_web::open_dashboard(&args, None, &host_env(fixture)).unwrap();
@@ -265,6 +266,66 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
             );
             // The file leads to this server with a ticket that enrols.
             enrol(&server, &ticket);
+        },
+    );
+}
+
+/// The ticket URL `orbit web open --no-open` writes for a loopback dashboard
+/// has that dashboard's origin, and its ticket enrols there: on the IPv6
+/// listener the URL must name `[::1]`, not the IPv4 default.
+#[test]
+fn open_writes_the_origin_of_the_loopback_listener_it_is_told_to_reach() {
+    isolated(
+        "press_binding::open_writes_the_origin_of_the_loopback_listener_it_is_told_to_reach",
+        || {
+            for (listener, bind) in [
+                ("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                ("::1", IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            ] {
+                let fixture = Fixture::new();
+                let server = fixture
+                    .server_with_envs(true, &[("ORBIT_HTTP_HOST", std::ffi::OsStr::new(listener))]);
+                let args = orbit_web::OpenArgs {
+                    no_open: true,
+                    host: None,
+                    port: port(&server),
+                    bind,
+                    reset: false,
+                };
+                let receipt = orbit_web::open_dashboard(&args, None, &host_env(&fixture)).unwrap();
+                let url = receipt
+                    .ticket_url
+                    .expect("--no-open returns the ticket URL");
+
+                assert_eq!(receipt.dashboard, server.origin, "listener {listener}");
+                let parsed = url::Url::parse(&url).unwrap();
+                assert_eq!(
+                    parsed.origin().ascii_serialization(),
+                    server.origin,
+                    "listener {listener}: {url}"
+                );
+                // The ticket enrols on the socket the URL names.
+                enrol(&server, &ticket_in(&url));
+            }
+
+            // Only a loopback address names this host's own dashboard.
+            let fixture = Fixture::new();
+            for bind in ["0.0.0.0", "192.0.2.1", "::", "2001:db8::1"] {
+                let args = orbit_web::OpenArgs {
+                    no_open: true,
+                    host: None,
+                    port: 7878,
+                    bind: bind.parse().unwrap(),
+                    reset: false,
+                };
+                let error = orbit_web::open_dashboard(&args, None, &host_env(&fixture))
+                    .err()
+                    .unwrap_or_else(|| panic!("--bind {bind} is refused"));
+                assert!(
+                    error.to_string().contains("loopback"),
+                    "--bind {bind}: {error}"
+                );
+            }
         },
     );
 }

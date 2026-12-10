@@ -3,6 +3,7 @@
 
 use clap::Args;
 use orbit_common::{Env, OrbitError};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
 use crate::browser_launch;
@@ -22,12 +23,18 @@ pub struct OpenArgs {
     /// Write the URL for a trusted host name instead of this host's loopback
     ///
     /// The name must be listed in machine.web.trusted_hosts.
-    #[arg(long, value_name = "NAME", conflicts_with = "port")]
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["port", "bind"])]
     pub host: Option<String>,
 
     /// Loopback port the dashboard listens on.
     #[arg(long, default_value_t = DEFAULT_DASHBOARD_PORT)]
     pub port: u16,
+
+    /// Loopback IP the dashboard listens on: 127.0.0.1 or ::1
+    ///
+    /// Use the same IP as the `--host` of `orbit web serve`.
+    #[arg(long, value_name = "IP", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+    pub bind: IpAddr,
 
     /// Replace this host's press key first
     ///
@@ -71,7 +78,7 @@ pub fn open_dashboard(
                     .to_string(),
             ));
         }
-        None => format!("http://127.0.0.1:{}", args.port),
+        None => local_address(args.bind, args.port)?,
     };
     let dir = press_binding::press_dir(env)?;
     let key = if args.reset {
@@ -104,6 +111,17 @@ pub fn open_dashboard(
         ticket_url: None,
         reset: args.reset,
     })
+}
+
+/// `http://<ip>:<port>`, with an IPv6 address in brackets: the origin of the
+/// socket `orbit web serve --host <ip> --port <port>` binds.
+fn local_address(ip: IpAddr, port: u16) -> Result<String, OrbitError> {
+    if !ip.is_loopback() {
+        return Err(OrbitError::InvalidInput(format!(
+            "--bind takes a loopback address (127.0.0.1 or ::1), not {ip}"
+        )));
+    }
+    Ok(format!("http://{}", SocketAddr::new(ip, port)))
 }
 
 /// `https://<name>`, when `name` is one of `machine.web.trusted_hosts`.
