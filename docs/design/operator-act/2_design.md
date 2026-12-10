@@ -614,7 +614,7 @@ apply state when it next looks. Nothing wakes an interactive session.
 |---|---|
 | `block_triage` and `proposed_approval` options with a `DecisionAction` | Unchanged. Core raises them, the list is closed, they are one press already, and an option there is a rewrite, an action and a status move under one comment, which one tool call does not express. They are not acts and the table does not govern them. Their cards take §3.1's order |
 | `land` on an option an agent proposes | Still refused |
-| Landing stop requests | Their answer applies nothing today, because an applying answer "would be a second path through each of those guards" ([landing stops §7](../human-decision-channel/specs/landing-stop.md#7-what-an-answer-does)). An act calls the guarded entry point itself, so that reason no longer holds. Two options gain acts: the repair (`orbit.task.recover` or `orbit.run` resume) and the discard with a requeue. "Finish it by hand" and "Leave it" stay without one. This is stage 8, after acts have applied cleanly elsewhere |
+| Landing stop requests | Their answer applied nothing, because an applying answer "would be a second path through each of those guards". An act calls the guarded entry point itself, so that reason no longer holds. Two options carry acts, built ([ORB-34936], [landing stops §7](../human-decision-channel/specs/landing-stop.md#7-what-an-answer-does)): the repair (`orbit.task.recover` `resume_delivery`) and the discard (`orbit.task.recover` `requeue` with `discard_candidate`). "Finish it by hand" and "Leave it" stay without one |
 | `plugin_request` and its apply | Unchanged. It is the pattern this design copies |
 | `script_grant` | Unchanged. It grants; an act runs. A `script` act on a script with no current grant carries the same diff and writes the grant through the same function (§4.1) |
 | `consensus_call` | Unchanged. It holds a resident's own call, inside its rights |
@@ -634,7 +634,7 @@ tagged `operator-act`.
 | 5 | **Pre-approved lines.** `[[acts.allow]]`, the word reader and matcher, the run with no shell, `orbit act check`, the settled record | A resident installs a build and tags a release with no press |
 | 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report | Shadow first: what the council would have approved beside what the operator did |
-| 8 | **Landing stops and doctor remediations** gain acts | Two more surfaces stop handing over commands |
+| 8 | **Landing stops and doctor remediations** gain acts. Landing stops are built ([ORB-34936]) | Two more surfaces stop handing over commands |
 
 **Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
 `act_request` gate and its `authority` tier, the raise checks, the digest and bindings, the
@@ -800,7 +800,8 @@ operator sets `machine_approval` to `on`.
 - [ORB-34789] — four plugin filings that waited on a person.
 - [ORB-33806] — designed decision routing, whose table this design does not use.
 - [ORB-22824] — designed plugin requests and the apply step this design generalises.
-- [ORB-34235] — built landing stop requests, whose answers apply nothing today.
+- [ORB-34235] — built landing stop requests, whose answers applied nothing until [ORB-34936].
+- [ORB-34936] — gave landing stop requests their repair and discard acts.
 - [ORB-34921] — builds stage 1 in core and on the command line.
 - [ORB-34926] — builds stage 1 on the dashboard.
 - [ORB-34935] — builds stage 6 data (tool and input on attention writes and `BlockedNextStep`).
