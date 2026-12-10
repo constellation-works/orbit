@@ -360,7 +360,7 @@ compiler-cache namespace regression, with a runner-local cache that nothing
 restores or saves. sccache cannot cache the workspace members, which Cargo
 compiles through `clippy-driver`, and rust-cache already supplies every
 dependency. The
-[compiler-cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci) records
+[hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) page records
 the measurements, including why sccache cannot cache folded workspace compilations.
 `scripts/ci/test-pr-state-workflows.py` fails if any cache step in `ci.yml` can
 save on a non-push event.

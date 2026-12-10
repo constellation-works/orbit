@@ -15,6 +15,7 @@ Before handing off a diff, run `make ci-guards`, `cargo fmt --all -- --check` an
 | [Operating model](development/operating-model.md) | Tasks and delivery, standards, designs, agent rules and companion tools, each linked to its owner |
 | [Validation and CI](development/validation-and-ci.md) | Pre-handoff checks, pilot origin fixtures, affected-test selection, required validation commands, failure diagnostics and base reruns |
 | [Hosted CI](development/hosted-ci.md) | How PR checks split across jobs, getting a result for an `agent-main` SHA, PR test selection, the CI budget handoff |
+| [CI build caches](development/ci-build-caches.md) | How hosted CI caches Rust dependencies and workspace outputs, which changes rebuild them, the cache seeders and their measurements |
 | [Processes](development/processes.md) | Filesystem writes, child processes, and owner and provider cancellation |
 | [QA](development/qa.md) | Isolated fixtures that change Orbit state, manual QA from a managed lane, scripted dashboard QA |
 | [Testing](development/testing.md) | Test process environment, loaded hosts, process visibility, fixture cleanup, authorization coverage, coverage, dashboard HTTP fixtures |
