@@ -83,11 +83,25 @@ Settling leaves a task in `review` after its pull request merges when:
 
 - a live run or claim still holds it;
 - a post-deploy criterion is not yet recorded; or
-- its implementer reported an acceptance criterion unmet or only partly met,
-  or left a report Orbit cannot read.
+- on a completion-authorized delivery (or a stopped or revoked claimed
+  handoff), its implementer reported an acceptance criterion unmet or partly
+  met that observed pipeline evidence did not clear, or left a report Orbit
+  cannot read.
 
-In the last case the task stays in `review` until you approve it after
-reading the reasons, or a later handoff reports every criterion met.
+When a `review` task is unclaimed, has no prior unmet-criteria hold on that
+report, and its newest delivery run never carried `--complete`, merging the
+pull request on GitHub is your decision and settlement ignores the
+unmet-criteria report (outstanding post-deploy criteria still hold). On an
+authorized delivery, a `partial` criterion owed to pipeline evidence the route
+observed — `merged` on ordinary external settlement, or `merged` and
+`required_checks` on `--complete`, auto-landing, and claimed PR owner
+landing — is recorded met automatically; the task reaches `done` once none
+remain and no independent hold applies. Stopped or revoked claimed handoffs
+observe no pipeline evidence and still hold on any reported criterion.
+
+When a shortfall still holds, the task stays in `review` until you approve it
+after reading the reasons, recover the claim if one owns it, or a later
+handoff reports every criterion met.
 
 Approve refuses a task that a local run or an execution claim still holds,
 including a handoff whose authority you revoked.

@@ -541,25 +541,29 @@ Retrying the same `--complete` run or owner landing re-decides the rules, so it 
 
 ## Unmet criteria hold
 
-`--complete` also keeps a task in `review` when its implementer handed off an acceptance criterion unmet or only partly met. This needs no configuration.
+`--complete` also keeps a task in `review` when its implementer handed off an acceptance criterion unmet or only partly met, unless observed pipeline evidence discharges every reported partial (or an operator approval/merge exemption applies). This needs no configuration.
 
 ### How the hold is recorded
 
-The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`. The implement step records the list on the task as an `unmet_criteria_reported` history entry.
+The implementer names each such criterion in its handoff's `unmet_criteria`, as `[{"criterion": N, "status": "unmet"|"partial", "reason": ...}]`, optionally adding `"owed_to": "required_checks"|"merged"|"base_ci"` on a `partial` entry. The implement step records the list on the task as an `unmet_criteria_reported` history entry.
 
-When `task_complete` runs on the local route, or `pr_complete` on the PR route (after its merge, as with owed post-deploy criteria), the task stays in `review` and is not completed. Its dependents stay ineligible.
+When completion runs on a route that does not discharge every reported criterion — or when the newest report cannot be read — the task stays in `review` and is not completed, and its dependents stay ineligible:
 
-The task gets a comment and an `unmet_criteria_held` history entry naming the run and each criterion. For example: `held for review: the implementer of run jrun-… handed off criterion 4 partial`. The step output lists the task in `unmet_criteria_task_ids`.
+- `task_complete` (local fast-forward delivery) and no-diff or already-landed `pr_complete` observe no post-handoff evidence, so every reported criterion holds there.
+- `pr_complete` on a merged PR observes `merged`, and `required_checks` when owed and a fresh read shows every required check passed on the merged head (with skipped or neutral checks counting only when complete history shows they never failed there); it discharges matching partials and holds only the remaining criteria.
+- A confirmed batch PR merge (`git_merge` `pr_merge`) observes `merged` only (not `required_checks` or `base_ci`).
 
-A task that also still owes a post-deploy criterion gets the same hold record.
+The task gets a comment and an `unmet_criteria_held` history entry naming the run and each remaining criterion (or the unreadability reason). For example: `held for review: the implementer of run jrun-… handed off criterion 4 partial`. The step output lists the task in `unmet_criteria_task_ids`.
 
-- `task_complete` lists it in both `owed_task_ids` and `unmet_criteria_task_ids`.
-- The `pr_complete` step output omits `owed_task_ids` and lists it in `unmet_criteria_task_ids` only.
-- A `git_merge` batch merge records the hold too. Its step output names neither field.
+A task that also still owes a post-deploy criterion gets the same hold record, and outstanding post-deploy criteria independently keep the task in `review` even when observed pipeline evidence discharges every reported `unmet_criteria` partial.
+
+- `task_complete` lists a task with both holds in both `owed_task_ids` and `unmet_criteria_task_ids`.
+- The `pr_complete` step output omits `owed_task_ids` and lists unmet-criteria holds in `unmet_criteria_task_ids` (and pipeline-met partials in `criteria_met_by_pipeline_task_ids`).
+- A `git_merge` batch merge records both the pipeline-met partials and any remaining hold too. Its step output names neither field.
 
 ### Which report decides
 
-The newest report decides. A later implementer handoff that reports every criterion met records an empty report and clears the hold. A fresh run that reuses the candidate without implementing again keeps it. An unreadable newest report holds too.
+The newest report decides. A later implementer handoff that reports every criterion met records an empty report and clears the hold. A fresh run that reuses the candidate without implementing again keeps it. An unreadable newest report holds too, and observed pipeline evidence never clears an unreadable report.
 
 A claimed leaf cannot write its owner's task history. Its typed handoff carries `unmet_criteria`, and the owner records it as the task's `unmet_criteria_reported` entry when it accepts the handoff.
 
@@ -568,17 +572,20 @@ A claimed leaf cannot write its owner's task history. Its typed handoff carries 
 
 ### What else the hold stops
 
-The hold also stops external-merge settlement and owner auto-landing. A pull request merged outside Orbit, or one the owner would land, does not move the task to `done` while the report names an unmet criterion or is unreadable.
+The hold also governs `orbit workflow land`, owner auto-landing, external-merge settlement and claimed owner landing, according to the evidence each route actually observes:
 
-Owner landing under `workflow.distributed_completion = "done"` lands the candidate and leaves the task in `review` with the same comment and `unmet_criteria_held` entry.
+- **`orbit workflow land` and owner auto-landing** anticipate `required_checks` and `merged` during candidate selection, so a task whose only partials are owed to them (with a readable report and no post-deploy hold) is not refused before merging. After merging, they settle with the evidence actually observed (`merged`, plus `required_checks` when at least one required check passed and none failed, is pending or went unreported; `orbit workflow land` settling an already-merged PR observes `merged` only). Any other criterion, unobserved evidence or an unreadable report refuses before merge (or leaves the task in `review` if checks went unobserved after merge).
+- **Ordinary external-merge settlement** (unclaimed tasks and rescued claims after recovery) observes `merged` once the merge is verified (never `required_checks` or `base_ci`). A task whose only partials are owed to `merged` settles to `done` unless an independent hold (such as outstanding post-deploy criteria) still applies. When another criterion keeps an ordinary task held and post-deploy criteria are all met, verifying the merge still records any `merged`-owed partial in `unmet_criteria_met_by_pipeline` once per merge and keeps the task in its current status naming only the remaining criteria.
+- **Stopped or revoked `handed_off` claim settlement** observes no post-handoff evidence and records no criterion met. Any reported criterion (including `owed_to: "merged"`) or an unreadable report refuses settlement and leaves the task in `review`.
+- **Claimed owner landing under `workflow.distributed_completion = "done"`** lands the candidate. For a PR handoff (ordinary or intent reconciliation), it attaches observed post-handoff evidence (`merged`, and `required_checks` when owed and readable), records matching partials met in `unmet_criteria_met_by_pipeline`, and completes the task to `done` when none remain and no outstanding post-deploy hold applies. Non-PR owner landings (`LocalCandidate`, `NoDiff`, `AlreadyLanded`), absent or malformed `post_handoff_evidence`, remaining criteria, unobserved evidence (such as `base_ci`), or an unreadable report leave the task in `review` with the same comment and `unmet_criteria_held` entry.
 
-An operator's own approval of a handoff is the decision the hold waits for. It is exempt from the unmet-criteria hold, so the landing reaches `done` unless an outstanding post-deploy measurement still holds it in `review`.
+An operator's own approval of a handoff (`workflow.distributed_completion = "review"` or **Approve handoff**) is the decision the hold waits for. It is exempt from the unmet-criteria hold and records no `unmet_criteria_met_by_pipeline` entry, so the landing reaches `done` unless an outstanding post-deploy measurement still holds it in `review`.
 
 ### When an operator merges the pull request
 
 One exception applies to external-merge settlement. The task must be an unclaimed `review` task that no authorized completion has held on its current report. That means no `unmet_criteria_held` entry on it, so owner-landed distributed claims and batch completions stay held. Its newest delivery run, single-task or multi-task, must also never have carried completion authority.
 
-The operator's merge of its pull request is then the decision. Settlement ignores the report, and the task reaches `done` on the next clock tick.
+The operator's merge of its pull request is then the decision. Settlement ignores the unmet-criteria hold, and the task reaches `done` on the next clock tick unless an independent hold (such as outstanding post-deploy criteria) or unreadable task history still applies.
 
 External settlement preserves the current status of a held `review`, `blocked`, `in-progress`, or eligible preserved `backlog` task.
 
@@ -590,9 +597,9 @@ External settlement preserves the current status of a held `review`, `blocked`, 
 
 A partial criterion may name the pipeline evidence that proves its rest. Set `owed_to` to `required_checks`, `merged` or `base_ci`. See [kinds and observers](../../crates/orbit-core/assets/skills/orbit/references/task-fields-delivery.md#unmet-criteria-owed-to-pipeline-evidence).
 
-When the completing or landing step observed that evidence on the landed head, it records the criterion met in an `unmet_criteria_met_by_pipeline` history entry. The `pr_complete` step output lists the task in `criteria_met_by_pipeline_task_ids`. The hold then names only the criteria left, and a task with none left reaches `done`.
+When the completing or landing step observed that evidence on the landed head, it records the criterion met in an `unmet_criteria_met_by_pipeline` history entry. The `pr_complete` step output lists the task in `criteria_met_by_pipeline_task_ids`. The hold then names only the criteria left; when none are left, no `unmet_criteria_held` entry is written, and the task reaches `done` unless an independent hold still applies (outstanding post-deploy criteria, a matching `completion.hold` rule, or unapplied mutation proposals / non-local resolves on settlement).
 
-A partial without `owed_to`, or whose evidence was not observed, holds as above. No step observes `base_ci` yet, so such a criterion always holds.
+A partial without `owed_to`, a partial whose evidence was not observed or could not be read, or an unreadable newest report holds as above. No step observes `base_ci` yet, so such a criterion always holds.
 
 ### Release a task held on unmet criteria
 
@@ -602,4 +609,4 @@ Read the reasons and decide.
 - **Follow it up.** File follow-up tasks, or send the task back for more work.
 - **Let a resident do it.** A resident cycle holding the `accept_shortfall` right may complete a held task whose delivery has landed and whose held criteria are all partial. It records a reason and a follow-up for each. An unmet criterion stays with you.
 
-A rerun of the same `--complete` run holds again until a new handoff reports every criterion met.
+A rerun of the same `--complete` run holds again on any remaining criterion until observed pipeline evidence discharges it or a new handoff reports every criterion met.

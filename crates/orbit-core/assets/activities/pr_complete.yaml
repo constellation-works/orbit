@@ -21,7 +21,11 @@ spec:
     done run before it merges: the PR stays ready, the tasks stay in review
     with the rule and match recorded, and the output names them as held. A
     task whose implementer handed off an acceptance criterion unmet or partly
-    met stays in review after the merge, with the reason recorded.
+    met stays in review after the merge with the reason recorded, except a
+    partial whose `owed_to` evidence (`required_checks` or `merged`) completion
+    observed on the merged PR head (recorded met by the pipeline). Independent
+    holds such as outstanding post-deploy criteria still keep the task in
+    review.
   input_schema_json:
     type: object
     required: [job_run_id, completed_task_ids]
@@ -173,8 +177,17 @@ spec:
       unmet_criteria_task_ids:
         type: array
         description: >
-          Tasks whose implementer handed off an acceptance criterion unmet or
-          partly met; they stay in review with the reason recorded.
+          Tasks kept in review after completion because their newest
+          unmet-criteria report is unreadable or still has an unmet or
+          unobserved criterion.
+        items:
+          type: string
+      criteria_met_by_pipeline_task_ids:
+        type: array
+        description: >
+          Tasks for which completion recorded one or more `owed_to` partial
+          criteria met from observed post-handoff evidence on the merged PR
+          head.
         items:
           type: string
       completion_hold:

@@ -224,7 +224,8 @@ spec:
               type: string
       # Criteria the handoff does not fully meet (see "Handoff"). The
       # implement step records them on the task; a completion-authorized run
-      # then leaves the task in review for a person.
+      # discharges any partial whose `owed_to` evidence it observes on the
+      # landed head and leaves the task in review while anything remains.
       unmet_criteria:
         type: array
         items:
@@ -508,11 +509,11 @@ spec:
       a skipped check passed or incomplete work succeeded.
     - REQUIRED when any acceptance criterion is not fully met, or the task
       should stay open: return `unmet_criteria` as `[{"criterion": N,
-      "status": "unmet"|"partial", "reason": ...}]` (1-based). A
-      completion-authorized run then keeps the task in `review` for a person.
-      A partial whose rest only the pipeline can prove may add `"owed_to":
-      "required_checks"|"merged"|"base_ci"`; completion records it met when
-      that evidence is observed on the landed head and holds it otherwise.
+      "status": "unmet"|"partial", "reason": ...}]` (1-based). A partial
+      whose rest only the pipeline can prove may add `"owed_to":
+      "required_checks"|"merged"|"base_ci"`. Completion records it met when
+      observed on the landed head, and keeps the task in `review` while any
+      criterion stays unmet or unobserved.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary

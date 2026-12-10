@@ -219,7 +219,7 @@ The delivery runs these commands, review and landing as usual, then settles in `
 
 Claimed landing reads persisted obligations, so a repair or replacement handoff that omits `owed_criteria` preserves any earlier owed or failed criterion. Owed or failed criteria also refuse ordinary task updates to `done`, approval, desktop review completion, automation and final recovery; every owed criterion must be recorded `met` before completion. The human `--force`/dashboard force override remains available and records a `forced` status event without changing the measurement record ([task-execution reference](../../crates/orbit-core/assets/skills/orbit/references/task-execution-post-deploy.md#criteria-owed-after-deploy)).
 
-Any other criterion an implementer hands off unmet or only partly met goes in `unmet_criteria`. A `--complete` run then leaves the task in `review` for a person ([unmet criteria hold](11-review.md#unmet-criteria-hold)).
+Any other criterion an implementer hands off unmet or only partly met goes in `unmet_criteria`. A `--complete` run or `workflow.distributed_completion = "done"` owner landing keeps the task in `review` for a person while any reported criterion stays unmet or unobserved, or the newest report cannot be read; a `partial` whose `owed_to` evidence (`required_checks` or `merged`) the route observed on the landed PR head is recorded met by the pipeline instead, while independent holds such as outstanding post-deploy criteria or `completion.hold` rules still keep the task in `review` ([unmet criteria hold](11-review.md#unmet-criteria-hold)).
 
 ## Missing tools block the task
 
