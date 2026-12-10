@@ -1134,9 +1134,10 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         .filter(|entry| entry.event == orbit_types::workflow::CI_RERUN_RESERVED_EVENT)
         .collect::<Vec<_>>();
     assert_eq!(reserved.len(), 1);
-    // [ORB-25127] The reservation note is one readable line (STD-08 §R7);
-    // the complete plan, `authentication` included, is the entry's typed
-    // decision instead of a serialized-JSON note.
+    // [ORB-25127] The reservation note is one readable line (Orbit design
+    // rules, "Records agents read and write"); the complete plan,
+    // `authentication` included, is the entry's typed decision instead of a
+    // serialized-JSON note.
     let note = reserved[0].note.as_deref().unwrap_or_default();
     assert!(
         !note.contains('\n') && note.chars().count() <= 200 && !note.contains("authentication"),
