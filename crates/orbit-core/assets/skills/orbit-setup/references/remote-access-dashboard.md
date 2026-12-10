@@ -35,7 +35,7 @@ within five minutes. `serve` already opens its own browser this way.
 
 `connect` does the same only when its separate ticket request succeeds. After
 the tunnel is up, `connect` asks the remote for a ticket over a second SSH
-session that runs with `BatchMode=yes`, so that session cannot answer a
+session with `BatchMode=yes`, which cannot answer a
 passphrase, password, or second-factor prompt.
 
 A remote that needs interactive authentication on every SSH session still
@@ -74,7 +74,7 @@ knowledge/frictions, audit and metrics. Verify the selected workspace before any
 mutation; an aggregate or metric does not prove a particular task or run
 succeeded.
 
-Global search sits in the top bar of the `orbit web serve` dashboard on every
+Global search sits in the top bar on every
 destination; press `/` or choose the field. It finds tasks across all statuses.
 Substring search always spans every active workspace the selected host owns,
 whatever the Workspace picker says; within each match group the selected
@@ -140,7 +140,7 @@ target** select (workspace-host pairs such as `site · owner-host (owner)` and
 
 A visible dashboard with a workspace selected opens a change stream for it;
 **All workspaces** has none and refreshes every 30 seconds. In the Tasks tab
-the connected stream sends change notices to subscribing panels, and a full
+the stream sends change notices to subscribing panels, and a full
 refresh runs on a three-minute safety interval while refreshes succeed; other
 tabs keep the regular 30-second refresh even with a stream open.
 
@@ -217,7 +217,7 @@ Use this to open the dashboard from another tailnet device, such as a phone
 with a browser and no SSH client. For a machine you reach over SSH, use
 `orbit web connect`.
 
-The dashboard has no login and binds only to loopback. Tailscale Serve is the
+Tailscale Serve is the
 front door: it publishes a tailnet HTTPS name, forwards it to the local port and
 sets the signed-in tailnet login on each request; Orbit admits that name only
 for the logins you list.

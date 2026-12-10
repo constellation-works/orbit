@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: when the owner landing leaves a review pull request unmerged and the stop still stands thirty minutes later, core raises one decision request per pull request and head on a human-crew task, the operator receives it, and core closes it when the stop ends"
-last_validated: 2026-12-09
+last_validated: 2026-12-10
 title: Spec — Landing stop requests
 owner: claude
 status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, owner-landing, operator-attention, spec]
 related_features: [operator-attention, distributed-drain, resident-orchestrator]
-related_artifacts: [ORB-34192, ORB-34235, ORB-25966, ORB-25510, ORB-33806]
-last_updated: 2026-12-09
+related_artifacts: [ORB-34192, ORB-34235, ORB-34936, ORB-25966, ORB-25510, ORB-33806]
+last_updated: 2026-12-10
 ---
 
 # Spec: Landing stop requests
@@ -140,7 +140,7 @@ raises for a circular base-repair wait (`raise_decision_once`,
   read: the code and its detail, the pull request and head, when the stop was first recorded,
   the delivery run and how it ended, the repairs spent of three, and the runbook's next step for
   the code. Its last line is the stop's identity (§5).
-- **One `agent_request` on the holder**, raised as `owner-landing`. It carries no topic, so it is
+- **One request on the holder**, an `agent_request` that is an `act_request` once an option carries an act (§7), raised as `owner-landing`. It carries no topic, so it is
   never answered from precedent.
 - **A record on the delivery task.** One `landing_stop_asked` history entry names the identity
   and the holder.
@@ -211,19 +211,24 @@ merges the pull request, the task leaves `review`, and the holder closes.
 
 ## 7. What an answer does
 
-It records the choice and completes the holder. It applies nothing. The act is the answerer's,
-through the entry point that act already has.
+It records the choice and completes the holder. Two options also carry an act
+([operator acts](../../operator-act/2_design.md)), so the request is an `act_request`: one
+operator press on the command line or the operator's dashboard answers it and runs the act.
 
 | Answer | The act |
 |---|---|
-| Repair it in place | Fix PR on the dashboard, or source repair as the operator |
-| Discard the candidate and run the task again | A requeue that discards the candidate |
-| Finish it by hand | The runbook's step for the code |
+| Repair it in place | `orbit.task.recover` `resume_delivery` on the delivery task and the run the stop was judged on: the operator's source repair |
+| Discard the candidate and run the task again | `orbit.task.recover` `requeue` with `discard_candidate`: the requeue that closes the pull request and implements fresh |
+| Finish it by hand | None. The runbook's step for the code |
 | Leave it | None. The stop stays listed in `orbit attention` |
 
-Each act has one guarded entry point today: the repair budget and lineage checks, the discard
-record, the merge's own preconditions. An answer that applied an act would be a second path
-through each of those guards. The base-repair decision applies nothing for the same reason.
+An act calls its tool's own entry point, so every guard on that entry point still decides: the
+repair budget and lineage checks, the live-run and candidate checks of the requeue, and the
+approval's own binding to the delivery task's revision. A call a guard refuses fails its act
+row with the guard's own words, applies nothing, and leaves the holder open to answer again.
+Neither act merges anything: the merge keeps its own preconditions, taken by the owner pass or
+by hand. An agent cannot approve; the approval is the operator's. The holder's archiving (§6)
+supersedes the request as before.
 
 ## 8. What this leaves alone
 
@@ -263,7 +268,7 @@ answered, how many closed by themselves, and which answer was taken. Requests fo
 |---|---|
 | Raise the request on the delivery task, under a new gate | An open request there holds the owner pass and a resident's conflict repair (§3). It also needs a new gate, a new binding and a withdrawal path |
 | Move the task to `blocked` and use the block request | A blocked task leaves the owner pass's list, so a pull request that turns green no longer merges. It would also admit a resident's source repair of failed checks through the blocked route, which the operator set aside |
-| Have the answer apply the act | A second path through each act's guards (§7). Left until the recorded answers show which act is worth one click |
+| Have the answer apply the act through code of its own | A second path through each act's guards. Built as an act that calls the guarded entry point itself (§7), so no guard is skipped |
 | Send `orbit attention` items as notices | Attention is a computed list with no record of what was sent or answered. A request has both |
 | Ask at once, with no thirty minutes | A drain with automatic repair takes most red pull requests. Each would raise and close a request first |
 | Let a resident repair failed checks | Set aside by the operator; see the [recorded decision](../../resident-orchestrator/4_decisions.md#recover-does-not-repair-a-review-delivery-whose-required-checks-fail) |
@@ -303,6 +308,7 @@ answered, how many closed by themselves, and which answer was taken. Requests fo
 
 - [ORB-34192] — asked for this design after pull request #13627 stayed red for seventeen hours.
 - [ORB-34235] — built landing stop requests.
+- [ORB-34936] — gave the repair and the discard their acts (§7).
 - [ORB-25966] — added the owner landing and its `landing_follow_up` entry.
 - [ORB-25510] — added the system-raised owner decision whose shape this reuses.
 - [ORB-33806] — designed decision routing and the rule that a wait raises no request.

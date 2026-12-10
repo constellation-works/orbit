@@ -18,7 +18,8 @@
 //!   pass does not make, so a red base no hold records is not seen;
 //! - no request was asked for the identity before.
 //!
-//! The request is an `agent_request` raised as `owner-landing` on a
+//! The request is an `agent_request` (an `act_request` once an option carries an
+//! act) raised as `owner-landing` on a
 //! human-crew holder task tagged [`LANDING_STOP_DECISION_TAG`], never on the
 //! delivery task: an open request there would stop the owner pass from merging
 //! a pull request that turns green. The holder's description carries what was
@@ -30,10 +31,14 @@
 //! answered or cleared and is not asked again. A workspace lock serializes
 //! the filing and the raise.
 //!
-//! Answering records the choice and completes the holder; it applies nothing.
-//! Each pass also reads every open holder and archives it once its delivery
-//! task left `review`, its pull request closed or its head moved; archiving
-//! supersedes the request bound to the holder's revision.
+//! Answering records the choice and completes the holder. Two options carry
+//! an act that calls the guarded entry point itself, so every landing guard
+//! still decides: the repair (`orbit.task.recover` `resume_delivery`) and the
+//! discard (`orbit.task.recover` `requeue` with `discard_candidate`). "Finish
+//! it by hand" and "Leave it" carry none. Each pass also reads every open
+//! holder and archives it once its delivery task left `review`, its pull
+//! request closed or its head moved; archiving supersedes the request bound
+//! to the holder's revision.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -46,6 +51,7 @@ use orbit_types::workflow::{
     CiBaseSuspectRecord, PR_AUTO_FIX_BASE_RED_EVENT, PR_AUTO_FIX_BUDGET, PrAutoFixBaseRed,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -141,8 +147,7 @@ impl LandingStops<'_> {
             let open = task::get_task_decision_requests(self.0, &holder.id)?
                 .into_iter()
                 .find(|request| {
-                    request.gate == DecisionGate::AgentRequest
-                        && request.state == DecisionRequestState::Open
+                    is_stop_gate(request.gate) && request.state == DecisionRequestState::Open
                 });
             if let Some(request) = open {
                 return Ok(Some(OpenLandingStopRequest {
@@ -297,11 +302,12 @@ impl Stop<'_> {
             options.push(option(
                 "Repair it in place",
                 format!(
-                    "Fix PR on the dashboard, or a source repair as the operator; {} of the pull \
-                     request's {PR_AUTO_FIX_BUDGET} repairs are left",
+                    "Starts a source repair of the pull request; {} of its {PR_AUTO_FIX_BUDGET} \
+                     repairs are left",
                     self.repairs_left()
                 ),
                 true,
+                vec![self.repair_act()],
             ));
         }
         options.push(option(
@@ -311,14 +317,72 @@ impl Stop<'_> {
                  run implements fresh and publishes a new one"
             ),
             discard,
+            vec![self.discard_act()],
         ));
-        options.push(option("Finish it by hand", self.next_step(), by_hand));
+        options.push(option(
+            "Finish it by hand",
+            self.next_step(),
+            by_hand,
+            Vec::new(),
+        ));
         options.push(option(
             "Leave it",
             "Nothing changes; the stop stays listed in orbit attention".to_string(),
             false,
+            Vec::new(),
         ));
         options
+    }
+
+    /// The repair's act: a source repair of the stopped delivery run, through
+    /// the operator's `resume_delivery`, which keeps its own admission checks.
+    fn repair_act(&self) -> serde_json::Value {
+        json!({
+            "kind": "orbit",
+            "tool": "orbit.task.recover",
+            "input": {
+                "action": "resume_delivery",
+                "id": self.task.id,
+                "run_id": self.run_id,
+                "diagnosis": format!(
+                    "Landing stop `{}` on pull request #{} at head {}: {}.",
+                    self.code(),
+                    self.follow_up.pull_request,
+                    self.head(),
+                    self.reason()
+                ),
+            },
+            "reason": format!(
+                "The operator chose to repair the stopped landing of {}.",
+                self.task.id
+            ),
+        })
+    }
+
+    /// The discard's act: the operator requeue that discards the candidate,
+    /// closing its pull request, through the requeue's own admission checks.
+    fn discard_act(&self) -> serde_json::Value {
+        let reason = format!(
+            "Landing stop `{}` on pull request #{} at head {}: {}.",
+            self.code(),
+            self.follow_up.pull_request,
+            self.head(),
+            self.reason()
+        );
+        json!({
+            "kind": "orbit",
+            "tool": "orbit.task.recover",
+            "input": {
+                "action": "requeue",
+                "id": self.task.id,
+                "discard_candidate": true,
+                "reason": reason,
+            },
+            "reason": format!(
+                "The operator chose to discard the candidate of {} and run it again.",
+                self.task.id
+            ),
+        })
     }
 
     /// The human-crew task that holds the stop's request.
@@ -352,8 +416,9 @@ impl Stop<'_> {
              - Delivery run: {run}, which {run_end} with completion authority.\n\
              - Automatic repairs spent: {spent} of {PR_AUTO_FIX_BUDGET}.\n\
              - Next step: {next}\n\n\
-             Answer the decision request on this task to record the choice. The answer applies \
-             nothing: the act stays yours, through its usual entry point. Orbit archives this \
+             Answer the decision request on this task to record the choice. Repairing and \
+             discarding run their call through its usual entry point, which refuses what its \
+             guards refuse; finishing by hand and leaving it apply nothing. Orbit archives this \
              task when {task} leaves review, the pull request closes or its head moves.\n\n\
              {identity}",
             task = self.task.id,
@@ -445,8 +510,7 @@ pub(super) fn ask_when_stood(
             let open = task::get_task_decision_requests(rt, &holder)?
                 .into_iter()
                 .find(|request| {
-                    request.gate == DecisionGate::AgentRequest
-                        && request.state == DecisionRequestState::Open
+                    is_stop_gate(request.gate) && request.state == DecisionRequestState::Open
                 });
             let request_id = match open {
                 Some(request) => Some(request.id),
@@ -580,14 +644,25 @@ fn base_held(history: &[TaskHistoryEntry], number: u64, head: &str) -> bool {
     false
 }
 
-fn option(label: &str, consequence: String, recommended: bool) -> AgentDecisionOptionInput {
+fn option(
+    label: &str,
+    consequence: String,
+    recommended: bool,
+    acts: Vec<serde_json::Value>,
+) -> AgentDecisionOptionInput {
     AgentDecisionOptionInput {
         label: label.to_string(),
         consequence,
         risk_tier: None,
         recommended,
-        acts: Vec::new(),
+        acts,
     }
+}
+
+/// The gates a stop's request is raised under: an `agent_request` until an
+/// option carries an act, which makes it an `act_request`.
+fn is_stop_gate(gate: DecisionGate) -> bool {
+    matches!(gate, DecisionGate::AgentRequest | DecisionGate::ActRequest)
 }
 
 fn short(sha: &str) -> &str {

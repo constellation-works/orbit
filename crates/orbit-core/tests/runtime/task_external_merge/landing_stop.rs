@@ -6,14 +6,16 @@
 //! never on the delivery task, and archives the holder when the stop ends.
 
 use chrono::Duration as Age;
+use orbit_common::OrbitError;
+use orbit_common::governance::decision::DecisionVerb;
 use orbit_core::app::task::{
     self, AgentDecisionRaise, LANDING_FOLLOW_UP_EVENT, LANDING_STOP_ASKED_EVENT,
     LANDING_STOP_DECISION_TAG, LandingFollowUp, LandingStopAsked, TaskAddParams,
 };
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{
-    AgentDecisionOptionInput, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    Task, TaskHistoryEntry, agent_decision_answers,
+    AgentDecisionOptionInput, DecisionActState, DecisionBinding, DecisionGate, DecisionRequest,
+    DecisionRequestState, Task, TaskHistoryEntry, agent_decision_answers,
 };
 use orbit_types::workflow::{JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT};
 
@@ -27,7 +29,9 @@ crate::scenario_table!(
     a_capped_or_expired_request_is_raised_again_on_the_same_holder,
     an_ended_stop_archives_its_holder_and_a_green_pull_request_still_merges,
     each_code_recommends_the_option_the_spec_names,
-    a_stop_shaped_like_pull_request_13627_recommends_the_discard
+    a_stop_shaped_like_pull_request_13627_recommends_the_discard,
+    repair_and_discard_carry_their_act_and_the_other_options_none,
+    pressing_an_act_calls_the_guarded_entry_point_which_still_refuses
 );
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
@@ -48,11 +52,17 @@ const LEAVE: &str = "Leave it";
 /// A review task with one open delivery pull request, its run authorised to
 /// complete and finished.
 fn stopped(extra_config: &str, answer: MergeabilityAnswer) -> (Fixture, String) {
+    let (fx, task, _) = stopped_with_run(extra_config, answer);
+    (fx, task)
+}
+
+/// [`stopped`], also naming the delivery run.
+fn stopped_with_run(extra_config: &str, answer: MergeabilityAnswer) -> (Fixture, String, String) {
     let fx = Fixture::with_config(&format!("{CONFIG}{extra_config}"));
     let task = fx.add_task("Landing stop", TaskStatus::Review, &[LAND_PR]);
     fx.forge.script_land(&task, &fx.base.clone(), &[], answer);
-    delivery_run(&fx, &task, "done", JobRunState::Success, None);
-    (fx, task)
+    let run = delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    (fx, task, run)
 }
 
 fn append(fx: &Fixture, task: &str, entries: Vec<TaskHistoryEntry>) {
@@ -172,21 +182,24 @@ fn labels(request: &DecisionRequest) -> Vec<&str> {
         .collect()
 }
 
-fn answer(fx: &Fixture, request: &str) {
-    let operator =
-        orbit_core::runtime::with_actor(fx.runtime.clone(), ActorIdentity::human("human:operator"));
-    task::answer_decision_request_as_human(
-        &operator,
-        request,
-        "1",
-        None,
-        "human:operator".into(),
-        Some("dashboard".into()),
-    )
-    .unwrap();
+/// Answer the stop's `request` with "Leave it", which carries no act.
+fn leave_it(fx: &Fixture, request: &str) {
+    let holder = the_holder(fx);
+    let raised = requests(fx, &holder.id)
+        .into_iter()
+        .find(|raised| raised.id == request)
+        .unwrap();
+    let leave = raised
+        .answers
+        .iter()
+        .find(|answer| answer.label == LEAVE)
+        .unwrap();
+    assert!(leave.acts.is_empty());
+    press(fx, request, &leave.id).unwrap();
 }
 
 fn a_stop_asks_once_after_thirty_minutes_and_never_again_for_its_head() {
+    let _operator = operator_override();
     // Judged now, or 29 minutes after the first record: nothing asks yet.
     let (fx, _) = stopped("", MergeabilityAnswer::Mergeable);
     fx.forge.report_failed_checks(&["Check"]);
@@ -210,7 +223,7 @@ fn a_stop_asks_once_after_thirty_minutes_and_never_again_for_its_head() {
     assert_eq!(holder.status, TaskStatus::Backlog);
     let raised = requests(&fx, &holder.id);
     assert_eq!(raised.len(), 1, "one request before an answer: {raised:?}");
-    assert_eq!(raised[0].gate, DecisionGate::AgentRequest);
+    assert_eq!(raised[0].gate, DecisionGate::ActRequest);
     assert_eq!(raised[0].filer.as_deref(), Some("owner-landing"));
     assert_eq!(raised[0].topic, None, "never answered from precedent");
     assert_eq!(
@@ -232,7 +245,7 @@ fn a_stop_asks_once_after_thirty_minutes_and_never_again_for_its_head() {
     );
 
     // Answered: the holder completes, and the head never asks again.
-    answer(&fx, &raised[0].id);
+    leave_it(&fx, &raised[0].id);
     owner_pass(&fx);
     owner_pass(&fx);
     let holders_after = holders(&fx);
@@ -244,7 +257,7 @@ fn a_stop_asks_once_after_thirty_minutes_and_never_again_for_its_head() {
     assert_eq!(holders_after[0].status, TaskStatus::Done);
     assert_eq!(requests(&fx, &holder.id).len(), 1, "no second request");
     assert_eq!(asks(&fx, &task).len(), 1, "recorded once");
-    fx.assert_status(&task, TaskStatus::Review, "an answer applies nothing");
+    fx.assert_status(&task, TaskStatus::Review, "leaving it applies nothing");
 }
 
 fn unauthorised_deliveries_and_base_waits_raise_none() {
@@ -300,6 +313,7 @@ fn unauthorised_deliveries_and_base_waits_raise_none() {
 }
 
 fn a_capped_or_expired_request_is_raised_again_on_the_same_holder() {
+    let _operator = operator_override();
     let (fx, task) = stopped("", MergeabilityAnswer::Conflicting);
     recorded_stop(
         &fx,
@@ -374,7 +388,7 @@ fn a_capped_or_expired_request_is_raised_again_on_the_same_holder() {
         DecisionRequestState::Expired
     );
 
-    answer(&fx, &capped[0]);
+    press(&fx, &capped[0], "1").unwrap();
     owner_pass(&fx);
     let open = open_requests(&fx, &holder.id);
     assert_eq!(open.len(), 1, "raised again on the same holder: {open:?}");
@@ -595,4 +609,132 @@ fn a_stop_shaped_like_pull_request_13627_recommends_the_discard() {
         holder.description
     );
     assert!(requests(&fx, &task).is_empty(), "the delivery holds none");
+}
+
+/// The calls each answer of `request` carries, as `(label, tool, input)`.
+fn acts_by_label(request: &DecisionRequest) -> Vec<(String, String, serde_json::Value)> {
+    request
+        .answers
+        .iter()
+        .flat_map(|answer| {
+            answer.acts.iter().map(|act| {
+                let orbit_types::task::DecisionAct::Orbit(call) = act;
+                (answer.label.clone(), call.tool.clone(), call.input.clone())
+            })
+        })
+        .collect()
+}
+
+fn repair_and_discard_carry_their_act_and_the_other_options_none() {
+    // A conflict with a repair left offers both calls.
+    let (fx, task, run) = stopped_with_run("", MergeabilityAnswer::Conflicting);
+    recorded_stop(
+        &fx,
+        &task,
+        "pull_request_conflicting",
+        Some(LAND_HEAD),
+        STOOD,
+    );
+    owner_pass(&fx);
+    let holder = the_holder(&fx);
+    let open = open_requests(&fx, &holder.id);
+    assert_eq!(open.len(), 1, "{open:?}");
+    let acts = acts_by_label(&open[0]);
+    assert_eq!(acts.len(), 2, "{acts:?}");
+    let (label, tool, input) = &acts[0];
+    assert_eq!(
+        (label.as_str(), tool.as_str()),
+        (REPAIR, "orbit.task.recover")
+    );
+    assert_eq!(input["action"], "resume_delivery");
+    assert_eq!(input["id"], task.as_str());
+    assert_eq!(input["run_id"], run.as_str());
+    assert!(
+        input["diagnosis"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    let (label, tool, input) = &acts[1];
+    assert_eq!(
+        (label.as_str(), tool.as_str()),
+        (DISCARD, "orbit.task.recover")
+    );
+    assert_eq!(input["action"], "requeue");
+    assert_eq!(input["id"], task.as_str());
+    assert_eq!(input["discard_candidate"], true);
+    assert!(
+        input["reason"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    // Finishing by hand and leaving it carry none; every act is an `act_request`.
+    for answer in &open[0].answers {
+        let carries = !answer.acts.is_empty();
+        assert_eq!(
+            carries,
+            answer.label == REPAIR || answer.label == DISCARD,
+            "{}",
+            answer.label
+        );
+    }
+
+    // With no repair left only the discard carries a call, and a code with no
+    // repair at all carries only that one.
+    let (fx, task) = stopped("", MergeabilityAnswer::Mergeable);
+    fx.forge.report_failed_checks(&["Check"]);
+    spent_repairs(&fx, &task, 3);
+    recorded_stop(&fx, &task, "required_checks_failed", Some(LAND_HEAD), STOOD);
+    owner_pass(&fx);
+    let holder = the_holder(&fx);
+    let acts = acts_by_label(&open_requests(&fx, &holder.id)[0]);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+    assert_eq!(acts[0].0, DISCARD);
+}
+
+/// The operator override the press needs, held while the fixture is built.
+fn operator_override() -> orbit_common::test_env::ScopedEnv {
+    orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))])
+}
+
+/// The operator's press of answer `answer` on `request`, as the command line sends it.
+fn press(fx: &Fixture, request: &str, answer: &str) -> Result<DecisionRequest, OrbitError> {
+    let operator =
+        orbit_core::runtime::with_actor(fx.runtime.clone(), ActorIdentity::human("human:operator"));
+    let fields = json!({"id": request, "answer": answer})
+        .as_object()
+        .unwrap()
+        .clone();
+    task::exec(
+        &orbit_core::composition::core_for_command(operator),
+        task::Command::Decision(DecisionVerb::Answer, task::Input::new(fields)),
+    )
+    .and_then(|outcome| outcome.into_decision_request())
+    .map(|request| *request)
+}
+
+fn pressing_an_act_calls_the_guarded_entry_point_which_still_refuses() {
+    let _operator = operator_override();
+    // The fixture's delivery published no candidate, so each entry point's own
+    // guard refuses its call: one press reaches it, and the guard decides.
+    for (answer, tool) in [("1", "orbit.task.recover"), ("2", "orbit.task.recover")] {
+        let (fx, task, holder) = asked("", MergeabilityAnswer::Mergeable);
+        let request = open_requests(&fx, &holder.id).remove(0);
+        let answered = press(&fx, &request.id, answer).unwrap();
+        let rows = answered
+            .resolution
+            .as_ref()
+            .and_then(|resolution| resolution.act_apply.as_ref())
+            .map(|apply| apply.rows.clone())
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].tool, tool);
+        assert_eq!(rows[0].state, DecisionActState::Failed, "{rows:?}");
+        assert!(
+            rows[0].code.is_some() && rows[0].message.is_some(),
+            "{rows:?}"
+        );
+        fx.assert_status(&task, TaskStatus::Review, "a refused call changes nothing");
+        let holder = task::get_task(fx.runtime.stored(), &holder.id).unwrap();
+        assert_eq!(holder.status, TaskStatus::Backlog, "the holder stays open");
+    }
 }

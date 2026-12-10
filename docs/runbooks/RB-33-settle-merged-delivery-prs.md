@@ -207,10 +207,12 @@ step above. The options:
 | Finish it by hand | Always | `review_not_settled`, `merge_refused`, `ambiguous_delivery_pull_requests` |
 | Leave it | Always | Never |
 
-Answer it with `orbit decision answer` or on the dashboard. The answer records
-the choice and completes the holder; it applies nothing, so take the act
-through its own entry point (Fix PR, the discard requeue, or the next step
-above). The pass asks once per pull request and head: a request a decision cap
+Answer it with `orbit decision answer` or on the operator's dashboard. The answer
+records the choice and completes the holder. "Repair it in place" runs
+`orbit.task.recover` `resume_delivery` and "Discard the candidate" runs its
+`requeue` with `discard_candidate`, each through its own guards: a call a guard
+refuses fails with the guard's reason and leaves the holder open. "Finish it by
+hand" and "Leave it" run nothing; take the next step above yourself. The pass asks once per pull request and head: a request a decision cap
 refused (five open per filer) or one that expired is raised again on the same
 holder, and an answered stop never asks again on that head. It asks nothing for
 `required_checks_failed` while the task holds a base hold for the head
