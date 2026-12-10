@@ -10,6 +10,7 @@ use orbit_engine::BaselineHoldStatus;
 use orbit_engine::RunLifecycle;
 use orbit_engine::baseline_red_hold_update;
 use orbit_engine::review_gate::{ReplayBudget, verify_base_failure};
+use orbit_types::task::TaskArtifact;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     ExternalRef, Task, TaskDecision, TaskHistoryEntry, TaskPriority, TaskRelationType,
@@ -344,6 +345,20 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
     let filed = repairs(&fixture);
     assert_eq!(filed.len(), 1);
     assert_eq!(related(&filed[0]), vec![first, second]);
+    assert!(
+        hold.failures
+            .tail
+            .iter()
+            .any(|line| line.contains("policy denied widget")),
+        "the fingerprinted hold keeps the output tail: {:?}",
+        hold.failures
+    );
+    assert!(
+        filed[0].description.contains("policy denied widget")
+            && filed[0].description.contains(&hold.failures.identities[0]),
+        "the repair names the fingerprint and quotes the readable tail: {}",
+        filed[0].description
+    );
 
     let other_command = make_hold("sh ./check.sh");
     assert_eq!(other_command.failures.identities, hold.failures.identities);
@@ -353,6 +368,100 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
         repairs(&fixture).len(),
         2,
         "command is part of the repair key"
+    );
+}
+
+/// Attach `path` to `task_id` as the base run's log would be.
+fn attach(fixture: &Fixture, task_id: &str, path: &str, content: &str) {
+    task::update_task_with_identity(
+        &fixture.runtime,
+        task_id,
+        task::TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(path, content)],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+}
+
+fn artifact_paths(fixture: &Fixture, task_id: &str) -> Vec<String> {
+    let mut paths = task::get_task_artifact_manifest(fixture.runtime.stored(), task_id)
+        .unwrap()
+        .into_iter()
+        .map(|file| file.path)
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths
+}
+
+/// The repair task carries the held task's base run log for its hold's run,
+/// and is filed without one when the held task has none [F2026-12-223].
+fn the_repair_task_copies_the_held_tasks_baseline_log_when_present() {
+    let (fixture, legacy) = held_on_red_base();
+    let hold = |run_id: &str, tests: &[&str]| BaselineRedHold {
+        base_ref: "main".into(),
+        base_sha: legacy.base_sha.clone(),
+        command: CHECK.into(),
+        run_id: run_id.into(),
+        selection: None,
+        failures: failing(tests),
+    };
+
+    let with_log = held_task(
+        &fixture,
+        "Held with a base log",
+        &hold("jrun-log-1", &["suite::one"]),
+    );
+    attach(
+        &fixture,
+        &with_log,
+        "validation/jrun-log-1/0.baseline.json",
+        r#"{"output":"base output"}"#,
+    );
+    attach(&fixture, &with_log, "validation/jrun-log-1/0.json", "{}");
+    attach(
+        &fixture,
+        &with_log,
+        "validation/jrun-other/0.baseline.json",
+        "{}",
+    );
+    let without_log = held_task(
+        &fixture,
+        "Held without a base log",
+        &hold("jrun-log-2", &["suite::two"]),
+    );
+
+    let refresh = tick(&fixture.runtime);
+    assert_eq!(refresh.repairs_filed.len(), 2, "{refresh:?}");
+    let filed = repairs(&fixture);
+    let repair_for = |held: &str| {
+        filed
+            .iter()
+            .find(|repair| related(repair) == vec![held.to_string()])
+            .unwrap_or_else(|| panic!("no repair for {held}: {filed:?}"))
+    };
+
+    let copied = repair_for(&with_log);
+    assert_eq!(
+        artifact_paths(&fixture, &copied.id),
+        vec!["validation/jrun-log-1/0.baseline.json".to_string()],
+        "only this run's base log is copied"
+    );
+    let artifact = task::get_task_artifact(
+        fixture.runtime.stored(),
+        &copied.id,
+        "validation/jrun-log-1/0.baseline.json",
+    )
+    .unwrap()
+    .expect("the copied log is readable");
+    assert_eq!(artifact.content, br#"{"output":"base output"}"#);
+
+    let bare = repair_for(&without_log);
+    assert!(
+        artifact_paths(&fixture, &bare.id).is_empty(),
+        "no base log, nothing to copy, and the repair is still filed"
     );
 }
 
@@ -671,6 +780,7 @@ crate::scenario_table!(
     the_first_hold_files_one_repair_task_and_later_holds_link_to_it_across_tasks_and_bases,
     a_command_that_names_no_test_files_one_repair_from_its_output_tail,
     diagnostic_fingerprints_file_one_repair_and_link_later_holds,
+    the_repair_task_copies_the_held_tasks_baseline_log_when_present,
     complete_failure_sets_key_repairs_before_display_truncation,
     persisted_holds_without_a_digest_find_their_existing_repair,
     a_cached_green_base_lifts_a_hold_without_filing_its_repair,

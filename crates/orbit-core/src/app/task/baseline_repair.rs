@@ -31,8 +31,8 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{
-    ExternalRef, Task, TaskComment, TaskComplexity, TaskPriority, TaskRelation, TaskRelationType,
-    TaskStatus, TaskType,
+    ExternalRef, Task, TaskArtifact, TaskComment, TaskComplexity, TaskPriority, TaskRelation,
+    TaskRelationType, TaskStatus, TaskType,
 };
 use orbit_types::workflow::BaselineRedHold;
 use std::collections::HashMap;
@@ -103,10 +103,67 @@ pub(super) fn link_baseline_red_repair(
                 command = hold.command,
                 "filed a repair task for a red base"
             );
+            copy_baseline_artifacts(rt.stored(), held, hold, &repair.id);
             index.0.insert(key, Some(repair.id.clone()));
             Ok(RepairLink::Filed(repair.id))
         }
     }
+}
+
+/// Copy the base run's logs (`validation/<run_id>/<n>.baseline.json`) from
+/// the held task onto its new repair task, so the pilot sees the failing
+/// output without opening the held task [F2026-12-223]. Best effort: a held
+/// task without such a log, or a failed copy, leaves the repair task as filed.
+fn copy_baseline_artifacts(rt: &Stored, held: &Task, hold: &BaselineRedHold, repair_id: &str) {
+    if let Err(error) = try_copy_baseline_artifacts(rt, held, hold, repair_id) {
+        tracing::warn!(
+            task_id = %held.id,
+            repair_id,
+            %error,
+            "could not copy the base run's logs onto the repair task"
+        );
+    }
+}
+
+fn try_copy_baseline_artifacts(
+    rt: &Stored,
+    held: &Task,
+    hold: &BaselineRedHold,
+    repair_id: &str,
+) -> Result<(), OrbitError> {
+    let run_id = hold.run_id.trim();
+    if run_id.is_empty() {
+        return Ok(());
+    }
+    let prefix = format!("validation/{run_id}/");
+    let mut copied = Vec::new();
+    for file in task::get_task_artifact_manifest(rt, &held.id)? {
+        let is_baseline = file
+            .path
+            .strip_prefix(&prefix)
+            .is_some_and(|name| !name.contains('/') && name.ends_with(".baseline.json"));
+        if !is_baseline {
+            continue;
+        }
+        if let Some(artifact) = task::get_task_artifact(rt, &held.id, &file.path)? {
+            copied.push(TaskArtifact {
+                created_by: None,
+                ..artifact
+            });
+        }
+    }
+    if copied.is_empty() {
+        return Ok(());
+    }
+    rt.stores().task_records().update(
+        repair_id,
+        TaskRecordUpdateParams {
+            actor: "system".into(),
+            upsert_artifacts: copied,
+            ..Default::default()
+        },
+    )?;
+    Ok(())
 }
 
 /// The open repair task keyed `key`, if any.
@@ -224,11 +281,8 @@ fn repair_task_params(
         }
         None => format!("`{}`", hold.command),
     };
-    let listed = if failures.identities.is_empty() {
-        format!(
-            "The base run names no failing test. Its output ends:\n\n```text\n{}\n```\n",
-            failures.tail.join("\n")
-        )
+    let mut listed = if failures.identities.is_empty() {
+        String::from("The base run names no failing test.")
     } else {
         let mut listed = failures
             .identities
@@ -238,8 +292,17 @@ fn repair_task_params(
         if failures.omitted > 0 {
             listed.push(format!("- and {} more", failures.omitted));
         }
-        listed.join("\n") + "\n"
+        listed.join("\n")
     };
+    // A diagnostic fingerprint names nothing readable, so the output excerpt
+    // is shown beside every identity set that kept one [F2026-12-223].
+    if !failures.tail.is_empty() {
+        listed.push_str(&format!(
+            "\n\nThe base run's output ends:\n\n```text\n{}\n```",
+            failures.tail.join("\n")
+        ));
+    }
+    listed.push('\n');
     let description = format!(
         "## Red base\n\n\
          Required validation `{command}` fails on {base_ref} exactly as it fails on the \
@@ -252,8 +315,8 @@ fn repair_task_params(
          - Held tasks: {held_id} (each later hold with the same failures is added as a related \
          task and a comment)\n\n\
          ## Failing on the base\n\n{listed}\n\
-         The base run's log is attached to each held task as \
-         `validation/<run_id>/<n>.baseline.json`.\n",
+         The base run's log is attached to each held task, and copied onto this task when \
+         present, as `validation/<run_id>/<n>.baseline.json`.\n",
         command = hold.command,
         base_sha = hold.base_sha,
         run_id = hold.run_id,

@@ -182,3 +182,37 @@ fn the_filtered_tail_stays_bounded_and_neutralized() {
             .all(|line| !line.starts_with("ci-guardrails-phase:"))
     );
 }
+
+#[test]
+fn diagnostic_fingerprints_keep_the_tail_without_changing_the_repair_key() {
+    let fingerprint = "diagnostic fingerprint sha256:abc123".to_string();
+    let output = format!("checking\n{FINDING}\n");
+    let with_output = BaselineRedFailures::new(vec![fingerprint.clone()], &output);
+    let without_output = BaselineRedFailures::new(vec![fingerprint.clone()], "");
+    assert_eq!(
+        with_output.tail,
+        vec!["checking".to_string(), FINDING.to_string()]
+    );
+    assert!(without_output.tail.is_empty());
+    assert_eq!(with_output.identities, vec![fingerprint]);
+    assert_eq!(with_output.identities, without_output.identities);
+    assert_eq!(with_output.identity_digest, without_output.identity_digest);
+    assert_eq!(with_output.omitted, without_output.omitted);
+}
+
+#[test]
+fn named_failures_drop_the_tail() {
+    let named = BaselineRedFailures::new(
+        vec!["test suite::broken".to_string()],
+        &format!("{FINDING}\n"),
+    );
+    assert!(named.tail.is_empty(), "{named:?}");
+    let mixed = BaselineRedFailures::new(
+        vec![
+            "diagnostic fingerprint sha256:abc123".to_string(),
+            "test suite::broken".to_string(),
+        ],
+        &format!("{FINDING}\n"),
+    );
+    assert!(mixed.tail.is_empty(), "{mixed:?}");
+}
