@@ -369,7 +369,7 @@ A passing rerun clears the failure. The same signature failing again with the pa
 
 If untouched-path evidence remains incomplete, landing holds the candidate in review as `delivery_base_checks_pending`. It does so after `max_base_ci_cycles` observation cycles (default 3) or `max_wait_seconds` (default 3600 seconds), whichever comes first.
 
-At the cycle limit, one case reclassifies the failure. A same-check pass on a base-branch push run at a commit containing the candidate's base counts, with no same-check failure there or on the landing tip. The base-suspect failure is then reclassified as candidate (`ci_base_suspect_reclassified`) and requeued instead of held. A hold at the `max_wait_seconds` deadline never reclassifies. See the [distributed drain runbook](../runbooks/RB-07-distributed-drain.md).
+At the cycle limit, one case reclassifies the failure. A same-check pass on a base-branch push run at a commit containing the candidate's base counts, with no same-check failure there or on the landing tip. The base-suspect failure is then reclassified as candidate (`ci_base_suspect_reclassified`) and requeued instead of held. A hold at the `max_wait_seconds` deadline never reclassifies. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
 #### How the planner decides
 
@@ -384,7 +384,7 @@ This workspace uses an absolute isolated interpreter and a cleared environment. 
 
 Runner, OS and filesystem integrity remain prerequisites. This is no attestation against a compromised runner. Changed, legacy or spoofed sources, an overwritten helper or records grant no dependency-only authority.
 
-See the [eligible-set recovery contract](../design/distributed-drain/2_design.md) and the [operator recovery procedure](../runbooks/RB-07-distributed-drain.md).
+See the [eligible-set recovery contract](../design/distributed-drain/2_design.md) and the [operator recovery procedure](../runbooks/RB-39-owner-landing.md).
 
 ## How a claimed leaf is reviewed
 

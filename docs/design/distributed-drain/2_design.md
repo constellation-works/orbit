@@ -784,7 +784,7 @@ owns delivery:
   launched leaf that ended without its handoff settles as `Fail`; the breaker counts only those,
   and not Orbit's refusal of an implementer's handoff. It half-opens after a cooldown to admit
   one probe claim ([ORB-15639]; see the
-  [runbook](../../runbooks/RB-07-distributed-drain.md)).
+  [runbook](../../runbooks/RB-37-follower-drain.md)).
   A confirmed pre-spawn launch error records a typed `environment` release through the shared
   settlement recorder, cancelling the queued leaf before delivery. A failed cancellation is
   retried before the release is sent. This host failure suppresses the drain's remaining window
@@ -1692,7 +1692,7 @@ Kept:
 **Migration.** There is no automated migration command or code readiness check. Operators
 reconcile leftover epic executions, child executions, reservations, and uncertain landings
 manually before treating a workspace as migrated (see the runbook checklist in
-[`distributed-drain.md`](../../runbooks/RB-07-distributed-drain.md#migration-recipe-leftover-epic-child-review-and-reservations)).
+[`distributed-drain.md`](../../runbooks/RB-40-replica-cleanup.md#migration-recipe-leftover-epic-child-review-and-reservations)).
 
 **Enforcement.** `orbit_types::task::inherited_only_epic_roots` is the one definition of the
 withheld population: `backlog_snapshot` excludes such roots (`inherited_only_epic_root`, naming

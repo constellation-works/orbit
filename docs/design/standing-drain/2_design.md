@@ -167,7 +167,7 @@ and a mean of 6.36 M tokens including cache reads. Excluding cache reads it was 
    series is the daily figure the perf review reads. It counts `backlog` and `proposed` tasks
    as waiting, so it is a ceiling on admissible work. Nothing reads the intent, nothing is
    submitted and no config key was added. Operation:
-   [distributed-drain runbook](../../runbooks/RB-07-distributed-drain.md#drain-intent-standing-drain-phase-1).
+   [distributed-drain runbook](../../runbooks/RB-41-standing-drain.md#drain-intent-standing-drain-phase-1).
 2. **Keeper ([ORB-25991]), built, off by default.** The clock tick, after upgrade resume and
    only on the owner, submits one drain through `submit_workspace_auto_run` (the `orbit run
    auto` path) when `workflow.standing_drain.enabled` is set, the intent is `on`, no drain is
@@ -179,7 +179,7 @@ and a mean of 6.36 M tokens including cache reads. Excluding cache reads it was 
    as `drain.keeper.skip { reason }` when its reason differs from the previous decision, so an
    unchanged reason is not rewritten every tick. Readiness (`drain_keeper`), the doctor row
    and the attention kinds `drain_paused` and `drain_breaker_open` report it only while it is
-   enabled. Operation: [distributed-drain runbook](../../runbooks/RB-07-distributed-drain.md#standing-drain-keeper-phase-2).
+   enabled. Operation: [distributed-drain runbook](../../runbooks/RB-41-standing-drain.md#standing-drain-keeper-phase-2).
    It still gets an independent review, and is in that night's security review if it lands
    before it.
 3. **Deploy hold ([ORB-25992]).** Add the CLI verb and its use in `update-orbit.sh` and the Mac

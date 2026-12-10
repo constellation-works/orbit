@@ -194,4 +194,4 @@ refusal. When the forge accepts, the leaf continues to the pull request. When th
 window closes first, the run holds and the leaf releases its claim to the owner as a
 `transient` failure naming the head it kept. That release does not stop the drain
 offering the crew or the host, and the task's next claim on that follower continues
-the kept candidate ([distributed drain](RB-07-distributed-drain.md)).
+the kept candidate ([distributed drain](RB-37-follower-drain.md)).

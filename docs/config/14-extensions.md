@@ -91,7 +91,7 @@ Choosing `--arm` files one proposed task in this workspace naming the experiment
 
 Concluding stops enrollment and changes no config or repository file. Historical assignments stay available to analysis.
 
-Fresh admissions apply no concluded treatment. Already admitted owner runs and *owner-issued claims* (claims pulled by a *follower* in a [distributed drain](../runbooks/RB-07-distributed-drain.md)) keep their frozen capture for instructions, skills, tools and crew, including on resume.
+Fresh admissions apply no concluded treatment. Already admitted owner runs and *owner-issued claims* (claims pulled by a *follower* in a [distributed drain](../runbooks/RB-37-follower-drain.md)) keep their frozen capture for instructions, skills, tools and crew, including on resume.
 
 ### Delete a finished experiment
 
