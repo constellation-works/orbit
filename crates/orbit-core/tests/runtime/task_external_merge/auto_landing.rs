@@ -34,13 +34,14 @@ crate::scenario_table!(
     an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared
 );
 
-/// A finished delivery run of `task` that carried `completion`.
-pub(super) fn delivery_run(
+/// A finished delivery run carrying `tasks` with `completion`, recorded at `at`.
+pub(super) fn delivery_run_for_tasks_at(
     fx: &Fixture,
-    task: &str,
+    tasks: &[&str],
     completion: &str,
     state: JobRunState,
     code: Option<&str>,
+    at: chrono::DateTime<Utc>,
 ) -> String {
     let jobs = orbit_core::runtime::JobRuns::shared(
         fx.runtime.sqlite_store().unwrap(),
@@ -50,12 +51,12 @@ pub(super) fn delivery_run(
         .insert_job_run(
             "task_pr_pipeline",
             1,
-            Utc::now(),
-            Some(json!({ "task_ids": [task], "completion": completion })),
+            at,
+            Some(json!({ "task_ids": tasks, "completion": completion })),
             None,
         )
         .unwrap();
-    jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+    jobs.mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
     jobs.complete_job_run_step(
         &run.run_id,
@@ -63,8 +64,8 @@ pub(super) fn delivery_run(
             step_index: 0,
             target_type: JobTargetType::Activity,
             target_id: "pr_complete".into(),
-            started_at: Utc::now(),
-            finished_at: Utc::now(),
+            started_at: at,
+            finished_at: at,
             duration_ms: Some(1),
             exit_code: None,
             agent_response_json: None,
@@ -75,9 +76,20 @@ pub(super) fn delivery_run(
         },
     )
     .unwrap();
-    jobs.finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
+    jobs.finalize_job_run(&run.run_id, state, at, Some(1))
         .unwrap();
     run.run_id
+}
+
+/// A finished delivery run of `task` that carried `completion`.
+pub(super) fn delivery_run(
+    fx: &Fixture,
+    task: &str,
+    completion: &str,
+    state: JobRunState,
+    code: Option<&str>,
+) -> String {
+    delivery_run_for_tasks_at(fx, &[task], completion, state, code, Utc::now())
 }
 
 /// The watch's `passed` observation of the scripted pull request.

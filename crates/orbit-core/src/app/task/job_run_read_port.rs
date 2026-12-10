@@ -83,6 +83,10 @@ pub(crate) trait TaskRunReadPort {
     /// where a fresh forge read may finish it.
     fn delivery_completion(&self, task_id: &str) -> Result<DeliveryCompletion, OrbitError>;
 
+    /// Whether `task_id`'s newest delivery run (single-task or multi-task)
+    /// carried completion authority (`completion: done`) or is still live.
+    fn delivery_run_authorized_completion(&self, task_id: &str) -> Result<bool, OrbitError>;
+
     /// The repairs pull request `pr_number` has spent of its automatic
     /// repair budget, read from the task's repair ledger in `history`.
     fn pr_repairs_spent(

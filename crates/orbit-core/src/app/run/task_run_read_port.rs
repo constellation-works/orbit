@@ -93,6 +93,25 @@ impl TaskRunReadPort for TaskPort<'_> {
         })
     }
 
+    fn delivery_run_authorized_completion(&self, task_id: &str) -> Result<bool, OrbitError> {
+        let Some(run) = crate::app::run::newest_delivery_run(self.0.stored(), task_id)? else {
+            return Ok(false);
+        };
+        let live = matches!(
+            run.state,
+            workflow::JobRunState::Pending
+                | workflow::JobRunState::Running
+                | workflow::JobRunState::Retrying
+        );
+        let authorized = run
+            .input
+            .as_ref()
+            .and_then(|input| input.get("completion"))
+            .and_then(Value::as_str)
+            == Some("done");
+        Ok(live || authorized)
+    }
+
     fn pr_repairs_spent(
         &self,
         history: &[TaskHistoryEntry],

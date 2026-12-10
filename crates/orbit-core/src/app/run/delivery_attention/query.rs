@@ -121,16 +121,10 @@ pub fn delivery_attention_map<'a>(
     Ok(map)
 }
 
-/// The newest single-task delivery run for `task_id`.
-///
-/// Owner (`task_pr_pipeline`) and claimed (`task_claimed_pr_pipeline`)
-/// pipelines both count. Each contributes its newest run that carries
-/// exactly this task, and the later of the two wins. An equal timestamp
-/// keeps the owner pipeline, which is read first. This does not change
-/// which runs [`delivery_attention_map`] treats as delivery attention.
-pub fn newest_single_task_delivery_run(
+fn newest_matching_delivery_run(
     rt: &Stored,
     task_id: &str,
+    matches: impl Fn(&JobRun) -> bool,
 ) -> Result<Option<JobRun>, OrbitError> {
     let ids = [task_id.to_string()];
     let mut best: Option<JobRun> = None;
@@ -142,7 +136,7 @@ pub fn newest_single_task_delivery_run(
         let Some(runs) = runs.get(task_id) else {
             continue;
         };
-        let Some(newest) = runs.iter().find(|run| history::single_task(run, task_id)) else {
+        let Some(newest) = runs.iter().find(|run| matches(run)) else {
             continue;
         };
         if best
@@ -153,6 +147,32 @@ pub fn newest_single_task_delivery_run(
         }
     }
     Ok(best)
+}
+
+/// The newest single-task delivery run for `task_id`.
+///
+/// Owner (`task_pr_pipeline`) and claimed (`task_claimed_pr_pipeline`)
+/// pipelines both count. Each contributes its newest run that carries
+/// exactly this task, and the later of the two wins. An equal timestamp
+/// keeps the owner pipeline, which is read first. This does not change
+/// which runs [`delivery_attention_map`] treats as delivery attention.
+pub fn newest_single_task_delivery_run(
+    rt: &Stored,
+    task_id: &str,
+) -> Result<Option<JobRun>, OrbitError> {
+    newest_matching_delivery_run(rt, task_id, |run| history::single_task(run, task_id))
+}
+
+/// The newest delivery run carrying `task_id` (single-task or multi-task).
+///
+/// Owner (`task_pr_pipeline`) and claimed (`task_claimed_pr_pipeline`)
+/// pipelines both count, and the later of the two wins.
+pub fn newest_delivery_run(rt: &Stored, task_id: &str) -> Result<Option<JobRun>, OrbitError> {
+    newest_matching_delivery_run(rt, task_id, |run| {
+        run.input
+            .as_ref()
+            .is_some_and(|input| carried_task_ids(input).contains(task_id))
+    })
 }
 
 /// Stalled review deliveries for review tasks that record a pull request.

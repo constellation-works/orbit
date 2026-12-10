@@ -182,17 +182,29 @@ fn a_report_holds_only_once_a_completion_held_the_task_on_it() {
     let held = TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_HELD_EVENT)
         .with_note(Some("held".into()));
     let reported_only = vec![report("system", Some(PARTIAL))];
+    assert!(!UnmetCriteriaReport::has_completion_hold(&reported_only));
     assert!(
         UnmetCriteriaReport::current_hold(&reported_only)
             .expect("readable")
             .is_none()
     );
     let held_on_it = vec![report("system", Some(PARTIAL)), held.clone()];
+    assert!(UnmetCriteriaReport::has_completion_hold(&held_on_it));
     assert!(
         UnmetCriteriaReport::current_hold(&held_on_it)
             .expect("readable")
             .is_some()
     );
+    // An unreadable newest report with a following automation hold still counts as held.
+    let unreadable_held = vec![report("system", Some("not json")), held.clone()];
+    assert!(UnmetCriteriaReport::has_completion_hold(&unreadable_held));
+    // A human-authored hold event does not count as an automation hold.
+    let human_held = vec![
+        report("system", Some(PARTIAL)),
+        TaskHistoryEntry::new(Utc::now(), "human:operator", UNMET_CRITERIA_HELD_EVENT)
+            .with_note(Some("held".into())),
+    ];
+    assert!(!UnmetCriteriaReport::has_completion_hold(&human_held));
     // A criterion the pipeline met is no longer held; the rest still are.
     let settled = UnmetCriteriaReport::settle(
         &[report("system", Some(OWED_TO_CHECKS))],
@@ -213,6 +225,7 @@ fn a_report_holds_only_once_a_completion_held_the_task_on_it() {
     );
     // A hold on an earlier report does not hold a newer one.
     let newer = vec![held, report("system", Some(PARTIAL))];
+    assert!(!UnmetCriteriaReport::has_completion_hold(&newer));
     assert!(
         UnmetCriteriaReport::current_hold(&newer)
             .expect("readable")

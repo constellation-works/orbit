@@ -26,7 +26,7 @@ use super::persistence::owner_publication_revision;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::unsettled_claim_reason;
-use crate::app::task::{DeliveryCompletion, TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
+use crate::app::task::{TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
@@ -865,9 +865,10 @@ pub(super) fn stopped_publication_mismatch(
 /// or `None` when nothing holds it: it still owes criteria after deploy, or
 /// its implementer handed off an acceptance criterion unmet or partly met. An
 /// unreadable history or unmet-criteria report holds it too, except for an
-/// unclaimed `review` task whose delivery never carried completion authority
-/// (the operator's merge decides). Approval (a
-/// `review` task only), or a later handoff that reports every criterion met,
+/// unclaimed `review` task that no authorized completion has held on its
+/// current report and whose newest delivery run (single-task or multi-task)
+/// never carried completion authority (the operator's merge decides). Approval
+/// (a `review` task only), or a later handoff that reports every criterion met,
 /// releases an unclaimed task; a blocked one must first move back to work; a
 /// `handed_off` claim must be recovered instead. A `partial` criterion owed to
 /// evidence in `observed` does not hold.
@@ -892,34 +893,41 @@ pub(super) fn settlement_hold(
                 || task::handoff_receipt(rt, &task).ok().flatten().is_some(),
             local_backlog_refusal: task::requeue::backlog_return_refused_locally(rt, &task),
         });
-    let hold = match task::get_task_history(rt.stored(), task_id) {
-        Ok(history) => unmet_criteria_hold(
-            &history,
-            &task.id,
-            status,
-            revoked,
-            blocked_recovery.as_ref(),
-            observed,
-        ),
-        Err(error) => Some(match revoked {
-            Some(revoked) => format!(
-                "held for review: unreadable task history: {error}; {}",
-                recover_handed_off_claim_hint(&revoked.claim_id, "blocked", "to diagnose")
-            ),
-            None => format!("held for review: unreadable task history: {error}"),
-        }),
-    }?;
+    let history = match task::get_task_history(rt.stored(), task_id) {
+        Ok(history) => history,
+        Err(error) => {
+            return Some(match revoked {
+                Some(revoked) => format!(
+                    "held for review: unreadable task history: {error}; {}",
+                    recover_handed_off_claim_hint(&revoked.claim_id, "blocked", "to diagnose")
+                ),
+                None => format!("held for review: unreadable task history: {error}"),
+            });
+        }
+    };
+    let hold = unmet_criteria_hold(
+        &history,
+        &task.id,
+        status,
+        revoked,
+        blocked_recovery.as_ref(),
+        observed,
+    )?;
     // The merge of a `review` task's pull request is the operator's own
-    // decision when no claim owns it and its delivery never carried completion
-    // authority (the owner pass records `completion_not_authorized`: "an
-    // operator merges it"). The hold keeps Orbit from completing a task its
-    // run was authorised to complete; it is no veto over an operator who
-    // merged the pull request. A failed read keeps the hold.
+    // decision when no claim owns it, no authorized completion has already held
+    // it on its current report (`unmet_criteria_held`, including owner-landed
+    // distributed claims and batch completions), and its newest delivery run
+    // (single-task or multi-task) never carried completion authority (the owner
+    // pass records `completion_not_authorized`: "an operator merges it"). The
+    // hold keeps Orbit from completing a task its run or owner policy was
+    // authorised to complete; it is no veto over an operator who merged the
+    // pull request. A failed read keeps the hold.
     let operator_merged = status == TaskStatus::Review
         && revoked.is_none()
+        && !UnmetCriteriaReport::has_completion_hold(&history)
         && matches!(
-            crate::app::port::TaskJob(rt).delivery_completion(task_id),
-            Ok(DeliveryCompletion::NotAuthorized)
+            crate::app::port::TaskJob(rt).delivery_run_authorized_completion(task_id),
+            Ok(false)
         );
     (!operator_merged).then_some(hold)
 }

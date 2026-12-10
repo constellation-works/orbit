@@ -70,6 +70,8 @@ crate::scenario_table!(
     unmet_criteria_hold,
     an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
     an_unmet_criteria_report_does_not_hold_a_merged_review_task_the_operator_merged,
+    an_owner_landed_distributed_claim_held_for_unmet_criteria_stays_in_review,
+    a_multi_task_complete_delivery_held_for_unmet_criteria_stays_in_review,
     an_in_progress_task_with_an_active_report_gets_usable_settlement_guidance,
     an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy,
     blocked_task_without_authored_plan_recovers_via_remedy,
@@ -1062,6 +1064,192 @@ fn an_unmet_criteria_report_does_not_hold_a_merged_review_task_the_operator_merg
     fx.report_partial_criterion(&task);
     fx.merge(703, &task, BOT, &fx.base.clone());
     assert_unmet_hold_everywhere(&fx, &task, "criterion 2 partial", "authorised run");
+}
+
+/// An owner-landed distributed claim under `workflow.distributed_completion = "done"`
+/// settles its claim to `Landed`, records `unmet_criteria_held`, and leaves the task
+/// in `review` when an unmet-criteria report or unreadable report is active. External-merge
+/// settlement (clock ticks and `orbit task settle-merged`) must keep it in `review`
+/// despite the owner having no local `task_pr_pipeline` run.
+fn an_owner_landed_distributed_claim_held_for_unmet_criteria_stays_in_review() {
+    for (index, (case, before_claim, handoff_unmet, expected)) in [
+        (
+            "active-report",
+            None,
+            Some(partial_criterion()),
+            "criterion 2 partial",
+        ),
+        (
+            "unreadable-report",
+            Some("not json".to_string()),
+            None,
+            "unreadable",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fx = Fixture::with_config("[workflow]\ndistributed_completion = \"done\"\n");
+        let number = 4971 + index as u64;
+        *fx.report_before_claim.borrow_mut() = before_claim;
+        *fx.handoff_unmet_criteria.borrow_mut() = handoff_unmet;
+        let handoff = fx.handed_off(number, Authority::Authorized);
+        let task = handoff.task.as_str();
+        let accepted =
+            orbit_core::app::review::accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+                .unwrap();
+        let observation = HandoffObservation {
+            footprint_widening: vec![],
+            candidate: accepted.handoff.candidate.clone(),
+            required_commands: vec![],
+            owner_completion_authority: Some(COMPLETION_POLICY.to_string()),
+            review: None,
+            known_red: vec![],
+            light_delivery: vec![],
+        };
+        let operator = ClaimInvocation::trusted_operator(
+            handoff.task.clone(),
+            handoff.claim_id.clone(),
+            "operator".into(),
+        )
+        .with_handoff_observation(observation);
+        task::mutate_execution_claim(
+            fx.runtime.host(),
+            Some(&operator),
+            "dispatch-owner-land",
+            &ClaimMutation::DispatchLanding {
+                handoff_id: handoff.handoff_id.clone(),
+                job_run_id: None,
+            },
+        )
+        .expect("dispatch owner landing");
+        task::mutate_execution_claim(
+            fx.runtime.host(),
+            Some(&operator),
+            "complete-owner-land",
+            &ClaimMutation::CompleteLanding {
+                handoff_id: handoff.handoff_id.clone(),
+                evidence: json!({
+                    "delivery": {"pr_number": number.to_string()},
+                    "merge_commit": MERGE_COMMIT,
+                })
+                .to_string(),
+            },
+        )
+        .expect("complete owner landing");
+        fx.assert_phase(
+            &handoff.claim_id,
+            ExecutionClaimPhase::Landed,
+            "claim settles to landed",
+        );
+        fx.assert_status(task, TaskStatus::Review, case);
+        assert!(
+            task::get_task_history(fx.runtime.stored(), task)
+                .unwrap()
+                .iter()
+                .any(|entry| entry.event == orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT),
+            "{case}: owner landing recorded unmet_criteria_held"
+        );
+
+        fx.merge(number, task, BOT, LANDING);
+        assert_unmet_hold_everywhere(&fx, task, expected, case);
+
+        // Clearing the report lets external settlement finish, and approval also works.
+        if index == 0 {
+            task::approve_task(&fx.runtime, task, None, None)
+                .expect("operator approval releases held landed task");
+            fx.assert_done(task, "approved landed task done");
+        } else {
+            fx.clear_unmet_criteria(task);
+            assert_eq!(fx.settle_one(task).pr_number, number);
+            fx.assert_done(task, "cleared report releases held landed task");
+        }
+    }
+}
+
+/// A multi-task (batch) `task_pr_pipeline` run with `completion: "done"` must keep
+/// a held `review` task from settling to `done` on clock ticks and `settle-merged`
+/// when an unmet-criteria report or unreadable report is active (including when an
+/// older single-task `completion: "review"` run exists or before `unmet_criteria_held`
+/// is written).
+fn a_multi_task_complete_delivery_held_for_unmet_criteria_stays_in_review() {
+    for (index, (case, report_note, record_hold, prior_review_run, expected)) in [
+        (
+            "active-with-hold",
+            partial_criterion_report().to_string(),
+            true,
+            true,
+            "criterion 2 partial",
+        ),
+        (
+            "unreadable-with-hold",
+            "not json".to_string(),
+            true,
+            false,
+            "unreadable",
+        ),
+        (
+            "active-without-hold",
+            partial_criterion_report().to_string(),
+            false,
+            true,
+            "criterion 2 partial",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fx = Fixture::new();
+        let pr_number = 741 + index as u64;
+        let task = fx.add_task("Batch held task", TaskStatus::Review, &[pr_number]);
+        let sibling = fx.add_task("Batch sibling task", TaskStatus::Review, &[pr_number]);
+        let now = Utc::now();
+        if prior_review_run {
+            auto_landing::delivery_run_for_tasks_at(
+                &fx,
+                &[&task],
+                "review",
+                JobRunState::Success,
+                None,
+                now - chrono::Duration::seconds(60),
+            );
+        }
+        let batch_run = auto_landing::delivery_run_for_tasks_at(
+            &fx,
+            &[&task, &sibling],
+            "done",
+            JobRunState::Success,
+            None,
+            now,
+        );
+        fx.report_unmet_criteria(&task, &report_note);
+        if record_hold {
+            orbit_core::test_support::EngineHost::new(&fx.runtime)
+                .apply_task_automation_update(
+                    &task,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            orbit_types::task::TaskHistoryEntry::new(
+                                now,
+                                "system",
+                                orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT,
+                            )
+                            .with_note(Some(format!(
+                                "held for review: {expected}; completion run {batch_run}"
+                            ))),
+                        ],
+                        ..TaskAutomationUpdate::default()
+                    },
+                )
+                .unwrap();
+        }
+        fx.merge(pr_number, &task, BOT, &fx.base.clone());
+        assert_unmet_hold_everywhere(&fx, &task, expected, case);
+
+        fx.clear_unmet_criteria(&task);
+        assert_eq!(fx.settle_one(&task).pr_number, pr_number);
+        fx.assert_done(&task, "clearing the report releases the batch hold");
+    }
 }
 
 fn cli_update_task(
