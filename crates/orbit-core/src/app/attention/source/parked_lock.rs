@@ -215,7 +215,7 @@ fn parked_lock_next(subject: &Subject<'_>, status: TaskStatus) -> AttentionNext 
     next.summary = if status == TaskStatus::Review {
         "Inspect the holder; finish its review or send it back so its locks release".into()
     } else {
-        "Inspect the holder; finish it or remove no-drain so its locks release".into()
+        "Inspect the holder; finish it or send it back so its locks release".into()
     };
     next.also = vec![AttentionNext {
         summary: "See why the blocked tasks wait".into(),
