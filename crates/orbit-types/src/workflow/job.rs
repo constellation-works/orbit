@@ -588,6 +588,21 @@ pub struct OrbitBuild {
     pub dirty: bool,
 }
 
+impl OrbitBuild {
+    /// The commit this build came from, for people: the full commit, flagged
+    /// when the build was dirty, or stated as unknown.
+    #[must_use]
+    pub fn source_label(&self) -> String {
+        match (self.source_commit.as_deref(), self.dirty) {
+            (Some(commit), false) => format!("commit {commit}"),
+            (Some(commit), true) => format!(
+                "commit {commit} (dirty build: uncommitted changes, so the binary may not match this commit)"
+            ),
+            (None, _) => "commit unknown (not built from a Git checkout)".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct JobRun {
     /// Build at admission, replaced by the executing process on first start.

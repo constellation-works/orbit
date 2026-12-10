@@ -3,6 +3,7 @@
 ## Contents
 
 - [Managed resources and upgrades](#managed-resources-and-upgrades)
+- [Check that a landed fix is live on a host](#check-that-a-landed-fix-is-live-on-a-host)
 - [Persistent MCP clients during upgrades](#persistent-mcp-clients-during-upgrades)
 - [Database and layout upgrades](#database-and-layout-upgrades)
 
@@ -40,6 +41,26 @@ Sync updates managed files, not workspace ownership or task publication. The
 plugin skill bundle updates through its plugin distribution, a path distinct
 from global skill symlinks. The `orbit skill` commands for global skill links
 are in [Skill management](maintenance-skills.md#skill-management).
+
+## Check that a landed fix is live on a host
+
+A merged fix runs on a host only once a binary built from a commit that holds it
+is installed there. Read the commit the host's binary was built from, then test
+that the fix commit is an ancestor of it:
+
+```bash
+orbit --version                  # line 2: `commit <sha>`; run it on the host (ssh <host> orbit --version)
+orbit doctor --check build       # the same commit, plus a dirty or unknown flag
+orbit host show <host>         # from another machine: `build:`; `source_commit` and `build_dirty` in --json
+git merge-base --is-ancestor <fix-commit> <sha> && echo live
+```
+
+A `dirty build` (uncommitted changes) or `commit unknown` (not built from a Git
+checkout) proves nothing about ancestry: treat the fix as not confirmed and
+reinstall from a clean checkout. A host older than this report shows `unknown`
+for the commit. An install time or a release tag is not evidence: a binary
+installed after a fix merged may still predate it, and no tag may hold it yet.
+A running drain also records its binary's commit in its run record.
 
 ## Persistent MCP clients during upgrades
 

@@ -108,6 +108,10 @@ pub struct ProbedHost {
     pub task_prefix: Option<String>,
     /// The host's Orbit version.
     pub binary_version: Option<String>,
+    /// The commit the host's binary was built from; unknown when absent.
+    pub source_commit: Option<String>,
+    /// Whether that build had uncommitted changes; unknown when absent.
+    pub build_dirty: Option<bool>,
     /// The host's distributed-drain protocol fingerprint.
     pub protocol_fingerprint: Option<String>,
     /// The host's operating system.
@@ -205,6 +209,12 @@ pub struct HostRow {
     /// Why the live probe produced no facts for this host.
     pub error: Option<HostProbeError>,
     pub binary_version: Option<String>,
+    /// The commit the host's binary was built from. Unknown for a host not
+    /// probed, one built outside a Git checkout, or one older than this field.
+    pub source_commit: Option<String>,
+    /// Whether that build had uncommitted changes, so its commit does not
+    /// prove which fixes it holds. Unknown for a host not probed.
+    pub build_dirty: Option<bool>,
     pub protocol_fingerprint: Option<String>,
     /// The host's operating system: this machine's own, a registered entry's
     /// recorded OS, or what a live probe reported. Unknown for an entry

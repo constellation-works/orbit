@@ -58,6 +58,9 @@ Options:
       --workspace <SELECTOR>
           Active workspace to use: registered name, `ws_*` ID or checkout path
 
+  -V, --version
+          Print version (--version adds the build commit)
+
       --format <MODE>
           Output format (default: auto — a table on a terminal, plain text when piped)
 
@@ -76,6 +79,3 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
-
-  -V, --version
-          Print version

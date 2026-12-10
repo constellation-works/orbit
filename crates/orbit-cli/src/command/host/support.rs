@@ -162,6 +162,7 @@ pub(super) fn host_block(host: &HostRow) -> String {
         host.binary_version.as_deref().unwrap_or(UNKNOWN),
         skew_note(host, "binary_version")
     );
+    let _ = writeln!(text, "  build:       {}", build_label(host));
     let _ = writeln!(
         text,
         "  protocol:    {}{}",
@@ -190,5 +191,15 @@ pub(super) fn skew_note(host: &HostRow, field: &str) -> &'static str {
         "  (differs from this machine)"
     } else {
         ""
+    }
+}
+
+/// The commit a host's binary was built from, flagged when the build was dirty.
+fn build_label(host: &HostRow) -> String {
+    match (host.source_commit.as_deref(), host.build_dirty) {
+        (Some(commit), Some(true)) => format!("{commit} (dirty build)"),
+        (Some(commit), _) => commit.to_string(),
+        (None, Some(true)) => "unknown (not built from a Git checkout)".to_string(),
+        (None, _) => UNKNOWN.to_string(),
     }
 }

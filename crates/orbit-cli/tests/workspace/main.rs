@@ -12,6 +12,7 @@
 
 mod agent_rules;
 mod ambient_authority_isolation;
+mod build_identity;
 // ChildGuard has a portable kill/wait fallback; its Unix signals and process
 // groups are guarded inside the shared module, as in the process binary.
 #[path = "../support/child_guard.rs"]

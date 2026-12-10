@@ -41,6 +41,15 @@ pub struct HostFacts {
     /// The destination's running binary version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary_version: Option<String>,
+    /// The commit the destination's binary was built from. Omitted when the
+    /// build had no Git checkout, or by a destination built before it;
+    /// readers treat both as unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    /// Whether that build had uncommitted changes, so its commit does not
+    /// prove which fixes it holds. Omitted by a destination built before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_dirty: Option<bool>,
     /// The destination's distributed-drain pull-protocol fingerprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_fingerprint: Option<String>,
@@ -63,6 +72,8 @@ impl HostFacts {
             machine_name: text("machine_name"),
             task_prefix: text("task_prefix"),
             binary_version: text("binary_version"),
+            source_commit: text("source_commit"),
+            build_dirty: content["build_dirty"].as_bool(),
             protocol_fingerprint: text("protocol_fingerprint"),
             host_os: text("host_os").and_then(|value| orbit_types::task::HostOs::parse(&value)),
         })

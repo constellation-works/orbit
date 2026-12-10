@@ -129,6 +129,8 @@ pub fn entry_row(target: &HostEntry) -> HostRow {
             .cloned(),
         error: None,
         binary_version: None,
+        source_commit: None,
+        build_dirty: None,
         protocol_fingerprint: None,
         host_os: target.host_os.map(|os| os.as_str().to_string()),
         skew: false,
@@ -142,6 +144,7 @@ fn local_row(global_root: &Path, identity: &MachineIdentity) -> HostRow {
         Ok(workspaces) => (workspaces, None),
         Err(error) => (Vec::new(), Some(error)),
     };
+    let build = orbit_common::process::build::current_orbit_build();
     HostRow {
         name: identity.name.clone(),
         machine_id: identity.id.clone(),
@@ -153,6 +156,8 @@ fn local_row(global_root: &Path, identity: &MachineIdentity) -> HostRow {
         offline: None,
         error,
         binary_version: Some(local_binary_version().to_string()),
+        source_commit: build.source_commit,
+        build_dirty: Some(build.dirty),
         protocol_fingerprint: Some(local_protocol_fingerprint().to_string()),
         host_os: orbit_types::task::HostOs::current().map(|os| os.as_str().to_string()),
         skew: false,

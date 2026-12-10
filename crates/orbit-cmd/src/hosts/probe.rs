@@ -31,11 +31,14 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
         Ok(MachineIdentityState::Present(identity)) => Some(identity),
         _ => None,
     };
+    let build = orbit_common::process::build::current_orbit_build();
     HostFacts {
         machine_id: machine_id.to_string(),
         machine_name: identity.as_ref().map(|identity| identity.name.clone()),
         task_prefix: identity.map(|identity| identity.task_prefix),
         binary_version: Some(local_binary_version().to_string()),
+        source_commit: build.source_commit,
+        build_dirty: Some(build.dirty),
         protocol_fingerprint: Some(local_protocol_fingerprint().to_string()),
         host_os: orbit_types::task::HostOs::current(),
     }

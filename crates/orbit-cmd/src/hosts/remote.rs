@@ -40,6 +40,8 @@ fn remote_row_with_probe(
             row.skew_fields = skew_fields(&live.facts);
             row.skew = !row.skew_fields.is_empty();
             row.binary_version = live.facts.binary_version;
+            row.source_commit = live.facts.source_commit;
+            row.build_dirty = live.facts.build_dirty;
             row.protocol_fingerprint = live.facts.protocol_fingerprint;
             if let Some(os) = live.facts.host_os {
                 row.host_os = Some(os.as_str().to_string());
