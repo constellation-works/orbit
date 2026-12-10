@@ -61,13 +61,18 @@ How long a reading counts as live is under [How long a reading gates](21-crew-de
 
 ### Turn the gate off for a provider
 
-`provider:off`, such as `codex:off`, turns that provider's gate before dispatch off.
+`provider:off`, such as `codex:off`, is the provider-level fallback for that provider's
+accounts without an explicit override. It turns that fallback gate before dispatch off.
 
 - Every live reading is still recorded and shown, with `threshold` `off` and `gated`
   false.
-- No reading of that provider limits a crew at admission, in a drain or ship draw, or in
-  the pull window. That covers an event reading, an observed usage-limit failure and a
-  ledger budget reading.
+- No reading of that provider limits a crew without its own override at admission, in a
+  drain or ship draw, or in the pull window. That covers an event reading, an observed
+  usage-limit failure and a ledger budget reading.
+- A crew account with its own numeric override is still gated by that override. For
+  example, `claude:off` alongside `opus-credits:95` still lets a live qualifying reading
+  of the `opus-credits` account gate that crew. An account with its own `off` stays
+  ungated.
 - `orbit doctor`'s `provider-limits:<provider>` row says gating is off. The dashboard
   marks the reading the same way.
 - A run that then fails on a usage limit still records the task's provider failure hold.
