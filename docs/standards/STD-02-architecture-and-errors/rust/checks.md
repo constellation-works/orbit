@@ -171,7 +171,7 @@ The constellation Rust CLI template (`constellation-works/rust-cli-template`, ch
 
 ## Dependency-direction check (R1–R7, R17)
 
-**Workspace, from `cargo metadata`.** Port the shape of `codebases/orbit/scripts/check-dependency-direction.sh`: an explicit allowlist of internal dependencies per crate, read from `cargo metadata --no-deps`, that fails on (a) a workspace crate with no policy entry, (b) any internal edge not on that crate's list, and (c) a dev-only edge used as a normal dependency. Keep the layer table in the architecture doc and the allowlist in the same change (R6). Orbit additionally pins a few crates with a manifest-parsing test (`crates/orbit-mcp/tests/dep_boundary.rs`); the script alone is sufficient. This variant needs cargo and a JSON parser.
+**Workspace, from `cargo metadata`.** Port the shape of `codebases/orbit/scripts/architecture/check-dependency-direction.sh`: an explicit allowlist of internal dependencies per crate, read from `cargo metadata --no-deps`, that fails on (a) a workspace crate with no policy entry, (b) any internal edge not on that crate's list, and (c) a dev-only edge used as a normal dependency. Keep the layer table in the architecture doc and the allowlist in the same change (R6). Orbit additionally pins a few crates with a manifest-parsing test (`crates/orbit-mcp/tests/dep_boundary.rs`); the script alone is sufficient. This variant needs cargo and a JSON parser.
 
 **Workspace, from the manifests alone.** For a small workspace, or a fast CI lane that runs before anything compiles, read the non-dev dependency tables straight out of each `crates/*/Cargo.toml` with `awk`. It needs no build, no network and no `jq`:
 
@@ -313,4 +313,4 @@ unknown-registry = "deny"
 unknown-git = "deny"
 ```
 
-A sandboxed or offline runner needs a writable advisory DB; Orbit's `scripts/cargo-deny.sh` shows the wrapper (`--disable-fetch`, custom `db-path`).
+A sandboxed or offline runner needs a writable advisory DB; Orbit's `scripts/release/cargo-deny.sh` shows the wrapper (`--disable-fetch`, custom `db-path`).

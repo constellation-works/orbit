@@ -1,4 +1,4 @@
-<!-- canon index generator 1: written by canon from STD-12.md, its subgroups and rules.toml; do not edit -->
+<!-- canon index generator 3: written by canon from STD-12.md, its subgroups and rules.toml; do not edit -->
 
 # STD-12 index
 
@@ -34,7 +34,7 @@
 
 ### Rust profile
 
-- R15 · local · No glob imports. A `use` MUST NOT import with ``, enforced by `clippy::wildcard_imports` and `clippy::enum_glob_use`.
+- R15 · local · No glob imports. A `use` MUST NOT import with `*`, enforced by `clippy::wildcard_imports` and `clippy::enum_glob_use`.
 - R16 · local · One module per `use`. A `use` statement MUST import items from one module: braces may group items of that module (`use…
 - R17 · review · Types bare, functions through their module. A type or trait SHOULD be imported and used by its bare name, and a free fu…
 - R18 · local · Public items are documented. Every public item MUST carry a doc comment, enforced by the `missing_docs` lint at warn.

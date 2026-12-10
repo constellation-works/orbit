@@ -28,7 +28,7 @@ Every rule is portable. A single-crate CLI or a small Python tool with no CI run
 Orbit is the worked example, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
 Other standards own the neighbouring rules, and this one does not repeat them:
-- **Test layout and behaviour-only assertions in Rust** are [STD-02](../STD-02-architecture-and-errors/STD-02.md) §R19 to §R21. §R5 below extends the behaviour-only rule to every language. STD-02 says *where* a Rust unit test lives; §R23 below decides *whether* one should exist.
+- **Test layout and behaviour-only assertions in Rust** are [STD-02's Rust rules](../STD-02-architecture-and-errors/rust/rules.md) §R19 to §R21. §R5 below extends the behaviour-only rule to every language. STD-02 says *where* a Rust unit test lives; §R23 below decides *whether* one should exist.
 - **Test waits, fixture process guards, the self-re-exec ban and host-state isolation** are [STD-03](../STD-03-concurrency-and-process-safety/STD-03.md) §R17 to §R20. Runtime containment and wall-clock limits for test runs are STD-03 §R21 and §R22.
 - **Help text and golden-tested CLI surfaces** are [STD-01](../STD-01-cli-surface/STD-01.md) §R22 and §R24.
 - **Security boundaries** are STD-05-security-boundaries. Only the documented claim about a boundary (§R13) is in scope here.
@@ -122,4 +122,4 @@ Some deviations are expected, and the decision still needs to be recorded:
 Known deviations in the exemplar itself, so adopters do not copy them:
 - At `e40faaf3e` (2026-10-03), Orbit had about 7,675 unit tests, and most of them are not admitted under §R23. A per-crate review kept 180. Adding the replacement boundary coverage and retiring the rest is tracked by ORB-13812 to ORB-13836.
 - `crates/orbit-cli/tests/mcp_roundtrip.rs#readonly_state_mount_keeps_cli_and_mcp_reads_observational` returns early, printing nothing, when bubblewrap mount namespaces are unavailable. No CI mode fails that skip (against R8).
-- `scripts/check-workflow-action-pins.sh` warns and exits 0 with no network, or when rate-limited, and it makes no exception for CI (against R10).
+- `scripts/ci/check-workflow-action-pins.sh` warns and exits 0 with no network, or when rate-limited, and it makes no exception for CI (against R10).

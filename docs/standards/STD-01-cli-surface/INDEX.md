@@ -1,4 +1,4 @@
-<!-- canon index generator 1: written by canon from STD-01.md, its subgroups and rules.toml; do not edit -->
+<!-- canon index generator 3: written by canon from STD-01.md, its subgroups and rules.toml; do not edit -->
 
 # STD-01 index
 

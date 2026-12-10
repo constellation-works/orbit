@@ -2,6 +2,7 @@
 
 Version history of [STD-05](STD-05.md). Adopting repos pin the `version:` in its frontmatter as `STD-05@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-09, version unchanged):** R24 gate cell cites Orbit's scripts at their folders since orbit#13718 (7b5cdf5dcd); no rule changed (ORB-34370).
 - **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure. No rule changed (ORB-29404).
 - **Editorial (2026-11-11, version unchanged):** repointed exemplars that had moved in Orbit (R2, R3, R4, R5, R7, R8, R9, R13, R14, R21, R22): split modules (`authorization/`, `fs/io/`, `storage/sqlite/`, `artifact_redaction/`, `redaction/`), plugin host code now in `orbit-runtime`, the R2 test retired in favour of the `self_reported_actor` type's module doc, and R9's state-directory check now in `orbit-cmd`. No rule changed. ORB-24166.
 - **Editorial (2026-09-26, version unchanged):** split into a directory. `STD-05.md` keeps the rules, *Applies to* and *Deviations*; *Why*, *Machine checks*, *Exemplars* and this changelog moved to `why.md`, `checks.md`, `exemplars.md` and `CHANGELOG.md`. No rule changed.
@@ -11,3 +12,4 @@ Version history of [STD-05](STD-05.md). Adopting repos pin the `version:` in its
 - **Editorial (2026-11-28, version unchanged):** the R10, R13, R15 and R20 exemplars and rationale cite Orbit's `docs/principles/positioning.md` and `docs/principles/data-handling.md`, where `docs/POSITIONING.md` and `docs/DATA_HANDLING.md` moved (ORB-29310). Headings unchanged. No rule changed (ORB-29317).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
 - **Editorial (2026-11-29, version unchanged):** the R10, R13, R15 and R20 rationale and exemplars cite Orbit's renumbered principles pages, `docs/principles/01-positioning.md` and `02-data-handling.md` (orbit#12149).
+- **Editorial (2026-12-09, version unchanged):** the R24 exemplar cites Orbit's `check-dashboard-vendor.py` at its folder since orbit#13718 (7b5cdf5dcd). No rule changed (ORB-34370).
