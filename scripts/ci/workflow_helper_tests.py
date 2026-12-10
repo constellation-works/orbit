@@ -197,6 +197,27 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertEqual(helper_revision_errors(yaml.safe_load(path.read_text())), [])
 
+    def test_macos_uv_installer_uses_the_trusted_workflow_helper(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-macos.yml").read_text())
+        steps = workflow["jobs"]["macos-sandbox"]["steps"]
+        helper_index = next((index for index, step in enumerate(steps)
+                             if step.get("with", {}).get("path") == ".orbit/tmp/workflow-ci"), None)
+        install_index = next((index for index, step in enumerate(steps)
+                              if step.get("name") == "Install uv"), None)
+        self.assertIsNotNone(helper_index, "macOS job checks out the trusted helper")
+        self.assertIsNotNone(install_index, "macOS job installs the pinned uv archive")
+        self.assertLess(helper_index, install_index, "the helper checkout precedes its first use")
+
+        checkout = steps[helper_index]
+        self.assertEqual(checkout.get("with", {}).get("ref"), WORKFLOW_REF)
+        self.assertIn("/scripts/ci/ci-download-verified.sh",
+                      checkout.get("with", {}).get("sparse-checkout", "").splitlines())
+        command = steps[install_index].get("run", "")
+        self.assertIn(".orbit/tmp/workflow-ci/scripts/ci/ci-download-verified.sh", command)
+        self.assertIn("$UV_MACOS_ARM64_SHA256", command)
+        self.assertIn("${UV_VERSION}", command)
+        self.assertNotIn("curl ", command)
+
     def test_guard_rejects_candidate_calls_wrong_revision_and_late_checkout(self):
         # Mutate parsed workflows, then execute the same ownership guard used
         # above. Each current call must be protected, not just the wait helper.
