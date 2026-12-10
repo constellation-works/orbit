@@ -69,8 +69,8 @@ A refused step escalates with comment `<step> refused: <why>`.
 The backstop tick also runs a deterministic, agent-free recheck. It settles a
 blocked task whose pull request merged outside Orbit (task follows the merge to
 `done`), whose failing required checks were recorded as inherited from the base
-and now pass (back to `backlog`), or whose infrastructure block cleared, and
-records why in a `blocked_task_rechecked` history entry.
+and now pass (back to `backlog`), whose infrastructure block cleared, or whose delivery automation attempt was
+superseded by a retry or settled receipt (archived), and records why in a `blocked_task_rechecked` history entry.
 
 What that leaves, final recovery escalates or decides:
 

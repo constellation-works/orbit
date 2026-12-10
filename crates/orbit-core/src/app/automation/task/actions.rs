@@ -545,6 +545,89 @@ pub(crate) fn has_open_delivery_batch_attempt(
     Ok(found.is_break())
 }
 
+/// Find an earlier attempt replaced by the active retry or an accepted receipt.
+pub(crate) fn superseded_delivery_attempt(
+    runtime: &Stored,
+    task_id: &str,
+) -> Result<Option<String>, OrbitError> {
+    let Some(machine) = runtime.automation_machine_identity() else {
+        return Ok(None);
+    };
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
+    let store = runtime.sqlite_store()?;
+    let tasks = runtime.stores().tasks();
+    let result = crate::app::automation::for_each_workspace_consumer_state(
+        &prefix,
+        |after, limit| {
+            store
+                .read()
+                .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
+        },
+        |state| &state.consumer,
+        |state| {
+            if let Some(active) = &state.active {
+                // The current action must remain available for recovery, even if
+                // an older receipt exists for the same batch.
+                if active.action_id.as_deref() == Some(task_id) {
+                    return Ok(ControlFlow::Continue(()));
+                }
+                for prev in 1..active.attempt {
+                    if tasks
+                        .automation_task_for_key(&attempt_action_key(&active.batch.id, prev))?
+                        .is_some_and(|task| task.id == task_id)
+                    {
+                        return Ok(ControlFlow::Break(format!(
+                            "consumer {} batch {} attempt {prev} was superseded by attempt {}",
+                            state.consumer, active.batch.id, active.attempt
+                        )));
+                    }
+                }
+            }
+            let mut cursor: Option<(String, String)> = None;
+            loop {
+                let receipts = store.read().and_then(|snapshot| {
+                    snapshot.automation().receipts_page(
+                        &state.consumer,
+                        cursor
+                            .as_ref()
+                            .map(|(at, batch)| (at.as_str(), batch.as_str())),
+                        RECEIPT_LIMIT,
+                    )
+                })?;
+                if receipts.is_empty() {
+                    break;
+                }
+                for receipt in receipts {
+                    cursor = Some((receipt.accepted_at.to_rfc3339(), receipt.batch_id.clone()));
+                    if receipt.action_id == task_id {
+                        continue;
+                    }
+                    for prev in 1.. {
+                        let Some(task) = tasks.automation_task_for_key(&attempt_action_key(
+                            &receipt.batch_id,
+                            prev,
+                        ))?
+                        else {
+                            break;
+                        };
+                        if task.id == receipt.action_id {
+                            break;
+                        }
+                        if task.id == task_id {
+                            return Ok(ControlFlow::Break(format!(
+                                "consumer {} batch {} attempt {prev} was superseded by settled receipt for {}",
+                                state.consumer, receipt.batch_id, receipt.action_id
+                            )));
+                        }
+                    }
+                }
+            }
+            Ok(ControlFlow::Continue(()))
+        },
+    )?;
+    Ok(result.break_value())
+}
+
 /// Whether `run_id` is the local Orbit run that owns `task` as `evidence_owner`
 /// authenticates it: `task.job_run_id` names `run_id`, the run is local to this
 /// store, and its recorded input names `task.id`.

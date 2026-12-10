@@ -166,6 +166,8 @@ pub(crate) use baseline_repair::BASELINE_RED_REPAIR_TAG;
 pub(crate) use block_cause::{
     Anchor, BlockCause, SettledFailure, actor_kind, classify_block, entry_marks_run,
 };
+#[cfg(not(feature = "test-support"))]
+pub(crate) use blocked_recovery::run_blocked_task_recovery_tick;
 pub(crate) use blocked_recovery::steps::{
     apply as apply_blocked_recovery_step, prepare as prepare_blocked_recovery_step,
 };
@@ -175,8 +177,8 @@ pub(crate) use blocked_recovery::{
     LegacyBlockedTriageRecord, NextStepPress, TriageCandidacy, TriageTarget, block_json,
     blocked_task_recovery_disabled_reason, blocked_triage_view, create_recovery_checkout,
     decode_blocked_task_triaged, is_legacy_triage_requeue_binding, next_step_card,
-    recovery_checkout_path, remove_recovery_checkout, run_blocked_task_recovery_tick,
-    run_next_step, triage_candidacy, why_stuck_next_steps,
+    recovery_checkout_path, remove_recovery_checkout, run_next_step, triage_candidacy,
+    why_stuck_next_steps,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use blocked_recovery::{
@@ -560,7 +562,7 @@ pub use add::{TaskAddOptions, add_task, add_task_with_options, validate_required
 pub use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
     RecheckKind, blocked_next_step, blocked_recovery_view, blocked_recovery_views,
-    recheck_blocked_tasks,
+    recheck_blocked_tasks, run_blocked_task_recovery_tick,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
