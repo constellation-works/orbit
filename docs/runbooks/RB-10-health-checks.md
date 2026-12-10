@@ -467,7 +467,7 @@ Modified managed files and user-authored files stay untouched. Modified copies o
 
 - Duplicate activity names within one catalog root warn with both paths (rename or remove one). Same-name overrides across precedence roots remain legal, and retired schemaVersion 1 files are skipped.
 - A schemaVersion 2 `agent_loop` declaring `spec.backend: http` or `spec.backend: auto` warns with the file, rejected field and parse error. Remove the obsolete key manually and rerun `orbit doctor`.
-- Configured catalog roots may be symlinks, while symlinks and special files *below* a root are reported without being followed or read (replace links with regular files). Unreadable directories or entries report their path and I/O error; absent catalog directories are optional.
+- Configured catalog roots may be symlinks. Below a root, doctor reports linked directories and linked `.yaml`/`.yml` entries without following or reading them, and reports special `.yaml`/`.yml` entries without reading them. Other non-YAML file links and special entries are skipped. Unreadable directories or entries report their path and I/O error; absent catalog directories are optional.
 
 <a id="release-leaked-automation-attempt-pins"></a>
 
