@@ -21,7 +21,7 @@ operational and contributor procedures, feature designs, and incident reviews.
 | Guide | Purpose |
 | --- | --- |
 | [Orbit configuration](./config/README.md) | Reference for Orbit's runtime configuration and environment variables. |
-| [Development Reference](./DEVELOPMENT.md) | Orbit development reference: validation, tests, docs index, MSRV, supply chain, vendored JS |
+| [Developing Orbit](./DEVELOPMENT.md) | Guide to developing Orbit, with one row per development reference page. |
 
 ### Principles
 
