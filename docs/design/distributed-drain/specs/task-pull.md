@@ -128,8 +128,8 @@ the first fungible task while opus-assigned and `os:macos` tasks queued.
   own live row as its capability. Without that row the order is canonical. Owner-local crew
   eligibility is unchanged.
 - **Policy.** Exclusivity reaches across the band, the order above. Since [ORB-22808] the
-  reach is fixed: the former `workflow.admission_affinity` key (`priority`, `off`) is ignored
-  with a deprecation warning.
+  reach is fixed: the former `workflow.admission_affinity` key (`priority`, `off`) is an
+  ordinary unknown setting.
 - **Explainability.** An admitted receipt records `affinity`: the task's class (`exclusive`,
   `shared` or `fungible`, every live executor eligible), its eligible-executor count, the reach
   in force and the census machine ids it was ordered against. A same-request replay returns the

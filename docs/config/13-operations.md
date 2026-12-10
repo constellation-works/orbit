@@ -40,7 +40,7 @@ The blob-reference scan stops at each table's initial maximum rowid, while
 pending markers and the 24-hour blob grace protect concurrent publications. Freed database pages remain
 available for reuse; retention does not run `VACUUM`.
 
-Several housekeeping bounds are fixed [ORB-22808]; their former keys are [deprecated](15-validation.md#validation-and-errors):
+Several housekeeping bounds are fixed [ORB-22808]; their former keys are now ordinary unknown settings ([validation and errors](15-validation.md#validation-and-errors)):
 
 - **CI failure suppression.** A CI sweep finding archived or rejected without `covered_by` suppresses recurrences of its evidenced cause for 6 hours from that status event. A recurrence whose retained diagnostic differs files again. One whose cause cannot be established stays held: within the window for a plain archive, and with no expiry under a cover. An explicit task or GitHub PR cover holds that cause while open, or until its landed commit is observed in the failing checkout; if it fails to hold, later completed repairs still own duplicates or defer older failures until their landing is tested. (`ci_failure.operator_suppression_hours`)
 - **Automation stalls.** A delivery-automation consumer that sits on a stuck deferral (`history_diverged`, `repository_changed`, `provider_identity_missing`, `state_missing`) for 60 minutes logs a warning and files one deduped friction. Transient backpressure never escalates. See [auto-tasks](../../plugin/skills/orbit-setup/references/auto-tasks-authoring.md). (`automation.stall_window_minutes`)
@@ -74,7 +74,7 @@ Fleet notices have no settings [ORB-22808]. Their limits are fixed:
 - **Retention.** Closed and expired notices stay listable for 30 days, then are purged.
 - **Agents and briefs.** Managed agents always may post and close their own notices through their bound task. An opted-in activity's prompt quotes at most 5 open notices (warn notices and residents' status lines are excluded), each body cut to 600 characters; a notice read that takes over 2000 ms gives an `unavailable` brief instead of delaying dispatch.
 
-The former `notice.*` keys are deprecated and ignored ([validation and errors](15-validation.md#validation-and-errors) lists them).
+The former `notice.*` keys are now ordinary unknown settings: a `[notice]` table warns as unknown and has no effect ([validation and errors](15-validation.md#validation-and-errors)).
 
 ### GitHub run-log cache — fixed limits
 
@@ -91,7 +91,7 @@ The former `notice.*` keys are deprecated and ignored ([validation and errors](1
 
 ### `[security_alert_sweep]` — security finding severity
 
-`dependabot_alert_sweep_pipeline` files Dependabot and Code scanning findings of `moderate` severity and above. Secret scanning findings are always filed. The floor is fixed [ORB-22808]; `security_alert_sweep.min_severity` is [deprecated](15-validation.md#validation-and-errors).
+`dependabot_alert_sweep_pipeline` files Dependabot and Code scanning findings of `moderate` severity and above. Secret scanning findings are always filed. The floor is fixed [ORB-22808]; `security_alert_sweep.min_severity` is now an ordinary unknown setting ([validation and errors](15-validation.md#validation-and-errors)).
 
 A run's `min_severity` input (`low`, `moderate`, `high` or `critical`) overrides the floor: `orbit run job dependabot_alert_sweep_pipeline --input min_severity=critical` overrides one run. The file step records `min_severity`, `min_severity_source` (`input` or `built-in`; runs recorded before the floor was fixed may name `workspace` or `global`) and `excluded_below_min_severity`; `orbit run show <RUN_ID>` summarizes the filed count, floor and source, and excluded alert count and numbers, even when the sweep succeeded.
 

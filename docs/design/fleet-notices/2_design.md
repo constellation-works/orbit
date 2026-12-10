@@ -135,7 +135,7 @@ Delivery is specified in [notice-delivery](./specs/notice-delivery.md). The desi
 ## 6. Configuration
 
 None. Every limit is a fixed constant in `app/notice/limit.rs`; the former `[notice]`
-keys were removed [ORB-22808] and load with a deprecation warning until 2026-12-08:
+keys were removed [ORB-22808]; until 2026-12-08 they loaded with a deprecation warning, and now they are ordinary unknown settings:
 
 | Former key | Fixed value | Meaning |
 |---|---|---|

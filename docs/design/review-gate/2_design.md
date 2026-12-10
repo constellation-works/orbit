@@ -592,8 +592,8 @@ settlement blocks the task on the owner.
 > off, was never enabled, and was removed on 2026-11-08. No candidate is
 > selected by risk or path; review before landing with `review.timing =
 > "before_landing"` or `review.before_landing_hosts`. The four
-> `review.selective_before_landing.*` keys load with a deprecation warning and
-> are ignored until 2026-12-08. The wire and persisted fields stay as ignored
+> `review.selective_before_landing.*` keys were deprecated and ignored until
+> 2026-12-08 and are now ordinary unknown settings. The wire and persisted fields stay as ignored
 > legacy fields that are never produced: `ReviewAdmission.selective_before_landing`,
 > `HandoffReview.selective_receipt`, the gate certificates' `selective_receipt`,
 > and the executor's `selective_review` capability (always `false`). The

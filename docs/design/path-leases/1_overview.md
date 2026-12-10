@@ -20,8 +20,7 @@ related_artifacts: []
 # Path Leases — Overview
 
 > **Surfaces withdrawn [ORB-22808] 2026-11-08: config keys, CLI and MCP tools removed;
-> machinery retained, unreachable.** The 27 `lease.*` keys load with a deprecation warning and no
-> effect, `orbit lease` and the `orbit.lease.*` tools are gone, and every runtime holds a fixed,
+> machinery retained, unreachable.** The 27 `lease.*` keys were deprecated, with no effect, until 2026-12-08 and are now ordinary unknown settings. `orbit lease` and the `orbit.lease.*` tools are gone, and every runtime holds a fixed,
 > disabled lease policy. The store, queue, notices, REST routes, intake socket, listener and
 > `orbit-auth` remain, exercised by their tests through a test-only policy seam. The rest of this
 > document describes the design as shipped before the withdrawal.

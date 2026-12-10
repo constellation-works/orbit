@@ -146,8 +146,8 @@ consecutive passes, an `enforce` drain files one friction naming the head, its p
 key, the miss and the baseline, and `orbit run show` and `orbit run readiness` print a
 `Stuck head:` line while it remains in the current live pass. Retained forecasts do not show this
 present-tense line. Admission is unchanged. `admit_memory_percent`, `profile_window`,
-`horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes` are
-[deprecated](15-validation.md#validation-and-errors).
+`horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes` are now ordinary unknown settings
+([validation and errors](15-validation.md#validation-and-errors)).
 
 **Observing admission.** `orbit run show <drain>` renders an `Admission:`
 line from `pipeline_state.drain_last_pass.admission_forecast`: skipped
