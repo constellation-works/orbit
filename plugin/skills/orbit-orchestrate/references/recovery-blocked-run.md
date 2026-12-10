@@ -1,5 +1,9 @@
 # Diagnose a blocked run before retrying
 
+## Contents
+
+- [Diagnose failed runs before retrying](#diagnose-failed-runs-before-retrying)
+
 ## Diagnose failed runs before retrying
 
 ```bash
@@ -53,6 +57,13 @@ An authenticated failure-handoff publication (or none on record) returns to
 `backlog`, recording the requeue's preservation when there is one to resume; an
 update with `--discard-candidate` still discards the candidate and closes its pull
 requests so the next run implements fresh.
+
+When a blocked task's failure-handoff pull request is green (for example after a
+transient failure such as `upgrade_pending`), requeue the task
+(`orbit task requeue <task-id>`, or `orbit.task.recover` action `requeue`, which a
+resident cycle reaches under its `dispatch` right) rather than calling
+`resume_delivery`: requeue preserves and adopts the failure-handoff candidate and
+pull request so the next run delivers it without re-implementing.
 
 When the finished candidate has a failure-handoff pull request, the operator can
 choose **Approve and land** on its block decision, or run

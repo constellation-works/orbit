@@ -623,5 +623,10 @@
     "identifier": "validate_application_operation",
     "doc": "docs/design/_archived/application-approvals/2_design.md",
     "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "published_candidate",
+    "doc": "docs/runbooks/RB-18-stuck-job-runs.md",
+    "reason": "Names the task-detail JSON field `published_candidate`, not the removed private helper in requeue_route.rs."
   }
 ]
