@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use super::candidate::Candidate;
 use super::candidate::{
-    delivers_candidate, landing_checks_required, recorded_pull_requests, settlement_authors,
-    settlement_candidate,
+    SettlementStage, delivers_candidate, landing_checks_required, recorded_pull_requests,
+    settlement_authors, settlement_candidate,
 };
 use super::entry::settle_externally_merged_task_as;
 use super::model::{HeadObservedEvidence, LandedPullRequest};
@@ -198,8 +198,14 @@ pub fn land_task_pull_request(
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     // A partial owed to the required checks or the merge does not refuse:
     // this call checks both before it settles.
-    let candidate = settlement_candidate(rt, task, &carried, &[landing_checks_required()])
-        .map_err(|reason| landing_refused(id, reason))?;
+    let candidate = settlement_candidate(
+        rt,
+        task,
+        &carried,
+        &[landing_checks_required()],
+        SettlementStage::PreMerge,
+    )
+    .map_err(|reason| landing_refused(id, reason))?;
     if let Some(handoff) = &candidate.revoked {
         return Err(landing_refused(id, handoff.handoff_landing_refusal()));
     }
@@ -278,6 +284,7 @@ pub(crate) fn preflight_handoff_landing(
         task.clone(),
         &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
         &[],
+        SettlementStage::PreMerge,
     )
     .map_err(|reason| landing_refused(&task.id, reason))?;
     if candidate.revoked.is_some() {

@@ -4,7 +4,8 @@ use orbit_types::workflow::ObservedEvidence;
 use std::cell::OnceCell;
 
 use super::candidate::{
-    delivery_merge, delivery_target_branch, settlement_candidate, settlement_candidate_with_claims,
+    SettlementStage, delivery_merge, delivery_target_branch, settlement_candidate,
+    settlement_candidate_with_claims,
 };
 use super::model::{
     BacklogDelivery, ExternalMergeSettlement, LandedPullRequest, SETTLEABLE_STATUSES,
@@ -29,9 +30,14 @@ pub fn settle_externally_merged_tasks(
     let mut claims_cache = None;
     for status in SETTLEABLE_STATUSES {
         for task in settleable_tasks(rt.stored(), status)? {
-            if let Ok(candidate) =
-                settlement_candidate_with_claims(rt, task, &carried, &[], &mut claims_cache)
-            {
+            if let Ok(candidate) = settlement_candidate_with_claims(
+                rt,
+                task,
+                &carried,
+                &[],
+                SettlementStage::PostMerge,
+                &mut claims_cache,
+            ) {
                 candidates.push(candidate);
             }
         }
@@ -94,8 +100,9 @@ pub(crate) fn settle_externally_merged_task_as(
         .iter()
         .map(|bound| bound.evidence().clone())
         .collect();
-    let candidate = settlement_candidate(rt, task, &carried, &anticipated)
-        .map_err(|reason| refusal::refused(id, &reason))?;
+    let candidate =
+        settlement_candidate(rt, task, &carried, &anticipated, SettlementStage::PostMerge)
+            .map_err(|reason| refusal::refused(id, &reason))?;
 
     let repo_root = rt.paths().repo_root.clone();
     let forge = rt.task_pr_forge();

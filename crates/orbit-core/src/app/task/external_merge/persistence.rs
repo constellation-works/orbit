@@ -8,8 +8,8 @@ use orbit_types::workflow::{ObservedEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVE
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
 use super::candidate::{
-    delivery_target_branch, merged_evidence, proven_while_held, recorded_pre_merge,
-    settlement_candidate, settlement_hold, settlement_met,
+    SettlementStage, delivery_target_branch, merged_evidence, proven_while_held,
+    recorded_pre_merge, settlement_candidate, settlement_hold, settlement_met,
 };
 use super::handoff::external_handoff_settlement_context;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
@@ -253,6 +253,7 @@ pub(super) fn write_external_merge_settlement_as(
                 task.clone(),
                 &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
                 &matching_pre_merge,
+                SettlementStage::PostMerge,
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {
