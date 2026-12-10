@@ -513,6 +513,16 @@ requirement, so the hold waits for an operator's attachment above. A reviewer
 therefore runs every command it can run itself and names a `hosted_ci` or
 `native_os` check only when the command truly needs that route.
 
+One exception covers an owner's before-landing review. Its only gaps may be
+`hosted_ci` jobs that are required checks of the pull request, still pending
+or passed on the reviewed head. Settlement then owes them to those checks
+instead of stopping. The review settles as an accept, and the certificate
+names each one in `owner_owed_evidence`. Landing merges that head once every
+required check has passed. A failed one records `required_checks_failed`.
+There is no second review and no rebase. Do not requeue such a task while its
+checks are still running
+([review gate §3.2](../design/review-gate/2_design.md#32-before-landing-review-of-the-open-pr-orb-14849)).
+
 The reviewer's no-Git-write rule protects the real candidate: its index, refs,
 branches, remotes and Git metadata. A repository test or guard script that
 initialises and commits in its own throwaway Git repository under the

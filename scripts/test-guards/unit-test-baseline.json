@@ -266,6 +266,7 @@
         "app/plugin/tests/skills.rs::disabling_preserves_links_that_resolve_outside_the_namespace",
         "app/review/gate/tests/admit.rs::before_pr_is_captured_at_submission_and_an_in_flight_run_keeps_it",
         "app/review/gate/tests/judgement.rs::system_writes_cannot_borrow_the_operator_for_history",
+        "app/review/gate/tests/required_check.rs::a_hosted_ci_requirement_names_only_the_whole_check",
         "app/review/tests/scenario_row.rs::unclosed_attribute_at_target_end_does_not_panic_and_earlier_declarations_still_index",
         "app/routine/tests/materialize.rs::confined_writer_preserves_the_previous_file_when_staging_write_fails",
         "app/routine/tests/materialize.rs::confined_writer_refuses_links",
