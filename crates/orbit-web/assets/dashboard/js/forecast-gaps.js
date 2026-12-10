@@ -7,7 +7,7 @@ import {
 } from './forecast-shared.js';
 import { pinnedInfoHint } from './common.js';
 import {
-  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastSubsetReason, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
+  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastSubsetReason, forecastUnavailableInfo, formatForecastHours, formatForecastRange, formatForecastTokens, formatForecastUsd,
   hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,
   regressionGapReasonPhrase, regressionHistoryIsAbsent,
 } from './forecast-summary.js';
@@ -223,9 +223,9 @@ function withheldTotalsSentence(forecast) {
     const why = forecastSubsetReason(forecast, forecastView.payload.coverage);
     const lead = `Full totals are withheld: ${why.exclusion}.`;
     const figures = [
-      quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastQuantileRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
-      quantilePair(subset.usd) ? `cost ${formatForecastQuantileRange(subset.usd, formatForecastUsd)}` : null,
-      quantilePair(subset.tokens) ? `tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)}` : null,
+      quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
+      quantilePair(subset.usd) ? `cost ${formatForecastRange(subset.usd, formatForecastUsd)}` : null,
+      quantilePair(subset.tokens) ? `tokens ${formatForecastRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
     if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
     const subsetFigures = `The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;

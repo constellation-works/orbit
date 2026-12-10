@@ -33,7 +33,7 @@ import {
 } from './forecast-shared.js';
 import {
   UNREPORTED_FORECAST_REASON, forecastDrainReason, forecastMetricReason, forecastSubsetReason, schedulableSubsetFigures, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
-  formatForecastQuantileRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
+  formatForecastQuantileRange, formatForecastRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
   fmtShare, forecastCount, hasHorizonCensoringEvidence, num, quantilePair, recordedPoolsContainGaps,
   regressionGapBecause, regressionHistoryIsAbsent, forecastDrainScope, backlogForecastPath,
 } from './forecast-summary.js';
@@ -620,14 +620,6 @@ function arrivalsApprovedLine(scenario) {
   return `If proposed work is also approved${basis}: drain ${formatForecastQuantileRange(figures.time_to_drain_hours, formatForecastHours)}, cost ${formatForecastQuantileRange(figures.usd, formatForecastUsd)}, tokens ${formatForecastQuantileRange(figures.tokens, formatForecastTokens)}.`;
 }
 
-// One p50 – p90 range; a percentile the response left out reads "unknown".
-function rangeText(quantiles, fmt) {
-  const p50 = num(quantiles?.p50);
-  const p90 = num(quantiles?.p90);
-  if (p50 == null && p90 == null) return null;
-  return `${p50 == null ? "unknown" : fmt(p50)} – ${p90 == null ? "unknown" : fmt(p90)}`;
-}
-
 function totalTile(label, value, lines, className) {
   return el("div", {
     class: `stat-tile ${className}`,
@@ -644,7 +636,7 @@ function totalTile(label, value, lines, className) {
 }
 
 function tileValue(quantiles, fmt, missing) {
-  const text = rangeText(quantiles, fmt);
+  const text = formatForecastRange(quantiles, fmt);
   return { text: text ?? missing, known: text != null };
 }
 
@@ -654,8 +646,8 @@ function adjustedTiles(scenario) {
   const { source } = scenario;
   const inputs = view.payload.inputs || {};
   // Parallelism is averaged over the drain: with no drain estimate it measures nothing.
-  const parallelism = quantilePair(source.time_to_drain_hours) ? rangeText(source.effective_parallelism, fmtParallelism) : null;
-  const criticalPath = rangeText(source.critical_path_hours, formatForecastHours);
+  const parallelism = quantilePair(source.time_to_drain_hours) ? formatForecastRange(source.effective_parallelism, fmtParallelism) : null;
+  const criticalPath = formatForecastRange(source.critical_path_hours, formatForecastHours);
   return [
     totalTile("Time to drain", tileValue(source.time_to_drain_hours, formatForecastHours, "Unknown"), [
       forecastDrainReason(scenario, source.time_to_drain_hours),
@@ -734,18 +726,24 @@ function proposedWarning(info, hasBaseline) {
 // Unforecastable dependencies withhold the full totals; the schedulable
 // subset is what the simulation could still drain. A draw that omitted
 // regression follow-up keeps those figures only on the pre-regression
-// baseline, and they are labelled as that baseline. When the subset has no
-// figures the line says why, in the words the totals tiles use.
+// baseline, and they are labelled as that baseline. Only the metrics with a
+// figure are listed; a missing one, or a missing drain p90, is explained in the
+// words the totals tiles use, never as a dash.
 function subsetNote(forecast) {
   const picked = schedulableSubsetFigures(forecast);
   if (!picked) return null;
   const { subset, fromBaseline } = picked;
   const why = forecastSubsetReason(forecast, view.payload.coverage);
-  const figures = `drain ${formatForecastQuantileRange(subset.time_to_drain_hours, formatForecastHours)}, cost ${formatForecastQuantileRange(subset.usd, formatForecastUsd)}, tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)} (p50 – p90).`;
+  const shown = [
+    quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
+    quantilePair(subset.usd) ? `cost ${formatForecastRange(subset.usd, formatForecastUsd)}` : null,
+    quantilePair(subset.tokens) ? `tokens ${formatForecastRange(subset.tokens, formatForecastTokens)}` : null,
+  ].filter(Boolean);
+  const figures = shown.length ? `${shown.join(", ")} (p50 – p90).` : "";
   const detail = [
-    fromBaseline
+    figures && (fromBaseline
       ? `Pre-regression baseline, which excludes regression follow-up work: the other ${subset.tasks} of ${subset.of}: ${figures}`
-      : `The other ${subset.tasks} of ${subset.of}: ${figures}`,
+      : `The other ${subset.tasks} of ${subset.of}: ${figures}`),
     why.figuresText,
   ].filter(Boolean).join(" ");
   const lead = `No full total: ${why.exclusion}. `;
