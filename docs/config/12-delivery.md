@@ -72,11 +72,11 @@ Every message Orbit writes comes from one composer and follows one standard. Tha
 **Trailers.** Exactly one trailer block ends the message, after one blank line. It holds only these keys, in this order, each key once per value:
 
 1. `Orbit-Task` (one per task)
-2. `Fixes`, `Regression-From`, `Regression` (a fix with a classified `regression_from` relation; `conventions.regression_trailers` turns them off)
+2. `Fixes`, `Regression-From`, `Regression` (a fix with a classified `regression_from` relation; always written: `commit.regression_trailers` is now an unknown setting)
 3. `Orbit-Review-Attempt`, `Orbit-Review-Crew`, `Orbit-Review-Run`, `Orbit-Review-Step` (reviewer repairs and preserved partial repairs)
 4. `Orbit-Recovery-Run`, `Orbit-Recovery-Step`, `Orbit-Recovery-Activity` (step-recovery commits)
 5. `Orbit-Publication` (task-record publication)
-6. `Orchestrated-By` (`pr.orchestration_trailer`)
+6. `Orchestrated-By` (always written; `commit.orchestrated_by_trailer` and `pr.orchestration_trailer` are now unknown settings)
 7. `Co-authored-by` (one per distinct co-author)
 
 No trailer-shaped paragraph appears in the body, so `git interpret-trailers --parse` reads the whole block.

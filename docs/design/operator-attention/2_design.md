@@ -127,7 +127,7 @@ dashboard reading "the same feed" a later, small step.
 ## 5. Configuration
 
 The bounds below were an `[attention]` table of optional keys. [ORB-22808] fixed each at its
-default; the keys load with a deprecation warning and are ignored until 2026-12-08.
+default; the keys were deprecated and ignored until 2026-12-08 and are now ordinary unknown settings.
 
 | Former key | Fixed value | Meaning |
 |---|---|---|
@@ -140,7 +140,7 @@ default; the keys load with a deprecation warning and are ignored until 2026-12-
 | `fanout_budget_seconds` | `20` | Outer deadline for a cross-host call |
 | `per_workspace_item_cap` | `200` | Items kept per workspace |
 
-The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key loading with a deprecation warning and ignored until 2026-12-08. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
+The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key deprecated and ignored until 2026-12-08; they are now ordinary unknown settings. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
 
 Slice 1 consumed cursor TTL, severity thresholds and item caps from the former settings; slices 2–4 consume the remaining fixed values for runtime, provider and fan-out behaviour.
 

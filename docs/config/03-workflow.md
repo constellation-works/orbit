@@ -423,4 +423,4 @@ their issue corpus through it.
 
 ### Path leases
 
-Path leases are not configurable for now: the `lease.*` keys, `orbit lease` and the `orbit.lease.*` tools were withdrawn, and a `[lease]` table loads with a deprecation warning and no effect ([ORB-22808]; [design](../design/path-leases/1_overview.md)). The lease machinery is retained but stays disabled.
+Path leases are not configurable for now: the `lease.*` keys, `orbit lease` and the `orbit.lease.*` tools were withdrawn, and a `[lease]` table is an ordinary unknown table: it warns as unknown and has no effect ([ORB-22808]; [design](../design/path-leases/1_overview.md)). The lease machinery is retained but stays disabled.
