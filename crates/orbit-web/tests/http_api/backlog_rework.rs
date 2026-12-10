@@ -199,6 +199,23 @@ fn regression_detection_lags_and_unknown_costs_are_not_discarded() {
                     .unwrap()
                     >= 240.0
             );
+            // The lag is reported apart from the backlog's own chain, and the
+            // adjusted totals still include it.
+            let forecast = &delayed["forecast"];
+            let path = forecast["critical_path_hours"]["p50"].as_f64().unwrap();
+            let unfiled = forecast["critical_path_without_filing_hours"]["p50"]
+                .as_f64()
+                .unwrap();
+            assert!(path >= 240.0, "{forecast}");
+            assert!(unfiled < 24.0, "{forecast}");
+            assert!(
+                forecast["wait_hours"]["regression_detection"]["p50"]
+                    .as_f64()
+                    .unwrap()
+                    >= 240.0,
+                "{forecast}"
+            );
+            assert!(path - unfiled >= 240.0 - 1e-6, "{forecast}");
             let outside = risk_forecast(&["file:risky.rs"], Duration::days(100), false);
             // The old origins are outside the risk window, so these tasks use a
             // supported workspace prior, without inventing a UI estimate.
