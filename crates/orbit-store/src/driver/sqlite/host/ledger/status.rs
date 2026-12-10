@@ -13,7 +13,7 @@ use crate::driver::sqlite::host::schema::MIGRATIONS;
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`orbit_common::storage::sqlite::ledger::AppliedMigration`] and the
 /// `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 110;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 111;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).
