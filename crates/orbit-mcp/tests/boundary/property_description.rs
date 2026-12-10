@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_mcp::{McpHost, OrbitToolServer, canonical_mcp_tool_definitions};
 use orbit_types::tool::{
-    McpToolDefinition, McpToolScope, ToolParam, ToolSchema, ToolSessionContext,
+    McpCapability, McpToolDefinition, McpToolScope, ToolParam, ToolSchema, ToolSessionContext,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{ClientConfig, Tool};
@@ -241,6 +241,85 @@ async fn notice_post_schema_declares_title_limit_and_evidence_types() {
 }
 
 #[tokio::test]
+async fn advertised_property_descriptions_stay_within_length_bound() {
+    const MAX_ADVERTISED_PROPERTY_DESCRIPTION_CHARS: usize = 200;
+
+    let tools = list_advertised_tools(Arc::new(Surface)).await;
+    let mut over = Vec::new();
+    let mut checked_targets = std::collections::BTreeSet::new();
+
+    for tool in &tools {
+        let Some(properties) = tool
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for (field, property) in properties {
+            if field == "workspace" {
+                continue;
+            }
+            let Some(description) = property.get("description").and_then(Value::as_str) else {
+                continue;
+            };
+            let len = description.chars().count();
+            if len > MAX_ADVERTISED_PROPERTY_DESCRIPTION_CHARS {
+                over.push(format!(
+                    "{}.{field}: {len} chars > {MAX_ADVERTISED_PROPERTY_DESCRIPTION_CHARS}: {description}",
+                    tool.name
+                ));
+            }
+            if matches!(
+                (tool.name.as_ref(), field.as_str()),
+                ("orbit_task_recover", "action")
+                    | ("orbit_resident_control", "action")
+                    | ("orbit_experiment_create", "primary_metric")
+                    | ("orbit_experiment_update", "primary_metric")
+                    | ("orbit_agents_ci_failures", "class")
+            ) {
+                checked_targets.insert((tool.name.to_string(), field.clone()));
+            }
+        }
+    }
+
+    assert!(
+        over.is_empty(),
+        "advertised MCP field descriptions exceed {MAX_ADVERTISED_PROPERTY_DESCRIPTION_CHARS} chars:\n{}",
+        over.join("\n")
+    );
+    for (tool, field) in [
+        ("orbit_task_recover", "action"),
+        ("orbit_resident_control", "action"),
+        ("orbit_experiment_create", "primary_metric"),
+        ("orbit_experiment_update", "primary_metric"),
+        ("orbit_agents_ci_failures", "class"),
+    ] {
+        assert!(
+            checked_targets.contains(&(tool.to_string(), field.to_string())),
+            "expected {tool}.{field} to be present on the canonical MCP surface"
+        );
+    }
+
+    let expected_primary_metrics: Vec<Value> =
+        orbit_common::governance::experiment::PRIMARY_METRICS
+            .iter()
+            .map(|entry| Value::String(entry.wire_name().to_string()))
+            .collect();
+    for tool_name in ["orbit_experiment_create", "orbit_experiment_update"] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name.as_ref() == tool_name)
+            .unwrap_or_else(|| panic!("{tool_name} must be advertised"));
+        assert_eq!(
+            tool.input_schema["properties"]["primary_metric"]["enum"],
+            Value::Array(expected_primary_metrics.clone()),
+            "{tool_name}.primary_metric must advertise its allowed metrics as a schema enum"
+        );
+    }
+}
+
+#[tokio::test]
 async fn complete_first_sentence_is_not_replaced_by_generic_pointer() {
     let tools = list_advertised_tools(Arc::new(AbbreviationHost)).await;
     let tool = tools
@@ -276,7 +355,11 @@ async fn complete_first_sentence_is_not_replaced_by_generic_pointer() {
 }
 
 async fn list_advertised_tools(host: Arc<dyn McpHost>) -> Vec<Tool> {
-    let server = OrbitToolServer::new(host);
+    let mut context = ToolSessionContext::trusted_local(None, None, None);
+    context
+        .effective_capabilities
+        .insert(McpCapability::Operator);
+    let server = OrbitToolServer::new_with_context(host, context);
     let (client_io, server_io) = duplex(1024 * 1024);
     let task = tokio::spawn(async move {
         server

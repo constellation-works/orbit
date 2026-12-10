@@ -126,6 +126,20 @@ model unknown.
   (`dest_path`, `out`, `output_path` and similar) is refused as an unknown field.
   To save the bytes to a file, use the CLI: `orbit task artifact get <id> <path>
   --out <file>`.
+- `orbit.task.recover` dispatches recovery operations by `action`. Required
+  fields per action (besides `action`, plus `workspace` when unbound or id-less):
+
+  | Action | Required fields |
+  |---|---|
+  | `recover_claim` | `claim_id`, `expected_phase`, `status`, `reason`, `request_key` |
+  | `requeue` | `id`, `reason` |
+  | `resume_delivery` | `id`, `run_id`, `diagnosis` |
+  | `repilot` | `id` |
+  | `retry_handoff` | `handoff_id`, `expected_candidate_commit`, `expected_base_commit`, `expected_latest_attempt`, `expected_latest_state`, `reason`, `request_key` |
+  | `revoke_handoff` | `handoff_id`, `expected_candidate_commit`, `expected_base_commit`, `reason`, `request_key` |
+  | `review_reset` | `id`, `lineage_key`, `reason` |
+  | `reconcile_review` | `mode`, `id` |
+
 - `orbit.task.recover` action `repilot` (`orbit.task.repilot`) explicitly
   requests one new pilot assessment for a `proposed` or `backlog` task (operator
   authority on the owner, or a trusted live resident cycle holding `dispatch`

@@ -146,7 +146,7 @@ or lifted.
 |---|---|---|
 | `pause` | `active` | No new cycle starts |
 | `resume` | `paused` | Firing restored; due on the next tick |
-| `wake` | `active` | Due on the next tick, ignoring the heartbeat |
+| `wake` | `active` | Due on the next tick, ignoring the heartbeat (never the cadence floor) |
 | `takeover` | `active`, `paused` | No cycle fires until `release` |
 | `release` | `taken_over` | Firing restored; due on the next tick |
 | `stop` | any but ended | Mandate ends; assignment moves to `review` once no cycle is live |

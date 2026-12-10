@@ -213,7 +213,7 @@
       },
       {
         "name": "class",
-        "description": "Only failures whose current class is this: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
+        "description": "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -1475,9 +1475,25 @@
       },
       {
         "name": "primary_metric",
-        "description": "The whole-task metric the verdict is read on: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line or lead_time_per_line. cost_per_line and lead_time_per_line divide arm totals by reviewable lines and require a lines_changed guardrail. Step-local metrics are exploratory and may be used as guardrails.",
+        "description": "Whole-task verdict metric (rules: Orbit skill `references/tool-surface-registry.md`). `cost_per_line` and `lead_time_per_line` divide arm totals by reviewable lines and require a `lines_changed` guardrail. Step-local metrics are exploratory and may be used as guardrails.",
         "param_type": "string",
-        "required": false
+        "required": false,
+        "enum": [
+          "total_tokens",
+          "cost_usd",
+          "lead_time",
+          "first_pass_acceptance",
+          "review_repairs",
+          "step_recoveries",
+          "final_recoveries",
+          "failed_checks",
+          "merge_conflicts",
+          "delivery_done_rate",
+          "escaped_regressions",
+          "lines_changed",
+          "cost_per_line",
+          "lead_time_per_line"
+        ]
       },
       {
         "name": "guardrails",
@@ -1724,9 +1740,25 @@
       },
       {
         "name": "primary_metric",
-        "description": "The whole-task metric the verdict is read on: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line or lead_time_per_line. cost_per_line and lead_time_per_line divide arm totals by reviewable lines and require a lines_changed guardrail. Step-local metrics are exploratory and may be used as guardrails.",
+        "description": "Whole-task verdict metric (rules: Orbit skill `references/tool-surface-registry.md`). `cost_per_line` and `lead_time_per_line` divide arm totals by reviewable lines and require a `lines_changed` guardrail. Step-local metrics are exploratory and may be used as guardrails.",
         "param_type": "string",
-        "required": false
+        "required": false,
+        "enum": [
+          "total_tokens",
+          "cost_usd",
+          "lead_time",
+          "first_pass_acceptance",
+          "review_repairs",
+          "step_recoveries",
+          "final_recoveries",
+          "failed_checks",
+          "merge_conflicts",
+          "delivery_done_rate",
+          "escaped_regressions",
+          "lines_changed",
+          "cost_per_line",
+          "lead_time_per_line"
+        ]
       },
       {
         "name": "guardrails",
@@ -2250,7 +2282,7 @@
   },
   {
     "name": "orbit.resident.control",
-    "description": "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and resume also accept configured seat names. Empty-seat pause or resume saves its reason on the seat and returns seat with task_id null.",
+    "description": "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and resume also accept configured seat names. Empty-seat pause or resume saves its reason on the seat and returns seat with task_id null. State rules: installed Orbit skill `references/manager-oversight.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2264,7 +2296,7 @@
       },
       {
         "name": "action",
-        "description": "pause (active mandate to paused, or pause a configured seat so no next shift opens), resume (paused mandate to active, or resume a paused or stopped seat), stop (ends the mandate: no new cycle, then the assignment moves to review; that seat stays empty until resume names the seat), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active). Stop, wake, takeover and release take a mandate task, not a seat name.",
+        "description": "Mandate or seat control action (state rules: Orbit skill `references/manager-oversight.md`).",
         "param_type": "string",
         "required": true,
         "enum": [
@@ -3416,7 +3448,7 @@
   },
   {
     "name": "orbit.task.recover",
-    "description": "Recovery for stuck claims, blocked deliveries, handoffs and reviews.",
+    "description": "Recovery for stuck claims, blocked deliveries, handoffs and reviews. Action fields: installed Orbit skill `references/tool-surface-registry-drain.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
