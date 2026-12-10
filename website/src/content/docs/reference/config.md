@@ -555,8 +555,10 @@ pool, then `default_crew`.
 
 Orbit draws at creation, and again when the crew is cleared, the complexity
 changes, or a tag or context-file edit moves the task to another type. A
-provider hold or usage limit redraws from the pool's other members, then the
-complexity pool, then `default_crew`.
+provider failure hold redraws from the pool's other members, then the complexity
+pool, then `default_crew`. A provider usage limit redraws from the pool's other
+unlimited members, then the complexity pool; with every member limited, the task
+waits and never falls through to `default_crew`.
 
 The load refuses an undefined type, an unknown tier, an empty pool, an unknown
 or disabled crew and a zero weight. A workspace pool replaces only the same

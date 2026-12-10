@@ -237,8 +237,13 @@ Admission keeps a `type:` crew while the task still has that type and tier, and 
 is still an enabled, positive-weight member. Otherwise the task draws from the pool it
 now routes to.
 
-When a usage limit or a failure hold covers the crew, admission draws from the pool's
-other members, then the complexity pool, then `default_crew`.
+When a failure hold covers the crew, admission draws from the pool's other members, then
+the complexity pool, then `default_crew`.
+
+When a usage limit covers the crew, admission draws from the pool's other unlimited
+members, then the complexity pool. With every member limited, the task waits. Filtering
+never falls through to `workflow.default_crew`, which is usually the most expensive crew
+and often on the same provider.
 
 A claimed leaf on a follower keeps the owner's type-pool crew. The exception is a
 verified Muse model refusal for that crew on the follower. The follower then draws from
