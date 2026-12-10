@@ -1,12 +1,11 @@
 ---
 title: Use the dashboard
 description: "Open the Orbit dashboard locally or over SSH, pick a workspace, act on tasks and runs, read delivery analytics, run a delivery window, and edit settings."
+reader: Orbit operators and workspace users
+question: "How do I open and get around the Orbit dashboard?"
 ---
 
-Use the Orbit dashboard to approve and ship tasks, run a delivery window,
-read a failed run, and change settings from a browser. It serves one host,
-has no login, and binds to loopback only. To use another machine's dashboard,
-tunnel to it over SSH or switch to a registered host with the host picker.
+Run `orbit web serve` to open the Orbit dashboard in your browser and inspect tasks, drains, runs, analytics, automation, fleet hosts, and settings. It serves one host at a time on loopback with no login screen. To reach another machine, connect over SSH or switch to a registered host with the host picker.
 
 ![The Tasks view: status filters and task cards with Approve, View run and Ship, the Tasks dock beside them, and host load, memory and disk readings in the rail foot.](../../../assets/dashboard/dashboard-tasks.png)
 
@@ -25,32 +24,26 @@ tunnel to it over SSH or switch to a registered host with the host picker.
 orbit web serve
 ```
 
-This serves every workspace in the Orbit registry at `http://127.0.0.1:7878`
-and tries to open a browser.
+This serves every workspace in the Orbit registry at `http://127.0.0.1:7878` and tries to open a browser.
 
 | Option | Effect |
 |---|---|
 | `--no-open` | Do not open a browser. |
 | `--port <N>` | Serve on another port. |
-| `--workspace <SELECTOR>` | Set the server's workspace hint by registered name, `ws_*` ID, or checkout path. An unmatched selector clears the hint. See [Workspace scope](#workspace-scope) for what the browser opens. |
+| `--workspace <SELECTOR>` | Set the server's workspace hint by registered name, `ws_*` ID, or checkout path. An unmatched selector clears the hint. See [Workspace scope](#workspace-scope). |
 | `--operator` | Grant operator capability, which most write controls need. Nothing else grants it. See [Authorization](/how-to/dashboard/access/#authorization). |
 | `orbit --root <DIR> web serve` | Serve the workspaces in `<DIR>/workspaces.json` instead of `~/.orbit/workspaces.json`. |
 
-The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach
-another machine, use `orbit web connect` or
-[Tailscale Serve](/how-to/dashboard/access/#open-it-over-tailscale-serve).
+The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach another machine, use `orbit web connect` or [Tailscale Serve](/how-to/dashboard/access/#open-it-over-tailscale-serve).
 
 ## Change the theme
 
-Choose **Dark**, **Light**, or **System** from the **Theme** picker. Where the
-picker sits depends on the window width:
+Choose **Dark**, **Light**, or **System** from the **Theme** picker. Where the picker sits depends on the window width:
 
 - **Wider than 760px:** the **Theme** picker is in the dashboard header.
-- **760px or narrower**, such as a phone: the **Theme** picker is in the footer
-  of the **More** dialog. Choose **More** in the bottom navigation bar.
+- **760px or narrower:** choose **More** in the bottom navigation bar; the **Theme** picker is in the dialog footer.
 
-The dashboard starts in Dark and remembers your choice in this browser. System
-follows your device's appearance setting as it changes.
+The dashboard starts in Dark and remembers your choice in this browser. System follows your device's appearance setting as it changes.
 
 <a id="open-it-over-ssh"></a> [Open it over SSH](/how-to/dashboard/access/#open-it-over-ssh)
 
@@ -64,39 +57,25 @@ follows your device's appearance setting as it changes.
 
 ## Workspace scope
 
-When the selected host owns more than one workspace, the left rail has a
-workspace picker. The browser tries these in order:
+When the selected host owns more than one workspace, a workspace picker sits in the left rail. The browser opens a workspace in this order:
 
 1. A valid `?workspace=` link, including `?workspace=all`.
 2. The choice you last made in this browser for the host, including **All workspaces**.
 3. An active owned workspace with a live drain on that host.
 4. The server's workspace hint, if it names an active owned workspace.
-5. The first active owned workspace in registry order. If every owned workspace
-   is unavailable, the picker selects the first owned entry in registry order
-   and its board is unavailable.
+5. The first active owned workspace in registry order. If every owned workspace is unavailable, the picker selects the first owned entry in registry order and its board is unavailable.
 
-An unmatched `--workspace` selector clears the hint. The server uses the
-current directory to find a hint only when you omit `--workspace`. The browser
-still honors valid links and remembered choices when the hint is absent.
+An unmatched `--workspace` selector clears the hint. The server uses the current directory for a hint only when you omit `--workspace`. Valid links and remembered choices still apply when the hint is absent.
 
-When the host owns exactly one workspace, it opens automatically if active.
-A sole unavailable workspace leaves no board selected, as does a host with
-no owned workspaces. The URL holds the host, workspace, and time window, so a
-copied link can restore that scope.
+When the host owns one active workspace, it opens automatically. If a sole owned workspace is unavailable, or the host owns none, no board is selected. The URL stores the host, workspace, and time window so a copied link restores that scope.
 
-**All workspaces** is mostly a read view:
+**All workspaces** is mostly a read view. Confirm the selected workspace before you act:
 
-- Tasks lists tasks from every active workspace, each row with a workspace
-  pill. Opening a task's full page from **All workspaces** adds a **Workspace**
-  row first in its metadata card; the side pane omits it. The **Workspaces** chip narrows the list.
-- Task actions go to the owner the row names. A row without an owner is
-  read-only. Review approval requires selecting the owning workspace.
-- The Drain tab stays usable: pick the workspace and drain host on its card.
-- Automation and settings are read-only. Most Analytics views, Knowledge, and
-  Plugins show "Select a workspace to view this panel".
-  **Analytics → Reliability → Pipeline** always covers every workspace.
-
-Confirm the selected workspace before you act.
+- **Tasks** lists tasks from every active workspace, each row with a workspace pill. Use the **Workspaces** chip to narrow the list.
+- Opening a task's full page from **All workspaces** adds a **Workspace** row first in its metadata card; the side pane omits it.
+- Task actions go to the owner the row names, and rows without an owner are read-only. Review approval requires selecting the owning workspace.
+- The **Drain** tab stays usable: pick the workspace and drain host on its card.
+- Automation and settings are read-only. Most Analytics views, Knowledge, and Plugins show "Select a workspace to view this panel". **Analytics › Reliability › Pipeline** always covers every workspace.
 
 ## Find your way around
 
@@ -105,7 +84,7 @@ Confirm the selected workspace before you act.
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](/how-to/dashboard/runs/#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
-| **Leases** | Active and queued path leases by path: who holds each one, who waits, and recent landings that changed a leased path. Read-only. The rail hides it for a workspace where path leases are off. |
+| **Leases** | Active and queued path leases by path: who holds each one, who waits, and recent landings that changed a leased path. Read-only. Hidden when path leases are off. |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
 | **[Analytics](/how-to/dashboard/analytics/#analytics)** | How delivery is trending: **Metrics**, **Reliability**, **Codebase**, **Resources**, **Forecast**, **Cost**, **[Agents](/how-to/dashboard/analytics/#agents)**, and **Experiments**. |
 | **[Automation](/how-to/dashboard/automation/#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |
@@ -114,28 +93,17 @@ Confirm the selected workspace before you act.
 | **[Fleet](/how-to/dashboard/fleet/#fleet)** | Registered hosts with their health and drains. |
 | **[Settings](/how-to/dashboard/fleet/#settings)** | Workflow, Execution, Review, Crews, Machine, and Other. |
 
-The rail also carries counts. **Jobs** counts the job runs pending or running
-now, plus an **N failing** pill for jobs whose recent runs failed in a row.
-**Health** counts doctor errors, warnings, and failing routines.
+**Jobs** counts pending and running job runs, plus an **N failing** pill when recent runs failed in a row. **Health** counts doctor errors, warnings, and failing routines.
 
-The rail foot shows live load, memory, and disk readings for the host. The
-top bar has one chip per provider with its usage, such as `claude 13% ×1.09`.
-Hover or click a chip for each usage window, when it resets, and the gate
-that holds crews back.
+The rail foot shows live load, memory, and disk readings for the host. The top bar shows one chip per provider with its usage, such as `claude 13% ×1.09`. Hover or click a chip for usage windows, reset times, and crew gates.
 
 ## Notices
 
-**Notices** is the second tab on the Tasks dock, after **Drain**. It lists the open
-fleet notices in the selected workspaces, then those closed or expired in
-the last 24 hours. The tab shows how many are open when that number is above
-zero. `#notices` opens Tasks with this tab selected. A banner shows open
-incident and maintenance notices, and its link lands on the same tab. When a
-workspace could not be read, the dock, the tab count and the banner say the
-coverage is incomplete and keep the notices that were read. They do not
-present that partial read as an empty fleet. With
-an [operator session](/how-to/dashboard/access/#authorization) and one workspace selected, **Post**
-opens a form for a new notice and **Close** on a row asks for a reason. For
-the rules, see [Post and retire fleet notices](/how-to/fleet-notices/).
+**Notices** is the second tab on the Tasks dock, after **Drain**. It lists open fleet notices in the selected workspaces, then those closed or expired in the last 24 hours. The tab shows the open count above zero, and `#notices` opens Tasks on this tab.
+
+A banner shows open warn, incident, and maintenance notices and links to the same tab. When a workspace cannot be read, the dock, tab count, and banner keep the notices that were read and note incomplete coverage instead of showing an empty fleet.
+
+With an [operator session](/how-to/dashboard/access/#authorization) and one workspace selected, **Post** opens a form for a new notice and **Close** on a row asks for a reason. See [Post and retire fleet notices](/how-to/fleet-notices/).
 
 <a id="tasks"></a> [Tasks](/how-to/dashboard/tasks/#tasks)
 <a id="filter-the-loaded-board"></a> [Filter the loaded board](/how-to/dashboard/tasks/#filter-the-loaded-board)
@@ -194,11 +162,7 @@ the rules, see [Post and retire fleet notices](/how-to/fleet-notices/).
 
 ### Enrol a browser
 
-A server started with `--operator` keeps a press key for its host. A browser
-is enrolled when it opens a ticket URL: it trades the single-use ticket for a
-token, keeps the token, and sends it with every write. `orbit web serve` and
-`orbit web connect` open their browser on a ticket URL, so that browser needs
-no step.
+A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` and `orbit web connect` enrol their opened browser automatically.
 
 Enrol any other browser from the machine that runs the server:
 
@@ -208,32 +172,29 @@ orbit web open
 
 | Option | Effect |
 |---|---|
-| `--no-open` | Print the ticket URL instead of opening a browser. It works once, within five minutes. |
-| `--host <NAME>` | Write the URL for a name in `machine.web.trusted_hosts`, for a browser that comes in [over Tailscale Serve](#open-it-over-tailscale-serve). |
+| `--no-open` | Print the ticket URL instead of opening a browser. Works once within five minutes. |
+| `--host <NAME>` | Use a name in `machine.web.trusted_hosts`, for a browser arriving [over Tailscale Serve](#open-it-over-tailscale-serve). |
 | `--port <N>` | The dashboard's port. Default `7878`. |
 | `--reset` | Replace the press key first. Every enrolled browser must enrol again. |
 
-The dashboard does not yet refuse a write from a browser that is not
-enrolled: anyone who can reach its port can still write.
+The dashboard does not yet refuse a write from a browser that is not enrolled: anyone who reaches its port can still write.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 |---|---|
 | No browser, or `connection refused` | Is `orbit web serve` still running? `curl -s http://127.0.0.1:7878/healthz` returns `ok` from a live server. |
-| `refusing to bind dashboard to non-loopback address` | Bind `127.0.0.1` or `::1`. Reach another machine with `orbit web connect`. |
+| `refusing to bind dashboard to unsupported address` | Bind `127.0.0.1` or `::1`. Reach another machine with `orbit web connect`. |
 | `orbit web connect does not accept --root` | Pass `--workspace <SELECTOR>`. |
-| Connect waits, then fails readiness | SSH must work without prompts, and `orbit` must be on the remote `PATH`. The remote server has about 30 seconds to answer `/healthz`. |
+| Connect waits, then fails readiness | SSH must work without prompts, and `orbit` must be on remote `PATH`. The server has 30 seconds to answer `/healthz`. |
 | Automation buttons disabled | Select one active workspace. If the reason mentions operator authority, see [Authorization](/how-to/dashboard/access/#authorization). |
 | Ship returns `409` `ship_run_in_flight` | The task already has an unfinished ship run. Open the named `run_id`. |
-| `409` `workspace_claim_held` | Another operator holds the workspace claim. Wait for it to expire or inspect the holder; do not retry in a loop. |
-| Settings save says the workspace config is not a policy layer yet | Expected on the first policy write, including when the file contains only `[plugin_enablement]` toggles. Choose to copy the global policy or start empty. See [Edit a value](/how-to/dashboard/fleet/#edit-a-value). |
-| New workspace missing after `orbit workspace init` | Reload the page. The server reloads `workspaces.json` when it changes, and keeps the last good list if the file is malformed. |
+| `409` `workspace_claim_held` | Another operator holds the workspace claim. Wait for expiry or inspect the holder; do not retry in a loop. |
+| Settings save says the workspace has no config policy file yet | Expected on the first policy write, even when the file has only `[plugin_enablement]` toggles. Choose **Seed from global** or **Start empty**. See [Edit a value](/how-to/dashboard/fleet/#edit-a-value). |
+| New workspace missing after `orbit workspace init` | Reload the page. The server reloads `workspaces.json` when it changes and keeps the last good list on errors. |
 | **connecting…** stays in the status line after startup | The first API request probably failed. Reload the page, or probe `/healthz` to tell a dead process from a slow workspace. |
 
-For uptime monitoring, use the detailed probe. It also checks each
-workspace's store and log sink, and returns `200` when every check passes and
-`503` when any fails:
+For uptime monitoring, use the detailed probe. It checks each workspace's store and log sink, returning `200` when every check passes and `503` when any fails:
 
 ```bash
 curl -s 'http://127.0.0.1:7878/healthz?detailed=true'
@@ -241,11 +202,7 @@ curl -s 'http://127.0.0.1:7878/healthz?detailed=true'
 
 ## Next
 
-- [First task](/getting-started/first-task/): one task from request to
-  reviewed pull request.
-- [Run a delivery window](/how-to/continuous-delivery/): prepare, start,
-  stop, and recover a drain.
-- [Schedule recurring work](/how-to/recurring-work/): routines, the scheduler
-  clock, and auto-tasks.
-- [Connect your agent](/how-to/mcp-integration/): the tool surface agents
-  use.
+- [First task](/getting-started/first-task/): one task from request to reviewed pull request.
+- [Run a delivery window](/how-to/continuous-delivery/): prepare, start, stop, and recover a drain.
+- [Schedule recurring work](/how-to/recurring-work/): routines, the scheduler clock, and auto-tasks.
+- [Connect your agent](/how-to/mcp-integration/): the tool surface agents use.
