@@ -1,0 +1,103 @@
+---
+title: Operator Acts — Overview
+owner: claude
+created_date: 2026-12-10
+updated_date: 2026-12-10
+last_validated: 2026-12-10
+status: Draft
+stage: designing
+next: "Operator picks between two drafts of this design (ORB-34865); nothing is filed to build before that."
+feature: operator-act
+doc_role: overview
+type: design
+summary: "A decision option carries an act, a typed Orbit call, a granted script or a free-form command, that one press by the operator executes on the host that owns the request; which approval each kind needs is one table, with machine approval by a council off by default."
+tags: [operator-act, human-decision-channel, operator-attention]
+related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
+related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789]
+---
+
+# Operator Acts — Overview
+
+An act is a call Orbit holds until somebody with the authority approves it, and then runs itself.
+A decision option may carry one: a typed Orbit call (`orbit`), a run of a granted script
+(`script`) or a command line (`free_form`).
+The operator presses the option once and Orbit executes the act on the host that owns the
+request. Nothing is copied into a terminal. Which approval each kind of act needs is one small
+table. It ships with every kind set to the operator's own press, and the operator may hand
+approval to a council of models for the hours nobody is there.
+
+This folder is a design draft ([ORB-34865]). Nothing is built.
+
+[Design](./2_design.md) · [Decisions](./4_decisions.md)
+
+## 1. Motivation
+
+**Orbit hands the operator commands to carry.** Read from the code at `eb80845ccf`
+(agent-main, 2026-12-10):
+
+- `orbit attention` builds a copyable command for every item. About 40 command templates come
+  from 37 construction sites (`AttentionNext`, `crates/orbit-types/src/tool/attention.rs`).
+- The dashboard parses fenced code blocks out of a task assigned to a human and offers "Copy all
+  commands" (`buildHumanTaskPanel`, `crates/orbit-web/assets/dashboard/js/task-detail.js`).
+- About 20 refusals tell an agent that an operator must run a named command. 58 of the 74
+  governed operations admit the operator only
+  (`crates/orbit-common/src/governance/authorization/catalog/operation.rs`).
+
+[2_design.md §1](./2_design.md#1-where-orbit-hands-over-a-command-today) holds the full list.
+
+**The operator's answer does not reach the act.** Two answered requests waited 18 and 19 hours
+for a hand to do what the answer had already decided ([ORB-34447], [ORB-33998]). In one shift on
+2026-12-10 the operator ran the same answer command three times by hand, four plugin calls
+waited on a person because agent callers are refused ([ORB-34789]), and a history rewrite with a
+force-push needed the operator's words in a second session.
+
+**The parts already exist, one case at a time.** Orbit holds a call or code for a person in four
+places today. Each binds what was approved to its exact bytes and records what ran:
+
+| Record | Holds | Built for |
+|---|---|---|
+| `plugin_apply` on a `plugin_request` ([human-decision-channel §12.4](../human-decision-channel/2_design.md#124-the-apply-step)) | One plugin tool and its pinned input | A plugin's own effect |
+| `consensus_call` ([resident-consensus §4](../resident-consensus/2_design.md#4-holds-and-requests)) | One operation, its exact input and a digest | A resident's own write, inside its rights |
+| A plugin page action ([plugin-pages](../plugin-pages/2_design.md)) | One tool and input, confirmed once | A button on a plugin page |
+| A script grant ([script-steps](../script-steps/2_design.md)) | One script's bytes and capabilities, by digest | A script step in a job |
+
+None of them lets an agent that lacks the authority for a call put that call in front of the
+operator as something to press. This design adds that, as one more use of the same pattern.
+
+## 2. Core Concepts
+
+| Term | Meaning |
+|---|---|
+| **Act** | A stored call on a decision option. Kind `orbit` is one Orbit tool with its exact input. Kind `script` is one granted script with its input. Kind `free_form` is one command line with its directory, run as an unsaved script |
+| **Act request** | A decision request with at least one option that carries acts. It lives on the host where its acts run |
+| **Raiser** | Whoever asked: a run, a resident cycle, an interactive session or Orbit itself. A raiser never approves or runs its own act |
+| **Approval** | What releases an act: `operator` (one press), or by the table `single`, `quorum` or `all` of a council |
+| **Council** | A job that starts when an act request stands open, runs one reviewer on each crew the operator listed, and casts sealed ballots on the request |
+| **Card** | What the approver reads: the call in Orbit's words first, the raiser's words below it |
+| **Pre-approved line** | A command line the operator listed ahead of time, as a pattern of words. A `free_form` act that matches it needs no press |
+| **Apply state** | `pending`, `running`, `applied`, `failed` or `unknown`, recorded on the request after approval |
+
+## 3. At a Glance
+
+| Concern | Designed in | Task |
+|---|---|---|
+| Every place Orbit hands over a command, and what each becomes | [2_design.md §1](./2_design.md#1-where-orbit-hands-over-a-command-today) | [ORB-34865] |
+| The act record and where it departs from the operator's sketch | [2_design.md §2](./2_design.md#2-the-act) | [ORB-34865] |
+| `orbit` acts: the card, the binding, the apply | [2_design.md §3](./2_design.md#3-orbit-acts) | [ORB-34865] |
+| `script` and `free_form` acts: the grant, host, user, directory, environment, run | [2_design.md §4](./2_design.md#4-script-and-free_form-acts) | [ORB-34865] |
+| Pre-approved lines: the list, matching, two worked cases | [2_design.md §5.1](./2_design.md#51-pre-approved-lines) | [ORB-34865] |
+| The approval table and the floor under it | [2_design.md §5](./2_design.md#5-the-approval-table) | [ORB-34865] |
+| The council, and seat consensus beside it | [2_design.md §6](./2_design.md#6-machine-approval) | [ORB-34865] |
+| Who may raise, and from an interactive session | [2_design.md §7](./2_design.md#7-raising-an-act) | [ORB-34865] |
+| Existing typed options and landing stops | [2_design.md §8](./2_design.md#8-what-happens-to-the-typed-options-orbit-has) | [ORB-34865] |
+| Build stages and how it is judged | [2_design.md §9](./2_design.md#9-delivery) | [ORB-34865] |
+
+## Task References
+
+- [ORB-34865] — asked for this design and set its nine questions.
+- [ORB-34709] — asked for the narrower design, rejection only, that this replaces.
+- [ORB-34447] — an answered request that waited 18 hours for its act.
+- [ORB-33998] — an answered request that waited 19 hours for its act.
+- [ORB-34789] — four plugin filings that waited on a person because agent callers are refused.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
