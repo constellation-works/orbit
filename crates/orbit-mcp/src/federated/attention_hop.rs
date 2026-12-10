@@ -102,9 +102,10 @@ impl HopSlot {
 
 /// Run every hop on its own thread and wait at most `budget` for all of
 /// them. A hop still running at the deadline is unreachable for this call
-/// but keeps the candidate reads it delivered; its thread finishes on its own
-/// transport timeouts and the rest of its answer is dropped, so one slow host
-/// never holds the others.
+/// but keeps the candidate reads it delivered; its thread finishes on its
+/// in-flight read's transport timeout and then stops: it reads no further
+/// workspace once the fan-out has returned, so one slow host never holds the
+/// others nor piles up reads on itself across polls.
 pub(super) fn fan_out(
     probe: Arc<dyn DestinationProbe>,
     destinations: &[Destination],
@@ -127,9 +128,10 @@ pub(super) fn fan_out(
             .name("attention-hop".into())
             .spawn(move || {
                 // The receiver is gone once the deadline passed; a send then
-                // fails at once instead of waiting.
+                // fails at once instead of waiting. A hop reads on only while
+                // its report still lands before the deadline.
                 let report = |progress| {
-                    let _ = hop_sender.send((index, progress));
+                    hop_sender.send((index, progress)).is_ok() && Instant::now() < deadline
                 };
                 let outcome = read_destination(
                     probe.as_ref(),
@@ -202,7 +204,7 @@ fn read_destination(
     hop: Value,
     selectors: &[String],
     context: ToolSessionContext,
-    report: &dyn Fn(HopProgress),
+    report: &dyn Fn(HopProgress) -> bool,
 ) -> HopOutcome {
     let failed = |cause, error: &dyn std::fmt::Display, snapshot, delivered| HopOutcome::Failed {
         cause,
@@ -256,10 +258,18 @@ fn read_destination(
     {
         object.remove("candidate_read");
     }
-    report(HopProgress::Planned {
+    let listening = report(HopProgress::Planned {
         snapshot: snapshot.clone(),
         workspaces: workspaces.clone(),
     });
+    if !listening {
+        return failed(
+            UNREACHABLE,
+            &"attention fan-out ended",
+            Some(snapshot),
+            Vec::new(),
+        );
+    }
     let scopes = if workspaces.is_empty() {
         vec![("all", json!(true))]
     } else {
@@ -276,8 +286,12 @@ fn read_destination(
         }
         match session.call_tool(ATTENTION_TOOL, call, context.clone()) {
             Ok(body) => {
-                report(HopProgress::Read(body.clone()));
+                let listening = report(HopProgress::Read(body.clone()));
                 bodies.push(body);
+                if !listening {
+                    // Nobody is waiting: skip the remaining workspaces.
+                    break;
+                }
             }
             Err(error @ OrbitError::ToolNotOnThisHost(_)) => {
                 return failed(TOOL_MISSING, &error, Some(snapshot), bodies);
