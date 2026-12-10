@@ -181,6 +181,7 @@ fn raise_approval_decision_request(
             DecisionGate::BlockTriage
             | DecisionGate::PilotAdmission
             | DecisionGate::AgentRequest
+            | DecisionGate::ActRequest
             | DecisionGate::ModelAnswerReview
             | DecisionGate::ResidentAuthority
             | DecisionGate::ScriptGrant

@@ -11,7 +11,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (17)
+### Building (18)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Build slice 2, the GitHub App token: config keys, minting, the token store and refresh | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
+| [Operator Acts](./operator-act/1_overview.md) | Stage 1: ORB-34921 (core and command line) and ORB-34926 (dashboard); then file stage 2. | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
@@ -33,14 +34,13 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Standing Residents](./standing-residents/1_overview.md) | Measure would-wake data, set cadence, then build condition wakes (ORB-32066) | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Designing (10)
+### Designing (9)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
 | [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] measurement whether to file 2_design.md §13 tasks 1–5 in ws_orbit-graph | claude |
 | [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
-| [Operator Acts](./operator-act/1_overview.md) | File the 2_design.md §9 build tasks, tagged operator-act, in stage order; the stage moves to building when the first is approved. | claude |
 | [Operator Command Form](./operator-command-form/1_overview.md) | Operator reviews and approves the design (ORB-33886) before any implementation is filed. | gemini |
 | [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |

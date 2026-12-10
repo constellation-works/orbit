@@ -75,6 +75,13 @@ pub(super) trait GuardedModes: OperationVerb {
         Ok(())
     }
 
+    /// One sentence saying what a call of this verb with `input` would do,
+    /// for a person deciding whether to approve it. Computing it writes
+    /// nothing. `None` for a verb or an input with no preview.
+    fn preview(self, _input: &Value) -> Option<String> {
+        None
+    }
+
     /// JSON Schema the flat parameter list cannot express, such as a guarded
     /// mode's conditionals, applied to the derived input schema. Only MCP
     /// reads it.
@@ -135,6 +142,22 @@ where
             Effect::Read => ToolExecutionKind::ReadOnly,
             Effect::Write => ToolExecutionKind::Mutating,
         }
+    }
+
+    fn check_input(&self, input: &Value) -> Result<Vec<String>, OrbitError> {
+        let mut input = input.clone();
+        self.0.verb.normalize_input(&mut input);
+        let input = self.0.parse_input(input)?;
+        Ok(input.unknown_fields().to_vec())
+    }
+
+    fn preview(&self, input: &Value) -> Option<String> {
+        self.0.verb.preview(input)
+    }
+
+    fn cli_spelling(&self) -> Option<String> {
+        (!self.0.cli_path.is_empty())
+            .then(|| format!("orbit {} {}", V::noun().cli_name, self.0.cli_path.join(" ")))
     }
 
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {

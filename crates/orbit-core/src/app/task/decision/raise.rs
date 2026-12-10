@@ -59,7 +59,8 @@ use orbit_types::task::{
     AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT,
     DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     PluginApply, Task, TaskComplexity, TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation,
-    TaskRelationType, TaskStatus, TaskType, agent_decision_answers, decision_requests_from_history,
+    TaskRelationType, TaskStatus, TaskType, agent_decision_answers,
+    agent_decision_options_in_answer_order, decision_requests_from_history,
     normalize_agent_decision_topic,
 };
 use serde_json::{Value, json};
@@ -158,6 +159,16 @@ pub(crate) fn decision_holder_params(
     }
 }
 
+/// Whether an agent raised `request` through the decision raise: a plain
+/// question or one whose options carry acts. Both count toward the raise caps
+/// and the one open request a task holds.
+fn is_agent_raised(request: &DecisionRequest) -> bool {
+    matches!(
+        request.gate,
+        DecisionGate::AgentRequest | DecisionGate::ActRequest
+    )
+}
+
 pub(crate) fn normalize_decision_question(question: &str) -> Result<&str, OrbitError> {
     let question = question.trim();
     if question.is_empty() {
@@ -187,8 +198,24 @@ pub fn raise_agent_decision_request(
     rt.ensure_coordination_task_write_permitted()?;
     let invalid = |error: &dyn std::fmt::Display| OrbitError::InvalidInput(error.to_string());
     let question = normalize_decision_question(&params.question)?.to_string();
-    let (answers, recommended) =
+    let (mut answers, recommended) =
         agent_decision_answers(&params.options).map_err(|e| invalid(&e))?;
+    // Each option's acts are checked and bound before anything is locked or
+    // written: an act that cannot run as written refuses the raise.
+    let bound = super::act::bind_option_acts(
+        rt.host(),
+        &agent_decision_options_in_answer_order(&params.options),
+    )?;
+    for (answer, acts) in answers.iter_mut().zip(bound) {
+        answer.acts = acts;
+    }
+    // Core sets the gate from the options: one act makes an act request.
+    let gate = if answers.iter().any(|answer| !answer.acts.is_empty()) {
+        DecisionGate::ActRequest
+    } else {
+        DecisionGate::AgentRequest
+    };
+    let asked_acts = super::act::act_digests(&answers);
     let topic = params
         .topic
         .as_deref()
@@ -246,15 +273,13 @@ pub fn raise_agent_decision_request(
             // The workspace scan reads every task, so both caps are
             // judged on the same snapshot. It runs before the target
             // task lock is taken (see the lock order above).
-            let open: Vec<DecisionRequest> = super::listing::list_decision_requests(
-                rt,
-                Some(DecisionGate::AgentRequest),
-                None,
-                false,
-            )?
-            .into_iter()
-            .filter(|request| request.state == DecisionRequestState::Open)
-            .collect();
+            let open: Vec<DecisionRequest> =
+                super::listing::list_decision_requests(rt, None, None, false)?
+                    .into_iter()
+                    .filter(|request| {
+                        is_agent_raised(request) && request.state == DecisionRequestState::Open
+                    })
+                    .collect();
             rt.stores()
                 .tasks()
                 .with_task_write_lock(&task_id, &mut || {
@@ -266,14 +291,18 @@ pub fn raise_agent_decision_request(
                     let fresh: Vec<DecisionRequest> = get_task_decision_requests(rt, &task_id)?
                         .into_iter()
                         .filter(|request| {
-                            request.gate == DecisionGate::AgentRequest
-                                && request.state == DecisionRequestState::Open
+                            is_agent_raised(request) && request.state == DecisionRequestState::Open
                         })
                         .collect();
+                    // The same question returns the open request; one that
+                    // carries acts only for the same acts from the same filer.
                     if let Some(existing) = fresh.iter().find(|request| {
                         request.topic == topic
                             && request.summary.as_deref().map(question_key).as_deref()
                                 == Some(&key)
+                            && super::act::act_digests(&request.answers) == asked_acts
+                            && (request.gate == DecisionGate::AgentRequest
+                                || request.filer.as_deref() == Some(filer.as_str()))
                     }) {
                         outcome = Some(AgentDecisionRaised {
                             request: existing.clone(),
@@ -319,7 +348,7 @@ pub fn raise_agent_decision_request(
                     }
                     let request = DecisionRequest::new(
                         task_id.clone(),
-                        DecisionGate::AgentRequest,
+                        gate,
                         answers.clone(),
                         DecisionBinding::for_task(&task, None),
                         AGENT_REQUEST_MECHANISM.to_string(),
@@ -479,6 +508,7 @@ pub(super) fn refresh_plugin_decision_states(
             apply.state = DecisionApplyState::Unknown;
         }
     }
+    super::act::mark_abandoned_act_rows(requests, current);
     Ok(())
 }
 

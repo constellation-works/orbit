@@ -162,6 +162,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/tool-surface-decisions.md"),
     ),
     (
+        "orbit/references/tool-surface-decisions-acts.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions-acts.md"),
+    ),
+    (
         "orbit/references/tool-surface-scorecards.md",
         include_str!("../../../assets/skills/orbit/references/tool-surface-scorecards.md"),
     ),

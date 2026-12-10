@@ -724,6 +724,7 @@ fn verdict_history(verdict: ConsensusVerdict) -> Vec<TaskHistoryEntry> {
             model: None,
             confirmation: None,
             apply: None,
+            act_apply: None,
         };
         entries.push(entry(DECISION_ANSWERED_EVENT, json!(resolution)));
     }
@@ -784,6 +785,7 @@ fn ballot_history(
             model: None,
             confirmation: None,
             apply: None,
+            act_apply: None,
         };
         entries.push(
             TaskHistoryEntry::new(ballot.at, CONSENSUS_PEER_ACTOR, DECISION_ANSWERED_EVENT)

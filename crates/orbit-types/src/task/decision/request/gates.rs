@@ -67,6 +67,10 @@ pub enum DecisionGate {
     ConsensusCall,
     /// A tagged resident decision without an attached operation.
     ConsensusDecision,
+    /// A request with at least one option that carries acts: approving that
+    /// option makes its calls, in order, as the operator. Only an operator
+    /// answers it; precedent and seats never do.
+    ActRequest,
 }
 
 impl DecisionGate {
@@ -84,6 +88,7 @@ impl DecisionGate {
             "plugin_request" => Some(Self::PluginRequest),
             "consensus_call" => Some(Self::ConsensusCall),
             "consensus_decision" => Some(Self::ConsensusDecision),
+            "act_request" => Some(Self::ActRequest),
             _ => None,
         }
     }
@@ -120,6 +125,7 @@ impl DecisionGate {
             Self::PluginRequest => "plugin_request",
             Self::ConsensusCall => "consensus_call",
             Self::ConsensusDecision => "consensus_decision",
+            Self::ActRequest => "act_request",
         }
     }
 
@@ -141,7 +147,8 @@ impl DecisionGate {
             | Self::ScriptGrant
             | Self::PluginRequest
             | Self::ConsensusCall
-            | Self::ConsensusDecision => return Vec::new(),
+            | Self::ConsensusDecision
+            | Self::ActRequest => return Vec::new(),
         };
         vec![
             DecisionAnswer::plain("approve", "Approve", approved),

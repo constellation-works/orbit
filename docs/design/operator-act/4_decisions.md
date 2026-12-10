@@ -18,8 +18,8 @@ related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
-Every entry below was approved with the design on 2026-12-10 ([ORB-34865]). Each is a standing rule (the second door of the admission test): nothing
-is built, so no entry has a code site to explain yet.
+Every entry below was approved with the design on 2026-12-10 ([ORB-34865]). Each is a standing rule (the second door of the admission test), written
+before anything was built.
 
 ## An approval supplies the caller, never a second path
 

@@ -586,6 +586,7 @@ fn option(label: &str, consequence: String, recommended: bool) -> AgentDecisionO
         consequence,
         risk_tier: None,
         recommended,
+        acts: Vec::new(),
     }
 }
 

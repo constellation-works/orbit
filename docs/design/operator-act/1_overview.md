@@ -5,15 +5,15 @@ created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
 status: Accepted
-stage: designing
-next: "File the 2_design.md §9 build tasks, tagged operator-act, in stage order; the stage moves to building when the first is approved."
+stage: building
+next: "Stage 1: ORB-34921 (core and command line) and ORB-34926 (dashboard); then file stage 2."
 feature: operator-act
 doc_role: overview
 type: design
 summary: "A decision option carries an act, a typed Orbit call, a granted script or a free-form command, that one press by the operator executes on the host that owns the request; which approval each kind needs is one table, with machine approval by a council off by default."
 tags: [operator-act, human-decision-channel, operator-attention]
 related_features: [human-decision-channel, operator-attention, resident-consensus, script-steps, operations-as-data, operator-command-form]
-related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789]
+related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-34921, ORB-34926]
 ---
 
 # Operator Acts — Overview
@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Nothing is built.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is being built: `orbit` acts in core and on the command line ([ORB-34921]), then on the dashboard ([ORB-34926]). [2_design.md §9](./2_design.md#9-delivery) says what stands.
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
@@ -99,5 +99,7 @@ operator as something to press. This design adds that, as one more use of the sa
 - [ORB-34447] — an answered request that waited 18 hours for its act.
 - [ORB-33998] — an answered request that waited 19 hours for its act.
 - [ORB-34789] — four plugin filings that waited on a person because agent callers are refused.
+- [ORB-34921] — builds stage 1 in core and on the command line.
+- [ORB-34926] — builds stage 1 on the dashboard.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

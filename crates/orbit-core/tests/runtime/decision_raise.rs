@@ -3,6 +3,7 @@
 //! operator answers; the answer lands in the task's history, completes the
 //! task and unblocks its `blocked_by` dependents.
 
+mod act;
 mod history;
 mod listing;
 
@@ -994,6 +995,7 @@ fn seed_pending_apply(
             summary: None,
             finished_at: None,
         }),
+        act_apply: None,
     };
     let mut history = vec![
         request.history_entry("plugin:fixture"),
@@ -1011,6 +1013,7 @@ fn seed_pending_apply(
                         code: None,
                         summary: None,
                         finished_at: chrono::Utc::now(),
+                        acts: Vec::new(),
                     })
                     .ok(),
                 ),

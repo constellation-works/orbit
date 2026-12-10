@@ -94,6 +94,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Read codebase risk analytics or path detail | [`references/tool-surface-codebase.md`](references/tool-surface-codebase.md) |
 | Handle task-pilot dependencies, retries or pilot warnings | [`references/tool-surface-pilot.md`](references/tool-surface-pilot.md) |
 | Raise or read a human decision request | [`references/tool-surface-decisions.md`](references/tool-surface-decisions.md) |
+| Put calls on a decision option | [`references/tool-surface-decisions-acts.md`](references/tool-surface-decisions-acts.md) |
 | Read agent scorecards or CI failures by cause | [`references/tool-surface-scorecards.md`](references/tool-surface-scorecards.md) |
 | Post, read or close a fleet notice | [`references/tool-surface-notices.md`](references/tool-surface-notices.md) |
 | Read attention: scope, filters, envelope, cursor, waiting and fixed values | [`references/attention-reading.md`](references/attention-reading.md) |
@@ -138,8 +139,7 @@ run owns it. An operator can override the refusal with `orbit task archive
 The transition table governs `task update
 --status` instead, which refuses an off-table move to `archived`.
 `rejected` returns to `backlog` or
-`in-progress`. Follow supported transitions and the assigned workflow; agents
-have no lifecycle force override.
+`in-progress`. Follow supported transitions and the assigned workflow.
 
 A task assigned to a human crew
 (`[crews.<name>] kind = "human"`) is operator work: the operator's own

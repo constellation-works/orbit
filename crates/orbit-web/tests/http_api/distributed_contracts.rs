@@ -594,6 +594,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         consequence: "Accept".into(),
                         option: None,
                         risk_tier: Default::default(),
+                        acts: Vec::new(),
                     }],
                     DecisionBinding::for_task(&task, None),
                     "agent_request".into(),

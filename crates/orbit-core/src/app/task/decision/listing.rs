@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
@@ -108,7 +109,7 @@ impl DecisionListPlan {
             .map(|name| {
                 DecisionGate::from_name(name).ok_or_else(|| {
                     OrbitError::InvalidInput(format!(
-                        "unknown decision gate `{name}`; expected agent_request, block_triage, consensus_call, consensus_decision, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
+                        "unknown decision gate `{name}`; expected act_request, agent_request, block_triage, consensus_call, consensus_decision, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
                     ))
                 })
             })
@@ -404,7 +405,14 @@ pub fn decision_request_shown(
         Ok(requests) => requests
             .into_iter()
             .find(|request| request.id == request_id)
-            .map(|request| decision_request_json(&request))
+            .map(|request| {
+                let mut value = decision_request_json(&request);
+                super::act::attach_act_cards(rt.host(), &request, &mut value, &|act| {
+                    let session = super::act::operator_session(rt.base());
+                    rt.dry_run_tool(&act.tool, &act.input, session)
+                });
+                value
+            })
             .ok_or_else(|| decision_request_not_found(request_id)),
         Err(
             error @ OrbitError::NotFound {

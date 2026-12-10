@@ -127,6 +127,7 @@ pub(crate) fn auto_answer_from_precedent(
         model: None,
         confirmation: None,
         apply: None,
+        act_apply: None,
     };
     let entry = TaskHistoryEntry::new(now, PRECEDENT_ACTOR, DECISION_ANSWERED_EVENT)
         .with_note(serde_json::to_string(&resolution).ok())

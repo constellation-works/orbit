@@ -509,6 +509,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
                             consequence: "Accept".into(),
                             option: None,
                             risk_tier: Default::default(),
+                            acts: Vec::new(),
                         },
                         DecisionAnswer {
                             id: "reject".into(),
@@ -516,6 +517,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
                             consequence: "Decline".into(),
                             option: None,
                             risk_tier: Default::default(),
+                            acts: Vec::new(),
                         },
                     ],
                     DecisionBinding::for_task(&task, None),
@@ -700,6 +702,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                         label: "Drop criterion 2".to_string(),
                         consequence: "the old API stays retired".to_string(),
                         option: None,
+                        acts: Vec::new(),
                     },
                     DecisionAnswer {
                         risk_tier: Default::default(),
@@ -707,6 +710,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                         label: "Dismiss".to_string(),
                         consequence: "Leave blocked, stop asking for this episode.".to_string(),
                         option: None,
+                        acts: Vec::new(),
                     },
                 ],
                 DecisionBinding::BlockEpisode {

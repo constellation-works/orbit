@@ -52,6 +52,7 @@ pub const DECISION: NounSpec<DecisionVerb> = NounSpec {
 };
 
 const GATES: &[EnumValue] = &[
+    EnumValue::plain("act_request"),
     EnumValue::plain("agent_request"),
     EnumValue::plain("block_triage"),
     EnumValue::plain("consensus_call"),
@@ -214,9 +215,9 @@ const RAISE_PARAMS: &[ParamSpec] = &[
     required(both(
         "options",
         ParamType::Array,
-        "2-4 {label, consequence, recommended, risk_tier?} objects (risk_tier: routine|reversible|irreversible|authority|spend).",
+        "2-4 {label, consequence, recommended, risk_tier?, acts?} objects (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool, input, reason}).",
         CliArgKind::flag("options"),
-        "The options as a JSON array of {label, consequence, recommended, risk_tier?} objects\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.",
+        "The options as a JSON array of {label, consequence, recommended, risk_tier?, acts?} objects\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.\n\nacts is one to eight {kind, tool, input, reason} objects: the calls Orbit makes, in order, when the operator approves the option. kind is orbit, tool is a registered tool that writes, and input is its input object.",
     )),
     both(
         "topic",
