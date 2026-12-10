@@ -1,4 +1,7 @@
-//! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown; imports `api`, `assets`, `connect`, `health`, `heap`, `lease`, `shutdown`, `state`, and composition/core crates.
+//! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown.
+//!
+//! Imports `api`, `assets`, `browser_launch`, `connect`, `health`, `heap`, `lease`,
+//! `press_binding`, `shutdown`, `state`, and composition/core crates.
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -23,11 +26,11 @@ use tower_http::compression::CompressionLayer;
 
 #[cfg(unix)]
 use crate::lease_intake;
-use crate::{api, assets, health, heap, permalink, state};
+use crate::{api, assets, browser_launch, health, heap, permalink, press_binding, state};
 
 // Compatibility shims for names serve still calls. Retirement: import `connect`
 // and `shutdown` at the call sites, then drop these re-exports.
-pub(crate) use crate::connect::{DEFAULT_DASHBOARD_PORT, open_browser};
+pub(crate) use crate::connect::DEFAULT_DASHBOARD_PORT;
 pub(crate) use crate::shutdown::shutdown_signal;
 
 /// Upper bound on graceful connection drain once shutdown begins (a shutdown
@@ -293,6 +296,24 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     } else {
         None
     };
+    // An operator dashboard checks writes for a press token, so this host
+    // needs its press key. Without one the dashboard still serves.
+    let press_dir = if state.operator_session() {
+        match press_binding::press_dir(env)
+            .and_then(|dir| press_binding::PressKey::load_or_create(&dir).map(|_| dir))
+        {
+            Ok(dir) => {
+                state.set_press_dir(dir.clone());
+                Some(dir)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "no browser can be enrolled for writes on this dashboard");
+                None
+            }
+        }
+    } else {
+        None
+    };
     // Before the TCP bind, so a refused intake peer user stops startup.
     let mut lease_intake = bind_lease_intake(state.global_root())?;
     let intake_state = state.clone();
@@ -336,7 +357,7 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         }
 
         if !no_open {
-            open_browser(&url);
+            browser_launch::open_with_ticket(press_dir.as_deref(), &url);
         }
 
         #[cfg(unix)]

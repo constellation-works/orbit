@@ -24,6 +24,7 @@ pub(crate) fn request_shutdown() {
 
 pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state::DashboardState> {
     let remote_access = state.remote_access();
+    let press_state = state.clone();
     Router::new()
         .merge(leases::lease_router(leases::RuntimeLeaseBackend { state }).with_state(()))
         .route("/host/resources", get(host::resources))
@@ -427,6 +428,18 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             post(plugins::cancel_page_action),
         )
         .layer(middleware::map_response(json_client_error))
+        // The press gate: every route above, and none below. It runs inside
+        // the origin guard, so a cross-origin write is refused as one first.
+        .layer(middleware::from_fn_with_state(
+            press_state,
+            press_gate::require_press_token,
+        ))
+        // A browser trades its ticket for a press token here, before it holds
+        // one: behind the origin guard, outside the press gate.
+        .route(
+            "/session",
+            post(press_gate::trade_ticket).layer(middleware::map_response(json_client_error)),
+        )
         .layer(middleware::from_fn_with_state(
             remote_access,
             require_localhost_origin,

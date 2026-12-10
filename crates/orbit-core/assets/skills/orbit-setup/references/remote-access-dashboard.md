@@ -17,6 +17,8 @@ orbit web serve --port 8080 --no-open
 orbit web connect <ssh-host>
 orbit web connect <ssh-host> --remote-port 7878 --port 9000
 orbit web connect <ssh-host> --workspace <remote-workspace-selector>
+orbit web open --no-open
+orbit web open --host <trusted-host> --no-open
 ```
 
 `orbit --root <ROOT> web serve` serves `<ROOT>/workspaces.json` and nothing
@@ -25,6 +27,13 @@ isolates any command. `--workspace` sets a server hint; an unmatched selector
 clears it. Only without `--workspace` does the server look for a workspace
 containing its current directory. `connect` forwards the selector when it
 starts a remote server and rejects `--root`.
+
+`orbit web open` enrols a browser to write on this host's `--operator`
+dashboard: it opens, or with `--no-open` prints, a URL whose ticket works once
+within five minutes. `serve` and `connect` already open their own browser this
+way. `--host` writes the URL for a name in `machine.web.trusted_hosts`, and
+`--reset` replaces the host's press key, so every browser must enrol again.
+The dashboard does not yet refuse a write from a browser that is not enrolled.
 
 On a host with several owned workspaces the browser picks, in order: a valid
 `?workspace=` link (including `?workspace=all`), the choice remembered for that

@@ -192,6 +192,30 @@ the rules, see [Post and retire fleet notices](/how-to/fleet-notices/).
 
 <a id="authorization"></a> [Authorization](/how-to/dashboard/access/#authorization)
 
+### Enrol a browser
+
+A server started with `--operator` keeps a press key for its host. A browser
+is enrolled when it opens a ticket URL: it trades the single-use ticket for a
+token, keeps the token, and sends it with every write. `orbit web serve` and
+`orbit web connect` open their browser on a ticket URL, so that browser needs
+no step.
+
+Enrol any other browser from the machine that runs the server:
+
+```bash
+orbit web open
+```
+
+| Option | Effect |
+|---|---|
+| `--no-open` | Print the ticket URL instead of opening a browser. It works once, within five minutes. |
+| `--host <NAME>` | Write the URL for a name in `machine.web.trusted_hosts`, for a browser that comes in [over Tailscale Serve](#open-it-over-tailscale-serve). |
+| `--port <N>` | The dashboard's port. Default `7878`. |
+| `--reset` | Replace the press key first. Every enrolled browser must enrol again. |
+
+The dashboard does not yet refuse a write from a browser that is not
+enrolled: anyone who can reach its port can still write.
+
 ## Troubleshooting
 
 | Symptom | What to check |

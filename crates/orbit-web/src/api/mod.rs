@@ -32,6 +32,7 @@ mod notices;
 mod origin;
 mod pagination;
 mod plugins;
+mod press_gate;
 mod reliability;
 mod remote_access;
 mod residents;
@@ -54,6 +55,9 @@ pub(crate) use origin::{nosniff_json_responses, require_localhost_host, require_
 pub(super) use route::{request_shutdown, router};
 #[cfg(unix)]
 pub(crate) use write_caller::AuthenticatedForward;
+
+#[cfg(feature = "test-support")]
+pub(crate) use press_gate::enforce as enforce_press_gate;
 
 #[cfg(test)]
 pub(crate) mod tests;

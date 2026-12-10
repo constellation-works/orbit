@@ -2,7 +2,7 @@
 title: Operations as Data — Decisions
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-11-28
+updated_date: 2026-12-10
 last_validated: 2026-11-04
 status: Accepted
 feature: operations-as-data
@@ -369,6 +369,7 @@ The MCP surface is a different case and is not reopened here: `orbit mcp serve -
 - A remote dashboard opened with `orbit web connect` has Operations controls enabled without an on-box detour.
 - A caller that wants a read-only remote must say so (`--no-operator`).
 - A pre-existing `orbit web serve` without `--operator` stays read-only until it is restarted; connect says so instead of leaving the user to discover disabled buttons.
+- Since [ORB-34960], connect also fetches a ticket from the remote host (`orbit web open --no-open` over SSH) and opens the dashboard with it, so the browser it opens is enrolled under the [press binding spec](../operator-act/specs/press-binding.md).
 - Local `orbit web serve` needs `--operator` for governed controls; the new default applies to `connect`, not to a local serve (see [The dashboard takes operator authority from its session only](#the-dashboard-takes-operator-authority-from-its-session-only)).
 
 ## The dashboard takes operator authority from its session only
@@ -385,7 +386,7 @@ The dashboard chokepoint (`authorized_caller`) resolved its caller with `CallerE
 1. **`--operator` is the dashboard's only operator grant.** The chokepoint builds its envelope with `CallerEnvelope::dashboard_session`, which reads the session grants `--operator` stamps at startup and nothing else: the server's terminal, `ORBIT_OPERATOR` and the agent envelope are ignored, as on MCP ([MCP advertisement is placement; the capability chokepoint is permission](#mcp-advertisement-is-placement-the-capability-chokepoint-is-permission)). A server without the flag resolves every caller as `unknown` and refuses governed writes.
 2. **A granted dashboard write is attributed to the session.** Its `dashboard.operations` audit row records provenance `session`, never `interactive-terminal`, so the trail says the server's `--operator` grant authorized it rather than claiming a person was present.
 3. **The denial names the dashboard's own remedy.** `CapabilityResolution::DashboardSession` carries into the denial, which points at `orbit web serve --operator` (or `orbit web connect`) instead of the inert `ORBIT_OPERATOR` override.
-4. **No per-launch request credential.** The chosen fix for forged loopback requests is the distinct audit provenance above, not a request secret. The browser-session credential that could have carried one was removed in [ORB-22808], and the accident-guard framing of [Capability chokepoint for destructive operations outside MCP](#capability-chokepoint-for-destructive-operations-outside-mcp) still applies: an `--operator` dashboard serves its authority to any local process that reaches the loopback port, as [Web remains loopback-only](../remote-access/4_decisions.md#web-remains-loopback-only) states.
+4. **No per-launch request credential.** The chosen fix for forged loopback requests is the distinct audit provenance above, not a request secret. The browser-session credential that could have carried one was removed in [ORB-22808], and the accident-guard framing of [Capability chokepoint for destructive operations outside MCP](#capability-chokepoint-for-destructive-operations-outside-mcp) still applies: an `--operator` dashboard serves its authority to any local process that reaches the loopback port, as [Web remains loopback-only](../remote-access/4_decisions.md#web-remains-loopback-only) states. *Replaced by the [press binding spec](../operator-act/specs/press-binding.md), which the operator approved on 2026-12-10 ([ORB-34922]): a write to an `--operator` dashboard needs a press token that an enrolled browser holds. This point was made when a forged press reached nothing outside the sandbox, and an act the operator presses now can. Points 1 to 3 stand. Stage 1 ([ORB-34960]) built the press key, the ticket, the token and a gate that checks every write and refuses none. Until the gate refuses, in stage 3, a local process can still do what this point describes.*
 
 ### Consequences
 
@@ -1092,6 +1093,8 @@ different contracts; a future equivalent surface can use this shape.
   `orbit.visual.accept_dispute` row.
 - [ORB-22808] — deprecated unused config keys and simplified the config surface
 - [ORB-23047] — took dashboard governed-write authority from session state only
+- [ORB-34922] — the press binding spec, which replaces "no per-launch request credential"
+- [ORB-34960] — built stage 1 of the press binding: key, ticket, token, `orbit web open` and a gate that refuses nothing yet
 - [ORB-24115] — added `orbit.drain.claim.effort` for a follower's late effort report on the governed floor
 - [ORB-26835] — placed the brokered resident recovery action in the task-repair toolset.
 

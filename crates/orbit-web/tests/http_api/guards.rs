@@ -28,6 +28,9 @@ const ORDINARY_WRITES: &[(&str, &str)] = &[
     // A page call runs only a declared read-only tool of its page, the same
     // read a panel makes for any session.
     ("POST", "/plugins/{namespace}/pages/{page}/call"),
+    // The ticket exchange grants no operator capability: it answers a press
+    // token only for a ticket minted under this host's press key.
+    ("POST", "/session"),
 ];
 
 #[test]

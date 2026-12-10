@@ -1,3 +1,49 @@
+// Press binding: an operator dashboard takes a write only from a browser the
+// operator enrolled. A ticket arrives once in the URL fragment and is traded
+// for a token. The token lives in localStorage, which is separated by port
+// (a loopback cookie is not), and goes out in a header with each write.
+const PRESS_TOKEN_KEY = "orbit.dashboard.pressToken";
+const PRESS_TICKET_PREFIX = "#press-ticket=";
+
+// Runs before anything reads the hash, so the ticket is out of the address
+// bar and the history entry before the router or a link can copy it.
+function takePressTicket() {
+  const hash = window.location.hash;
+  if (!hash.startsWith(PRESS_TICKET_PREFIX)) return "";
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  return hash.slice(PRESS_TICKET_PREFIX.length);
+}
+
+async function enrolPress(ticket) {
+  if (!ticket) return;
+  try {
+    const res = await fetch("/api/session", {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({ ticket }),
+    });
+    if (!res.ok) return;
+    const { token } = await res.json();
+    if (typeof token === "string" && token) window.localStorage.setItem(PRESS_TOKEN_KEY, token);
+  } catch {
+    /* A refused or failed trade leaves this browser as it was. */
+  }
+}
+
+const pressEnrolment = enrolPress(takePressTicket());
+
+/// The header carrying this browser's press token, for a write. Waits for a
+/// trade in flight; empty when the browser is not enrolled.
+export async function pressHeaders() {
+  await pressEnrolment;
+  try {
+    const token = window.localStorage.getItem(PRESS_TOKEN_KEY);
+    return token ? { "x-orbit-press-token": token } : {};
+  } catch {
+    return {};
+  }
+}
+
 const params = new URLSearchParams(window.location.search);
 
 // ORB-00030: the dashboard can serve multiple workspaces. `currentWorkspace`
@@ -1545,7 +1591,10 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     error.code = "authorization_denied";
     return Promise.reject(error);
   }
-  return fetch(target, opts).then(async (res) => {
+  const sent = method === "GET"
+    ? fetch(target, opts)
+    : pressHeaders().then((press) => fetch(target, { ...opts, headers: { ...headers, ...press } }));
+  return sent.then(async (res) => {
     // Some writes need only the status: once accepted, a broken response body
     // must not turn a committed mutation into an apparent failure.
     if (res.ok && ignoreSuccessBody) return {};

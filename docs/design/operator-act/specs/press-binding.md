@@ -8,7 +8,10 @@ tags: [operator-act, remote-access, security]
 
 # Spec: Press Binding
 
-The operator approved this spec on 2026-12-10 ([ORB-34922]). Nothing is built. It settles the prerequisite named in
+The operator approved this spec on 2026-12-10 ([ORB-34922]), without the approval seal listed
+under [alternatives rejected](#alternatives-rejected). Stage 1 of the
+[build stages](#build-stages) is built ([ORB-34960]): the gate checks every write and refuses
+none. It settles the prerequisite named in
 [the acts design §11](../2_design.md#11-concerns--honest-limitations), which holds stage 4
 (`free_form`) until a dashboard press is bound to the operator.
 
@@ -152,7 +155,7 @@ guard exists.
 
 | # | Stage |
 |---|---|
-| 1 | Press key, ticket, token, `orbit web open`, the server's and connect's ticket URL, and the gate in a mode that checks and refuses nothing |
+| 1 | Press key, ticket, token, `orbit web open`, the server's and connect's ticket URL, and the gate in a mode that checks and refuses nothing. Built ([ORB-34960]) |
 | 2 | Forward: the socket in `~/.orbit/run`, the gate passed on that listener, no TCP write |
 | 3 | "Add a browser" for a phone; the desktop app; then the gate refuses, with its typed refusal |
 
@@ -179,6 +182,7 @@ stages 1 to 3.
 ## Task References
 
 - [ORB-34922] — this spec.
+- [ORB-34960] — built stage 1.
 - [ORB-34865] — the acts design whose stage 4 waits on it.
 - [ORB-18488] — added the browser-session credential this spec brings back in a smaller form.
 - [ORB-22808] — removed it.
