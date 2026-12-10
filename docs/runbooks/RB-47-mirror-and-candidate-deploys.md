@@ -13,38 +13,7 @@ last_validated: 2026-11-14
 
 # Deploy a Release Mirror or Local Candidate and Reclaim Old Deployments
 
-This part covers installing from a release mirror or a locally built candidate, and removing the deployments, executables and store copies a deploy leaves behind. It is part of [Upgrade Orbit Safely](./RB-20-upgrades.md); the ordinary procedure, with the backup and verification steps, stays there.
-
-## Release mirrors
-
-`ORBIT_UPDATE_RELEASE_DIR` points `orbit update` at a local mirror instead of GitHub Releases,
-for air-gapped or staged rollouts. The layout is `latest-version.txt` plus
-`v<version>/{orbit-<target>.tar.gz,orbit-checksums.txt,orbit-checksums.txt.sig}`. Signature and
-checksum verification are unchanged — a mirror does not lower the bar. `ORBIT_INSTALL_REPO`
-selects a different GitHub repository, as it does for `install.sh`.
-
-`orbit update` verifies the manifest with the compiled release trust set unless
-`ORBIT_RELEASE_TRUSTED_KEYS_FILE` is set and
-`ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE=1`. Records are the same
-`id|not_after|revoked_at|public_key_path` lines `install.sh` reads: blank lines and
-`#` comments are ignored, and a relative public-key path is resolved next to the
-record file. A key whose signature matches is rejected when `revoked_at` is set,
-even if `not_after` is still in the future. `orbit update` does not honor
-`ORBIT_RELEASE_PUBLIC_KEY_FILE` by itself; setting it together with the trust file
-is an error. Without the acknowledged file, only the compiled keys verify.
-
-Both HTTP releases and local mirrors limit each input before buffering it: latest-release
-metadata to 256 KiB, mirror `latest-version.txt` to 64 KiB, the checksum manifest to 1 MiB,
-its detached signature to 16 KiB, and the compressed archive to 256 MiB. An input over its
-limit fails before the installed executable is replaced, including when an HTTP server omits
-`Content-Length`. The extracted executable has a separate 256 MiB limit.
-
-## Deploy a locally built candidate pinned to a source commit
-
-When a fix must reach a host before it is released, install a build of an exact
-source commit through the same guarded replacement instead of copying a binary over
-the installed one. `--preflight` followed by a raw copy is not an install: it gives up
-admission between the probe and the copy, keeps no backup and converges nothing.
+Install from a release mirror or a candidate pinned to a source commit, then reclaim old deployments and backups. For a local candidate, start in a clean Orbit source checkout, stop clients that cannot hand over, and use the candidate's update command: `--preflight` followed by a raw copy is not an install, has no admission between probe and copy, keeps no backup and converges nothing.
 
 ```sh
 set -eu
@@ -67,89 +36,97 @@ cd "$WORKSPACE"
   --source-commit "$SHA" --install-target ~/.orbit/bin/orbit --json
 ```
 
-**Trust is `operator_attested`.** The manifest records what the operator asserts — the
-source commit — beside what Orbit can compute: the candidate's SHA-256 and its target
-triple read from the executable header. Orbit cannot prove the bytes were built from
-that commit, so the report says `trust: operator_attested`, `signed_release: false`, and
-gives each field's evidence (`operator_attested`, `computed_from_accepted_bytes`,
-`executable_header`). Build from a clean checkout of the pinned commit and keep your own
-build evidence. Each platform builds its own candidate: two hosts on the same commit
-share source, not bytes. The release path, its signature verification and trusted keys
-are unchanged; a local candidate never satisfies them.
+- [Use a release mirror](#release-mirrors)
+- [Deploy a locally built candidate](#deploy-a-locally-built-candidate-pinned-to-a-source-commit)
+- [Reclaim old deployments and backups](#reclaim-old-deployments-and-backups)
 
-The manifest (`kind: orbit-local-candidate`, `schema_version: 1`) is written once —
-an existing path is never overwritten — and abbreviated commits are refused.
+This is part of [Upgrade Orbit Safely](./RB-20-upgrades.md), which holds the ordinary procedure, backup and verification steps.
 
-**Bootstrap.** Run the *candidate's* `orbit update`, not the installed one: an installed
-build that predates `--local-candidate` cannot install it, and the candidate never
-assumes it is the install target. `--install-target` is required and names the managed
-executable (`~/.orbit/bin/orbit`, or `$ORBIT_INSTALL_DIR/orbit`). It is refused when
-it is not named `orbit`, is a symbolic link or not a regular file, is not owned by the
-invoking user, or is owned by a package manager (npm, Homebrew, `cargo install`, a
-checkout build) or an unknown install. Its identity (device and inode) is re-checked
-under the update lock and again immediately before the swap.
+<a id="release-mirrors"></a>
 
-Then the ordinary update order applies, with the candidate in place of a download:
+## Use a release mirror
+
+For air-gapped or staged rollouts, `ORBIT_UPDATE_RELEASE_DIR` points `orbit update` at a local mirror instead of GitHub Releases. The mirror contains `latest-version.txt` and `v<version>/{orbit-<target>.tar.gz,orbit-checksums.txt,orbit-checksums.txt.sig}`. Signature and checksum verification are unchanged. `ORBIT_INSTALL_REPO` selects a different GitHub repository, as for `install.sh`.
+
+`orbit update` verifies the manifest with the compiled release trust set unless both `ORBIT_RELEASE_TRUSTED_KEYS_FILE` and `ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE=1` are set. Without the acknowledged file, only compiled keys verify.
+
+The trust file uses the same `id|not_after|revoked_at|public_key_path` lines as `install.sh`. Blank lines and `#` comments are ignored; a relative public-key path resolves next to the record file. A matching signature is rejected if its key has `revoked_at` set, even when `not_after` is in the future.
+
+`orbit update` does not honor `ORBIT_RELEASE_PUBLIC_KEY_FILE` by itself. Setting it together with the trust file is an error.
+
+HTTP releases and local mirrors limit each input before buffering it:
+
+| Input | Limit |
+| --- | --- |
+| Latest-release metadata | 256 KiB |
+| Mirror `latest-version.txt` | 64 KiB |
+| Checksum manifest | 1 MiB |
+| Detached signature | 16 KiB |
+| Compressed archive | 256 MiB |
+| Extracted executable | 256 MiB, separately from the archive |
+
+An oversized input fails before replacing the installed executable, even if an HTTP server omits `Content-Length`.
+
+## Deploy a locally built candidate pinned to a source commit
+
+Use the opening commands when a fix must reach a host before release. They build an exact source commit and install it through guarded replacement. Run from the intended workspace for discovery and convergence, as the commands show.
+
+### Understand the candidate's trust
+
+The manifest records the operator's asserted source commit alongside the candidate's computed SHA-256 and target triple from its executable header. Orbit cannot prove the bytes were built from that commit. Build from a clean checkout of the pinned commit and keep your own build evidence.
+
+The report says `trust: operator_attested` and `signed_release: false`. Each field identifies its evidence as `operator_attested`, `computed_from_accepted_bytes`, or `executable_header`. Each platform builds its own candidate: two hosts on the same commit share source, not bytes. A local candidate never satisfies the release path's unchanged signature verification and trusted keys.
+
+The manifest has `kind: orbit-local-candidate` and `schema_version: 1`. It is written once: an existing path is never overwritten. Abbreviated commits are refused.
+
+### Choose the install target
+
+Run the candidate's `orbit update`, as in the opening commands. An installed build predating `--local-candidate` cannot install it, and the candidate never assumes it is the install target.
+
+`--install-target` is required and names the managed executable, `~/.orbit/bin/orbit` or `$ORBIT_INSTALL_DIR/orbit`. The target is refused if it is not named `orbit`, is a symbolic link or not a regular file, or is not owned by the invoking user. Package-manager installs (npm, Homebrew, `cargo install`, a checkout build) and unknown installs are also refused.
+
+Orbit re-checks the target's device and inode under the update lock and immediately before the swap.
+
+### Know what the update does
+
+The ordinary update order applies, with the candidate in place of a download:
 
 1. Inspect the install target, then acquire the install-directory lock.
-2. Stream the candidate into the staging file beside the target (1 GiB limit) and hash
-   the staged copy. Those are the accepted bytes: replacing or rewriting the candidate
-   path afterwards does not change what is installed.
-3. Require the manifest's commit to equal `--source-commit`, its digest and target to
-   equal the accepted bytes, and the target to match the installation. A candidate
-   rebuilt after its manifest was written is refused.
-4. Require the staged candidate's admission contract and version, and apply the
-   [downgrade](RB-45-upgrade-refusal-and-recovery.md#downgrades) rules with `--allow-downgrade`. An **equal** version with a
-   different digest is a replacement, not `already_current`.
-5. Acquire generation admission for the invocation, host-global, and selected workspace
-   roots (each distinct authority is locked). A live process that hands over to the
-   staged candidate is admitted beside and listed in `handover`; any other live
-   long-lived client on any of them refuses the update. Workspace discovery follows the
-   current directory independently of `HOME`: run from the intended workspace, and for
-   isolated smoke checks use an isolated checkout as well as isolated `HOME` and install
-   target. The JSON report's `workspace_root` and `admission_roots` show the selected
-   workspace and every authority held through convergence.
-6. Back up to `<orbit>.previous`, swap atomically, confirm the installed digest and
-   version, wait for the admitted processes to hand over, pin the candidate's
-   generation, then run the convergence steps as the installed candidate. Before a
-   pending layout migration the pins on the authorities it fences become its fence, lent
-   to `migrate --confirm` and pinned again after it (`migration_fenced`), as for a release
-   update.
+2. Stream the candidate into a staging file beside the target, with a 1 GiB limit, and hash it. This staged copy is the accepted bytes: replacing or rewriting the candidate path afterward does not change what is installed.
+3. Require the manifest's commit to equal `--source-commit`, its digest and target to equal the accepted bytes, and the target to match the installation. A candidate rebuilt after its manifest was written is refused.
+4. Require the staged candidate's admission contract and version. Apply the [downgrade rules](RB-45-upgrade-refusal-and-recovery.md#downgrades) with `--allow-downgrade`. An equal version with a different digest is a replacement, not `already_current`.
+5. Acquire generation admission for the invocation, host-global and selected workspace roots, locking each distinct authority. A live process that hands over to the staged candidate is admitted alongside it and listed in `handover`; any other live long-lived client on any root refuses the update.
+6. Back up to `<orbit>.previous` and swap atomically. Confirm the installed digest and version, wait for admitted processes to hand over, pin the candidate's generation, then run convergence as the installed candidate.
 
-Every refusal before step 6 leaves the executable, its backup, the generation record
-and every store untouched.
+Workspace discovery follows the current directory independently of `HOME`. For isolated smoke checks, use an isolated checkout as well as isolated `HOME` and install target. The JSON report's `workspace_root` and `admission_roots` show the selected workspace and every authority held through convergence.
 
-**Clients.** A clock tick or one-shot command in flight is waited for (see
-[`--contract` and `--preflight`](RB-46-binary-swap-handover.md#--contract-and---preflight)). An idle stdio `orbit mcp
-serve` whose stdin can be polled hands over to the installed candidate and keeps its
-session (see [Which update paths hand over](RB-46-binary-swap-handover.md#which-update-paths-hand-over)). Other live
-processes — the dashboard, drain coordinators, `mcp listen`, a stdio server that cannot
-hand over — make the update refuse with `upgrade admission refused`; they keep running
-on the installed build and a claimed run is not interrupted or reset. Stop them (stop
-the dashboard, let or cancel drains finish, close the MCP client of a server that cannot
-hand over and confirm the backend exited), run the update, and reconnect: they start
-from the installed candidate.
+Before a pending layout migration, the pins on the authorities it fences become its fence. They are lent to `migrate --confirm` and pinned again afterward (`migration_fenced`), as for a release update.
 
-**Replay and recovery.** Re-running the same command once the target already holds the
-accepted digest skips replacement, re-pins and re-runs convergence (`outcome:
-already_current`); that is how an interrupted run finishes. A live session already
-running the accepted bytes and identity, such as one that handed over in the first run or
-started from the installed candidate since, hands over in place to the same bytes, stays
-connected and is listed in `same_generation`; a session of other bytes, one that reports another identity, or a
-holder that never registered still refuses the re-run. A failure after the swap
-exits `4` with `outcome: needs_recovery`; the recovery text and
-`local_candidate.retry_command` carry the exact command, including `--root` when one
-selected the workspace. The report also lists `admission_roots`, the before and after
-installed digests, and `release_source: local candidate (operator_attested, not a
-signed release)`.
+Every refusal before step 6 leaves the executable, its backup, the generation record and every store untouched.
+
+### Stop clients that cannot hand over
+
+A clock tick or one-shot command in flight is waited for; see [`--contract` and `--preflight`](RB-46-binary-swap-handover.md#--contract-and---preflight). An idle stdio `orbit mcp serve` whose stdin can be polled hands over to the installed candidate and keeps its session. See [which update paths hand over](RB-46-binary-swap-handover.md#which-update-paths-hand-over).
+
+Other live processes refuse the update with `upgrade admission refused`: the dashboard, drain coordinators, `mcp listen`, and a stdio server that cannot hand over. They keep running on the installed build; a claimed run is not interrupted or reset.
+
+Before the install command, stop the dashboard, let drains finish or cancel them, and close the MCP client of a server that cannot hand over. Confirm its backend exited. After the update, reconnect; the clients start from the installed candidate.
+
+### Resume or recover an update
+
+Re-run the same command if a run was interrupted. When the target already holds the accepted digest, Orbit skips replacement, re-pins and re-runs convergence (`outcome: already_current`).
+
+A live session already running the accepted bytes and identity hands over in place, stays connected and appears in `same_generation`. This includes a session that handed over in the first run or started from the installed candidate since. A session with other bytes, a different reported identity, or a holder that never registered still refuses the re-run.
+
+A failure after the swap exits `4` with `outcome: needs_recovery`. The recovery text and `local_candidate.retry_command` carry the exact command, including `--root` when one selected the workspace. The report also lists `admission_roots`, the before and after installed digests, and `release_source: local candidate (operator_attested, not a signed release)`.
 
 ## Reclaim old deployments and backups
 
-Deploys leave copies behind in the Orbit home that no other GC class removes: build
-directories under `~/.orbit/deployments/` (sources, `target/`, candidates, logs), copies
-of replaced executables in `~/.orbit/bin/`, and store copies such as
-`~/.orbit/orbit.db.bak-<date>`. After an upgrade is verified, apply the retention with
-`orbit gc deployments`. It only reports until you pass `--confirm`:
+Deploys leave copies no other garbage collection (GC) class removes: build directories under `~/.orbit/deployments/` with sources, `target/`, candidates and logs; replaced executables in `~/.orbit/bin/`; and store copies such as `~/.orbit/orbit.db.bak-<date>`.
+
+After verifying the upgrade, apply retention with `orbit gc deployments`. It only reports until you pass `--confirm`. `--confirm` needs operator authority, as for other GC classes.
+
+Before removal, leave a store backup still needed for recovery outside `~/.orbit`, for example under `/backups`, or raise `--keep` until recovery is over:
 
 ```sh
 orbit gc deployments                    # every entry, its bytes, and whether it is kept or would be removed
@@ -158,33 +135,24 @@ orbit gc deployments --confirm          # remove what the report lists as would_
 orbit gc deployments --confirm --json   # the same, with removed paths and bytes as JSON
 ```
 
-The retention is:
+### See what retention keeps
 
-- **Three classes, each counted separately.** A deployment is any top-level entry of
-  `~/.orbit/deployments/`. An executable backup is a regular file in `~/.orbit/bin/`
-  whose name carries a `.bak`, `.before-`, `.pre-`, `.stale` or `-stale-` marker, such as
-  `orbit.bak-<date>` or `orbit-graph.stale-<date>`. A store backup is any
-  `~/.orbit/orbit.db.bak*` entry together with its appended `-wal` and `-shm`
-  sidecars. These files count as one backup and share a retention decision,
-  including when only the sidecars remain. Each path and its bytes are still
-  reported separately. The installed executables, other tools in `bin/`,
-  and the live `orbit.db` with its `-wal` and `-shm` files are never candidates.
-- **Keep the newest N of each class**, `--keep` (default 2, at least 1), ordered by the
-  newest modification time of anything inside the entry or store-backup set.
-- **Always keep the rollback target.** Every `<executable>.previous`, which `orbit update`
-  writes as the outgoing executable (see [Recovery and resumption](RB-45-upgrade-refusal-and-recovery.md#recovery-and-resumption)),
-  is reported as `rollback_target`. A deployment directory whose `orbit-local-candidate`
-  manifest (see [Deploy a locally built candidate](#deploy-a-locally-built-candidate-pinned-to-a-source-commit))
-  names the SHA-256 of the installed `orbit` is kept as `installed_candidate`, and one
-  naming `orbit.previous` as `rollback_candidate`. Pinned entries do not count toward
-  `--keep`.
+The three classes are counted separately:
 
-Each entry reports its class, path, action (`kept`, `would_remove` or `removed`), reason
-and bytes; the summary totals reclaimable, reclaimed and kept bytes. Measurement finishes
-before anything is removed. Removal goes through descriptors pinned to each directory and
-never follows a link: a symbolic link is unlinked, never its target, and a symlinked
-`deployments/` or `bin/` is refused. `--confirm` needs operator authority, like the other
-GC classes.
+| Class | Entries |
+| --- | --- |
+| Deployment | Any top-level entry of `~/.orbit/deployments/`. |
+| Executable backup | A regular file in `~/.orbit/bin/` with a `.bak`, `.before-`, `.pre-`, `.stale` or `-stale-` marker, such as `orbit.bak-<date>` or `orbit-graph.stale-<date>`. |
+| Store backup | Any `~/.orbit/orbit.db.bak*` entry with its appended `-wal` and `-shm` sidecars. |
 
-Leave a store backup you still need for recovery outside `~/.orbit`, for example under the
-`/backups` path above, or raise `--keep` until that recovery is over.
+A store backup and its sidecars count as one backup and share a retention decision, even if only sidecars remain. Each path and its bytes are still reported separately. Installed executables, other tools in `bin/`, and the live `orbit.db` with its `-wal` and `-shm` files are never candidates.
+
+Orbit keeps the newest N of each class: `--keep` defaults to 2 and must be at least 1. Order uses the newest modification time of anything inside the entry or store-backup set.
+
+Orbit always keeps each `<executable>.previous` rollback target, which `orbit update` writes as the outgoing executable. It reports these as `rollback_target`; see [Recovery and resumption](RB-45-upgrade-refusal-and-recovery.md#recovery-and-resumption).
+
+A deployment directory whose `orbit-local-candidate` manifest names the installed `orbit` SHA-256 is kept as `installed_candidate`; one naming `orbit.previous` is kept as `rollback_candidate`. See [Deploy a locally built candidate](#deploy-a-locally-built-candidate-pinned-to-a-source-commit). Pinned entries do not count toward `--keep`.
+
+Each entry reports its class, path, action (`kept`, `would_remove` or `removed`), reason and bytes. The summary totals reclaimable, reclaimed and kept bytes. Measurement finishes before removal.
+
+Removal uses descriptors pinned to each directory and never follows a link. A symbolic link is unlinked, never its target; a symlinked `deployments/` or `bin/` is refused.
