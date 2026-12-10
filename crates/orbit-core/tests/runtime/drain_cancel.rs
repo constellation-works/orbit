@@ -1,15 +1,123 @@
 //! Forced local drain cancellation preserves the operator's task disposition.
 
 use chrono::Utc;
+use orbit_common::OrbitError;
 use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::app::run::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_types::task::{TaskComplexity, TaskStatus};
-use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
+use orbit_store::contract::JobRunStepParams;
+use orbit_types::task::{ExternalRef, TaskComplexity, TaskStatus};
+use orbit_types::workflow::{ChildDispatch, JobRunState, JobTargetType, PipelineState};
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct CancelPrForge {
+    merged: Mutex<BTreeMap<u64, MergedPullRequest>>,
+    open: Mutex<BTreeMap<u64, ForgePullRequest>>,
+    fail_lookup: Mutex<bool>,
+}
+
+impl TaskPrForge for CancelPrForge {
+    fn open_pull_requests(&self, _repo_root: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        if *self.fail_lookup.lock().unwrap() {
+            return Err(OrbitError::Execution("forge unavailable".into()));
+        }
+        Ok(self.open.lock().unwrap().values().cloned().collect())
+    }
+
+    fn merged_pull_request(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+    ) -> Result<Option<MergedPullRequest>, OrbitError> {
+        if *self.fail_lookup.lock().unwrap() {
+            return Err(OrbitError::Execution("forge unavailable".into()));
+        }
+        Ok(self.merged.lock().unwrap().get(&number).cloned())
+    }
+
+    fn authenticated_login(&self, _repo_root: &Path) -> Result<String, OrbitError> {
+        Ok("orbit-bot".to_string())
+    }
+
+    fn close_pull_request(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _comment: &str,
+    ) -> Result<(), OrbitError> {
+        Ok(())
+    }
+}
+
+fn setup_runtime(init_global: bool) -> (tempfile::TempDir, OrbitRuntime) {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    if init_global {
+        orbit_core::bootstrap::init::init_workspace_at_root(
+            &global,
+            orbit_core::bootstrap::init::InitOptions {
+                global_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    (root, runtime)
+}
+
+fn couple_pending_run(
+    runtime: &OrbitRuntime,
+    job_id: &str,
+    pr: Option<u64>,
+    input: Option<serde_json::Value>,
+) -> (String, String) {
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+    );
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Cancelled run delivery candidate".into(),
+            plan: "Resume or settle after cancellation".into(),
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Backlog),
+            external_refs: pr
+                .map(|number| vec![ExternalRef::github_pr(number.to_string()).unwrap()])
+                .unwrap_or_default(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let run_input = input.or_else(|| Some(json!({"task_ids": [task.id]})));
+    let run = jobs
+        .insert_job_run(job_id, 1, Utc::now(), run_input, None)
+        .unwrap();
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::InProgress),
+                job_run_id: Some(run.run_id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    (task.id.to_string(), run.run_id)
+}
 
 #[test]
 fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
@@ -139,4 +247,246 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
         assert_eq!(policy.block, block);
         assert!(policy.note.contains(reason));
     }
+}
+
+#[test]
+fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_backlog() {
+    if !super::dispatch_admission::isolated(
+        "drain_cancel::cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_backlog",
+    ) {
+        return;
+    }
+    let (_root, runtime) = setup_runtime(false);
+    let forge = Arc::new(CancelPrForge::default());
+    let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
+
+    // Case 1: task links PR #1034, which was merged outside Orbit while the run still owned it.
+    let (merged_task, merged_run) =
+        couple_pending_run(&runtime, "task_pr_pipeline", Some(1034), None);
+    let merge_commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    forge.merged.lock().unwrap().insert(
+        1034,
+        MergedPullRequest {
+            pull: ForgePullRequest {
+                number: 1034,
+                head_branch: format!("orbit/{merged_task}-0123abcd"),
+                body: format!("Delivers {merged_task}."),
+                author: "orbit-bot".into(),
+            },
+            url: "https://github.com/owner/repo/pull/1034".into(),
+            base_branch: "main".into(),
+            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            merge_commit: merge_commit.into(),
+            merged_at: Utc::now(),
+        },
+    );
+
+    let cancelled = orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &merged_run,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run with merged PR");
+    assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
+
+    let after_merged = task::get_task(runtime.stored(), &merged_task).expect("merged task");
+    assert_eq!(after_merged.status, TaskStatus::Review);
+    assert_eq!(after_merged.github_pr_number(), Some("1034"));
+    assert_eq!(
+        after_merged.external_refs[0].url.as_deref(),
+        Some("https://github.com/owner/repo/pull/1034")
+    );
+    assert!(
+        after_merged.execution_summary.contains("#1034")
+            && after_merged.execution_summary.contains(merge_commit),
+        "execution summary records landing evidence: {}",
+        after_merged.execution_summary
+    );
+    let history = task::get_task_history(runtime.stored(), &merged_task).expect("task history");
+    let entry = history.last().expect("cancel history");
+    assert_eq!(entry.event, "workflow_run_cancelled");
+    assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
+    assert_eq!(entry.to_status, Some(TaskStatus::Review));
+    assert_eq!(entry.transition_run_id(), Some(merged_run.as_str()));
+    let note = entry.note.as_deref().expect("status note");
+    assert!(
+        note.contains("#1034") && note.contains(merge_commit) && note.contains("main"),
+        "status note records merge evidence: {note}"
+    );
+
+    // Normal evidence-bound completion now reaches Done from Review.
+    let settled = task::settle_externally_merged_task(&runtime, &merged_task)
+        .expect("review task with merged PR settles to done");
+    assert_eq!(settled.pr_number, 1034);
+    assert_eq!(
+        task::get_task(runtime.stored(), &merged_task)
+            .unwrap()
+            .status,
+        TaskStatus::Done
+    );
+
+    // Case 2: task links an open (unmerged) PR -> still returns to Backlog.
+    let (open_task, open_run) = couple_pending_run(&runtime, "task_pr_pipeline", Some(1035), None);
+    forge.open.lock().unwrap().insert(
+        1035,
+        ForgePullRequest {
+            number: 1035,
+            head_branch: format!("orbit/{open_task}-0123abcd"),
+            body: format!("Delivers {open_task}."),
+            author: "orbit-bot".into(),
+        },
+    );
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &open_run,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run with open PR");
+    assert_eq!(
+        task::get_task(runtime.stored(), &open_task).unwrap().status,
+        TaskStatus::Backlog
+    );
+
+    // Case 3: task has no PR at all -> still returns to Backlog.
+    let (plain_task, plain_run) = couple_pending_run(&runtime, "task_pr_pipeline", None, None);
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &plain_run,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run without PR");
+    assert_eq!(
+        task::get_task(runtime.stored(), &plain_task)
+            .unwrap()
+            .status,
+        TaskStatus::Backlog
+    );
+
+    // Case 4: forge read failure during cancellation falls back to Backlog rather than failing.
+    let (error_task, error_run) =
+        couple_pending_run(&runtime, "task_pr_pipeline", Some(1036), None);
+    *forge.fail_lookup.lock().unwrap() = true;
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &error_run,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run when forge errors");
+    assert_eq!(
+        task::get_task(runtime.stored(), &error_task)
+            .unwrap()
+            .status,
+        TaskStatus::Backlog
+    );
+}
+
+#[test]
+fn cancelling_run_with_recorded_local_landing_moves_task_to_review() {
+    if !super::dispatch_admission::isolated(
+        "drain_cancel::cancelling_run_with_recorded_local_landing_moves_task_to_review",
+    ) {
+        return;
+    }
+    let (_root, runtime) = setup_runtime(true);
+    let (task_id, run_id) = couple_pending_run(&runtime, "task_local_pipeline", None, None);
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+    );
+    let run = jobs.get_job_run(&run_id).unwrap().unwrap();
+
+    let commit_sha = "1111111111111111111111111111111111111111";
+    let landed_sha = "2222222222222222222222222222222222222222";
+    let mut state = PipelineState::new(
+        run_id.clone(),
+        "task_local_pipeline".into(),
+        json!({"task_ids": [task_id]}),
+    );
+    let commit_out = json!({
+        "phase": "commit",
+        "task_id": task_id,
+        "job_run_id": run_id,
+        "decision": "performed",
+        "committed": true,
+        "base_sha": "0000000000000000000000000000000000000000",
+        "commit_sha": commit_sha,
+    });
+    let merge_out = json!({
+        "base": "main",
+        "merged": true,
+        "landed_commit": landed_sha,
+    });
+    state.record_step(3, JobRunState::Success, Some(commit_out.clone()), None);
+    state.record_pipeline_output("commit", commit_out);
+    state.record_step(5, JobRunState::Success, Some(merge_out.clone()), None);
+    state.record_pipeline_output("merge", merge_out);
+    jobs.write_run_state(&run_id, &state).unwrap();
+    for (step_index, target_id) in [(3, "commit"), (5, "merge")] {
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .complete_job_run_step(
+                &run_id,
+                &JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index,
+                    target_type: JobTargetType::Activity,
+                    target_id: target_id.into(),
+                    started_at: run.created_at,
+                    finished_at: run.created_at + chrono::Duration::seconds(1),
+                    duration_ms: Some(1000),
+                    exit_code: Some(0),
+                    agent_response_json: None,
+                    state: JobRunState::Success,
+                    error_code: None,
+                    error_message: None,
+                },
+            )
+            .expect("record step completion");
+    }
+
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &run_id,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run with recorded local landing");
+
+    let after = task::get_task(runtime.stored(), &task_id).unwrap();
+    assert_eq!(after.status, TaskStatus::Review);
+    assert!(
+        after.execution_summary.contains(landed_sha),
+        "execution summary records local landed commit: {}",
+        after.execution_summary
+    );
+    let history = task::get_task_history(runtime.stored(), &task_id).unwrap();
+    let entry = history.last().unwrap();
+    assert_eq!(entry.event, "workflow_run_cancelled");
+    assert_eq!(entry.to_status, Some(TaskStatus::Review));
+    assert!(
+        entry
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains(landed_sha)),
+        "note should record landed commit: {:?}",
+        entry.note
+    );
 }
