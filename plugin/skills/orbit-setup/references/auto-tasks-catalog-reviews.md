@@ -185,10 +185,14 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
 
   Preparation records `required_machine` for that owner and refuses any other
   machine, so automatically pinned follower collectors are unavailable and
-  other hosts show missing coverage, not a drift finding. It files standing
-  doctor, migration and update findings and recurring log errors, routing
-  operator fixes to the human crew with runnable `## Resolve` steps naming the
-  install-type command or the printed migrate remediation.
+  other hosts show missing coverage, not a drift finding.
+
+  It files standing doctor, migration and update findings and recurring log
+  errors — deferring `provider-limits:*` warnings that name a gate deadline in
+  the report and cursor until a later pass after that deadline (or filing them
+  if they carry no deadline) — routing operator fixes to the human crew with
+  runnable `## Resolve` steps naming the install-type command or the printed
+  migrate remediation.
 
   It never installs, confirms a migration, adopts authority, or removes retired
   keys.

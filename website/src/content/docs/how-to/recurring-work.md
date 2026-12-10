@@ -477,7 +477,7 @@ pass reads three sources:
 
 | Source | What qualifies |
 |---|---|
-| `orbit doctor --json` | Any warning or error qualifies on first sight. |
+| `orbit doctor --json` | Any error or warning qualifies on first sight, except a `provider-limits:*` warning with a gate deadline (recorded in the report and cursor, filed only if it still warns on a later pass after that deadline, or if it has no deadline). |
 | Host user services and logs (systemd user units on Linux, LaunchAgents on macOS), plus Orbit's own logs | Qualifies after three distinct events across two collection windows within 14 days. A single error files nothing. |
 | Installed version, available updates and pending workspace migrations | Recorded in the pass; installs nothing. |
 
