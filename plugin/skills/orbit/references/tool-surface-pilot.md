@@ -26,7 +26,10 @@ inspection crews do not create this task-dependent hold.
 A person's or agent
 session's `context_files` edit on a proposed or backlog task whose latest
 assessment holds a warning or an admission hold also queues a fresh automatic
-pilot, so an operator repilot is not needed for that hold.
+pilot through the task-pilot routine, so an operator repilot is not needed for
+that hold while the routine picks the task up. When automatic reassessment does
+not run, request one with `orbit.task.recover` action `repilot` or
+`orbit task repilot <id>`.
 
 ## Pilot-warning triage
 
