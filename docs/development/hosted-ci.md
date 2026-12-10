@@ -1,52 +1,335 @@
 ---
 type: context
-summary: "How hosted CI splits the full check across jobs on pull requests, and which revisions each job uses."
+summary: "How Orbit's hosted CI runs on pull requests and pushes: job layout, change scope, PR test selection, build caches, manual dispatches, and budget measurement."
 created_date: 2026-11-27
+reader: "a contributor reading or changing Orbit's hosted CI workflows"
+question: "how does Orbit's hosted CI run, and what must I keep in mind when changing its workflows?"
 ---
 
-### Hosted CI
+# Hosted CI
 
-Hosted CI runs the work of the full `make ci` on open PRs, split across jobs as described below. Each PR-triggered workflow starts with a checkout-free `Live PR state` job (`pull-requests: read` only); if the live read says the PR merged or closed while queued, the build and analysis jobs are skipped under unchanged check names, which GitHub treats as passing. In `ci.yml`, `desktop.yml` and `website-check.yml`, an API or projection error instead publishes `unknown` with a warning and admits the build jobs. The event payload never supplies fallback state: stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. A PR that closes after the gate read `open` can still finish. Push, scheduled and manual runs skip the gate, so agent-main/main CI and CodeQL still cover merged changes, narrowed in `ci.yml` as described next. `make ci-fast` selects `scripts/ci/test-pr-state-workflows.py` when self-test inputs change; full `make ci` always runs it. The script replays each gate against recorded API responses, rate limits and failures.
+Hosted CI splits `make ci` across parallel GitHub Actions jobs, narrows each run by changed files, and separates candidate code from workflow helpers.
 
-The same live response supplies `changed_files` to `ci.yml`'s change-scope job, avoiding a second PR-object request. An unavailable count runs in full; a numeric count narrows only when the files listing agrees. Orbit's absent-context landing proof accepts the exact fail-soft command, both output bindings and the dependent `open`-or-`unknown` condition. A changed fallback or a condition that excludes `unknown` refuses the proof; the historical strict live-read form remains supported for older workflow revisions.
+This page covers how those jobs run, what narrows or skips them, how caches and manual dispatches work, and what workflow edits must preserve. See [Validation and CI](validation-and-ci.md) for local commands such as `make ci`, `make ci-fast`, `make ci-guards`, and `make ci-test-affected`.
 
-PR jobs use two revisions: the primary checkout, build and tests use
-`github.event.pull_request.head.sha`, while workflow orchestration helpers use
-`github.sha`, the revision supplying the workflow (the PR merge ref). In
-`ci.yml`, a separate sparse checkout under `.orbit/tmp/workflow-ci` supplies
-`ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`,
-`ci-rust-dependency-cache-key.py` and `ci-workspace-cache.py`; their invocations use that path. The Check job's
-`Await the test build and nextest shards` step instead runs
-`scripts/ci-await-jobs.py` as a dependency-producer from a full checkout of the
-base revision under `.orbit/tmp/dependency-producer`. The scope job checks out `github.sha` directly. Keep this rule when adding
-workflow-coupled `scripts/ci/ci-*.py` or `scripts/ci/ci-*.sh` helpers to any workflow:
-check them out before their first call and invoke them from that checkout.
-Candidate validation scripts such as `ci-guardrails.sh` stay in the primary
-checkout so they validate the PR's code and tests. Workflow calls select the
-grouped path when present and otherwise the earlier flat path for candidate
-guards, desktop advisories, compiler cache and CPU timing scripts. Workflow/helper interface
-changes therefore require neither compatibility with older PR-head helpers nor
-rebasing older PRs. `scripts/ci/test-pr-state-workflows.py` guards helper ownership
-and executes an old-head/two-revision checkout fixture. The CI-failure sweep
-reads the workspace-root checkout as the commit under test and ignores a
-checkout whose directory is a strict descendant of another checkout directory
-in the same job log, so that nested helper checkout is not a second identity.
-Two workspace checkouts that name different commits stay ambiguous.
+**On this page**
 
-In `ci.yml`, a `Change scope` job ([ci-change-scope.sh](../../scripts/ci-change-scope.sh)) narrows each run before build runners start:
+- [How a pull request run splits across jobs](#how-a-pull-request-run-splits-across-jobs)
+- [Narrow a run with Change scope](#narrow-a-run-with-change-scope)
+- [Choose tests on a pull request](#choose-tests-on-a-pull-request)
+- [Keep workflow helpers separate from candidate code](#keep-workflow-helpers-separate-from-candidate-code)
+- [Get a completed result for a chosen agent-main SHA](#get-a-completed-result-for-a-chosen-agent-main-sha)
+- [How builds, lints, and profiles behave in CI](#how-builds-lints-and-profiles-behave-in-ci)
+- [How hosted CI caches dependencies and workspace outputs](#how-hosted-ci-caches-dependencies-and-workspace-outputs)
+- [Measure the 400-second CI budget after a merge](#measure-the-400-second-ci-budget-after-a-merge)
 
-- **`docs`**: every changed path, on a PR or in a push, is Markdown outside `crates/` and `plugin/`. A push additionally requires a successful completed GitHub Actions `Check / Clippy / Test` on its `before` commit. A missing, pending, cancelled, failed or skipped check, or an API error, runs the full gate instead: the previous tip may contain code whose pending run was replaced. Markdown under `crates/` is compiled in as assets and `plugin/` is the generated skill mirror. Every Markdown path declared in `FILE_READERS` in `scripts/ci/ci-test-affected.py` is also outside the docs-only lane; the classifier derives that exclusion from the list, including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`. `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/README.md` and `docs/agents/records/qa/path-leases-listener-sudo.md` are not in `FILE_READERS`; the `scripts/*/test-*` self-tests execute or digest them (`test-release-promotion.py` executes the RB-15 release fixture), so they leave the docs-only lane. `docs/runbooks/RB-15-release.md` alone selects `full` (no crate changed); alongside an eligible crate change the runbook reads as plain Markdown and the run narrows to `affected:<crate>,...` for those crates (see [PR test selection](#pr-test-selection)). Only `Docs guards` runs (`ci-guardrails.sh --static`: doc links and indexes, the skill mirror and the other file and metadata guards).
-- **`affected:<crate>,...`**: a PR whose changed paths all sit inside workspace crates or are declared in `FILE_READERS`, apart from Markdown outside `crates/` and `plugin/` that `FILE_READERS` does not declare. Every job runs, but `Test build` compiles and archives only the build set of the changed crates, their reverse dependents and the always-run crates, and every partition runs only those crates' tests (see [PR test selection](#pr-test-selection)). Pushes are never narrowed this way.
-- **`skip`**: a push whose commit has exactly the tree of the merged PR's head, when that head's latest `Check / Clippy / Test` succeeded in a run that tested every crate. The same bytes already passed the full gate, so nothing reruns. A PR run that tests every crate says so in its `Change scope` job with a `Test selection` notice reading `full`, and the push requires that notice from the same run (check suite) as the passing check. An `affected:` PR run, or a head whose run left no notice, gets a full push run. A merge whose tree differs from what the PR tested also runs in full. With non-strict required checks, most merges differ: the PR was tested against an older base.
-- **`full`**: everything else, including any classification error. The job never fails, and an empty mode admits the full run.
+## How a pull request run splits across jobs
 
-Push runs of `ci.yml` share one group per branch without cancelling the running workflow, as `ci-macos.yml` does: one run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in full unless its entire tree already passed on the PR head, or its changes from a successfully checked `before` commit qualify for docs mode. Replacing a pending code push therefore cannot let a later Markdown-only delta hide its untested code. Skipped jobs keep their check names and report as skipped, which GitHub's required checks treat as passing. Orbit's landing pays an owed check only with an explicit success, so a skipped owed check keeps it waiting; its absent-context repair recognises this exact scope job when it proves that a missing required check will report after a branch update. `ci-macos.yml` and `codeql.yml` run the same classifier before their build and analysis jobs. They set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) so a docs-only push is `docs` only when every named check on `BEFORE` is a successful completed GitHub Actions run, and that result overrides `skip`. Unset, as in `ci.yml` and `ci-cache-seed.yml`, the parent check stays `Check / Clippy / Test` and `skip` still wins. macOS names `macOS Clippy (informational)` and `macOS Sandbox`. CodeQL names `Analyze (actions)`, `Analyze (javascript-typescript)` and `Analyze (rust)`. An empty mode, or a missing, failed, cancelled or unfinished parent check, keeps the heavy jobs. `workflow_dispatch` and the CodeQL `schedule` event run those jobs even when the mode is `docs`. `scripts/ci/test-pr-state-workflows.py` runs the classifier against recorded API answers and checks which jobs each mode admits.
+On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate across parallel runners. `agent-main` is Orbit's integration branch, where task pull requests land before release promotion to `main`.
 
-#### Getting a completed result for a chosen agent-main SHA
+| Job | What it runs | Required or awaited by |
+|---|---|---|
+| `Live PR state` | Checkout-free live PR read (`open`, `closed`, `merged`, or `unknown`) | Gates every downstream job on pull requests |
+| `Change scope` | Classifies the change as `docs`, `affected:...`, `skip`, or `full` | Gates build, guard, and test jobs |
+| `Docs guards` | `ci-guardrails.sh --static` on `docs`-only runs | Runs only in `docs` mode |
+| `Test build` | Folded test build, nextest archive, repack, and partition proof | Awaited by `Check / Clippy / Test`; needed by test jobs |
+| `Test shard 1/3` to `3/3` | Count partitions 1, 3, and 4, plus shard-1 capability gates | Required by `agent-main` ruleset; awaited by Check |
+| `Test extra partition`, `Test partition 2`, `6`–`13` | Count partitions 5, 2, and 6–13 on ten extra runners | Awaited by `Check / Clippy / Test` |
+| `CI guardrails` | `ci-guardrails.sh --guards-core` (guards and core self-tests) | Awaited by `Check / Clippy / Test` |
+| `CI QA guardrails` | `ci-guardrails.sh --guards-qa` (QA inventory and fixture self-test) | Awaited by `Check / Clippy / Test` |
+| `Check / Clippy / Test` | `ci-guardrails.sh --checks`, then awaits every build, test, and guard job | Required by `agent-main` ruleset; sets the 400 s budget |
 
-RB-15 deploys only an exact agent-main SHA with a completed successful `CI` result, plus a completed successful `macOS Platform` result for the Mac. On a busy day that SHA may never get one from its push: each workflow keeps one running and one pending push run per branch, so the next merge replaces the pending run and the replaced SHA ends `cancelled` with no jobs started. A `gh run rerun` of the cancelled run re-enters the same push group and can be replaced again the same way. Use a manual dispatch instead. Both workflows accept `workflow_dispatch`, and a dispatch run gets a concurrency group per run (`run-<run_id>`: the existing fall-through in `ci.yml`, the dispatch branch of the group in `ci-macos.yml`) with cancellation off for that event, so later agent-main pushes neither replace nor cancel it. Ordinary push and `pull_request` groups and cancellation are unchanged, no extra macOS push runs are added, and the required PR checks and ruleset are untouched. A dispatch run always takes the `full` change scope, so its `ci.yml` result covers every crate. It is not a push, so macOS and CodeQL also run every build and analysis job rather than the docs skip. A docs-only push whose parent already completed both macOS checks starts no macOS build job; this dispatch is how that SHA gets a macOS result.
+### Live PR state gate
 
-If the chosen SHA is still the `agent-main` head, dispatch both workflows on that branch and confirm the runs report that SHA before relying on them (a merge landing between choosing and dispatching moves the head):
+Each PR-triggered workflow starts with a checkout-free `Live PR state` job holding only `pull-requests: read`. If the live API read reports `merged` or `closed`, build and analysis jobs skip under unchanged check names, which GitHub treats as passing.
+
+In `ci.yml`, `desktop.yml`, and `website-check.yml`, an API or projection error publishes `unknown` with a warning and admits the build jobs. A PR that closes after the gate reads `open` can still finish.
+
+The event payload never supplies fallback state. Stale closed or merged data could suppress a reopened PR's required checks, and stale open data is not a live read. Push, scheduled, and manual runs skip this gate, so `agent-main`, `main`, and CodeQL runs still cover merged changes.
+
+The same live response passes `changed_files` to `ci.yml`'s `Change scope` job, avoiding a second PR-object API request. An unavailable count runs in full; a numeric count narrows only when the files listing agrees.
+
+Orbit's absent-context landing proof checks that a missing required check will report after a branch update. It accepts only this exact fail-soft command, both output bindings, and the `open`-or-`unknown` condition. Changing the fallback or dropping `unknown` refuses the proof; the older strict live-read form remains supported for older workflow revisions.
+
+`make ci-fast` selects `scripts/ci/test-pr-state-workflows.py` when self-test inputs change, and full `make ci` always runs it. That test replays each gate against recorded API responses, rate limits, and failures.
+
+### Test build and archive repacking
+
+`Test build` runs `ci-guardrails.sh --test-archive PATH`. First it runs the folded workflow test build. Then it runs `cargo nextest archive` over the workspace's bin and test targets under the same lint environment, so archiving triggers no recompile. `--tests` includes library unit tests with `test = true`; `--lib` is omitted so `[lib] test = false` libraries stay excluded.
+
+The intermediate archive uses Zstandard level −7 for fast local creation. `ci-repack-nextest.py pack SOURCE DESTINATION --parts N` re-encodes that tar stream with zstd level 3, a 512 MiB history window, and every core. It then splits the stream into `DESTINATION.1` to `DESTINATION.N` (`NEXTEST_ARCHIVE_PARTS` in `ci.yml`, currently 4).
+
+Level 3 cuts encoding time while keeping long-distance deduplication across repeated linked executables beyond nextest's 2 MiB window. Always compare pack time, restore time, and transfer bytes together on hosted candidates. The runner's `zstd` CLI is required, and the decoder caps its window at the same 512 MiB.
+
+Repacking preserves every tar byte and never extracts members or replaces an existing destination. Both zstd stages must succeed before publishing any part; corrupt input, a missing part, missing `zstd`, or an encoder failure fails the job.
+
+As soon as the intermediate archive exists, `Test build` starts `ci-guardrails.sh --test-partitions PATH` in the background while leaving that archive intact. Repacking and the one-day artifact part uploads run concurrently with the proof.
+
+After the uploads, `Prove the shards cover every test` waits on an exclusive lock acquired before the worker started and held until it exits. It prints the proof's output and exits with its status, or fails if no status was recorded.
+
+The partition proof extracts the intermediate archive once and runs [check-nextest-partitions.py](../../scripts/ci/check-nextest-partitions.py) against its `--binaries-metadata` and `--cargo-metadata`. It lists the extraction once unpartitioned and once per `--partition count:k/N` (`NEXTEST_PARTITIONS` in `ci.yml`, currently 13). It fails unless:
+
+- every test the full list selects lands in exactly one partition;
+- every partition selects at least one test (except for an [affected-crates archive](#pr-test-selection)); and
+- no partition selects a test outside the full list.
+
+A proof failure fails `Test build`, which fails every test job's first step and `Check / Clippy / Test`.
+
+Doctests are disabled workspace-wide (`[lib] doctest = false`), so `Test build` runs no doctest step. Instead, `scripts/docs/check-doctest-fences.sh` in the guard pool fails any runnable doctest fence.
+
+Cargo unit timings from the folded compile (`--timings`) upload as `test-build-timings`, even when a later step fails. That separates compilation critical paths from filter listing and archive time.
+
+### Test shards and extra partitions
+
+Thirteen parallel test jobs run count partitions `count:1/13` through `count:13/13` from the single build archive. `Test shard 1/3`, `2/3`, and `3/3` run partitions 1, 3, and 4. `Test extra partition` runs partition 5, and `Test partition 2` and `6`–`13` run partitions 2 and 6–13.
+
+Every test job specifies `needs: [pr-state, scope, test-build]`, so it starts only after `Test build` finishes, including the partition proof. Its first step, `Require a successful test build`, immediately fails with `ci-await: Test build concluded <result>: <run url>` if `Test build` did not succeed.
+
+Each test job installs the pinned Rust toolchain in the background (`Start the pinned toolchain install`) while checkout and archive download run. It uses the same exclusive lock pattern, and `Finish the pinned toolchain install` waits on that lock before any step invokes `cargo`. Keep that toolchain version aligned with `rust-toolchain.toml`.
+
+Each test job downloads all archive parts concurrently, using one stream per artifact (a single stream ran at 3–10 MB/s on some runners). It makes at most three attempts of two minutes each. In 285 measured transfers, the slowest took 50.7 s.
+
+Each download attempt writes to its own directory and verifies artifact digests. A failure or timeout on attempts 1 or 2 triggers the next attempt; a failure or timeout on attempt 3 fails the job before extraction.
+
+The job reads every required part from the successful attempt's directory and runs `ci-repack-nextest.py extract SOURCE DESTINATION --parts N`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
+
+Extracting into the checkout places `target/debug/orbit` and the test binaries at the paths they were built for. Nextest then runs `cargo nextest run --profile ci --partition count:k/N` from `target/nextest/binaries-metadata.json` and `cargo-metadata.json`, where `N` is `NEXTEST_PARTITIONS` and `k` is the job's `PARTITION`.
+
+Profile `ci` starts measured long tests first using nextest's per-test priority (requires nextest 0.9.91 or newer). Scheduling changes within a shard without altering test identities, ignored-test rules, count partitions, group caps, or process isolation. The default local profile keeps its ordinary order. See the [timing notes](../design-patterns/test_strategy.md#quality-and-the-400-second-budget) before reading a local replay as hosted budget evidence.
+
+Each test job uploads `target/nextest/ci/junit.xml` as `nextest-junit-k` (`Test shard k/3`), `nextest-junit-extra`, or `nextest-junit-partition-k` to record per-test durations.
+
+Shard 1 also runs six targeted capability and permission-denial gates from the same extraction without extracting the archive again:
+
+| Shard-1 gate | Runs when scope includes | What it enforces |
+|---|---|---|
+| `Linux sandbox/policy enforcement gate` | Full or `orbit-exec` | Non-empty `orbit-exec`/`orbit-policy`/`orbit-tools` list and ignored `linux_sandbox::` Bubblewrap tests |
+| `Linux Landlock ruleset gate` | Full or `orbit-exec` | `linux_landlock::tests::ruleset::` with `ORBIT_REQUIRE_LANDLOCK_RULESET=1` |
+| `Linux plugin build sandbox gate` | Full or `orbit-core` | Both consented plugin-build tests with `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` and no skip/deferral |
+| `Unreadable search index gate` | Full or `orbit-cli` | Non-root search-index permission regression with no skip/deferral |
+| `Git metadata denial gate` | Full or `orbit-engine` | Non-root worktree Git metadata denial contract with no skip/deferral |
+| `Distributed drain Git metadata denial gate` | Full or `orbit-core` | Non-root distributed-drain Git metadata denial test with no skip/deferral |
+
+All test jobs are separate literal jobs with no matrix, gated on `Live PR state` like the other jobs. Orbit's PR-landing recovery certifies a rerun after a failed gate only for literal jobs in this shape.
+
+`agent-main`'s ruleset requires the exact `Test shard k/N` names `Test shard 1/3` to `Test shard 3/3`. Changing `NEXTEST_SHARDS` or any shard name requires updating the ruleset before merge. The ten extra partition jobs keep `NEXTEST_SHARDS` and the ruleset unchanged while `Check / Clippy / Test` awaits all of them. Requiring only `Check / Clippy / Test` would decouple the ruleset from the shard count.
+
+`scripts/ci/test-pr-state-workflows.py` executes each test job's restore and nextest steps, `Test build`'s pack step, and Check's wait with stub tools. It fails unless:
+
+- the test jobs select `count:1/N` through `count:N/N` once each;
+- `Test build`'s last upload precedes the partition-proof wait;
+- each test job needs `Test build`, starts with `Require a successful test build`, and downloads every uploaded part with no archive-poll wait; and
+- Check's wait names `Test build`, every shard, every extra partition job, `CI guardrails`, and `CI QA guardrails`.
+
+After any change to this job layout, re-measure the 400-second budget over the latest 20 completed PR runs with `scripts/ci/ci-p90.py`. It computes the nearest-rank p90 of executed Check jobs and reports skipped and cancelled runs as gaps.
+
+### CI guardrails and QA guardrails
+
+`CI guardrails` runs `ci-guardrails.sh --guards-core` on its own runner beside `Test build`. It executes the repository guards, the bundled auto-task body-history check, and the core self-tests (everything except the QA sweep).
+
+`CI QA guardrails` runs `ci-guardrails.sh --guards-qa` on another standard runner: its live CLI/MCP/web inventory check and its selected fixture self-test. `Check / Clippy / Test` awaits both jobs. Local `--guards`, `--fast`, and `--static` keep the QA check inside their single guard pool.
+
+Because `CI guardrails` builds no workspace target, it carries the `sccache` and Bubblewrap setup needed by the compiler-cache namespace regression. Its shared Bubblewrap step calls `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated setup out of workflow YAML without changing its probes or bounds.
+
+On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed against the PR base, matching `make ci-fast`. A push runs every self-test.
+
+Self-test trigger inputs are:
+
+- `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
+- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
+- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
+
+In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without running every other self-test; `--guards-qa` and unsplit modes still run all self-tests for it.
+
+`test-qa-full-sweep.py --check` always runs its inventory check and runs its fixture self-test under the same input rule. Its process fixture sends an identity-bound `pidfd` signal only on Linux. On macOS and other hosts, it records an unsupported identity-signal result and sends no numeric kill.
+
+### Check / Clippy / Test and the job wait
+
+`Check / Clippy / Test` runs `ci-guardrails.sh --checks`: formatting, production Clippy, documentation, an Apple-target type-check, and the supply-chain gate. It runs no workspace test build, guard pool, or nextest pass.
+
+The Apple-target type-check runs `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin` on the Linux runner after installing that target. Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts run, C is not compiled, and nothing is linked. That type-checks `cfg(target_os = "macos")` code and tests; hosted macOS is ARM and no gate pairs `target_os = "macos"` with a single `target_arch`.
+
+Next, Check waits for `Test build`, all three shards, `Test extra partition`, `Test partition 2`, `6`–`13`, `CI guardrails`, and `CI QA guardrails`. It fails as soon as any awaited job concludes without success. Its elapsed time therefore covers the whole gate, including queue wait for awaited runners, and is what the 400-second budget measures.
+
+The wait prints one `ci-await: <job> succeeded started=... completed=... elapsed_s=...` line per job and a final `ci-await-api: listings=... not_modified=... paginated=...` quota readout. Its polling, timeout, and error rules are below.
+
+| Aspect | Rule in `scripts/ci-await-jobs.py` |
+|---|---|
+| Absolute timeout | `--timeout-seconds` (default 2400) bounds the whole wait. Each `gh api` call and sleep clips to remaining time; a blocked listing is killed and reaped within 5 s more |
+| Late success | A listing arriving after expiry is never accepted as success; the wait fails with a `timed out` diagnostic naming the unavailable listing or pending jobs |
+| Failed, skipped, or cancelled job | Fails the wait immediately |
+| Unlisted job | Stays pending while any other listed job (except Check itself) is unfinished, then waits `--absent-grace-seconds` (default 120 s) before failing with `ci-await: <job> is absent from the run` (`are` for multiple) |
+| Incomplete listing or API error | Never treated as absence; retried within the remaining budget |
+| Conditional polling | Single-page job listings with an ETag poll every 3 s; unchanged `304 Not Modified` reuses the cached listing without spending primary quota ([GitHub conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)) |
+| Fallback interval | Missing ETag, API errors, fewer than 100 remaining primary requests, or paginated listings fall back to `--poll-seconds` (default 15 s); a first-page ETag never covers later pages |
+| Server backoff | `X-Poll-Interval`, `Retry-After`, and (when exhausted) `X-RateLimit-Reset` raise the interval; HTTP 403 or 429 without `Retry-After` sets a 60 s floor on single-page and paginated listings alike |
+| Prompt rate-limit exit | When a 403/429 `Retry-After` or exhausted `X-RateLimit-Reset` exceeds the remaining timeout budget, the wait fails promptly with `ci-await: rate limit:` instead of sleeping out the budget |
+
+A single waiter polling every three seconds makes at most 20 job-listing calls per minute before API latency. That sits well below GitHub's secondary [REST limit of 900 points per minute](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits) for GET requests. Other repository traffic shares those limits, and changed responses still spend primary quota. Inspect `ci-await-api:` counters and fallback behavior on candidate runs instead of assuming every poll is free.
+
+## Narrow a run with Change scope
+
+In `ci.yml`, the `Change scope` job runs [ci-change-scope.sh](../../scripts/ci-change-scope.sh) to narrow each run before allocating build runners. The job never fails (`continue-on-error: true`), and an empty mode admits the full run.
+
+| Mode | When it applies | What runs |
+|---|---|---|
+| `docs` | Every changed path is qualifying Markdown, and on a push the `before` commit passed its required parent checks | Only `Docs guards` (`ci-guardrails.sh --static`); build and test jobs skip |
+| `affected:<crate>,...` | A PR whose changed paths all sit inside workspace crates or `FILE_READERS` (plus qualifying Markdown); never used on pushes | Every job runs, but `Test build` archives only the affected build set and partitions filter to those crates |
+| `skip` | A push whose tree matches a merged PR head whose latest `Check / Clippy / Test` succeeded in a `full` run | Nothing reruns; build and test jobs skip |
+| `full` | Everything else, including any classification or API error | Every job runs over the entire workspace |
+
+For `skip`, a PR run that tested every crate emits a `Test selection` notice reading `full` in its `Change scope` job. The push requires that notice from the same check suite as the passing `Check / Clippy / Test` check.
+
+An `affected:` PR run, a head with no `Test selection: full` notice, or a merge commit whose tree differs from the PR head runs in `full`. With non-strict required checks, most merges differ because the PR was tested against an older base.
+
+### What qualifies as docs-only
+
+A run qualifies as `docs` only when every changed path is Markdown outside `crates/` and `plugin/` and outside every test-read exclusion:
+
+- Markdown under `crates/` is compiled in as assets, and `plugin/` is the generated skill mirror.
+- Every Markdown path declared in `FILE_READERS` in `scripts/ci/ci-test-affected.py` leaves the docs-only lane (derived automatically by `ci-change-scope.sh`), including `docs/design/auto-tasks/1_overview.md` and `website/src/content/docs/reference/config.md`.
+- Non-`FILE_READERS` Markdown inputs to `scripts/*/test-*` self-tests also leave the docs-only lane: `RELEASING.md`, `docs/runbooks/RB-15-release.md`, `npm/*`, `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/design/task-pilot/specs/instruction-core.md`, `docs/standards/*`, `AGENTS.md`, and `CLAUDE.md`.
+
+`docs/runbooks/RB-15-release.md` alone selects `full` because no crate changed. Alongside an eligible crate change, it reads as plain Markdown in `ci-test-affected.py` and narrows to `affected:<crate>,...` for those crates (see [Choose tests on a pull request](#choose-tests-on-a-pull-request)).
+
+A `docs` push additionally requires a successful completed GitHub Actions check on its `before` commit (`Check / Clippy / Test` by default). Any missing, pending, cancelled, failed, or skipped check, or an API error, falls back to `full`. That prevents a skipped run from hiding untested code whose pending run was replaced.
+
+Only `Docs guards` runs in `docs` mode (`ci-guardrails.sh --static`: doc links and indexes, the skill mirror, and other offline file and metadata guards).
+
+### Branch concurrency and parent checks
+
+Push runs of `ci.yml` share one concurrency group per branch without cancelling the running workflow, as `ci-macos.yml` does. One run executes, one waits, and a newer push replaces the waiting run. The surviving tip runs in `full` unless its tree already passed full CI on the PR head, or its delta from a checked `before` commit qualifies for `docs`. Replacing a pending code push therefore cannot let a later Markdown-only delta hide untested code.
+
+Skipped jobs keep their check names and report as skipped, which GitHub required checks treat as passing. Orbit's landing logic pays an owed check only with an explicit `success`, so a skipped owed check keeps landing waiting. Orbit's absent-context repair recognizes this exact scope job when proving a missing required check will report after a branch update.
+
+`ci-macos.yml`, `codeql.yml`, and `ci-cache-seed.yml` run the same `ci-change-scope.sh` classifier. Workflows can set `DOCS_BEFORE_CHECKS` (one GitHub check name per line) to override the parent check required for `docs` pushes.
+
+| Workflow | `DOCS_BEFORE_CHECKS` | Precedence and event behavior |
+|---|---|---|
+| `ci.yml`, `ci-cache-seed.yml` | Unset (defaults to `Check / Clippy / Test`) | `skip` wins over `docs` on pushes |
+| `ci-macos.yml` | `macOS Clippy (informational)` and `macOS Sandbox` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `workflow_dispatch` always runs builds |
+| `codeql.yml` | `Analyze (actions)`, `Analyze (javascript-typescript)`, `Analyze (rust)` | Every listed check must succeed on `BEFORE`; `docs` overrides `skip`; `schedule` and `workflow_dispatch` always analyze |
+
+An empty mode, or a missing, failed, cancelled, or unfinished parent check, keeps the heavy jobs. `scripts/ci/test-pr-state-workflows.py` tests the classifier against recorded API responses and checks which jobs each mode admits.
+
+<a id="pr-test-selection"></a>
+
+## Choose tests on a pull request
+
+On a non-docs pull request, `Change scope` runs `scripts/ci/ci-test-affected.py --pull-request-scope`, the same dependency graph walk as `make ci-test-affected`. It reads the PR's changed paths and the merge ref's Cargo metadata using the runner's stable toolchain.
+
+It selects the changed crates, their transitive reverse workspace dependents, any crates `FILE_READERS` names for a changed path, and the `ALWAYS_RUN` crates, emitting `affected:<crate>,...`.
+
+`ALWAYS_RUN` is the security and recovery set every PR tests regardless of what changed (about 2% of the suite's test time):
+
+| Crate | Why every PR runs it |
+|---|---|
+| `orbit-exec` | Sandbox and Bubblewrap boundary; its presence also admits shard 1's Linux sandbox and Landlock gates |
+| `orbit-policy` | Authorization policy evaluation |
+| `orbit-auth` | Authentication and authorization checks |
+| `orbit-store` | Store migrations (every failing migration test in the 2026-10-28 to 10-31 CI history lived here) |
+
+The partition guard also runs on every test build. Other failures in that 2026-10-28 to 10-31 history were in `orbit-engine`, `orbit-mcp`, `orbit-cli`, and `orbit-web`, which the reverse-dependency walk selects for any change they can observe.
+
+### When selection falls back to full
+
+Pull-request test selection outputs `full` and runs every test when any of these holds:
+
+- a changed path sits outside `crates/` and is neither declared in `FILE_READERS` nor plain Markdown outside `crates/` and `plugin/` (such as root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `scripts/`, `plugin/`, or `.github/` files outside the four declared workflows);
+- a member's `Cargo.toml` changed, which can alter dependency features across the whole workspace build;
+- a path under `crates/` is owned by no current member, such as a removed crate;
+- every workspace crate is selected anyway (for example, a change to `orbit-types` or `orbit-common`); or
+- the PR file listing is incomplete, or selection fails for any reason (including unreadable Cargo metadata).
+
+A declared `FILE_READERS` path may name zero readers (`()`), so editing it alone runs only `ALWAYS_RUN` instead of `full`:
+
+- `scripts/qa/qa-full-sweep-inventory.json` (read only by the QA guardrail sweep);
+- `scripts/test-guards/unit-test-baseline.json` (read only by the always-run `unit-test-inventory.py --check` guard) and the other guard baselines and allowlists listed below;
+- `plugin/evals/` (the `claude plugin eval` suite no CI job reads); and
+- `scripts/ux-rules/ui/`, `scripts/ux-rules/cli/`, `scripts/ux-rules/tests/`, `scripts/ux-rules/README.md`, `scripts/ux-rules/lib/ui-context.mjs`, `scripts/ux-rules/lib/cli-context.mjs`, and `scripts/ux-rules/lib/manifest.mjs` (no Cargo test reads them since the ux-rules routine was removed; `scripts/ux-rules/run.mjs` is undeclared and still triggers `full`).
+
+### Cross-crate and non-crate file readers
+
+Cargo metadata cannot see a test reading files from another crate or from the repository root. `FILE_READERS` in `scripts/ci/ci-test-affected.py` declares those edges so edits select the reading crates and their reverse dependents.
+
+| Path or prefix in `FILE_READERS` | Selected reader crates |
+|---|---|
+| `crates/orbit-core/assets/skills/`, `plugin/skills/` | `orbit-types` (and `orbit-core` for `plugin/skills/`, the generated skill mirror), which selects the full workspace |
+| `crates/orbit-core/assets/{jobs,activities,executors,auto_tasks}` | `orbit-engine` (`jobs`, `activities`) and `orbit-cli` (`jobs`, `executors`, `auto_tasks`) |
+| `crates/orbit-web/assets/dashboard/vendor` | `orbit-mcp` (compiles in vendored dashboard scripts without depending on `orbit-web`) |
+| `crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh`, `crates/orbit-tools/tests/fixtures/plugins`, `crates/orbit-agent/tests/provider_invocation/fixtures` | `orbit-core`, `orbit-cli`, and `orbit-engine` respectively |
+| `.github/workflows/{ci,ci-macos,website-check,codeql}.yml`, `scripts/build-budget.py`, `scripts/ci-await-jobs.py`, `scripts/release/release-readiness-adapter.py`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml` | `orbit-engine` |
+| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md`, `website/src/content/docs/reference/resident-mandates.md` | `orbit-core` |
+| `docs/config/01-environment.md`, `docs/development/qa.md`, `website/src/content/docs/reference/config.md`, `plugin/hooks/`, `server.json` | `orbit-cli` |
+| Guard baselines/allowlists (listed below), `scripts/qa/qa-full-sweep-inventory.json`, `plugin/evals/`, and the `scripts/ux-rules/` files above | None (`()`; runs `ALWAYS_RUN` alone) |
+
+The zero-reader guard baselines and allowlists in `FILE_READERS` are:
+
+- `scripts/test-guards/unit-test-baseline.json`, `scripts/test-guards/test-child-runner-allowlist.json`, and `scripts/test-guards/test-shell-waits-allowlist.json`;
+- `scripts/architecture/too-many-arguments-baseline.json` and `scripts/architecture/architecture-ratchet-baseline.json`;
+- `scripts/rust-style/rust-source-order-baseline.tsv` and `scripts/dashboard/dashboard-css-literals-baseline.json`;
+- `scripts/docs/removed-dashboard-labels-allowlist.json` and `scripts/docs/removed-code-identifiers-allowlist.json`.
+
+Any other non-crate file (besides plain Markdown) triggers `full`.
+
+### How affected test builds keep cached features
+
+`Test build` passes the scope mode to `ci-guardrails.sh --test-archive` as `CI_TEST_SCOPE`. For an `affected:` scope, `ci-test-affected.py --test-build-packages` inspects the PR head's metadata with `cargo tree`. It adds any unselected members needed to keep every dependency's resolved features identical to the workspace build.
+
+Cargo's Resolver 2 unifies features over only the selected packages, so a narrower selection would otherwise recompile dependencies that the CI caches hold with workspace features. Those added crates are **feature anchors**.
+
+`orbit-cli` depends on every other crate, so it appears in nearly every selection. Its dev-dependencies enable the test-only features other crates need (`tokio`'s `test-util`, `rusqlite`'s `hooks`, and `test-support` on `orbit-exec` and `orbit-mcp`), so selections normally need no anchor. A new feature gap adds an anchor (paying its unit-test harness compile cost), and the build log's reason line names it.
+
+Both the folded build (`check-ci-macos.sh --workspace-build --packages`, which checks only macOS workflow filters for built crates) and `cargo nextest archive` receive `-p` for that build set. If the PR head lacks a crate or a feature gap cannot be closed, the build falls back to the full workspace.
+
+The build writes the compiled package list to `PATH.packages`, and the partition proof runs with `--allow-empty`. An archive with few tests can leave a count partition empty while still requiring every test to appear in exactly one partition.
+
+Every test runner passes `-E 'package(a) | package(b) …'` for only the `affected:` crates, so feature anchors' tests are built but not run. The partition guard lists the same filter. Shards keep their names and pass `--no-tests pass`, so an empty shard passes. A `full` archive can never have an empty shard because its partition proof fails `Test build`.
+
+Shard 1's Linux sandbox and Landlock gates run on every `full` run and every `affected:` run containing `orbit-exec`. The other shard-1 gates check their own owning crate (`orbit-core`, `orbit-cli`, or `orbit-engine`). Production Clippy, documentation, and repository guards stay workspace-wide, and every test job still runs so a failed or skipped job fails `Check / Clippy / Test`.
+
+The MSRV check is no longer part of pull requests; it runs push-only on `agent-main` in `.github/workflows/msrv.yml`.
+
+A PR run can still miss a cross-crate file read that neither Cargo dependencies nor `FILE_READERS` records. Pushes to `agent-main` run the full suite by default unless `skip` or `docs` proof applies (see [Narrow a run with Change scope](#narrow-a-run-with-change-scope)).
+
+`scripts/ci/test-pr-state-workflows.py` replays PR selection against `scripts/fixtures/ci-crate-graph.json`. It covers leaf, mid-graph, and core crates, workspace and toolchain files, member manifests, non-crate paths, cross-crate fixtures, removed crates, and selection errors. It also verifies push `skip` evidence, empty-partition handling, and shard-1 sandbox-gate conditions.
+
+## Keep workflow helpers separate from candidate code
+
+Pull request jobs separate candidate code from trusted workflow orchestration into distinct checkouts. Workflow and helper interface edits therefore need neither backward compatibility with older PR heads nor rebases of open PRs.
+
+| Checkout location | Revision | What runs from it |
+|---|---|---|
+| Primary workspace root | `github.event.pull_request.head.sha` on PRs; `github.sha` on pushes | Candidate builds, tests, and candidate validation scripts (`ci-guardrails.sh`, advisories, compiler cache, CPU timing) |
+| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml`) |
+| `.orbit/tmp/dependency-producer` (full checkout in Check) | `github.event.pull_request.base.sha \|\| github.sha` | `scripts/ci-await-jobs.py` in Check's `Await the test build and nextest shards` step, hash-verified from the immutable base Git tree in a scrubbed environment |
+| `Change scope` job checkout | `github.sha` directly | `scripts/ci-change-scope.sh` |
+
+Keep this rule when adding a workflow-coupled `scripts/ci/ci-*.py` or `scripts/ci/ci-*.sh` helper to any workflow. Check it out into `.orbit/tmp/workflow-ci` before its first call and invoke it from that path.
+
+Candidate validation scripts stay in the primary checkout so they validate the PR's code and tests. For candidate guards, desktop advisories, compiler cache, and CPU timing scripts, workflow steps select the grouped path (such as `scripts/ci/ci-guardrails.sh`) when present and otherwise fall back to the older flat path.
+
+`scripts/ci/test-pr-state-workflows.py` guards helper ownership and executes an old-head two-revision checkout fixture.
+
+Orbit's CI-failure sweep (the host pipeline that reads failed GitHub runs and files remediation tasks) reads the workspace-root checkout as the commit under test. It ignores any checkout whose directory is a strict descendant of another checkout directory in the same job log. That keeps `.orbit/tmp/workflow-ci` and `.orbit/tmp/dependency-producer` from looking like a second commit identity. Two workspace checkouts naming different commits remain ambiguous.
+
+<a id="getting-a-completed-result-for-a-chosen-agent-main-sha"></a>
+
+## Get a completed result for a chosen agent-main SHA
+
+The release runbook ([RB-15](../runbooks/RB-15-release.md)) deploys only an exact `agent-main` SHA with a completed successful `CI` result, plus a completed successful `macOS Platform` result for macOS.
+
+On a busy day, a push to `agent-main` may never finish. Each workflow keeps one running and one pending push run per branch, so a later merge replaces the waiting run and leaves that SHA `cancelled` with no jobs started. Running `gh run rerun` re-enters the same push group and can be replaced again.
+
+Use a manual `workflow_dispatch` instead. Both `ci.yml` and `ci-macos.yml` assign dispatch runs a per-run concurrency group (`run-<run_id>`) with cancellation off, so later `agent-main` pushes never queue behind, replace, or cancel them.
+
+Ordinary push and PR concurrency groups, macOS push volume, required PR checks, and the ruleset stay unchanged. A dispatch run always takes the `full` change scope (covering every crate in `ci.yml`) and runs all macOS and CodeQL jobs rather than skipping for `docs`. A docs-only push whose parent already completed both macOS checks starts no macOS build job; this dispatch is how that SHA gets a macOS result.
+
+Workflow helpers still run from the dispatched ref's `github.sha`, as on push and PR runs.
+
+### When the SHA is still the agent-main head
+
+Dispatch both workflows on `agent-main` and confirm both runs report your exact `$SHA` (a merge landing between choosing and dispatching moves the branch head):
 
 ```bash
 SHA=<full agent-main commit>
@@ -56,7 +339,9 @@ gh run list --workflow ci.yml --branch agent-main --event workflow_dispatch --li
 gh run list --workflow ci-macos.yml --branch agent-main --event workflow_dispatch --limit 1 --json databaseId,headSha,status,conclusion
 ```
 
-If the chosen SHA is no longer the head, pin it with a throwaway `deploy-candidate/*` ref first. Pushing that ref alone starts no workflow (it is not a push-trigger branch); it only names the commit for the dispatch:
+### When the SHA is no longer the head
+
+Pin the commit with a throwaway `deploy-candidate/*` ref first. Pushing that ref starts no workflow because it is not a push-trigger branch; it only names the commit for dispatch:
 
 ```bash
 SHA=<full agent-main commit>
@@ -65,7 +350,9 @@ gh workflow run ci.yml --ref "deploy-candidate/${SHA:0:12}"
 gh workflow run ci-macos.yml --ref "deploy-candidate/${SHA:0:12}"
 ```
 
-Wait for both runs, then verify each run's `headSha` is exactly `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. A dispatch on `agent-main` whose `headSha` differs from `$SHA` tested the newer head, not the chosen commit: redo it through the `deploy-candidate/*` ref.
+### Wait, verify, and clean up
+
+Wait for both runs, then verify each run's `headSha` equals `$SHA` and its `conclusion` is `success` before treating the SHA as deployable under RB-15. If a dispatch on `agent-main` reports a different `headSha`, redo it through a `deploy-candidate/*` ref. Delete the temporary ref only after both runs complete:
 
 ```bash
 gh run watch <ci-run-id> --exit-status
@@ -75,397 +362,107 @@ gh run view <macos-run-id> --json headSha,conclusion,event
 git push origin --delete "deploy-candidate/${SHA:0:12}" # only for the pinned-ref route, after both runs complete
 ```
 
-Delete the candidate ref only once both runs have completed. Workflow helpers still run from the workflow's own revision (the dispatched ref's `github.sha`), as on push and pull-request runs.
+## How builds, lints, and profiles behave in CI
 
-The ephemeral Linux runner installs sandbox packages with needrestart's
-per-invocation `NEEDRESTART_MODE=l` (list-only) setting through `sudo env`.
-This avoids restarting unrelated image services while retaining signed apt
-installation, the new Bubblewrap binary's actual namespace probe, and the
-guarded packaged AppArmor profile checks. See the
-[Ubuntu needrestart manual](https://manpages.ubuntu.com/manpages/noble/man1/needrestart.1.html)
-for the environment override; this does not change a persistent host setting.
+### Profiles, debuginfo, and stripping
 
-The dev profile and the test profile that inherits it build dependencies at
-optimization level 1. This reduces cold dependency compilation compared with
-level 2; measure build time and shard runtime together when changing it.
-Workspace members retain their existing unoptimized debug profile, and release
-builds retain their release profile. The profile change also applies to local
-and macOS/Windows dev and test builds.
-The macOS target-cache keys include the installed Rust toolchain, lockfiles,
-all Cargo manifests and `.cargo/config.toml`, so a profile change can save a
-new cache after rebuilding. Toolchain-specific and legacy restore prefixes
-still allow compatible artifacts to be reused.
+In `Cargo.toml`, `[profile.dev.package."*"]` builds dependencies at `opt-level = 1`, and the `test` profile inherits it. That speeds up cold dependency compilation compared with level 2; always measure build time and shard runtime together before changing it.
 
-The test gate in `ci.yml` runs on parallel runners from one build:
+Workspace members keep their unoptimized debug profile, and release builds keep `[profile.release]`. This profile setting applies to local, Linux, macOS, and Windows dev and test builds alike.
 
-- `Test build` runs `ci-guardrails.sh --test-archive PATH`. It runs the folded
-  workflow test build, then `cargo nextest archive` of the workspace's lib, bin
-  and test targets under the same lint environment, so the archive costs no
-  compile. The original archive uses Zstandard level −7 for fast local
-  creation. `ci-repack-nextest.py pack SOURCE DESTINATION --parts N` re-encodes
-  the same tar stream with zstd level 3, a 512 MiB history window and every
-  core for transfer, then splits it into `DESTINATION.1` to `DESTINATION.N`
-  (`NEXTEST_ARCHIVE_PARTS` in `ci.yml`).
-  Level 3 reduces encoding time while retaining long-distance deduplication;
-  compare pack/restore time and transfer bytes together on hosted candidates.
-  This captures repeated linked executable sections beyond the native
-  archive's 2 MiB window. It requires the runner's `zstd` CLI; the decoder
-  is capped at the same 512 MiB window the encoder may emit. As soon as the
-  original archive exists, the job starts `ci-guardrails.sh --test-partitions
-  PATH` in the background, leaving the original archive intact, and runs
-  `ci-repack-nextest.py pack` and the one-day part uploads concurrently while it
-  runs; after the uploads, `Prove the shards cover every test` waits for it
-  (using a lock acquired before the worker starts and held until it exits),
-  prints its output and exits with its status, or fails if it recorded none. The
-  proof reads only the original archive:
-  it extracts the archive once, and
-  [check-nextest-partitions.py](../../scripts/ci/check-nextest-partitions.py) lists
-  that extraction (`--binaries-metadata` and `--cargo-metadata`) once
-  unpartitioned and once per `--partition count:k/N`
-  (`NEXTEST_PARTITIONS` in `ci.yml`). It fails unless every test the full list
-  selects is in exactly one partition, every partition selects at least one
-  test (except for an [affected-crates archive](#pr-test-selection)), and no
-  partition selects a test outside the full list. A failure fails
-  `Test build`, and so every test job's first step and the Check job's wait.
-  Doctests are disabled workspace-wide (`[lib] doctest = false`), so the
-  build job runs no doctest step; `scripts/docs/check-doctest-fences.sh` (in the
-  guard pool) fails a runnable fence instead. Cargo unit timings from the
-  folded compile (`--timings`) are uploaded as `test-build-timings`,
-  including when a later step fails. This separates compilation critical
-  paths from filter listing and archive time. Each test job needs the whole
-  `Test build` job, so it starts only once that job has finished, including
-  the partition proof it waits for after the upload.
-- `Test shard k/N` jobs, one per shard, each need the `Test build` job (`needs: [pr-state, scope, test-build]`), so each starts once the whole build job has finished, including the partition proof the build waits for after the upload. If the build did not succeed, the job fails in its first step, `Require a successful test build`, with `ci-await: Test build concluded <result>: <run url>`. Each job then downloads every part at once (one
-  stream per artifact; a single stream ran at 3–10 MB/s on some runners),
-  in at most three download attempts of two minutes each (the slowest of 285
-  measured transfers took 50.7 s). Each attempt
-  downloads to its own directory and verifies artifact digests. A failure or
-  timeout in the first two attempts triggers the next one. A failed or timed-out
-  third attempt fails the job before extraction. The shard reads every required
-  part from the successful attempt's directory, decodes their concatenation
-  once and extracts it under the checkout's `target/` with
-  `ci-repack-nextest.py extract SOURCE DESTINATION --parts N` (only regular
-  files and directories under `target/`, through tarfile's `data` filter),
-  and runs `cargo nextest run --profile ci --partition count:k/N` from that
-  extraction's `--binaries-metadata` and `--cargo-metadata`,
-  where N is `NEXTEST_PARTITIONS` and k is the job's `PARTITION`.
-  The `Test extra partition`, `Test partition 2` and `6`–`13` jobs
-  run the same steps on ten more test runners, selecting partitions 5, 2 and
-  6–13 and uploading `nextest-junit-extra` and `nextest-junit-partition-k`.
-  They start after the whole build job has finished, including the partition proof the build waits for after the upload. None of them is a `Test shard k/N` job, so
-  `NEXTEST_SHARDS` and the ruleset's names stay unchanged; the Check job
-  awaits them like shards. Profile `ci`
-  starts the measured long tests first, using nextest's per-test priority
-  (requires nextest 0.9.91 or newer).
-  This changes scheduling within each shard, keeping every test identity,
-  ignored-test rule, count partition, group cap and isolated process. The
-  default local profile keeps its ordinary order. See the
-  [timing notes](../design-patterns/test_strategy.md#quality-and-the-400-second-budget)
-  before interpreting a local replay as hosted budget evidence.
-  A build that did not succeed fails each test job in that first step at once instead of running nextest.
-  Repacking preserves every tar byte; it never extracts members or replaces
-  an existing destination. Both zstd stages must succeed before publishing
-  the destination, and corrupt input, a missing part, missing zstd or encoder
-  failure fails the job. The original build-side archive remains the input
-  to the partition proof. The transfer's larger
-  window cannot be passed directly to nextest's default decoder.
-  Extracting into the checkout puts `target/debug/orbit` and the test binaries
-  at the paths they were built for. Each shard uploads its nextest JUnit report
-  (`target/nextest/ci/junit.xml`) as `nextest-junit-k`, which carries the
-  per-test durations. The Linux sandbox/policy enforcement gate runs in shard 1
-  from that extraction (`--binaries-metadata` and `--cargo-metadata` under
-  `target/nextest/`), without extracting the archive again. The shards are
-  separate literal jobs with no matrix, gated on `Live PR state` like the other
-  jobs: Orbit's PR-landing recovery certifies a rerun after a failed gate only
-  for such jobs. agent-main's ruleset requires the exact names
-  `Test shard 1/3` to `Test shard 3/3`, so changing `NEXTEST_SHARDS` or a shard
-  name needs the same ruleset change before merge. Requiring only
-  `Check / Clippy / Test`, which awaits every shard, would not depend on the
-  shard count. `scripts/ci/test-pr-state-workflows.py` runs each test job's nextest and
-  archive-restore steps (every additional partition job's too), the build's pack
-  step and the Check job's wait with stub tools, and fails unless
-  those jobs together select `count:1/N` through `count:N/N` once each, the
-  build's last upload precedes the wait for the partition guard, each test job needs the whole
-  build job with `Require a successful test build` as its first step and downloads
-  every uploaded part with no archive-poll wait, and the Check
-  job's wait names the build, every shard, every additional partition job, `CI guardrails` and `CI QA guardrails`. After a change to this layout, re-measure the budget over
-  the latest 20 completed PR runs with `scripts/ci/ci-p90.py` (nearest-rank p90
-  of the executed Check jobs against 400 s, with skipped and cancelled runs
-  reported as gaps).
-- `CI guardrails` runs `ci-guardrails.sh --guards-core` on its own runner, beside
-  `Test build`: the repository guards and, with the bundled auto-task body
-  history, the self-tests, except the QA sweep. `CI QA guardrails` runs
-  `ci-guardrails.sh --guards-qa` on another standard runner: its inventory
-  check and selected fixture self-test. Check awaits both jobs. Local
-  `--guards`, `--fast` and `--static` keep the QA check in their guard pool.
-  On a pull request (`CI_SELF_TESTS=changed`) each hosted route runs
-  the `scripts/*/test-*` self-tests only when their inputs changed against the
-  PR base, by the rule `make ci-fast` uses (`scripts/`, `.github/`, `Makefile`,
-  `.cargo/`, the root manifests, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, `.config/nextest.toml`, `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (an input to `test-release-promotion.py`),
-  `docs/agents/records/qa/path-leases-listener-sudo.md`, `docs/standards/`,
-  `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/`, `.claude-plugin/`, `server.json`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml`); `test-qa-full-sweep.py --check`
-  always runs its inventory check and runs its fixture self-test under the
-  same rule. That process fixture accepts an identity-bound pidfd signal only
-  on Linux. On macOS and other hosts it records an unsupported identity-signal
-  result and does not send a numeric kill. A push runs every self-test. The core job builds no workspace target, so
-  it carries the compiler-cache namespace regression's sccache and Bubblewrap
-  setup. Its shared Bubblewrap step calls
-  `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated
-  setup out of expanded workflow source without changing its probes or bounds.
-- `Check / Clippy / Test` runs `ci-guardrails.sh --checks`: formatting,
-  production Clippy, documentation, an Apple-target type-check and the
-  supply-chain gate, with no
-  workspace test build, guard or nextest. The type-check is
-  `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin`
-  on the Linux runner. That job's toolchain step installs the Apple target.
-  Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts
-  run, C is not compiled, and nothing is linked. Rust gated on
-  `cfg(target_os = "macos")`, including tests, is type-checked. Hosted macOS
-  is ARM, and no gate pairs that `cfg` with one `target_arch`, so this single
-  target covers those items. It then
-  waits for `Test build`, every shard, `Test extra partition`, `Test partition 2`,
-  `6`–`13`, `CI guardrails` and `CI QA guardrails`, and fails as soon as one of them
-  completes without success. Its elapsed time therefore covers the whole gate,
-  including any queue wait for the other jobs' runners. That is the time the
-  400-second budget measures, and its
-  conclusion is the gate's result. The wait prints one
-  `ci-await: <job> succeeded started=... completed=... elapsed_s=...` line per
-  job. The Check job still awaits the build, every test job and both
-  guardrails jobs.
-  `--timeout-seconds` (default 2400) is one absolute budget for the whole
-  Check wait: every `gh api`
-  listing runs under the remaining budget, the poll sleep is clipped to it, and a
-  listing still running at expiry is killed and reaped. A blocked listing
-  therefore ends the wait at the timeout plus at most 5 s of cleanup, with a
-  `timed out` diagnostic naming the unavailable listing or the jobs still
-  pending. A listing that arrives after expiry is never accepted as success,
-  even when every awaited job succeeded. Failed, skipped or cancelled jobs
-  still fail the wait at once. A named job missing from a complete
-  listing stays pending while any other listed job (apart from the Check job
-  itself) is unfinished. Once every other listed job has completed, it stays
-  pending for `--absent-grace-seconds` (default 120 s), because GitHub creates
-  a job shortly after its `needs` finish. A job listed within that time is
-  awaited normally. One still missing after the grace period fails the wait
-  with `ci-await: <job> is absent from the run` (several names use `are`).
-  An incomplete listing or an API error is not absence: it is retried within
-  the remaining budget.
-  Transient API errors are retried within the remaining budget.
-  For a single-page job-listing response with an ETag, the job wait issues
-  authenticated conditional requests every three seconds. An unchanged
-  `304 Not Modified` reuses the last complete listing and consumes no primary
-  GitHub API quota
-  ([GitHub conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests)).
-  This shortens the detection delay between the test jobs and
-  the final Check result. A changed response still checks every named job.
-  Missing ETags, API errors, fewer than 100 remaining primary requests,
-  or a paginated job listing use the fallback interval, `--poll-seconds`
-  (default 15 seconds). A first-page ETag never stands
-  in for later pages: those runs use the full paginated listing. Server
-  `X-Poll-Interval`, `Retry-After` and, once the primary quota is exhausted,
-  `X-RateLimit-Reset` minimums raise the job interval. A 403
-  or 429 without `Retry-After` also sets a 60-second minimum on single-page and
-  paginated job listings alike, so its interval is at least 60
-  seconds. The absolute
-  deadline applies to the job interval. The wait prints
-  `ci-await-api: listings=... not_modified=... paginated=...` for the hosted
-  phase and quota readout. A three-second cadence makes at
-  most 80 job-listing calls per minute before API latency, below the secondary
-  [REST limit of 900 points per minute](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits) for these GET requests; other repository
-  traffic shares the limits, and changed responses still consume primary
-  quota. Check those counters and response fallback behavior on candidate
-  hosted jobs instead of assuming every poll is free.
+`ci-macos.yml` keys its target caches on the Rust toolchain, lockfiles, all Cargo manifests, and `.cargo/config.toml`. A profile change therefore saves a new cache after rebuilding, while toolchain and legacy restore prefixes reuse compatible artifacts.
 
-Locally, `make ci` keeps the single-process full mode: the folded build, then
-nextest from its binary listing.
+`ci.yml` sets `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`, dropping debuginfo from dev and test builds (dependencies included). It also sets `CARGO_PROFILE_DEV_STRIP=symbols` and `CARGO_PROFILE_TEST_STRIP=symbols`: symbol tables and names still took 103 MiB of a 268 MiB CLI binary without debuginfo.
 
-In full mode, `ci-guardrails.sh` repeats its phase breakdown in the final log
-tail, including on failure: format, workflow test listing/build (which folds in
-the all-targets Clippy lint), the exclusive self-test lane, workspace test
-listing, workspace tests, production Clippy, documentation,
-supply-chain checks and repository guards. `--test-archive` mode records only
-`workflow-test-list-build` and `workspace-test-archive`, and `--test-partitions`
-mode `workspace-test-archive-extract` followed by `workspace-test-partitions`.
-An extraction failure stops before the proof, so no `workspace-test-partitions` record is emitted. `--checks` mode records `fmt`, `clippy-production`,
-`documentation`, `apple-target-check` and `supply-chain`, and `--guards`/`--guards-core` modes
-`guard-pool`, `exclusive-self-tests` and `repository-guards`. The dedicated
-`--guards-qa` mode records `qa-guards` and explicitly reports whether its
-fixture self-test ran or was skipped by input selection.
-`apple-target-check` is the Apple-target type-check: plain rustc, with the
-Clippy wrapper unset, lowered like the other check-chain commands. Full mode
-does not run it, so `make ci` stays on the host target. The informational
-macOS Clippy job is unchanged.
-`guard-pool` times the background pool from its start to its join. In fast mode
-that is the pool's own wall time. In full mode the join follows the workflow
-test build, so `guard-pool` includes the overlapped build.
-`exclusive-self-tests` times the exclusive lane the same way, from its start
-to its join.
-`workspace-test-listing` lists the test binaries of the folded build, and
-`workspace-tests` runs nextest from that listing without invoking Cargo.
-Meanwhile production Clippy and then documentation run in the
-background, with each command launched in Linux's idle scheduling class
-(or directly under `nice -n 19` where idle scheduling is unavailable).
-The idle class uses only CPU time the tests leave idle; nice scheduling
-lowers competition for CPU without changing a parent process's priority.
-Production Clippy checks lib and bin targets and writes no test binary nextest
-executes. The production check, folded test build and documentation use
-`clippy-driver` through [with-test-build-lint.sh](../../scripts/ci/with-test-build-lint.sh).
-Its checked modes reject compiler warnings outside the source-order baseline,
-including Cargo's replay of diagnostics for fresh units. The repository
-guardrails also run [the Rust module-order check](../../scripts/rust-style/check-rust-module-order.py)
-on changed files in both Rust workspaces, including declarations in inactive
-`cfg` branches. See [the source-order decision](../design/architecture-restructure/4_decisions.md#source-order-and-review-coverage)
-for the tests-last rule, macro expectations and literal review checks.
-Production code denies
-`clippy::disallowed_methods` through crate-root attributes that override the
-command-line `-A`. Cargo fingerprints the lint environment, so
-`cargo doc` reuses that check of every workspace library and only runs rustdoc. Their records time each
-command from its own start and overlap `workspace-tests`; the chain joins
-before the supply-chain gate, and a failure in it still reports the later
-phases.
+Stripping at link time shrinks the archived, repacked, and extracted binaries. Both profiles match so Cargo reuses artifacts across them. Tests keep their compiled-in names and panic source locations, and no job sets `RUST_BACKTRACE`.
 
-`ci.yml` sets `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to
-`0`, so the job's dev and test builds, dependencies included, carry no
-debuginfo. It also sets `CARGO_PROFILE_DEV_STRIP` and
-`CARGO_PROFILE_TEST_STRIP` to `symbols`: symbol tables and symbol names still
-occupied 103 MiB of a 268 MiB CLI binary without debuginfo. Stripping at link
-time reduces the binaries that the test build archives, the transfer repacks
-and every shard extracts. Both profiles use the same setting so Cargo can
-reuse their artifacts. Tests keep their compiled-in names and panic source
-locations; no job sets `RUST_BACKTRACE`. The Coverage workflow in
-`coverage.yml` sets both variables to `0` as well, so its dev and test builds
-carry no debuginfo either. Its LLVM source instrumentation embeds the coverage
-mapping in the binaries, so line coverage does not need debug line tables.
-Release builds retain their own profile settings. A local build keeps the
-`[profile.dev]` line tables from `Cargo.toml`, and its test profile inherits
-them.
-`repository-guards` runs from the start of the pool and the exclusive lane to
-the later of their joins; in full mode that includes the overlapped build.
-These are wall seconds at Bash's one-second resolution with
-the original command exit status. They let bounded hosted excerpts retain build/check costs
-separately from nextest testcase sums and the full GitHub job elapsed time.
+`.github/workflows/coverage.yml` also sets both `DEBUG` variables to `0`, because LLVM source instrumentation embeds coverage mapping without needing debug line tables. Release builds keep their own settings, and local builds keep `[profile.dev]` line tables (`debug = "line-tables-only"`).
 
-The Rust dependency caches are the `Swatinem/rust-cache`
-archives, one each for `Test build`, the Check job and CI guardrails in `ci.yml`,
-plus the MSRV entry saved by `msrv.yml` push runs. They hold dependency artifacts
-only. Every one, and each seeder in `ci-cache-seed.yml`, takes its `prefix-key`
-from `scripts/ci/ci-rust-dependency-cache-key.py`, so a dependency added to the
-root manifest keeps the restore namespace while a profile change starts a
-new one. Each step sets `save-if: ${{ github.event_name == 'push' }}`, so a
-pull request restores the base branch's entries and never writes one: only a
-push to `main` or `agent-main` saves. A missed key or a failed restore leaves a
-cold or partial `target/`, and Cargo rebuilds what is missing. Hosted CI keeps
-no compiler-object cache: `Test build` runs `rustc` directly
-(`ORBIT_COMPILER_CACHE=0`), and the Check job installs sccache only for the
-compiler-cache namespace regression, with a runner-local cache that nothing
-restores or saves. sccache cannot cache the workspace members, which Cargo
-compiles through `clippy-driver`, and rust-cache already supplies every
-dependency. The
-[hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) page records
-the measurements, including why sccache cannot cache folded workspace compilations.
-`scripts/ci/test-pr-state-workflows.py` fails if any cache step in `ci.yml` can
-save on a non-push event.
+### Runner sandbox setup on Linux
 
-`Test build` separately restores workspace outputs into `target/`. The
-v2 cache holds a tar stream compressed with a 512 MiB Zstandard history, which
-can match repeated linked code across test executables. A v2 miss falls back
-to restoring the legacy v1 target cache. The key binds the toolchain, Cargo
-manifests and lockfile, Cargo config, and the lint and source-restore
-implementations. Changes to `ci.yml` retain the cache key so job scheduling
-edits can reuse workspace outputs. Only protected-branch pushes save this
-cache. A fresh checkout gets old source mtimes back only after
-`ci-workspace-cache.py` verifies identical bytes and modes. Changed inputs
-get a fresh mtime. Cargo still
-invalidates compiler, features and codegen environment changes. A workflow
-file is an ordinary tracked input: changed bytes get a fresh mtime, and Cargo
-rebuilds a consumer only if it records that file, through an `include_str!`
-path or a build script's `cargo:rerun-if-changed`.
+The ephemeral Linux runner installs `bubblewrap` and `apparmor-profiles` through `sudo env` with per-invocation `NEEDRESTART_MODE=l` (list-only). That prevents restarting unrelated image services while keeping signed `apt` installation, the live Bubblewrap namespace probe, and the guarded packaged AppArmor profile checks.
 
-The restore step prints one JSON object whose fields depend on whether the
-restored `target/` holds a source manifest. With no manifest, which includes a
-cold cache miss, it prints only `cache: "miss"` and `reused_inputs: 0`: there
-is no `source_head` and no `changed_inputs`. A restore prints
-`cache: "restored"`, `reused_inputs`, `changed_inputs` and `source_head`, the
-commit the manifest was captured at. A partial `restore-keys` match can carry a
-manifest from an older protected-branch commit than the base.
+See the [Ubuntu needrestart manual](https://manpages.ubuntu.com/manpages/noble/man1/needrestart.1.html) for this environment override; it changes no persistent host setting.
 
-The two lists differ. `git diff --name-only <source_head> <tested_head>` names
-the tracked paths whose content differs between those commits, deletions
-included; it never names an untracked file. `changed_inputs` counts the current
-regular files, tracked or non-ignored untracked, whose bytes, mode or size
-differ from the manifest or that the manifest does not record. Each counted
-file gets a fresh mtime. A deleted input is not counted, and a new non-ignored
-untracked file is counted without appearing in the commit diff. Use the commit
-diff for the committed change list, and read `changed_inputs` only as the
-number of inputs refreshed; neither is an exact inventory of the other.
+### Local make ci and ci-guardrails.sh phases
 
-The folded list-build (`check-ci-macos.sh --workspace-build`) reads Cargo's
-JSON messages, so Cargo's own progress does not reach the log; it prints
-`check-ci-macos: workspace units rebuilt=N fresh=M rebuilt_packages=…`
-instead. A change to a library's `src/` rebuilds that library and every
-selected workspace dependent, while a test-only change rebuilds its test
-target. `orbit-cli`'s build script also reruns whenever a watched path under
-`crates/` or `scripts/` (or the Git index) changes, so its units appear in
-almost every PR's rebuilt set. Attribute list-build time from these two
-lines before comparing runner CPUs.
+Locally, `make ci` keeps single-process full mode: the folded build, then nextest from its binary listing.
 
-The 2026-11-17 investigation found a workspace-cache miss preceding a 279 s
-folded test build in hosted run 44043933622 (Check: 516 s). The workflow file
-was part of the cache hash, so workflow edits invalidated the previous cache
-identity. A local six-run replay of a workflow-only edit, using a
-dependency-free two-target fixture under the folded lint environment, reduced
-median restore-plus-build time from 0.279 s to 0.073 s and compiler
-invocations from two to zero. This measures cache invalidation, not hosted
-seconds saved: artifact download/copy costs are excluded, the fixture is
-small, and an executed protected-push `Test build` must populate the new
-namespace (skip-only seeders populate dependencies, not workspace outputs).
-Changed codegen settings and older changed embedded workflow bytes both
-rebuilt in the replay. No checks or tests were retired. Measurement commands,
-logs and the replay script are retained in the task's `ci-budget/` artifacts.
+`ci-guardrails.sh` repeats a wall-second phase breakdown at Bash's one-second resolution (with each command's exit status) at the end of its log, including on failure. That lets bounded hosted excerpts separate build and check costs from nextest testcase sums and total job elapsed time.
 
-After merge, the operator should collect the latest 20 completed PR CI
-workflows carrying the change and run
-`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400`. Retain full run,
-head and job identities and timestamps; report executed, failed, skipped,
-cancelled and missing measurements, with gaps never counted as zero. Report
-nearest-rank p90, median and maximum; keep Check's pre-start queue wait and
-awaited jobs' queue wait after Check starts separate from elapsed time, or
-mark unavailable timestamps as gaps. Compare workspace and dependency cache
-hits, selected crates, runner image/CPU, compile/guard/transfer/partition
-phases, and cold-cache runs before attributing any change. The
-[budget measurement handoff](../design-patterns/test_strategy.md#quality-and-the-400-second-budget)
-gives the collection details; this implementation lane does not certify a
-post-merge hosted p90.
+| `ci-guardrails.sh` mode | Recorded phases |
+|---|---|
+| Full (`make ci`) | `fmt`, `workflow-test-list-build` (folds in all-targets Clippy), `exclusive-self-tests`, `workspace-test-listing`, `workspace-tests`, `clippy-production`, `documentation`, `supply-chain`, `guard-pool`, `repository-guards` |
+| `--test-archive PATH` | `workflow-test-list-build`, `workspace-test-archive` |
+| `--test-partitions PATH` | `workspace-test-archive-extract`, `workspace-test-partitions` (stops before `workspace-test-partitions` if extraction fails) |
+| `--checks` | `fmt`, `clippy-production`, `documentation`, `apple-target-check`, `supply-chain` |
+| `--guards`, `--guards-core` | `guard-pool`, `exclusive-self-tests`, `repository-guards` |
+| `--guards-qa` | `qa-guards` (explicitly logs whether the fixture self-test ran or was skipped) |
 
-#### PR test selection
+`apple-target-check` uses plain `rustc` with `RUSTC_WORKSPACE_WRAPPER` and `CLIPPY_ARGS` unset, lowered like the other check-chain commands. Full local `make ci` skips it so local runs stay on the host target; the informational `macOS Clippy (informational)` job is unchanged.
 
-On a pull request that is not docs-only, the `Change scope` job runs `scripts/ci/ci-test-affected.py --pull-request-scope`, the same graph walk as `make ci-test-affected`, over the PR's changed paths and the merge ref's Cargo metadata (read with the runner's stable toolchain). It selects the changed crates, their transitive reverse workspace dependents, the crates `FILE_READERS` declares as readers of a changed path, and the `ALWAYS_RUN` crates, and outputs `affected:<crate>,...`.
+`guard-pool` times the background pool from launch to join (its own wall time in `--fast`, or including the overlapped workflow test build in full mode). `exclusive-self-tests` times the exclusive lane the same way, and `repository-guards` runs from the start of both to the later of their joins.
 
-`ALWAYS_RUN` is the security and recovery set every PR runs whatever it changed: `orbit-exec` (the sandbox and Bubblewrap boundary; its presence also admits shard 1's Linux sandbox gate), `orbit-policy` and `orbit-auth` (authorization), and `orbit-store` (store migrations). The partition guard runs on every test build. Their tests are about 2% of the suite's test time. In the 2026-10-28 to 10-31 CI history, every failing migration test was in `orbit-store`; the other failures were in `orbit-engine`, `orbit-mcp`, `orbit-cli` and `orbit-web`, which the reverse-dependency walk selects for any change they can observe.
+In full mode, `workspace-test-listing` lists the folded build's binaries and `workspace-tests` runs nextest without invoking Cargo. Meanwhile, production Clippy and then documentation run in the background under Linux's idle scheduling class (`chrt --idle 0`), or `nice -n 19` where unavailable. Neither lowers the parent process's priority.
 
-It runs every test instead (`full`) when any of these holds:
+Production Clippy checks lib and bin targets and writes no test binary nextest runs. The production check, folded test build, and documentation all invoke `clippy-driver` through [with-test-build-lint.sh](../../scripts/ci/with-test-build-lint.sh). Its checked modes reject compiler warnings outside the source-order baseline, including Cargo's diagnostic replays for fresh units.
 
-- a path outside `crates/` that `FILE_READERS` does not declare: the root `Cargo.toml` or `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `.github/`, `scripts/`, `plugin/` or any other repository file, since a test may read it at run time. Markdown outside `crates/` and `plugin/` that `FILE_READERS` does not declare is the exception. A declared path selects its readers, or no crate (`scripts/qa/qa-full-sweep-inventory.json`, read only by the guardrail sweep; `scripts/test-guards/unit-test-baseline.json`, read only by the always-run `unit-test-inventory.py --check` guard; `plugin/evals/`, the `claude plugin eval` suite no CI job reads; `scripts/ux-rules/ui/`, `scripts/ux-rules/cli/`, `scripts/ux-rules/tests/`, `scripts/ux-rules/README.md`, `scripts/ux-rules/lib/ui-context.mjs`, `scripts/ux-rules/lib/cli-context.mjs` and `scripts/ux-rules/lib/manifest.mjs`, which no Cargo test reads since the ux-rules routine was removed [ORB-22844]), so its PR runs the always-run set alone. `scripts/ux-rules/run.mjs` is not declared, so a change to it runs the full suite.
-- a member's `Cargo.toml`, which can change the features of every crate in the workspace build;
-- a path under `crates/` that no current member owns, such as a removed crate;
-- every workspace crate is selected anyway (for example, a change to `orbit-types` or `orbit-common`);
-- the PR file listing is incomplete, or the selection fails for any reason, including unreadable Cargo metadata.
+The repository guards also run [the Rust module-order check](../../scripts/rust-style/check-rust-module-order.py) on changed files in both Rust workspaces, including declarations in inactive `cfg` branches. See [the source-order decision](../design/architecture-restructure/4_decisions.md#source-order-and-review-coverage) for the tests-last rule, macro expectations, and literal review checks.
 
-Cargo metadata cannot see a test reading another crate's files. The ones that matter are those whose reader does not already depend on the owner, and they are declared in `FILE_READERS`. `orbit-engine`'s tests read `orbit-core`'s job and activity assets, and `orbit-mcp` compiles in `orbit-web`'s vendored dashboard scripts. `orbit-types` also reads `crates/orbit-core/assets/skills/` and `plugin/skills/`; those entries declare it as a reader, so skill edits now select the full workspace. Every other cross-crate read found (`orbit-cli` reading `orbit-core` and `orbit-tools` fixtures, `orbit-web` compiling an `orbit-store` fixture, `orbit-core` running an `orbit-engine` fixture) is by a dependent, so the reverse-dependency walk covers it. Reads of repository files outside `crates/` are declared there too (`scripts/build-budget.py`, `server.json`, `plugin/hooks/`, `plugin/skills/`, the skill mirror the sync guard checks against its source and `orbit-core`'s default catalog test reads, `docs/config/01-environment.md`, `website/src/content/docs/reference/config.md`, `website/src/content/docs/reference/resident-mandates.md`, `docs/design/auto-tasks/1_overview.md`, the QA sweep script and its inventory, the guard baselines and allowlists (`scripts/test-guards/unit-test-baseline.json`, `scripts/architecture/too-many-arguments-baseline.json`, `scripts/rust-style/rust-source-order-baseline.tsv`, `scripts/architecture/architecture-ratchet-baseline.json`, `scripts/test-guards/test-child-runner-allowlist.json`, `scripts/test-guards/test-shell-waits-allowlist.json`, `scripts/dashboard/dashboard-css-literals-baseline.json`, `scripts/docs/removed-dashboard-labels-allowlist.json`, `scripts/docs/removed-code-identifiers-allowlist.json`), the plugin evals, and the UX rule files named above); any other such path runs the full suite.
+Production code denies `clippy::disallowed_methods` via crate-root attributes that override the wrapper's command-line `-A`. Cargo fingerprints the lint environment, so `cargo doc` reuses that check of every workspace library and runs only `rustdoc`. The background check chain joins before `supply-chain`, and an earlier failure still reports later phases.
 
-`Test build` passes the mode to `ci-guardrails.sh --test-archive` as `CI_TEST_SCOPE`. For an `affected:` scope, `ci-test-affected.py --test-build-packages` checks the crates against the PR head's metadata and adds the unselected members that keep every dependency's resolved features equal to the workspace build's (`cargo tree`). Resolver 2 unifies features over the selected packages only, so a narrower set would rebuild dependencies the CI caches hold with the workspace's features. `orbit-cli` depends on every other crate, so it is in nearly every selection, and its dev-dependencies name the features only other crates' tests enable (`tokio`'s `test-util`, `rusqlite`'s `hooks`, the `test-support` of `orbit-exec` and `orbit-mcp`), so it normally needs no anchor: an anchor compiles its unit-test harness, which no target flag excludes. A new gap adds an anchor at that compile cost, and the build's reason line names it. Both the folded build (`check-ci-macos.sh --workspace-build --packages`, which lists only the macOS workflow's filters for crates in the build) and `cargo nextest archive` then take `-p` for that set. A crate the head lacks, or a feature gap no member closes, builds the whole workspace. The archive's package list is written to `PATH.packages`, and the partition guard then runs with `--allow-empty`: an archive with few tests can leave a count partition empty, but every test must still be in exactly one shard.
+## How hosted CI caches dependencies and workspace outputs
 
-The archive holds the build set's tests, but every partition (the shards and the ten additional test runners) passes `-E 'package(a) | package(b) …'` for the `affected:` crates, so a feature anchor's tests are built, not run; the partition guard lists the same filter. The shards keep their names and run with `--no-tests pass`, so a shard whose partition is empty runs nothing and passes. The full archive cannot have an empty shard, because its partition guard fails `Test build`. Shard 1's Linux sandbox/policy enforcement gate runs on every full run and on every `affected:` run that includes `orbit-exec`; without `orbit-exec`, neither the sandbox code nor its dependencies changed, and the gate is skipped. Production Clippy, documentation and the repository guards stay workspace-wide, and every test job still runs: a failed or skipped one fails the `Check / Clippy / Test` wait. The MSRV check is no longer part of pull-request runs; it runs push-only in `.github/workflows/msrv.yml`.
+### Rust dependency caches
 
-A PR run can still miss a failure only the full suite shows, such as a test reading another crate's file through a path neither a dependency edge nor `FILE_READERS` records. An `agent-main` push runs the full suite by default. After a merge, it falls back to full if the PR tested only `affected:` crates, the merged tree differs from the PR head, or CI lacks full-coverage evidence. It uses `skip` only when the pushed tree exactly matches the merged PR head and that head's successful `Check / Clippy / Test` run selected `full`. Separately, a Markdown-only delta from a successfully checked `before` commit can use `docs` and run the docs guards. The change-scope section above describes these modes and their evidence requirements.
+`Swatinem/rust-cache` stores dependency artifacts only. It keeps one entry each for `Test build`, `Check / Clippy / Test`, and `CI guardrails` in `ci.yml`, plus the MSRV entry saved by `msrv.yml` pushes.
 
-`scripts/ci/test-pr-state-workflows.py` replays the selection against a recorded crate graph (`scripts/fixtures/ci-crate-graph.json`): a leaf crate, a mid-graph and a core crate, workspace-level and toolchain files, a member manifest, non-crate paths, cross-crate fixture paths, a removed crate and a selection error. It also checks the push `skip` evidence and the shards' empty-partition and sandbox-gate conditions.
+Every job, plus each seeder in `ci-cache-seed.yml`, derives its `prefix-key` from `scripts/ci/ci-rust-dependency-cache-key.py`. Adding a workspace dependency keeps the restore namespace, while a profile or root build-setting change starts a new namespace.
 
-### Hosted CI budget handoff
+Every `rust-cache` step sets `save-if: ${{ github.event_name == 'push' }}`. Pull requests restore the base branch's entries and never save; only pushes to `main` or `agent-main` save. `scripts/ci/test-pr-state-workflows.py` fails if any cache step in `ci.yml` can save on a non-push event. A missed key or failed restore leaves a cold or partial `target/`, and Cargo rebuilds what is missing.
 
-After a CI scheduling change merges, the operator collects the latest 20
-completed `ci.yml` PR runs, waiting for a cohort that uses the merged layout.
-Record collection time, each run ID, reported head, conclusion and workflow
-revision. Save raw job timestamps and replay the same population offline:
+Hosted CI keeps no shared compiler-object cache:
+
+- `Test build` and `Check / Clippy / Test` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
+- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, using a fresh runner-local cache that nothing restores or saves.
+- `sccache` cannot cache folded workspace compilations running through `clippy-driver`, and `rust-cache` already supplies dependencies. See [hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) for measurements.
+
+### Workspace output cache in Test build
+
+`Test build` separately restores workspace member outputs into `target/`. The v2 cache stores a tar stream compressed with a 512 MiB Zstandard window to deduplicate repeated linked code across test executables. A v2 miss falls back to the legacy v1 target cache.
+
+The cache key binds the Rust toolchain, root and member Cargo manifests, `Cargo.lock`, `.cargo/config.toml`, `scripts/ci/with-test-build-lint.sh`, and `scripts/ci/ci-workspace-cache.py`. `ci.yml` is intentionally excluded so job-scheduling edits reuse workspace outputs. Only protected-branch pushes save this cache.
+
+After unpacking, `ci-workspace-cache.py restore` restores old source mtimes only for files with identical bytes, modes, and sizes, and gives changed or new files a fresh mtime. Cargo still invalidates compiler, feature, and codegen environment changes. A workflow file is an ordinary tracked input: changed bytes get a fresh mtime, and Cargo rebuilds only consumers tracking it via `include_str!` or `cargo:rerun-if-changed`.
+
+The restore step prints one JSON object:
+
+| Restore outcome | JSON fields printed |
+|---|---|
+| No manifest (including cold miss) | `cache: "miss"`, `reused_inputs: 0` (no `source_head` or `changed_inputs`) |
+| Restored manifest | `cache: "restored"`, `reused_inputs`, `changed_inputs`, and `source_head` (commit captured in the manifest; a partial `restore-keys` match may be older than the PR base) |
+
+`git diff --name-only <source_head> <tested_head>` and `changed_inputs` measure different things. The commit diff lists tracked path changes between commits (including deletions) and never lists untracked files. `changed_inputs` counts current regular files (tracked or non-ignored untracked) whose bytes, mode, or size differ from or are absent from the manifest. Deletions are not counted, and each counted file gets a fresh mtime.
+
+Because `check-ci-macos.sh --workspace-build` consumes Cargo's JSON stream, Cargo's own progress is hidden and the step prints `check-ci-macos: workspace units rebuilt=N fresh=M rebuilt_packages=…` instead.
+
+Editing a library's `src/` rebuilds that library and every selected workspace dependent, while a test-only edit rebuilds its test target. `orbit-cli`'s `build.rs` also watches `crates/`, `scripts/`, `Cargo.toml`, `Cargo.lock`, `.cargo`, and Git HEAD/index refs, so `orbit-cli` units appear in nearly every PR's rebuilt set. Read both the restore JSON and the rebuilt-units line before attributing build time to runner CPUs.
+
+### Background: the 2026-11-17 cache-key investigation
+
+An investigation on 2026-11-17 traced a 279 s folded test build in hosted run 44043933622 (`Check / Clippy / Test`: 516 s) to a workspace-cache miss. Hashing `ci.yml` into the cache key had invalidated the cache on every workflow edit.
+
+A local six-run replay tested a workflow-only edit on a dependency-free two-target fixture under the folded lint environment. Median restore-plus-build time dropped from 0.279 s to 0.073 s, and compiler invocations dropped from two to zero. Changed codegen settings and embedded workflow bytes still rebuilt, and no checks were retired.
+
+That replay measured cache invalidation, not hosted seconds saved. Download and copy costs were excluded, the fixture was small, and an executed protected-branch `Test build` must populate a new namespace (`ci-cache-seed.yml` seeds dependencies only, not workspace outputs). Measurement commands, logs, and the replay script remain in that task's `ci-budget/` artifacts.
+
+<a id="hosted-ci-budget-handoff"></a>
+
+## Measure the 400-second CI budget after a merge
+
+After a CI scheduling or cache change merges, wait for 20 completed `ci.yml` pull-request runs carrying the merged layout. Collect their raw REST job data and replay the p90 offline. The [budget measurement handoff](../design-patterns/test_strategy.md#quality-and-the-400-second-budget) gives the full collection details; local implementation runs never certify a post-merge hosted p90.
+
+Record the collection time, each run ID, reported head SHA, conclusion, and workflow revision:
 
 ```bash
 mkdir -p .orbit/tmp/ci-budget-after
@@ -494,28 +491,29 @@ python3 scripts/ci/ci-p90.py --from-json .orbit/tmp/ci-budget-after/runs.json \
   --budget-seconds 400 > .orbit/tmp/ci-budget-after/p90.log
 ```
 
-Preserve the p90 command's exit status: 0 means within budget, 1 over budget,
-2 no executed Check job, 3 a `gh` failure (not over budget). Report
-nearest-rank `ceil(0.9 * n)`, the ascending
-executed Check start-to-completion durations, median and maximum, with
-skipped, cancelled, missing/invalid jobs and executed failures counted
-separately. Never treat a gap as a zero-duration pass. Include earlier attempts
-separately if reruns occurred; the command above explicitly selects the latest
-attempt. Mixed workflow revisions and fewer than 20 usable runs are limits
-to disclose, not evidence to discard slow runs.
+You can also run `python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` directly against GitHub, though saving raw REST job JSON preserves `created_at` for queue-wait reporting.
 
-Report queue wait independently from Check elapsed. When job `created_at`
-is available, record Check `started_at - created_at` separately. For each
-awaited job report its queue interval's overlap with Check's elapsed window:
-`max(0, min(job.started_at, check.completed_at) - max(job.created_at,
-check.started_at))`. Queue intervals overlap, so report each and their union,
-not their sum as extra elapsed time. Job creation can precede dependency
-readiness: label these intervals as scheduling/queue upper bounds unless an
-actual ready/queued timestamp is available. If the API lacks `created_at`,
-report exact queue wait as unavailable; `workflow.createdAt` to job start
-includes dependencies and is only an upper bound. Also report the lag from
-`Change scope` completion to each runner's start, which can reveal the
-additional test runner waiting for capacity. None of these fields subtracts
-queue time from the 400 s Check budget. Attach raw records, the replay log
-and gaps to the operator's measurement record. A p90 over 400 s requires a
-follow-up repair; it must not be recorded as restored.
+Preserve `ci-p90.py`'s exit status:
+
+| Exit status | Meaning |
+|---|---|
+| `0` | Nearest-rank p90 is within the 400 s budget |
+| `1` | Nearest-rank p90 exceeds the budget |
+| `2` | No executed `Check / Clippy / Test` job in the cohort |
+| `3` | `gh` CLI failure (not an over-budget verdict) |
+
+Include every required metric in the measurement record:
+
+- **Durations and gaps:** report nearest-rank `ceil(0.9 * n)`, the ascending executed Check start-to-completion durations, median, and maximum. Count skipped, cancelled, missing/invalid jobs, and executed failures separately; never count a gap as a zero-duration pass.
+- **Attempts and cohort limits:** the snippet selects `filter=latest`; include earlier attempts separately if reruns occurred. Disclose mixed workflow revisions or fewer than 20 usable runs rather than discarding slow runs.
+- **Attribution checks:** compare workspace and dependency cache hits, selected crates, runner image/CPU, compile/guard/transfer/partition phases, and cold-cache runs before attributing any delta.
+
+Report runner queue wait independently from Check elapsed time:
+
+- Record Check's pre-start wait (`started_at - created_at`) separately when `created_at` is available.
+- For each awaited job, report its queue overlap with Check's window: `max(0, min(job.started_at, check.completed_at) - max(job.created_at, check.started_at))`. Report each interval and their union, never their sum as extra elapsed time.
+- Label these intervals as scheduling/queue upper bounds unless an actual ready/queued timestamp exists, because job creation can precede dependency readiness.
+- If `created_at` is absent, report exact queue wait as unavailable; `workflow.createdAt` to job start includes dependencies and is only an upper bound.
+- Also report lag from `Change scope` completion to each runner's start, which exposes extra test runners waiting for capacity.
+
+Never subtract queue time from the 400 s Check budget. Attach raw records, `p90.log`, and gap counts to the operator's measurement record. A p90 over 400 s requires a follow-up repair and must never be recorded as restored.
