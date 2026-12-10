@@ -351,8 +351,12 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// check run's own and its app's identity. It also lists every failed check
 /// run and its suite identity on that commit, superseded runs included, so a
 /// skipped or neutral rerun is told apart from a check that never failed.
-/// The answer carries the head commit it describes; the reader
-/// in `pr/answers.rs` refuses one that is truncated or names another head.
+/// When `include_policy` is true, it also reads the base branch's classic
+/// `branchProtectionRule.requiredStatusChecks` and active repository or
+/// organization branch rulesets so callers can verify the head rollup covers
+/// every configured check. The answer carries the head commit it describes;
+/// the reader in `pr_answers/answers.rs` refuses one that is truncated or
+/// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &orbit_common::Env,
     input: &Value,
@@ -364,12 +368,26 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
         )));
     };
-    let base = if input["include_base"] == true {
-        " baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
-         pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion \
-         checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"
-    } else {
-        ""
+    let include_base = input["include_base"] == true;
+    let include_policy = input["include_policy"] == true;
+    let base = match (include_base, include_policy) {
+        (false, false) => "",
+        (true, false) => {
+            " baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
+             pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion \
+             checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"
+        }
+        (false, true) => {
+            " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
+             context app{databaseId}}}}"
+        }
+        (true, true) => {
+            " baseRefName baseRef{branchProtectionRule{requiredStatusChecks{\
+             context app{databaseId}}} target{... on Commit{oid statusCheckRollup{\
+             contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name \
+             status conclusion checkSuite{workflowRun{workflow{name}}}} \
+             ... on StatusContext{context state}}}}}}}"
+        }
     };
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         pullRequest(number:$pr){headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
@@ -399,6 +417,55 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     } else {
         None
     };
+    let answer = execute_gh_json(
+        process_env,
+        Path::new(workspace_path),
+        &args,
+        deadline,
+        "PR required checks",
+    )?;
+    if include_policy && answer.get("errors").is_some() {
+        return Err(OrbitError::Execution(
+            "private automation VCS PR required checks returned GraphQL errors".to_string(),
+        ));
+    }
+    let pull_request = answer.pointer("/data/repository/pullRequest").cloned();
+    if !include_policy {
+        return Ok(json!({ "pull_request": pull_request }));
+    }
+    let mut result = json!({ "pull_request": pull_request });
+    if let Some(pr) = result.get("pull_request").filter(|value| value.is_object())
+        && let Some(base_branch) = pr
+            .get("baseRefName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|branch| !branch.is_empty())
+        && pr.get("baseRef").is_some_and(Value::is_object)
+    {
+        let encoded_base =
+            crate::executor::automation::vcs::operations::prerequisite::encoded(base_branch);
+        let rules_args = vec![
+            "api".to_string(),
+            format!("repos/{{owner}}/{{repo}}/rules/branches/{encoded_base}?per_page=100"),
+        ];
+        result["effective_rules"] = execute_gh_json(
+            process_env,
+            Path::new(workspace_path),
+            &rules_args,
+            deadline,
+            "PR branch rules",
+        )?;
+    }
+    Ok(result)
+}
+
+fn execute_gh_json(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    args: &[String],
+    deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,
+    operation: &str,
+) -> Result<Value, OrbitError> {
     // [ORB-21412] An empty or truncated `gh` answer, or a failed read whose
     // diagnostic is `unexpected end of JSON input`, is a transient provider
     // blip, not evidence about the PR. Retry only those responses a bounded
@@ -408,31 +475,23 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     let mut attempt = 1;
     loop {
         let executed = match deadline {
-            Some(deadline) => deadline.execute(
-                process_env,
-                "gh",
-                args.clone(),
-                Path::new(workspace_path),
-                "PR required checks",
-            ),
+            Some(deadline) => {
+                deadline.execute(process_env, "gh", args.to_vec(), workspace_path, operation)
+            }
             None => execute_with_transient_retry(
                 process_env,
                 "gh",
-                &args,
-                Some(Path::new(workspace_path)),
+                args,
+                Some(workspace_path),
                 DEFAULT_TIMEOUT_MS,
-                "PR required checks",
+                operation,
             ),
         };
         let failure = match executed {
             Ok(result) => match serde_json::from_str::<Value>(&result.stdout) {
-                Ok(answer) => {
-                    return Ok(json!({
-                        "pull_request": answer.pointer("/data/repository/pullRequest").cloned()
-                    }));
-                }
+                Ok(answer) => return Ok(answer),
                 Err(error) => OrbitError::Execution(format!(
-                    "private automation VCS PR required checks returned invalid JSON: {error}"
+                    "private automation VCS {operation} returned invalid JSON: {error}"
                 )),
             },
             Err(error)
@@ -454,7 +513,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             return Err(failure);
         }
         tracing::warn!(target: "orbit_engine::executor::automation::vcs::operations",
-            operation = "PR required checks",
+            operation,
             attempt,
             "retrying PR required-checks read after an unavailable response"
         );

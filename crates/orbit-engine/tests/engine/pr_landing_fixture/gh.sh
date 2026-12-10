@@ -602,8 +602,8 @@ if [ -f "$forge/infrastructure" ]; then
     case "$1 ${2:-}" in
         "api graphql")
             case "$*" in
-                *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
                 *statusCheckRollup*) cat "$forge/infra-rollup-policy"; exit ;;
+                *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
             esac ;;
         "api repos/{owner}/{repo}") cat "$forge/infra-repo"; exit ;;
         "api repos/{owner}/{repo}/pulls/42") cat "$forge/infra-pr"; exit ;;
@@ -681,6 +681,7 @@ if [ -f "$forge/gates" ]; then
             exit ;;
         "api graphql")
             case "$*" in
+                *statusCheckRollup*) ;;
                 *requiredStatusChecks*)
                     printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","reviewDecision":null,"baseRef":{"branchProtectionRule":{"id":"RULE-1","requiredStatusChecks":[{"context":"test","app":null}]}}}}}}\n' "$head" "$pr_base"
                     exit ;;
@@ -792,7 +793,14 @@ PYVIEW
                     mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;
                     *) rollup=$(printf '%s' "$rollup" | sed 's/}$/,"isRequired":true}/') ;;
                 esac
-                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}]}}}}}\n' "${rc_head:-$(head_sha)}" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup"
+                pr_base_name=$(cat "$forge/pr-base" 2>/dev/null || echo agent-main)
+                base_ref='{"branchProtectionRule":{"requiredStatusChecks":[{"context":"test","app":null}]}}'
+                if [ -f "$forge/required-base-ref" ]; then
+                    base_ref=$(cat "$forge/required-base-ref")
+                elif [ -f "$forge/required-classic-checks" ]; then
+                    base_ref=$(printf '{"branchProtectionRule":{"requiredStatusChecks":%s}}' "$(cat "$forge/required-classic-checks")")
+                fi
+                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","baseRef":%s,"commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}]}}}}}\n' "${rc_head:-$(head_sha)}" "$pr_base_name" "$base_ref" "${rc_rollup:-${rc_head:-$(head_sha)}}" "$rollup"
                 exit ;;
         esac
         # An unreviewed push that lands after the freshness check, while the
@@ -804,6 +812,16 @@ PYVIEW
         allowed=true
         [ ! -f "$forge/merge-methods-disallowed" ] || allowed=false
         printf '{"data":{"repository":{"autoMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":%s,"squashMergeAllowed":%s,"pullRequest":{"baseRefName":"%s","baseRef":{"branchProtectionRule":{"requiresLinearHistory":true}}}}}}\n' "$allowed" "$allowed" "$(cat "$forge/pr-base")" ;;
+    "api repos/{owner}/{repo}/rules/branches/"*)
+        if [ -f "$forge/required-rules-error" ]; then
+            cat "$forge/required-rules-error" >&2
+            exit 1
+        fi
+        if [ -f "$forge/required-rules" ]; then
+            cat "$forge/required-rules"
+        else
+            echo '[]'
+        fi ;;
     "api repos/{owner}/{repo}/pulls/42/merge") merge "$@" ;;
     "api --method") commit_ci_api "$@" ;;
     "run view") commit_ci_log "$@" ;;

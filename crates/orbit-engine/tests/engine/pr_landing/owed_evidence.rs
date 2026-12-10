@@ -95,3 +95,105 @@ fn a_partial_owed_to_required_checks_completes_once_the_merged_head_passed_them(
         },
     );
 }
+
+#[test]
+fn a_partial_owed_to_required_checks_holds_when_configured_check_is_absent_or_policy_unknown() {
+    isolated(
+        "owed_evidence::a_partial_owed_to_required_checks_holds_when_configured_check_is_absent_or_policy_unknown",
+        |sandbox| {
+            for (case, setup) in [
+                (
+                    "classic configured check absent from merged head rollup",
+                    (|fx: &Fixture| {
+                        fs::write(
+                            fx.forge.join("required-classic-checks"),
+                            r#"[{"context":"test","app":null},{"context":"lint","app":null}]"#,
+                        )
+                        .unwrap();
+                    }) as fn(&Fixture),
+                ),
+                (
+                    "ruleset configured check absent from merged head rollup",
+                    (|fx: &Fixture| {
+                        fs::write(
+                            fx.forge.join("required-rules"),
+                            r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"lint","integration_id":null}]}}]"#,
+                        )
+                        .unwrap();
+                    }) as fn(&Fixture),
+                ),
+                (
+                    "unknown branch policy (baseRef null)",
+                    (|fx: &Fixture| {
+                        fs::write(fx.forge.join("required-base-ref"), "null").unwrap();
+                    }) as fn(&Fixture),
+                ),
+                (
+                    "unreadable branch rules",
+                    (|fx: &Fixture| {
+                        fs::write(
+                            fx.forge.join("required-rules-error"),
+                            "HTTP 500: Internal Server Error\n",
+                        )
+                        .unwrap();
+                    }) as fn(&Fixture),
+                ),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    fx.script_checks(&["success"]);
+                    open_for_completion(&fx, &host);
+                    setup(&fx);
+                    let merged_report = serde_json::to_string(&json!({
+                        "run_id": "impl-run",
+                        "criteria": [
+                            {
+                                "criterion": 1,
+                                "status": "partial",
+                                "reason": "merge",
+                                "owed_to": "merged",
+                            },
+                            {
+                                "criterion": 2,
+                                "status": "partial",
+                                "reason": "checks",
+                                "owed_to": "required_checks",
+                            },
+                        ]
+                    }))
+                    .unwrap();
+                    locked(&host.history)
+                        .entry(TASK_ID.to_string())
+                        .or_default()
+                        .push(
+                            TaskHistoryEntry::new(
+                                Utc::now(),
+                                "system",
+                                UNMET_CRITERIA_REPORTED_EVENT,
+                            )
+                            .with_note(Some(merged_report)),
+                        );
+
+                    let completed = action_ok(&host, "pr_complete", &fx.complete_input());
+                    assert_eq!(completed["merge"]["merged"], true, "{case}: {completed}");
+                    assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+                    assert_eq!(completed["completed_task_ids"], json!([]), "{case}");
+                    assert_eq!(
+                        completed["unmet_criteria_task_ids"],
+                        json!([TASK_ID]),
+                        "{case}"
+                    );
+                    let met = notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT);
+                    assert_eq!(met.len(), 1, "{case}: merged criterion still met: {met:?}");
+                    let record: Value = serde_json::from_str(&met[0]).unwrap();
+                    assert_eq!(record["criteria"].as_array().unwrap().len(), 1, "{case}");
+                    assert_eq!(record["criteria"][0]["criterion"], 1, "{case}");
+                    assert_eq!(record["criteria"][0]["owed_to"], "merged", "{case}");
+                    let held = notes(&host, UNMET_CRITERIA_HELD_EVENT);
+                    assert_eq!(held.len(), 1, "{case}: {held:?}");
+                    assert!(held[0].contains("criterion 2 partial"), "{case}: {held:?}");
+                });
+            }
+        },
+    );
+}

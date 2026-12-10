@@ -1829,6 +1829,13 @@ fn pending_policy(head: &str, status: &str, required: bool) -> Value {
 
 fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&[&str]>) -> Value {
     let mut policy = pending_policy(head, "COMPLETED", true);
+    policy["effective_rules"] = json!([]);
+    policy["pull_request"]["baseRefName"] = json!("main");
+    policy["pull_request"]["baseRef"] = json!({
+        "branchProtectionRule": {
+            "requiredStatusChecks": [{"context": "clippy", "app": null}]
+        }
+    });
     let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
     commit["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = json!(conclusion);
     let suite = &mut commit["statusCheckRollup"]["contexts"]["nodes"][0]["checkSuite"];
@@ -3756,13 +3763,68 @@ fn owed_report(kinds: &[&str]) -> TaskHistoryEntry {
     )
 }
 
+fn multi_check_policy(
+    head: &str,
+    rollup_nodes: Vec<Value>,
+    classic: Option<Vec<Value>>,
+    effective_rules: Option<Value>,
+) -> Value {
+    let mut pr = json!({
+        "headRefOid": head,
+        "baseRefName": "main",
+        "commits": {
+            "nodes": [{
+                "commit": {
+                    "oid": head,
+                    "statusCheckRollup": {
+                        "contexts": {
+                            "pageInfo": {"hasNextPage": false},
+                            "nodes": rollup_nodes,
+                        }
+                    }
+                }
+            }]
+        }
+    });
+    if let Some(checks) = classic {
+        pr["baseRef"] = json!({
+            "branchProtectionRule": {
+                "requiredStatusChecks": checks
+            }
+        });
+    } else {
+        pr["baseRef"] = json!({
+            "branchProtectionRule": null
+        });
+    }
+    let mut response = json!({ "pull_request": pr });
+    if let Some(rules) = effective_rules {
+        response["effective_rules"] = rules;
+    }
+    response
+}
+
+fn check_node(name: &str, app_id: Option<u64>, required: bool, conclusion: &str) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "isRequired": required,
+        "checkSuite": {
+            "app": app_id.map(|id| json!({"databaseId": id})),
+            "workflowRun": {"workflow": {"databaseId": 10, "name": "CI"}}
+        }
+    })
+}
+
 /// Recovering a merge intent whose pull request merged carries the post-handoff
 /// evidence the ordinary route does, so a partial owed to the merge or to the
 /// required checks is met only by what the recovery observed.
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
     type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 15] = [
+    let rows: [(&str, ChecksAnswer, bool); 23] = [
         (
             "successful rerun after failure",
             |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
@@ -3872,6 +3934,129 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
             |head| completed_check_policy(head, "SKIPPED", Some(&[])),
             true,
         ),
+        (
+            "classic policy missing configured check from head rollup",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            },
+            false,
+        ),
+        (
+            "ruleset policy missing configured check from head rollup",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Build", "integration_id": 1},
+                                {"context": "Test", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                )
+            },
+            false,
+        ),
+        (
+            "configured check answered only by wrong app",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(2), false, "SUCCESS"),
+                    ],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            },
+            false,
+        ),
+        (
+            "classic and ruleset configured checks both covered",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), true, "SUCCESS"),
+                    ],
+                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
+                    Some(json!([{
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [
+                                {"context": "Test", "integration_id": 1}
+                            ]
+                        }
+                    }])),
+                )
+            },
+            true,
+        ),
+        (
+            "unknown classic policy (baseRef null)",
+            |head| {
+                let mut p = completed_check_policy(head, "SUCCESS", Some(&[]));
+                p["pull_request"]["baseRef"] = Value::Null;
+                p
+            },
+            false,
+        ),
+        (
+            "unknown ruleset policy (effective_rules omitted)",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
+                    None,
+                )
+            },
+            false,
+        ),
+        (
+            "truncated ruleset policy",
+            |head| {
+                let rules: Vec<_> = (0..100)
+                    .map(|_| json!({"type": "non_fast_forward"}))
+                    .collect();
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![json!({"context": "Build", "app": {"databaseId": 1}})]),
+                    Some(Value::Array(rules)),
+                )
+            },
+            false,
+        ),
+        (
+            "empty branch policy",
+            |head| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    None,
+                    Some(json!([])),
+                )
+            },
+            false,
+        ),
     ];
     for (label, policy, checks_met) in rows {
         let (_sb, mut forge, head, _) = forge_fixture(false, false);
@@ -3920,6 +4105,72 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
     let complete = updates.iter().find(|u| u.step == Complete).unwrap();
     let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
     assert_eq!(evidence["post_handoff_evidence"][0]["kind"], "merged");
+
+    // Ordinary already-merged settlement (without unresolved merge intent) uses
+    // the same configured-check coverage check.
+    for (label, policy, checks_met) in [
+        (
+            "already-merged settle_merged with missing configured check",
+            (|head: &str| {
+                multi_check_policy(
+                    head,
+                    vec![check_node("Build", Some(1), true, "SUCCESS")],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            }) as ChecksAnswer,
+            false,
+        ),
+        (
+            "already-merged settle_merged with all configured checks covered",
+            (|head: &str| {
+                multi_check_policy(
+                    head,
+                    vec![
+                        check_node("Build", Some(1), true, "SUCCESS"),
+                        check_node("Test", Some(1), true, "SUCCESS"),
+                    ],
+                    Some(vec![
+                        json!({"context": "Build", "app": {"databaseId": 1}}),
+                        json!({"context": "Test", "app": {"databaseId": 1}}),
+                    ]),
+                    Some(json!([])),
+                )
+            }) as ChecksAnswer,
+            true,
+        ),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.push_history(owed_report(&["merged", "required_checks"]));
+        let policy = policy(&head);
+        forge.with_state(|s| {
+            s.merged = true;
+            s.policies = vec![policy].into();
+        });
+        assert_landed(land_now(&forge), label);
+        forge.assert_none(&["pr.merge"], label);
+        let updates = forge.updates.lock().unwrap().clone();
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
+        let kinds: Vec<&str> = evidence["post_handoff_evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|seen| seen["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            if checks_met {
+                vec!["merged", "required_checks"]
+            } else {
+                vec!["merged"]
+            },
+            "{label}"
+        );
+    }
 }
 
 fn handoff_merge_in_progress_contracts() {
