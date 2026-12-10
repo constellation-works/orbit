@@ -41,7 +41,7 @@ use super::partition::{
     supersede_older_when_cancelled_run_is_actionable, superseded_cancellation_entry,
 };
 use super::pending::{Supersession, hold_for_in_flight_descendants};
-use super::query::{CiQueries, RemoteBranchHeads};
+use super::query::{CiQueries, RemoteBranchHeads, RunViewMemo};
 use super::rate_limit::{ThrottleWatch, rate_limit_record, rate_limited_snapshot};
 use super::refs::{RefKind, ScannedRef, derive_refs, head_json, probe_branches};
 use super::{
@@ -262,6 +262,10 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         }));
     }
 
+    // One view read per run for the whole sweep: investigation and the
+    // base-job observation share it rather than each asking GitHub.
+    let memo = RunViewMemo::new(queries);
+    let queries = &memo;
     let mut retryable_errors: Vec<Value> = Vec::new();
     let repository = match queries.repo_view() {
         Ok(repository) => repository,
