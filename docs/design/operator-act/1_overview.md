@@ -26,7 +26,7 @@ request. Nothing is copied into a terminal. Which approval each kind of act need
 table. It ships with every kind set to the operator's own press, and the operator may hand
 approval to a council of models for the hours nobody is there.
 
-Daniel approved this design on 2026-12-10: "approve the designs. let's have capt create the tasks and execute them" ([ORB-34865]). Nothing is built.
+Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Nothing is built.
 
 [Design](./2_design.md) · [Decisions](./4_decisions.md)
 
