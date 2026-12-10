@@ -1,9 +1,13 @@
 ---
 title: Dashboard runs
-description: "Use the runs areas of the Orbit dashboard."
-reader: Orbit dashboard users
-question: "How do I use dashboard runs?"
+description: "Start and stop delivery windows, steer residents, and inspect, cancel or resume job runs in the Orbit dashboard."
+reader: "an operator who runs deliveries from the Orbit dashboard"
+question: "how do I start a delivery window, steer a resident, or deal with a failed run?"
 ---
+
+Start and stop delivery windows, steer resident mandates, and find, cancel or
+resume a job run from the dashboard. It is for an operator who has the
+dashboard open and needs to ship work or find out why a run failed.
 
 ## Auto-drain
 
@@ -28,8 +32,12 @@ To start a window:
 | **Mark shipped tasks done** | Off (default) leaves shipped tasks in `review`. On moves every task the window ships to `done` (`--complete`). |
 | **Approve qualifying proposals** | Off (default) leaves `proposed` tasks for you. On (`--approve-proposed`) lets each pass approve proposed tasks that have context files and an assessed complexity, or the `no-diff-expected` tag, and a clean task-pilot verification. Tasks tagged `no-drain` or `no-auto-approve` are skipped. |
 | **Auto-fix PR blockers** | Off by default. On (`--auto-fix`) repairs failed required checks and merge conflicts on the window's own pull requests. It does not merge or approve anything. |
-| **Review before landing** | On adds before-landing review to this window only (`--review before-landing`). When workspace policy already sets `review.timing`, the switch is on and locked: a window can add review, never remove it. It is refused when no reviewer crew is configured and for local-only delivery. See [Review layers](/concepts/tasks/#adding-review-to-one-run). |
+| **Review before landing** | On adds before-landing review to this window only (`--review before-landing`). A window can add review, never remove it. See [Review layers](/concepts/tasks/#adding-review-to-one-run). |
 | **Stop** | Stops new admissions (`orbit run auto --stop`). Admitted workers keep running; this is not cancellation. |
+
+When workspace policy already sets `review.timing`, the **Review before
+landing** switch is on and locked. It is refused when no reviewer crew is
+configured and for local-only delivery.
 
 **Mark shipped tasks done**, **Approve qualifying proposals**, **Auto-fix PR
 blockers**, and **Stop** need an [operator session](/how-to/dashboard/access/#authorization). Without
@@ -42,7 +50,7 @@ The card shows the live window, including windows started from the CLI:
 | On the card | Meaning |
 |---|---|
 | **Draining** | A window is admitting work. The card shows time left and the live pilots, recovery, and reviewers figures. |
-| **Winding down · N workers still running** | Admissions have stopped; admitted workers are finishing. |
+| **Winding down** | Admissions have stopped; admitted workers are finishing. The status line reads `this window: N still running`. |
 | A queued window | A window started while another runs waits under the live one, showing its wait state, parallel ceiling, completion mode, crews, and window length. **Cancel** removes it only before it starts. |
 | A line under the capacity bar | Why nothing more can start. |
 | Admission forecast | The last pass's forecast CPU and memory peaks against the admit thresholds, such as `85.6% / 98%`, and the tasks it admitted or held. Shadow decisions are marked hypothetical and hold nothing. |
@@ -103,22 +111,13 @@ its requests and steer it:
 ## Runs and errors
 
 **Jobs › History** lists job runs for the selected workspace. It opens on
-**Running**, the runs pending or running now. Tasks with multiple in-flight runs are
-grouped; a shared run appears in every group for a task that has multiple runs, and
-appears once as a plain row when none of its tasks has a group. A task group's header names
-its task and shows the most severe state among its runs (failed, timeout, interrupted, running,
-then pending). Its expanded child rows always show the job, run ID, age, and duration. A
-child shows its state only when that differs from the header's, and lists only the tasks the
-header does not name, leaving the cell blank when none remain. So a child whose state matches
-the header's, such as a running child of a running group, has a blank State cell. Its Task
-cell is blank only when the run names no task besides the group's task: two running children
-that name only that task show neither cell, while a running child that also names task B keeps
-a link to B. A child of a group of repeated failures of one job keeps its task links, because
-that header names no task. Under **Running**, the panel header counts
-the tasks and runs in flight as `N tasks, M runs in flight` (`nothing in flight` when none is);
-**All** and **Failed** show the number of runs listed instead. Switch to **All**
-or **Failed**, narrow the list with a task ID or job ID, and pick a time window (**Running**
+**Running**, the runs pending or running now. Switch to **All** or **Failed**,
+narrow the list with a task ID or job ID, and pick a time window (**Running**
 ignores the window).
+
+Under **Running**, the panel header counts the tasks and runs in flight as
+`N tasks, M runs in flight` (`nothing in flight` when none is). **All** and
+**Failed** show the number of runs listed instead.
 
 Click a run for its steps, events, and child runs. A failed, timed-out, or
 interrupted run opens on the step it stopped at and the error it recorded.
@@ -146,4 +145,24 @@ These counts answer different questions:
 
 From a terminal, the same facts come from `orbit task show <task-id>`,
 `orbit run show <run-id>`, and `orbit audit list`.
+
+### How History groups runs by task
+
+Tasks with multiple in-flight runs are grouped.
+
+- A shared run appears in every group for a task that has multiple runs, and
+  appears once as a plain row when none of its tasks has a group.
+- A task group's header names its task and shows the most severe state among
+  its runs (failed, timeout, interrupted, running, then pending).
+- Its expanded child rows always show the job, run ID, age, and duration.
+- A child shows its state only when that differs from the header's, and lists
+  only the tasks the header does not name, leaving the cell blank when none
+  remain.
+- So a child whose state matches the header's, such as a running child of a
+  running group, has a blank State cell.
+- Its Task cell is blank only when the run names no task besides the group's
+  task: two running children that name only that task show neither cell, while
+  a running child that also names task B keeps a link to B.
+- A child of a group of repeated failures of one job keeps its task links,
+  because that header names no task.
 
