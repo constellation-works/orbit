@@ -2708,7 +2708,10 @@ deadline. It needs all of these:
 - no unmet-criteria hold applies: the newest report names no unmet or partly met
   criterion and is readable, as in the settlement rules above. Under
   `workflow.distributed_completion = "done"`, an owner landing of a claimed leaf
-  does not read that report yet, so the hold does not reach it. See
+  reads that report too, but unlike the sweep it does not stop the merge: when
+  the report names an unmet or partly met criterion or cannot be read, the owner
+  lands the candidate and the task stays in `review` with an
+  `unmet_criteria_held` entry. See
   [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
 Before calling the forge, Orbit must write a `pr_merge` audit row with phase
