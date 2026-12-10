@@ -640,7 +640,7 @@ A `provider-limits:workflow.purpose_crews.review` warning appears when that unga
 uses a gated provider. A `provider-limits:workflow.purpose_crews.pre_landing_review`
 warning does the same for that pool while it is set.
 
-Row meanings are in [health checks](../runbooks/RB-10-health-checks.md#run-orbit-doctor).
+Row meanings are in [health checks](../runbooks/RB-10-health-checks.md#provider-limits-checks).
 `orbit doctor providers` shows the same per executor, in a `LIMITS` column, and as
 `provider_limits` in `--json`.
 
