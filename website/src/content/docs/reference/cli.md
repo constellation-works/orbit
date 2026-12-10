@@ -341,11 +341,11 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | Command | Purpose |
 |---|---|
 | `orbit resident show <task-or-seat>` \| `list [--all]` | Show a [mandate](/reference/resident-mandates/#inspect-a-mandate) or [standing seat](/reference/resident-mandates/#standing-seats) with its authority and state, or list mandates and the workspace's configured seat, even when empty. `--all` includes done, archived, or rejected assignments within the same workspace. |
-| `orbit resident grant <task>` | Widen (`--add`, `--add-workspace`) or narrow (`--remove`, `--drop-workspace`, `--deadline`) a mandate's authority. |
-| `orbit resident relay <task> --quote <words> --source <json>` | Relay a human's words to a resident, verbatim. It never changes authority. |
+| `orbit resident grant <task>` | [Widen](/reference/resident-authority/#widen-the-authority) (`--add`, `--add-workspace`) or [narrow](/reference/resident-authority/#narrow-the-authority) (`--remove`, `--drop-workspace`, `--deadline`) a mandate's authority. |
+| `orbit resident relay <task> --quote <words> --source <json>` | [Relay a human's words](/reference/resident-authority/#relay-a-humans-words) to a resident, verbatim. It never changes authority. |
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Control when a resident fires. `pause` and `resume` accept a seat name; other actions need the task ID. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
-| `orbit resident metrics\|digest` | Report resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations, and reversals. |
+| `orbit resident metrics\|digest` | Report resident [metrics or digest](/how-to/run-a-resident/#digest-and-metrics): interventions, escalations, and reversals. |
 | `orbit consensus show` | Print the [consensus list](#resident-consensus) each resident write lands in, marking each line `default` or `override` from `[consensus.tools]` and `[consensus.decisions]` in `config.toml`. |
 | `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. Reads are never classified: text says `only reads, never classified`; JSON has `list: null` and `decided_by: "read"`. |
 | `orbit consensus lead <seat>` | Name the leader for a seat's active shift and end any open election. |

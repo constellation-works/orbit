@@ -210,6 +210,7 @@ export default defineConfig({
                 { slug: 'how-to/attention', label: 'Find what needs attention' },
                 { slug: 'how-to/decision-channels', label: 'Decision channels' },
                 { slug: 'how-to/fleet-notices', label: 'Fleet notices' },
+                { slug: 'how-to/run-a-resident', label: 'Run a resident' },
               ],
             },
             {
@@ -283,6 +284,7 @@ export default defineConfig({
             { slug: 'reference/plugin-manifest', label: 'Plugin manifest' },
             { slug: 'reference/scoping', label: 'Where state lives' },
             { slug: 'reference/resident-mandates', label: 'Resident mandates' },
+            { slug: 'reference/resident-authority', label: 'Resident authority' },
           ],
         },
         {

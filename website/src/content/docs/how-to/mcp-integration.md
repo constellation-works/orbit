@@ -297,7 +297,7 @@ individual tools:
 
 The `operator` role also grants `orbit.resident.control` alone. An operator
 session (`orbit mcp serve --operator` with no `--role`) can pause, resume, stop
-or wake a [resident mandate](/reference/resident-mandates/) without the
+or wake a [resident mandate](/how-to/run-a-resident/#control-a-resident) without the
 `resident` toolset. The other seven `resident` tools stay opt-in.
 
 ```bash
@@ -420,7 +420,7 @@ one with its defaults:
 
 This form takes exactly `workspace`, `job_name`, and `default_input`; omit
 `input` and `priority`. A managed run is refused this form, except a resident
-cycle that holds the [`jobs` right](/reference/resident-mandates/#authority)
+cycle that holds the [`jobs` right](/reference/resident-authority/#invoke-or-cancel-a-job)
 for the workspace. That cycle submits through the resident route and cannot
 submit a drain or resident cycle job. Subroutines, disabled jobs, and
 task-delivery jobs are not eligible: ship tasks with the delivery tools.
