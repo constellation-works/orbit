@@ -1,31 +1,67 @@
 ---
 type: context
-summary: "Environment variables Orbit reads, and the ones launchers set for runs."
+summary: "Every environment variable Orbit reads, what each does and its default, plus the names that are not in the table and the environment a GitHub CLI process gets."
 created_date: 2026-11-27
+reader: "someone who wants to know whether an environment variable changes Orbit, and what it does"
+question: "which environment variables does Orbit read, and what does each one do?"
 ---
 
 # Environment variables
 
-The fixed names Orbit reads are listed below. Managed launchers supply the
-activity, session and worker variables when a run needs them. Test overrides
-apply only in the builds or fixtures described in their rows.
+This page lists the environment variables Orbit reads, for someone who wants to know what a name does, what happens when it is unset, or whether a flag overrides it.
 
-A few lookups use names determined at runtime. The CLI executor derives
-`ORBIT_V2_CLI_<PROVIDER>` by uppercasing the provider name. A nonblank value
-selects the executable in place of the registered command or provider-name
-fallback. Crew and service credential names come from configuration, and
-environment forwarding and redaction may inspect a process environment as a
-whole.
+**On this page**
 
-Every GitHub CLI process Orbit starts (delivery, sweeps, forge reads and
-merges, task sources, and the `github.*` tools) gets a cleared environment
-holding only `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`,
-`TMPDIR`, `TZ`, `USER`, the four token variables, `GH_HOST`, `GH_CONFIG_DIR`,
-`XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`. Nothing
-else from Orbit's own environment reaches it: provider API keys do not, and
-neither do proxy or CA variables such as `HTTPS_PROXY` or `SSL_CERT_FILE`,
-which `gh` therefore runs without. `orbit doctor` reports, on its
-`github-auth` row, which GitHub permissions that credential has.
+- [Find a variable](#find-a-variable)
+- [Names that are not in the table](#names-that-are-not-in-the-table)
+- [What a GitHub CLI process receives](#what-a-github-cli-process-receives)
+- [The table](#the-table)
+
+## Find a variable
+
+The table is sorted by name. Search the page for the name you have.
+
+| Column | What it tells you |
+|---|---|
+| Variable | The exact name Orbit reads |
+| Meaning | What the variable changes |
+| Default when unset | What Orbit does without it |
+| Flag relationship | How a command-line flag or setting relates to it. `—` means none |
+
+You set most of these yourself. Some are set for you:
+
+- **Run variables.** When Orbit starts an agent run, its launcher supplies the activity, session and worker variables the run needs. An activity is one step of a run, such as implementing or reviewing a task. You do not set these.
+- **Test variables.** A row that describes a test override applies only in the builds or fixtures that row names.
+
+To pass a variable on to agents, or to give one crew its own credential, see [what an agent subprocess receives](10-execution.md#see-what-an-agent-subprocess-receives).
+
+## Names that are not in the table
+
+A few lookups use a name that Orbit works out when it runs, so the table cannot list it.
+
+| Name | How Orbit works it out | What it does |
+|---|---|---|
+| `ORBIT_V2_CLI_<PROVIDER>` | The provider name in capitals, such as `ORBIT_V2_CLI_CODEX` | A nonblank value is the executable Orbit runs for that provider. It replaces the registered command, or the provider name Orbit otherwise falls back to |
+| Crew and service credentials | Written in your configuration | Orbit reads the names you configure. See [give one crew its own account](19-crew-accounts.md#give-one-crew-its-own-account) |
+| Whole-environment checks | Not a name at all | Environment forwarding and redaction may inspect a process environment as a whole |
+
+## What a GitHub CLI process receives
+
+Every GitHub CLI (`gh`) process Orbit starts gets a cleared environment holding only the names below. That covers delivery, sweeps, forge reads and merges, task sources, and the `github.*` tools. A sweep is a repository-wide check Orbit runs, such as for CI failures or security alerts. See [operations](13-operations.md).
+
+| Group | Names |
+|---|---|
+| Baseline | `HOME`, `LANG`, `LC_ALL`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `TZ`, `USER` |
+| Tokens | `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` |
+| Host and login | `GH_HOST`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` |
+
+Nothing else from Orbit's own environment reaches `gh`. Provider API keys do not. Neither do proxy or CA variables such as `HTTPS_PROXY` or `SSL_CERT_FILE`, so `gh` runs without them.
+
+`orbit doctor` reports which GitHub permissions that credential has, on its `github-auth` row.
+
+## The table
+
+The table below is generated from the variables Orbit declares in code, and a test compares the two. Do not edit it by hand. To regenerate it, follow [validation and CI](../development/validation-and-ci.md).
 
 <!-- BEGIN GENERATED ENVIRONMENT REFERENCE -->
 | Variable | Meaning | Default when unset | Flag relationship |
