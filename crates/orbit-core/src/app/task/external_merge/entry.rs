@@ -6,7 +6,9 @@ use std::cell::OnceCell;
 use super::candidate::{
     delivery_merge, delivery_target_branch, settlement_candidate, settlement_candidate_with_claims,
 };
-use super::model::{BacklogDelivery, ExternalMergeSettlement, SETTLEABLE_STATUSES};
+use super::model::{
+    BacklogDelivery, ExternalMergeSettlement, LandedPullRequest, SETTLEABLE_STATUSES,
+};
 use super::persistence::{write_settlement, write_settlement_as};
 use super::{candidate, refusal};
 use crate::OrbitRuntime;
@@ -69,30 +71,49 @@ pub fn settle_externally_merged_task(
     rt: &OrbitRuntime,
     id: &str,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    settle_externally_merged_task_as(rt, id, None, &[])
+    settle_externally_merged_task_as(rt, id, None, None)
 }
 
 /// Like [`settle_externally_merged_task`], recording `actor` in task
 /// history instead of the system label (the dashboard passes its own label).
-/// A landing passes the `pre_merge` post-handoff evidence it observed on the
-/// head it merged, such as its required checks passing; others pass none.
+/// A landing passes the specific pull request it just merged together with any
+/// head-bound pre-merge evidence; other callers pass `None`.
 pub(crate) fn settle_externally_merged_task_as(
     rt: &OrbitRuntime,
     id: &str,
     actor: Option<&str>,
-    pre_merge: &[ObservedEvidence],
+    landed: Option<&LandedPullRequest>,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let task = task::get_task(rt.stored(), id)?;
-    let candidate = settlement_candidate(rt, task, &carried, pre_merge)
+    let pre_merge = landed
+        .map(|landed| landed.pre_merge.as_slice())
+        .unwrap_or(&[]);
+    let anticipated: Vec<ObservedEvidence> = pre_merge
+        .iter()
+        .map(|bound| bound.evidence().clone())
+        .collect();
+    let candidate = settlement_candidate(rt, task, &carried, &anticipated)
         .map_err(|reason| refusal::refused(id, &reason))?;
 
     let repo_root = rt.paths().repo_root.clone();
     let forge = rt.task_pr_forge();
     let mut fetched = Vec::new();
-    for number in candidate.pr_numbers() {
-        fetched.extend(forge.merged_pull_request(&repo_root, number)?);
+    match landed {
+        Some(landed) => {
+            if candidate.pr_numbers().contains(&landed.pr_number)
+                && let Some(merged) = forge.merged_pull_request(&repo_root, landed.pr_number)?
+                && landed.matches_merged(&merged)
+            {
+                fetched.push(merged);
+            }
+        }
+        None => {
+            for number in candidate.pr_numbers() {
+                fetched.extend(forge.merged_pull_request(&repo_root, number)?);
+            }
+        }
     }
     let Some(landing) = delivery_merge(rt, &candidate, &fetched, &OnceCell::new())? else {
         let reason = match (&candidate.revoked, candidate.backlog_delivery) {
@@ -105,10 +126,19 @@ pub(crate) fn settle_externally_merged_task_as(
             (None, Some(BacklogDelivery::OwnerPublication(number))) => {
                 format!("pull request #{number} has no merge matching its preserved publication")
             }
-            (None, _) => format!(
-                "none of its delivery pull requests is merged into its target branch {}",
-                delivery_target_branch(rt.stored(), &candidate.task)
-            ),
+            (None, _) => match landed {
+                Some(landed) => format!(
+                    "landed pull request #{} (head {}, merge {}) does not match a qualifying delivery into {}",
+                    landed.pr_number,
+                    landed.head_sha,
+                    landed.merge_commit,
+                    delivery_target_branch(rt.stored(), &candidate.task)
+                ),
+                None => format!(
+                    "none of its delivery pull requests is merged into its target branch {}",
+                    delivery_target_branch(rt.stored(), &candidate.task)
+                ),
+            },
         };
         return Err(refusal::refused(id, &reason));
     };

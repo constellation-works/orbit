@@ -12,7 +12,7 @@ use super::candidate::{
     settlement_hold, settlement_met,
 };
 use super::handoff::external_handoff_settlement_context;
-use super::model::{BacklogDelivery, ExternalMergeSettlement};
+use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::rescued::check_recovered_merge;
 use super::{refusal, rescued};
 use crate::OrbitRuntime;
@@ -77,14 +77,15 @@ pub(super) fn write_settlement(
 }
 
 /// [`write_settlement`] recording `actor`. `pre_merge` is post-handoff
-/// evidence the caller's landing step observed on the merged head before it
-/// merged; the settlement adds the merge it verified.
+/// evidence the caller's landing step observed on a specific pull request
+/// head before it merged; settlement admits only entries matching `landing`
+/// and adds the merge it verified.
 pub(super) fn write_settlement_as(
     rt: &OrbitRuntime,
     candidate: &Candidate,
     landing: &DeliveryLanding,
     actor: Option<&str>,
-    pre_merge: &[ObservedEvidence],
+    pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     match &candidate.revoked {
         Some(revoked) => {
@@ -184,17 +185,23 @@ fn write_revoked_handoff_settlement(
 /// Write `observed` to `done` from `landing`, re-checking under the task
 /// lock that it has not moved and that nothing of it went live since. A
 /// `partial` criterion owed to the verified merge, or to `pre_merge`
-/// evidence, is recorded met in the same write.
+/// evidence matching `landing`'s pull request, head and merge commit, is
+/// recorded met in the same write.
 pub(super) fn write_external_merge_settlement_as(
     rt: &OrbitRuntime,
     observed: &Task,
     landing: &MergedPullRequest,
     actor: Option<&str>,
     source: SettlementNote<'_>,
-    pre_merge: &[ObservedEvidence],
+    pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
+    let matching_pre_merge: Vec<ObservedEvidence> = pre_merge
+        .iter()
+        .filter(|bound| bound.matches_landing(landing))
+        .map(|bound| bound.evidence().clone())
+        .collect();
     let evidence: Vec<ObservedEvidence> = std::iter::once(merged_evidence(landing))
-        .chain(pre_merge.iter().cloned())
+        .chain(matching_pre_merge.iter().cloned())
         .collect();
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let id = observed.id.as_str();
@@ -243,7 +250,7 @@ pub(super) fn write_external_merge_settlement_as(
                 rt,
                 task.clone(),
                 &crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
-                pre_merge,
+                &matching_pre_merge,
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {
