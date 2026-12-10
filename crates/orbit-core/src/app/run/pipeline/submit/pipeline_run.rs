@@ -221,6 +221,43 @@ pub(crate) fn submit_automation_pipeline_run(
     result
 }
 
+/// Submit the shipped job `job_name`, pinned as a snapshot of the binary's
+/// own asset so no workspace edit changes what runs, under the durable
+/// action `key`: a second submission of the same key resolves the run the
+/// first admitted. Returns the run and whether it is that earlier one.
+pub(crate) fn submit_shipped_keyed_run(
+    rt: &OrbitRuntime,
+    job_name: &str,
+    input: Value,
+    key: &str,
+    actor: &str,
+    trigger: JobRunTrigger,
+) -> Result<PipelineInvokeResult, OrbitError> {
+    let spec = crate::app::run::shipped_job_spec(job_name)?;
+    let (_, yaml) = crate::app::run::DEFAULT_JOB_FILES
+        .iter()
+        .find(|(name, _)| *name == job_name)
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Job, job_name.to_string()))?;
+    let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
+        rt,
+        PipelineSubmission {
+            definition: SubmittedDefinition::Snapshot { spec: &spec, yaml },
+            action_key: Some(key),
+            ..PipelineSubmission::catalog(job_name, input.clone(), Some(actor))
+        }
+        .with_trigger(trigger),
+    );
+    crate::app::run::pipeline::admission::record_submission_audit(
+        rt.stored(),
+        job_name,
+        &input,
+        None,
+        Some(actor),
+        SubmissionAuditOutcome::Pipeline(&result),
+    );
+    result
+}
+
 pub fn submit_pipeline_run(
     rt: &OrbitRuntime,
     job_name: &str,

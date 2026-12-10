@@ -3,12 +3,12 @@
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DecisionActApply, DecisionActState, DecisionAction,
+    DECISION_ANSWERED_EVENT, DecisionAct, DecisionActApply, DecisionActState, DecisionAction,
     DecisionApplyRecord, DecisionApplyState, DecisionGate, DecisionRequest, DecisionResolution,
     PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
 };
 
-use super::act::{ActApplyEnd, admit_act_answer, run_act_apply};
+use super::act::{ActCalled, admit_act_answer, complete_when_every_act_applied, run_act_apply};
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
 use super::fresh::{admit_derived_answer, evaluate_derived_answer};
@@ -19,6 +19,7 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
@@ -388,31 +389,31 @@ pub(super) fn answer_decision_request_admitted(
     }
     if let Some(call) = act_apply {
         let task_id = call.task_id.clone();
-        let end = run_act_apply(rt.stored(), call, &mut |act| {
-            // The approved bytes, unchanged: the digest binds exactly this call.
-            let session = operator_session(rt.base());
-            let input = act.input.clone();
-            rt.run_tool_command_with_session(&act.tool, input, None, None, session)
-                .map(drop)
-        });
-        if let ActApplyEnd::Applied { approver } = &end {
-            let done = TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            };
-            if let Err(error) = task::update_task_as_human(rt, &task_id, done, approver.clone()) {
-                tracing::warn!(
-                    request = %request_id,
-                    task = %task_id,
-                    "every approved act applied, but the task holding the request could not be completed: {error}"
-                );
+        let approver = call.approver.clone();
+        let via = provenance.as_deref().unwrap_or("cli").to_string();
+        let recorded = run_act_apply(rt.stored(), call, &mut |act| match act {
+            DecisionAct::Orbit(act) => {
+                // The approved bytes, unchanged: the digest binds exactly this call.
+                let session = operator_session(rt.base());
+                rt.run_tool_command_with_session(&act.tool, act.input.clone(), None, None, session)
+                    .map(|_| ActCalled::Applied)
+                    .map_err(|error| ActFailure {
+                        code: error.wire_code().to_string(),
+                        message: error.to_string(),
+                    })
             }
+            DecisionAct::Script(act) => crate::app::port::TaskJob(rt)
+                .start_script_act(request_id, act, &approver, &via)
+                .map(|run_id| ActCalled::Started { run_id }),
+        });
+        if recorded {
+            complete_when_every_act_applied(rt, &task_id, request_id);
         }
         answered = get_task_decision_requests(rt, &task_id)?
             .into_iter()
             .find(|candidate| candidate.id == request_id);
         // Acts whose rows could not be written cannot say whether they ran.
-        if matches!(end, ActApplyEnd::Unrecorded)
+        if !recorded
             && let Some(rows) = answered
                 .as_mut()
                 .and_then(|request| request.resolution.as_mut())

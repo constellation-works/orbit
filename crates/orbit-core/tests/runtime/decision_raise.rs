@@ -6,6 +6,7 @@
 mod act;
 mod history;
 mod listing;
+mod script_act;
 
 use orbit_common::OrbitError;
 use orbit_core::app::task;

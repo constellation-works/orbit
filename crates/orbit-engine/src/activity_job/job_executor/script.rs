@@ -10,13 +10,14 @@
 //! refusals included, leaves one `script.execution` audit event.
 
 use orbit_types::workflow::activity_job::{
-    SCRIPT_REF_PREFIX, ScriptExecutionRecord, TargetRef, script_failure,
+    DECISION_ACT_REQUEST_KEY, DECISION_ACT_SCRIPT_TARGET, SCRIPT_REF_PREFIX, ScriptExecutionRecord,
+    TargetRef, script_failure,
 };
 
 use super::*;
 use crate::activity_job::script_stdout_output;
 use crate::context::{
-    ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
+    ScriptActEnd, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
 };
 
 /// Lines of the log tail a failed attempt's message carries.
@@ -52,7 +53,126 @@ pub(super) fn run_script_target(
             .map(str::to_string),
         timeout_seconds: (target.timeout_seconds > 0).then_some(target.timeout_seconds),
     };
-    match ctx.host.run_script_step(&request) {
+    run_script_request(step, script, &request, ctx)
+}
+
+/// One attempt of a `decision-act:script` step (operator acts §4.3): the
+/// host loads the approved act the run was started for from the decision
+/// request the run input names, and the script step's executor runs it
+/// unchanged. The run input supplies only the request id; the script and
+/// its input come from the approved record. How the attempt ended is
+/// recorded on the act's row whatever it was.
+pub(super) fn run_script_act_target(
+    step: &JobV2Step,
+    target: &TargetRef,
+    ctx: &ExecCtx<'_, impl Dispatch + ?Sized>,
+) -> Result<StepOutcome, DispatchError> {
+    if target.target != DECISION_ACT_SCRIPT_TARGET {
+        return Err(DispatchError::JobValidation(format!(
+            "step `{}`: `{}` is not a decision act target; the one target is `{DECISION_ACT_SCRIPT_TARGET}`",
+            step.id, target.target
+        )));
+    }
+    let request_id = ctx
+        .input
+        .get(DECISION_ACT_REQUEST_KEY)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            DispatchError::JobValidation(format!(
+                "step `{}`: a decision act run names its request as `{DECISION_ACT_REQUEST_KEY}`",
+                step.id
+            ))
+        })?
+        .to_string();
+    let loaded = match ctx.host.load_script_act(&ctx.run_id, &request_id) {
+        Ok(loaded) => loaded,
+        Err(refusal) => {
+            let script = refusal.script.unwrap_or_default();
+            emit_script_execution(
+                ctx,
+                &step.id,
+                ScriptExecutionRecord {
+                    script: script.clone(),
+                    outcome: "refused".to_string(),
+                    refusal_code: Some(refusal.code.to_string()),
+                    message: Some(refusal.message.clone()),
+                    platform: Some(std::env::consts::OS.to_string()),
+                    ..ScriptExecutionRecord::default()
+                },
+            );
+            ctx.host.record_script_act(
+                &ctx.run_id,
+                &request_id,
+                &ScriptActEnd::Failed {
+                    code: refusal.code.to_string(),
+                    message: refusal.message.clone(),
+                    output: None,
+                },
+            );
+            return Err(DispatchError::ScriptRefused {
+                code: refusal.code,
+                step_id: step.id.clone(),
+                script,
+                message: refusal.message,
+            });
+        }
+    };
+    let request = ScriptStepRequest {
+        run_id: ctx.run_id.clone(),
+        step_id: step.id.clone(),
+        script: loaded.script.clone(),
+        input: loaded.input,
+        // The act runs in the workspace root, read-only, as a script step
+        // of a job with no worktree does.
+        workspace_path: None,
+        timeout_seconds: (target.timeout_seconds > 0).then_some(target.timeout_seconds),
+    };
+    let result = run_script_request(step, loaded.script, &request, ctx);
+    ctx.host
+        .record_script_act(&ctx.run_id, &request_id, &script_act_end(&result));
+    result
+}
+
+/// What an act's row records of one attempt.
+fn script_act_end(result: &Result<StepOutcome, DispatchError>) -> ScriptActEnd {
+    match result {
+        Ok(outcome) if outcome.success => ScriptActEnd::Applied {
+            output: outcome.output.clone(),
+        },
+        Ok(outcome) => {
+            let code = if outcome.output["timed_out"] == true {
+                script_failure::TIMEOUT
+            } else if outcome.output["signal"].is_number() {
+                script_failure::SIGNALED
+            } else if outcome.output["exit_code"].is_number() {
+                script_failure::EXITED
+            } else {
+                script_failure::SCRATCH_CAP_EXCEEDED
+            };
+            ScriptActEnd::Failed {
+                code: code.to_string(),
+                message: outcome.message.clone().unwrap_or_default(),
+                output: Some(outcome.output.clone()),
+            }
+        }
+        Err(error) => ScriptActEnd::Failed {
+            code: error.failure_code().to_string(),
+            message: error.to_string(),
+            output: None,
+        },
+    }
+}
+
+/// Run one built attempt through the host and settle it as a script step.
+fn run_script_request(
+    step: &JobV2Step,
+    script: String,
+    request: &ScriptStepRequest,
+    ctx: &ExecCtx<'_, impl Dispatch + ?Sized>,
+) -> Result<StepOutcome, DispatchError> {
+    match ctx.host.run_script_step(request) {
         ScriptStepRun::Refused {
             code,
             message,

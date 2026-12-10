@@ -1,0 +1,22 @@
+# The run an approved `script` act starts (operator acts §4.3).
+#
+# One step. Its run input is only `request_id`: the step loads the approved
+# act from that decision request, checks that this run is the one the
+# approval started and that the act still matches its digest and the
+# script's bytes, then runs the script through the script step's executor
+# unchanged (snapshot, grant check, script profile, JSON in and out, capped
+# log, `script_execution` entry). The act's row on the request gains this
+# run's id and the script's output, or the step's code when it refused.
+#
+# Approval submits it; submitting it by hand runs nothing, because no
+# approval bound the run to an act. It is never retried or resumed.
+schemaVersion: 2
+kind: Job
+metadata:
+  name: decision_act_pipeline
+spec:
+  state: enabled
+  kind: workflow
+  steps:
+    - id: act
+      target: decision-act:script

@@ -1,5 +1,6 @@
 #[cfg(doc)]
 use orbit_types::workflow::activity_job::ActivityV2;
+use orbit_types::workflow::activity_job::{DECISION_ACT_REF_PREFIX, DECISION_ACT_SCRIPT_TARGET};
 use orbit_types::workflow::{JobV2, JobV2Step, JobV2StepBody, LoopBlock, TargetRef, TargetStep};
 use std::path::PathBuf;
 
@@ -111,6 +112,20 @@ fn resolve_step(
         JobV2StepBody::Target(_) => Ok(()),
         JobV2StepBody::TargetRef(reference) if reference.target.starts_with(SCRIPT_REF_PREFIX) => {
             resolve_script_ref(&step.id, &reference.target, scripts)
+        }
+        // A decision act's ref is retained: its step loads the approved act
+        // from the request at run time. It has one target.
+        JobV2StepBody::TargetRef(reference)
+            if reference.target.starts_with(DECISION_ACT_REF_PREFIX) =>
+        {
+            if reference.target == DECISION_ACT_SCRIPT_TARGET {
+                Ok(())
+            } else {
+                Err(ResolveError::UnknownRefKind {
+                    step_id: step.id.clone(),
+                    target: reference.target.clone(),
+                })
+            }
         }
         // An auto-task ref is retained: Core resolves the named definition
         // for inspection, and `validate_job` refuses to run it.

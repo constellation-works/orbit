@@ -29,6 +29,19 @@ impl Dispatch for EngineHost<'_> {
         crate::app::run::run_script_step(self.runtime, request)
     }
 
+    fn load_script_act(
+        &self,
+        run_id: &str,
+        request_id: &str,
+    ) -> Result<orbit_engine::ScriptActLoaded, orbit_engine::ScriptActRefusal> {
+        let found = crate::app::task::find_decision_request(self.runtime, request_id, None, false);
+        crate::app::run::load_script_act(self.runtime.stored(), run_id, request_id, found)
+    }
+
+    fn record_script_act(&self, run_id: &str, request_id: &str, end: &orbit_engine::ScriptActEnd) {
+        crate::app::run::record_script_act(self.runtime, run_id, request_id, end);
+    }
+
     fn verify_script_output_set(
         &self,
         consumer_run_id: &str,

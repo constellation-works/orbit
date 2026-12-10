@@ -28,11 +28,12 @@ pub use hosts::{
     ResolvedActivityTools, ReviewGate, ReviewLandingRequest, ReviewReleaseRequest,
     ReviewReportCorrectionRequest, ReviewerInvocationRequest, RunLifecycle, RuntimeHost,
     RuntimeHostProcessEnvironment, RuntimeHostRunSettings, STEP_RECOVERY_DECISION_SCHEMA_VERSION,
-    ScratchGcEntry, ScratchGcReport, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan,
-    ScriptStepRequest, ScriptStepRun, SteeringGateReading, SteeringRoundAdmission,
-    StepRecoveryDecisionRead, StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
-    StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate, UnlockedPathValidation,
-    ValidatedTree, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
+    ScratchGcEntry, ScratchGcReport, ScriptActEnd, ScriptActLoaded, ScriptActRefusal,
+    ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
+    SteeringGateReading, SteeringRoundAdmission, StepRecoveryDecisionRead,
+    StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate,
+    TaskAutomationUpdate, UnlockedPathValidation, ValidatedTree,
+    WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
     admit_published_completion_observation,
 };
 pub use outcome::{
