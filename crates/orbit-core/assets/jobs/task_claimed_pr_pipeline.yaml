@@ -384,11 +384,12 @@ spec:
         # head, when `resume_candidate` continued on its branch: this push
         # replaces exactly that head under a lease.
         candidate_resume: "{{ steps.resume_candidate.output }}"
-        # A forge outage holds the claim rather than releasing it:
-        # past the usual six backed-off attempts the push keeps retrying the
-        # same head every five minutes for up to two hours after the forge
-        # first refused it, then holds. Generic resume cannot continue a
-        # claimed leaf the way the clock resumes a held owner-local run.
+        # A forge outage holds the claim rather than releasing it: past the
+        # usual six backed-off attempts the push keeps retrying the same head
+        # with jittered backoff capped at five minutes, for up to two hours
+        # measured from the forge's first refusal, then holds. Generic resume
+        # cannot continue a claimed leaf the way the clock resumes a held
+        # owner-local run.
         forge_retry:
           max_attempts: 6
           initial_backoff_ms: 10000
