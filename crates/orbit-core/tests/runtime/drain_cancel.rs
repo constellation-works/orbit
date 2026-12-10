@@ -466,6 +466,84 @@ fn cancelling_run_ignores_linked_merged_pr_off_target_branch_or_unrelated_to_tas
 }
 
 #[test]
+fn cancelling_run_ignores_linked_merged_pr_from_non_delivery_author() {
+    if !super::dispatch_admission::isolated(
+        "drain_cancel::cancelling_run_ignores_linked_merged_pr_from_non_delivery_author",
+    ) {
+        return;
+    }
+    let (_root, runtime) = setup_runtime(false);
+    let forge = Arc::new(CancelPrForge::default());
+    let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
+    let merge_commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    let merged_pr = |number: u64, task_id: &str, author: &str| MergedPullRequest {
+        pull: ForgePullRequest {
+            number,
+            head_branch: format!("orbit/{task_id}-0123abcd"),
+            body: format!("Delivers {task_id}."),
+            author: author.into(),
+        },
+        url: format!("https://github.com/owner/repo/pull/{number}"),
+        base_branch: "main".into(),
+        head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+        merge_commit: merge_commit.into(),
+        merged_at: Utc::now(),
+    };
+
+    // Right base, head and body, but authored by someone other than the
+    // authenticated login (`orbit-bot`): settlement refuses it, so cancellation
+    // leaves the task in Backlog with its candidate available.
+    let (stranger_task, stranger_run) =
+        couple_pending_run(&runtime, "task_pr_pipeline", Some(1050), None);
+    forge
+        .merged
+        .lock()
+        .unwrap()
+        .insert(1050, merged_pr(1050, &stranger_task, "someone-else"));
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &stranger_run,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run with non-delivery author merge");
+    let stranger = task::get_task(runtime.stored(), &stranger_task).unwrap();
+    assert_eq!(stranger.status, TaskStatus::Backlog);
+    assert!(
+        stranger.execution_summary.trim().is_empty(),
+        "no delivery summary: {}",
+        stranger.execution_summary
+    );
+
+    // The same merge by a delivery identity (case-insensitively) still lands.
+    let (bot_task, bot_run) = couple_pending_run(&runtime, "task_pr_pipeline", Some(1051), None);
+    forge
+        .merged
+        .lock()
+        .unwrap()
+        .insert(1051, merged_pr(1051, &bot_task, "Orbit-Bot"));
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &runtime,
+        &bot_run,
+        "resident",
+        "orbit.pipeline.cancel",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel run with delivery author merge");
+    assert_eq!(
+        task::get_task(runtime.stored(), &bot_task).unwrap().status,
+        TaskStatus::Review
+    );
+    task::settle_externally_merged_task(&runtime, &bot_task)
+        .expect("review task with delivery-author merge settles");
+}
+
+#[test]
 fn cancelling_run_with_recorded_local_landing_moves_task_to_review() {
     if !super::dispatch_admission::isolated(
         "drain_cancel::cancelling_run_with_recorded_local_landing_moves_task_to_review",
