@@ -150,6 +150,15 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             (runbooks / "_template.md").write_text("template\n", encoding="utf-8")
             self.assertEqual(run_generator(repo).returncode, 0)
             self.assertEqual(run_generator(repo, "--check").returncode, 0)
+            (runbooks / "README.md").write_text("# Runbooks\n", encoding="utf-8")
+            self.assertEqual(run_generator(repo).returncode, 0)
+            self.assertEqual(run_generator(repo, "--check").returncode, 0)
+            index = (repo / "docs/INDEX.md").read_text(encoding="utf-8")
+            self.assertNotIn("runbooks/README.md", index)
+            (runbooks / "readme.md").write_text("x\n", encoding="utf-8")
+            result = run_generator(repo, "--check")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("invalid runbook filename", result.stderr)
 
     def test_ignored_notes_change_nothing(self):
         scratch = ROOT / ".orbit/tmp"

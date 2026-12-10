@@ -146,7 +146,7 @@ CLI behavior, state layout, or recovery semantics change.
 
 | Runbook | Purpose |
 | --- | --- |
-| [Runbook Conventions](./runbooks/CONVENTIONS.md) | Authoring and maintenance conventions for Orbit operator, contributor, and release runbooks. |
+| [Runbook Conventions](./runbooks/CONVENTIONS.md) | How to write, name, check and index an Orbit runbook, so a person can follow it while something is broken. |
 | [Bound Concurrent Orbit Repository Builds](./runbooks/RB-02-build-budget.md) | Run Cargo builds within Orbit's host-wide cross-worktree admission and compiler-job budget. |
 | [Run local Rust CodeQL for code-scanning repairs and security changes](./runbooks/RB-04-codeql-local.md) | Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction. |
 | [Share Rust dependency compilation across worker worktrees](./runbooks/RB-05-compiler-cache.md) | Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches. |
