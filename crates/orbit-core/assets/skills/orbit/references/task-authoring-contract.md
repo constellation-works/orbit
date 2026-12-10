@@ -77,6 +77,10 @@ pickup. Do not confuse a task description with a design document or a transcript
     `make ci-lint-affected`), not a raw `cargo clippy ... --all-targets
     -- -D warnings`. A raw command skips the repository's lint allowances
     and can be red on a green base.
+- **Unmeetable before handoff:** the pilot warns on a criterion needing post-merge
+  state ("CI is green after it lands"; a `ci-failure-sweep` repair omits it),
+  required PR checks, an operator act or interactive UI QA the repository
+  forbids. Move it to the reviewer or pipeline, or use a proxy (`make ci-guards`).
 - **Timing and performance criteria:** a timing criterion must be stable under
   re-measurement of an unchanged binary: repeated measurement of the same binary
   on the same fixture must not be able to flip it across its bound.

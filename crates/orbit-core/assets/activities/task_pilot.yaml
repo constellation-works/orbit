@@ -1016,6 +1016,26 @@ spec:
       promotion. This adds only a promotion hold; do not claim an agent can
       record sign-off or change the existing operator promotion or resident
       `promote_held` guards.
+    - **Unmeetable before handoff.** The implementer hands off before the
+      PR exists, merges or runs CI, so a criterion cannot be met when it needs
+      one of these four shapes: (1) post-merge state, such as "agent-main CI
+      is green after it lands" or "the next scheduled run passes"; (2)
+      required PR checks, such as "required PR checks pass on the repair PR";
+      (3) an operator act, such as a sign-off, approval or manual deploy (an
+      owner or operator sign-off is the **Owner sign-off** hold above); (4)
+      interactive UI QA that the repository guide forbids or the lane has no
+      verified browser kit to run, such as "verified with manual QA under
+      repository UI rules" in a repository that bars UI tests. Return one
+      `utility_warnings` object with `holds_promotion: false` per such
+      criterion: name the criterion number, quote the phrase, say which shape
+      it is, and give the rewrite: move it to the reviewer or the pipeline, or
+      phrase it as the pre-handoff proxy (`make ci-guards`, the affected
+      tests, or the guide's pre-handoff checks). Do not report a criterion the
+      **Post-deploy** route types, manual dashboard QA the **Manual dashboard
+      QA** rule treats as feasible, or a criterion that asks the implementer
+      for a pre-handoff check only. For a task tagged `ci-failure-sweep`, the
+      sweep re-checks the base itself, so the rewrite for a "green after it
+      lands" criterion is to drop it.
     - **Contract existence.** Inventory every concrete contract required by
       the description and criteria: tools, tool output fields, schema fields,
       port methods, config sections and authority requirements. Check the

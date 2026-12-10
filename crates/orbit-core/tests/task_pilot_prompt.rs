@@ -34,3 +34,31 @@ fn task_checkout_git_writes_hold_but_git_rebase_implementation_tests_do_not() {
     assert!(rule.contains("Title: `Test Orbit's git_rebase recovery`"));
     assert!(rule.contains("do not emit a holding finding for those references"));
 }
+
+#[test]
+fn unmeetable_before_handoff_criteria_warn_with_a_rewrite() {
+    let activity: Value = match serde_yaml::from_str(TASK_PILOT) {
+        Ok(activity) => activity,
+        Err(error) => panic!("valid task-pilot YAML: {error}"),
+    };
+    let Some(instruction) = activity["spec"]["instruction"].as_str() else {
+        panic!("task-pilot instruction");
+    };
+    let Some(start) = instruction.find("- **Unmeetable before handoff.**") else {
+        panic!("unmeetable-before-handoff rule");
+    };
+    let Some(offset) = instruction[start..].find("- **Contract existence.**") else {
+        panic!("next acceptance-criteria rule");
+    };
+    let rule = instruction[start..start + offset]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    assert!(rule.contains("agent-main CI is green after it lands"));
+    assert!(rule.contains("required PR checks pass on the repair PR"));
+    assert!(rule.contains("operator act"));
+    assert!(rule.contains("manual QA under repository UI rules"));
+    assert!(rule.contains("`utility_warnings`"));
+    assert!(rule.contains("`make ci-guards`"));
+}

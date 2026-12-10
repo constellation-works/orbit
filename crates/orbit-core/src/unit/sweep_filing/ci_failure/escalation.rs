@@ -108,7 +108,9 @@ where
                     "The failing command in `{workflow}` on `{branch}` is identified from the \
                      linked run log and repaired, or a diagnosed CI-failure task owns it"
                 ),
-                format!("A later `{workflow}` run on `{branch}` completes without that failure"),
+                "The exact command or narrowest faithful local equivalent that failed is reproduced \
+                 and then passes locally."
+                    .to_string(),
             ],
             tags: vec![
                 CI_FAILURE_TAG.to_string(),
