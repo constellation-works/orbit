@@ -186,7 +186,7 @@ The dashboard does not yet refuse a write from a browser that is not enrolled: a
 | No browser, or `connection refused` | Is `orbit web serve` still running? `curl -s http://127.0.0.1:7878/healthz` returns `ok` from a live server. |
 | `refusing to bind dashboard to unsupported address` | Bind `127.0.0.1` or `::1`. Reach another machine with `orbit web connect`. |
 | `orbit web connect does not accept --root` | Pass `--workspace <SELECTOR>`. |
-| Connect waits, then fails readiness | SSH must work without prompts, and `orbit` must be on remote `PATH`. The server has 30 seconds to answer `/healthz`. |
+| Connect waits, then fails readiness | Finish any SSH passphrase, password, or second-factor prompt first: interactive `orbit web connect` waits for authentication before its readiness check starts. Then check `orbit` is on the remote `PATH`. The server has 30 seconds to answer `/healthz`. Registered Fleet host forwarding is unattended and needs prompt-free SSH (a passphrase key goes through ssh-agent). |
 | Automation buttons disabled | Select one active workspace. If the reason mentions operator authority, see [Authorization](/how-to/dashboard/access/#authorization). |
 | Ship returns `409` `ship_run_in_flight` | The task already has an unfinished ship run. Open the named `run_id`. |
 | `409` `workspace_claim_held` | Another operator holds the workspace claim. Wait for expiry or inspect the holder; do not retry in a loop. |
