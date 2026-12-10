@@ -108,5 +108,7 @@ For registered settings, fallback values and global comparisons use the config l
 metrics; `--since` accepts a span or RFC 3339 window start (default 14 days).
 
 The evolution ledger, `orbit evolution` and the `orbit.evolution.*` tools were removed, and a
-checkpoint's `costs[]` is ignored. `resident.evolution.*` keys are
-[deprecated](15-validation.md#validation-and-errors).
+checkpoint's `costs[]` is ignored. `resident.evolution.window_days` and
+`resident.evolution.decline_suppress_days` are
+[deprecated](15-validation.md#validation-and-errors); the other five
+`resident.evolution.*` keys are unknown settings.
