@@ -236,7 +236,7 @@ pub struct AttentionHostStatus {
     pub reachability: String,
 }
 
-/// One failing or warning default `orbit doctor` workspace check, the local
+/// One failing or warning `orbit doctor` workspace check the attention read runs, the local
 /// `host_unhealthy` source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionHealthCheck {

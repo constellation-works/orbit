@@ -41,6 +41,15 @@ use crate::store::{Snapshot, Tx};
 /// never pins one snapshot across the whole history.
 const REFERENCE_SCAN_CHUNK: i64 = 2_000;
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Payload-measuring queries (size sums, page accounting by object) run
+    /// on this thread. Each one walks a table's rows for a partition or the
+    /// whole host store.
+    pub(crate) static RETENTION_PAYLOAD_SCANS: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Terminal states whose pipeline state retention may drop. `held` is
 /// terminal but still resumable by review evidence, so it is absent.
 const ARCHIVABLE_RUN_STATES: [JobRunState; 5] = [
@@ -265,6 +274,7 @@ impl<Access> RetentionRepository<'_, Access> {
         runs: DateTime<Utc>,
         journal: DateTime<Utc>,
     ) -> Result<u64, OrbitError> {
+        count_payload_scans(1);
         self.conn.query_row(
             "SELECT (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM v2_audit_events WHERE ts >= ?1) + \
              (SELECT COALESCE(SUM(octet_length(command) + COALESCE(octet_length(arguments_json), 0) + COALESCE(octet_length(stdout_truncated), 0) + COALESCE(octet_length(stderr_truncated), 0) + COALESCE(octet_length(error_message), 0) + octet_length(working_directory)), 0) FROM audit_events WHERE timestamp >= ?1) + \
@@ -278,6 +288,7 @@ impl<Access> RetentionRepository<'_, Access> {
     /// Allocated SQLite pages by table or index, largest first. This includes
     /// index and overflow pages, unlike the retention payload estimates.
     pub fn largest_objects(&self) -> Result<Vec<(String, u64)>, OrbitError> {
+        count_payload_scans(1);
         let mut stmt = self.conn.prepare(
             "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 5",
         ).map_err(sqlite_store_error)?;
@@ -293,6 +304,7 @@ impl<Access> RetentionRepository<'_, Access> {
     /// Selected large workspace payloads, including retained rows. This is a
     /// lower bound, not an allocation or a share of indexes and other tables.
     pub fn workspace_payload_bytes(&self, workspace_id: &str) -> Result<u64, OrbitError> {
+        count_payload_scans(1);
         self.conn.query_row(
             "SELECT (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM v2_audit_events WHERE workspace_id = ?1) + \
              (SELECT COALESCE(SUM(octet_length(pipeline_state_json)), 0) FROM job_run_states WHERE workspace_id = ?1) + \
@@ -346,8 +358,9 @@ impl<Access> RetentionRepository<'_, Access> {
         let conn = self.conn;
         let cutoff = cutoff.to_rfc3339();
         let (rows, bytes) = match table {
-            AuditRetentionTable::Command => conn
-                .query_row(
+            AuditRetentionTable::Command => {
+                count_payload_scans(1);
+                conn.query_row(
                     "SELECT COUNT(*), COALESCE(SUM( \
                          octet_length(command) + COALESCE(octet_length(arguments_json), 0) \
                          + COALESCE(octet_length(stdout_truncated), 0) \
@@ -358,7 +371,8 @@ impl<Access> RetentionRepository<'_, Access> {
                     params![cutoff],
                     |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
                 )
-                .map_err(sqlite_store_error)?,
+                .map_err(sqlite_store_error)?
+            }
             AuditRetentionTable::Run => sum_scoped(
                 conn,
                 &scope_ids(scope),
@@ -448,7 +462,9 @@ impl<Access> RetentionRepository<'_, Access> {
             .prepare(JOURNAL_CANDIDATES_SQL)
             .map_err(sqlite_store_error)?;
         let mut candidates = JournalRetentionCandidates::default();
-        for workspace_id in scope_ids(scope) {
+        let ids = scope_ids(scope);
+        count_payload_scans(ids.len());
+        for workspace_id in ids {
             let rows = stmt
                 .query_map(params![workspace_id, cutoff], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -625,6 +641,14 @@ pub fn visit_blob_reference_text(
     Ok(())
 }
 
+/// Count `scans` payload-measuring queries on this thread, under test support.
+fn count_payload_scans(scans: usize) {
+    #[cfg(any(test, feature = "test-support"))]
+    RETENTION_PAYLOAD_SCANS.with(|count| count.set(count.get() + scans as u64));
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = scans;
+}
+
 fn selection(rows: i64, bytes: i64) -> RetentionSelection {
     RetentionSelection {
         rows: unsigned(rows),
@@ -669,6 +693,7 @@ fn sum_scoped(
     cutoff: &str,
     sql: &str,
 ) -> Result<(i64, i64), OrbitError> {
+    count_payload_scans(ids.len());
     let mut rows = 0i64;
     let mut bytes = 0i64;
     for id in ids {

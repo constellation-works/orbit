@@ -17,6 +17,8 @@
 //! idle SSH session to the same destination, never what it said.
 
 mod attention_aggregate;
+mod attention_hop;
+mod attention_host_item;
 mod capability;
 mod config;
 mod descriptor;

@@ -17,6 +17,10 @@ use crate::scripted_destination::{OWNER_MACHINE, workspace};
 
 const FOLLOWER_MACHINE: &str = "hm_follower";
 
+/// The workspaces a [`Behaviour::StallsAfterFirst`] destination lists, in
+/// the order it is read.
+const STALLING_WORKSPACES: [&str; 3] = ["ws_orbit", "ws_alpha", "ws_beta"];
+
 #[derive(Clone)]
 enum Behaviour {
     Answer(Value),
@@ -27,6 +31,9 @@ enum Behaviour {
     AnswersAs(&'static str),
     WithoutAttention,
     Slow(Duration),
+    /// Lists [`STALLING_WORKSPACES`] and answers its first workspace's read
+    /// with the body, then holds every later read for the delay.
+    StallsAfterFirst(Value, Duration),
     /// The reading host's own open fails, and the failure's wording repeats the
     /// SSH-only refusal. A probe that serves the local destination must report
     /// it: only the probe's transport may leave the reader out [ORB-28043].
@@ -96,7 +103,14 @@ impl RoutedSession for Route {
             Behaviour::AnswersAs(other) => other.to_string(),
             _ => self.machine_id.clone(),
         };
-        Ok(snapshot(&answering))
+        let mut listed = snapshot(&answering);
+        if matches!(self.behaviour, Behaviour::StallsAfterFirst(..)) {
+            listed.workspaces = STALLING_WORKSPACES
+                .iter()
+                .map(|id| workspace(id, Some(OWNER_MACHINE)))
+                .collect();
+        }
+        Ok(listed)
     }
 
     fn advertised_tools(&mut self) -> Result<Vec<String>, OrbitError> {
@@ -126,9 +140,16 @@ impl RoutedSession for Route {
         self.hops
             .lock()
             .unwrap()
-            .push((self.machine_id.clone(), arguments));
+            .push((self.machine_id.clone(), arguments.clone()));
         match &self.behaviour {
             Behaviour::Answer(body) => Ok(body.clone()),
+            Behaviour::StallsAfterFirst(body, delay) => {
+                if arguments["workspace"] == json!([STALLING_WORKSPACES[0]]) {
+                    return Ok(body.clone());
+                }
+                std::thread::sleep(*delay);
+                Ok(candidate_read(vec![]))
+            }
             Behaviour::SelectorRefusal { remote } => {
                 let message = "tool 'orbit.attention' requires an explicit workspace selector";
                 if *remote {
@@ -237,9 +258,11 @@ fn an_owner_that_drops_out_and_returns_does_not_reinject_seen_items() {
         "items carry the selector their host lists: {first}"
     );
     assert_eq!(first["hosts"].as_array().unwrap().len(), 2, "{first}");
+    // `all` is read one listed workspace at a time.
     for (_, hop) in fleet.hops.lock().unwrap().iter() {
         assert_eq!(hop["candidate_read"], true, "{hop}");
-        assert_eq!(hop["all"], true, "{hop}");
+        assert_eq!(hop["workspace"], json!(["ws_orbit"]), "{hop}");
+        assert!(hop.get("all").is_none(), "{hop}");
         assert!(
             hop.get("since").is_none() && hop.get("limit").is_none(),
             "{hop}"
@@ -329,6 +352,73 @@ fn unreadable_destinations_become_items_within_the_budget() {
     );
 }
 
+/// A host still reading at the deadline keeps what it delivered: the read
+/// returns the other hosts' items, the workspaces the slow host answered,
+/// and that host's `host_unhealthy` naming the workspaces it did not reach.
+#[test]
+fn a_host_past_the_budget_keeps_the_workspaces_it_delivered() {
+    let fleet = Fleet::default();
+    let follower_item = item("pilot_hold", FOLLOWER_MACHINE, "ORB-2", "fp_2");
+    fleet.set(
+        FOLLOWER_MACHINE,
+        Behaviour::Answer(candidate_read(vec![follower_item])),
+    );
+    let delivered = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::StallsAfterFirst(candidate_read(vec![delivered]), Duration::from_secs(5)),
+    );
+
+    let started = Instant::now();
+    let response = attention(&mux(&fleet, Duration::from_millis(800)), json!({}));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the slow host held the call for {:?}",
+        started.elapsed()
+    );
+    let mut got = kinds(&response);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        ["host_unhealthy", "pilot_hold", "pilot_warning"],
+        "the other host's item, the slow host's delivered item and its health: {response}"
+    );
+    let from = |kind: &str| {
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["kind"] == kind)
+            .unwrap()["host"]["machine_id"]
+            .clone()
+    };
+    assert_eq!(from("pilot_hold"), FOLLOWER_MACHINE, "{response}");
+    assert_eq!(from("pilot_warning"), OWNER_MACHINE, "{response}");
+    let unhealthy = response["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "host_unhealthy")
+        .unwrap();
+    assert_eq!(unhealthy["host"]["machine_id"], OWNER_MACHINE);
+    assert_eq!(unhealthy["detail"]["cause"], "unreachable_destination");
+    assert_eq!(
+        unhealthy["severity"], "critical",
+        "the owner of an in-scope workspace: {response}"
+    );
+    let blind = response["degraded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["code"] == "unreachable_destination")
+        .unwrap_or_else(|| panic!("the slow host is a blind spot: {response}"));
+    let message = blind["message"].as_str().unwrap();
+    assert!(
+        message.contains("read 1 of 3 workspaces, not ws_alpha, ws_beta"),
+        "the unread workspaces are named: {message}"
+    );
+}
+
 #[test]
 fn selector_refusals_are_distinct_from_unreachable_attention_destinations() {
     let fleet = Fleet::default();
@@ -406,7 +496,9 @@ fn a_bound_session_host_filter_reads_the_owner() {
     let hops = fleet.hops.lock().unwrap().clone();
     assert!(
         hops.iter().any(|(machine, hop)| {
-            machine == OWNER_MACHINE && hop["candidate_read"] == true && hop["all"] == true
+            machine == OWNER_MACHINE
+                && hop["candidate_read"] == true
+                && hop["workspace"] == json!(["ws_orbit"])
         }),
         "the owner was not read: {hops:?}"
     );

@@ -426,17 +426,24 @@ pub(super) fn actionable_check(
     }
 }
 
-/// The workspace-level doctor rows of a kernel interface handed
-/// back, such as the one a workspace catalog's attention read receives.
-pub fn kernel_workspace_doctor(
+/// The workspace doctor rows the attention read reports as `host_unhealthy`,
+/// for a kernel a workspace catalog hands back.
+///
+/// Every workspace probe runs except those marked slow: a probe whose cost
+/// grows with the host's history (a size scan of the whole store per
+/// workspace partition, a tree walk, a read of every task) belongs to
+/// `orbit doctor`, not to a read an operator or the federated mux polls. On a
+/// long-lived host those probes cost most of the read: the store-retention
+/// scan alone outran the federated fan-out budget.
+pub fn attention_workspace_doctor(
     kernel: &crate::runtime::RuntimeKernel,
     env: &Env,
-    deep: bool,
     host: &dyn Host,
 ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
     let runtime = crate::runtime::from_kernel(kernel.clone());
     Ok(WORKSPACE_PROBES
         .iter()
-        .flat_map(|probe| probe.run(&runtime, env, deep, host))
+        .filter(|probe| !probe.is_slow())
+        .flat_map(|probe| probe.run(&runtime, env, false, host))
         .collect())
 }

@@ -92,7 +92,7 @@ pub use artifact::{
 };
 pub use command::{
     DoctorProbe, OrphanTaskStoreRemoval, WorkspaceDoctorResult, WorkspaceDoctorStatus,
-    kernel_workspace_doctor, remove_retired_graph_state, remove_stale_lock_files,
+    attention_workspace_doctor, remove_retired_graph_state, remove_stale_lock_files,
 };
 pub use host::{
     BrowserKit, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
