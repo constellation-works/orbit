@@ -56,13 +56,14 @@ spec:
     that run, so a lone red run is moved to `pending_supersession` with
     `pending_on` naming that run, `pending_since` (its completion time) and
     `window_minutes`, before any investigation slot is spent; nothing is
-    filed for it this sweep. A pending successor does not hold back a failure
-    that has reproduced: when the previous completed run of the same workflow
-    and branch, at the same or an ancestor commit, is red (not cancelled) and
-    fails a job the held run fails, at a failed step they share, with the same
-    normalized error signature, the held run stays current with
+    filed for it this sweep. A pending successor does not hold back a failed
+    job that has reproduced: when the previous completed run of the same
+    workflow and branch, at the same or an ancestor commit, is red (not
+    cancelled) and fails that job, at a failed step they share, with the same
+    normalized error signature, that failed job stays current with
     `reproduced_on` naming that run, the pending run, and `shared_cause` (the
-    job, its shared failed steps and the signature). The signature is the one
+    job, its shared failed steps and the signature), while any unrelated
+    non-reproduced failed job on the run stays held in `pending_supersession`. The signature is the one
     filing dedupes on, computed from each job's failed-step log the way filing
     reads it; a shared job and step alone is not a reproduction, because one
     CI step can run several unrelated checks, and a step-name fallback with no

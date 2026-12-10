@@ -7,6 +7,7 @@ use orbit_types::workflow::{
     job_is_inconclusive_cancellation,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::collect::{
     Bounds, investigation_slots, push_retryable_error, push_typed_retryable_error,
@@ -14,6 +15,12 @@ use super::collect::{
 use super::log_signature::{StepBinding, step_binding};
 use super::partition::run_is_completed;
 use super::query::{CiQueries, LogScope};
+
+/// Pre-collected per-run evidence passed into [`investigate`].
+pub(super) struct PrecollectedRun<'a> {
+    pub(super) cached_view: Option<Value>,
+    pub(super) reproduced_jobs: Option<&'a BTreeMap<u64, Value>>,
+}
 
 /// The findings for a cancelled run whose expansion has nothing to repair —
 /// every job is a cancellation without a failed step or one a concurrency
@@ -110,16 +117,22 @@ fn job_is_aggregate_waiter(job: &Value) -> bool {
 
 /// Inspect each failed job independently. The row keeps run freshness metadata,
 /// but all diagnostic and checkout fields belong only to its named job.
-/// `cached_view` is this run's view when collection already fetched it.
+/// `precollected` carries the run's already-fetched view and, when collection
+/// evaluated an in-flight descendant hold per job, the reproduced `job_id` map
+/// that keeps only those reproduced jobs in `current_failures`.
 pub(super) fn investigate<Q: CiQueries + ?Sized>(
     queries: &Q,
     failure: &Value,
-    cached_view: Option<Value>,
+    precollected: PrecollectedRun<'_>,
     bounds: &Bounds,
     checkout_log_reads: &mut usize,
     job_log_reads: &mut usize,
     retryable_errors: &mut Vec<Value>,
 ) -> Vec<Value> {
+    let PrecollectedRun {
+        cached_view,
+        reproduced_jobs,
+    } = precollected;
     let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
         push_retryable_error(
             retryable_errors,
@@ -170,7 +183,11 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     for job in jobs {
         if job_is_inconclusive_cancellation(&job) {
             findings.push(inconclusive_cancellation_finding(failure, Some(&job)));
-        } else {
+        } else if reproduced_jobs.is_none_or(|map| {
+            job.get("job_id")
+                .and_then(Value::as_u64)
+                .is_some_and(|id| map.contains_key(&id))
+        }) {
             actionable.push(job);
         }
     }
@@ -196,8 +213,15 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     );
     for (index, job) in actionable.into_iter().enumerate() {
         let mut finding = failure.clone();
-        finding["job_id"] = job.get("job_id").cloned().unwrap_or(Value::Null);
+        let job_id_value = job.get("job_id").cloned().unwrap_or(Value::Null);
+        finding["job_id"] = job_id_value.clone();
         finding["failed_jobs"] = json!([job]);
+        if let Some(reproduced_on) = job_id_value
+            .as_u64()
+            .and_then(|id| reproduced_jobs.and_then(|map| map.get(&id)))
+        {
+            finding["reproduced_on"] = reproduced_on.clone();
+        }
         let mut errors = Vec::new();
         if !selected.contains(&index) {
             push_retryable_error(
