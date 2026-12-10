@@ -1061,6 +1061,30 @@ fn run_stuck_names_the_current_step() {
     };
 
     let slow_item = item(&slow.run_id);
+    let workspace_id = runtime.workspace_id().unwrap();
+    let cancel = &slow_item["next"]["also"][0];
+    assert_eq!(cancel["tool"], "orbit.pipeline.cancel", "{slow_item}");
+    assert_eq!(
+        cancel["input"],
+        json!({"run_id": slow.run_id, "confirm": true, "workspace": workspace_id}),
+        "{slow_item}"
+    );
+    assert_eq!(
+        cancel["command"],
+        format!(
+            "orbit --workspace '{workspace_id}' run cancel {}",
+            slow.run_id
+        ),
+        "{slow_item}"
+    );
+    let registry = runtime.tool_registry();
+    let (cancel_op, cancel_call) = registry
+        .resolve_tool_call(cancel["tool"].as_str().unwrap(), cancel["input"].clone())
+        .unwrap();
+    assert_eq!(
+        registry.check_input(&cancel_op, &cancel_call).unwrap(),
+        Vec::<String>::new()
+    );
     assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
     #[cfg(unix)]
     assert_eq!(slow_item["detail"]["owner_liveness"], "alive");

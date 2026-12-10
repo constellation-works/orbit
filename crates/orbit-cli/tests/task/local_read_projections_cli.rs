@@ -658,6 +658,10 @@ fn task_show_prints_blocked_guidance_on_cli_and_tool() {
             "run_id": run_id,
             "resume_command": null,
             "requeue_command": format!("orbit task update {blocked} --status backlog"),
+            "requeue": {
+                "tool": "orbit.task.update",
+                "input": {"id": blocked, "status": "backlog"},
+            },
         })
     );
     assert_eq!(cli["final_recovery"]["run_id"], run_id);

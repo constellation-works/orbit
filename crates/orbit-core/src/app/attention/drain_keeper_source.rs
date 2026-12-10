@@ -122,8 +122,13 @@ fn keeper_item(
 ) -> AttentionItem {
     let next = AttentionNext {
         summary: keeper.summary.into(),
-        tool: None,
-        input: None,
+        tool: Some("orbit.workflow".into()),
+        input: Some(json!({
+            "action": "auto",
+            "mode": "start",
+            "for_seconds": 86_400,
+            "workspace": workspace.id,
+        })),
         command: "orbit run auto --for 24h".into(),
         needs: Vec::new(),
         also: vec![AttentionNext {

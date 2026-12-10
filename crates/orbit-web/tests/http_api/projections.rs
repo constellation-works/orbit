@@ -1584,7 +1584,18 @@ projections_test!(
         let raw = task_detail(&server, &blocked);
         check!(raw.get("status_transitions").is_some(); "status_transitions extra: {raw}");
         check!(raw.get("job_run_navigable").is_some(); "job_run_navigable extra: {raw}");
-        check_eq!(raw["next_step"] => json!({"run_id": run_id, "resume_command": null, "requeue_command": format!("orbit task update {blocked} --status backlog")}); "blocked next_step");
+        check_eq!(
+            raw["next_step"] => json!({
+                "run_id": run_id,
+                "resume_command": null,
+                "requeue_command": format!("orbit task update {blocked} --status backlog"),
+                "requeue": {
+                    "tool": "orbit.task.update",
+                    "input": {"id": blocked, "status": "backlog"},
+                },
+            });
+            "blocked next_step"
+        );
         assert_fields!(raw["final_recovery"], "run_id": json!(run_id), "decision": json!("escalate"), "outcome": json!("escalated"));
         assert_fields!(raw["block"], "reason": json!("the failure needs an operator"), "run_id": json!(run_id), "next_action": json!("move the task back to backlog after fixing the cause"));
         check_eq!(raw["block"]["at"] => raw["final_recovery"]["at"]; "block at matches recovery at");

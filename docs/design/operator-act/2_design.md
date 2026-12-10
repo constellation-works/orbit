@@ -655,6 +655,8 @@ dashboard half is [ORB-34926]. Four points stand short of the text above:
 
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
 
+Stage 6 data ([ORB-34935]): every attention `next` write that has a registered tool (`review_waiting` approval and completion hold via `orbit.task.update`, `held_ready` ship via `orbit.workflow`, `run_stuck` cancel via `orbit.pipeline.cancel`, `drain_paused` / `drain_breaker_open` via `orbit.workflow`) and both `BlockedNextStep` steps (`resume` via `orbit.run`, `requeue` via `orbit.task.update`, `orbit.pipeline.cancel` or `orbit.task.recover`) now carry their tool and input, with existing commands unchanged. `routine_tripped`'s `routine breaker reset` and `routine breaker bypass` stay without a tool because no registered tool performs routine breaker writes yet. The dashboard buttons are [ORB-34939] and [ORB-34941].
+
 **Verification**, through the public runtime interface:
 
 - an option with four acts, approved, runs four calls, completes the holder and records four
@@ -793,6 +795,9 @@ operator sets `machine_approval` to `on`.
 - [ORB-34235] — built landing stop requests, whose answers apply nothing today.
 - [ORB-34921] — builds stage 1 in core and on the command line.
 - [ORB-34926] — builds stage 1 on the dashboard.
+- [ORB-34935] — builds stage 6 data (tool and input on attention writes and `BlockedNextStep`).
+- [ORB-34939] — builds stage 6 buttons on the dashboard's "why stuck" panel.
+- [ORB-34941] — builds stage 6 attention page and buttons on the dashboard.
 - [ORB-35161] — asks the operator what an approved act passes as `request_id`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
