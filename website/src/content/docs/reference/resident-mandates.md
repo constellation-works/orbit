@@ -245,6 +245,7 @@ a keeper-opened shift the same way as any other mandate.
 | `jobs` | Invoke a catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel`, in a covered workspace. Resident cycle and drain jobs stay out of reach. |
 | `config` | Set one configuration key in a covered workspace's `config.toml` with `orbit.config.set`: `key` is a plain dotted string, `value` and `old_value` are each JSON text (`old_value` is `null` when the key is unset). Keys under `consensus`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`. |
 | `accept_shortfall` | Complete a landed task held in review on partly met acceptance criteria, recording a reason and a follow-up for each. |
+| `archive_superseded` | Archive a queued task the base branch already resolved, recording the superseding commit or `done` task and a reason. |
 | `auto_task` | Authorize the `orbit.auto_task` actions `add` to create an auto-task definition or `update` to update one in a covered workspace. The cycle activity's tool policy must also admit the call. Both operations default to leader approval. Approval only records the authorization: the resident must then repeat the same call with the same input while the approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. |
 
 The effective authority is what the resident can act on now: the granted
@@ -265,6 +266,19 @@ tagged `no-auto-approve`, `breaking-change`, `security` or `design`, and a task
 outside the covered workspaces stay with the operator. The task's history
 records each acceptance with the cycle's action key. A binary older than this
 right refuses a mandate that holds it as an unknown right.
+
+With `archive_superseded`, a cycle archives a `proposed`, `backlog` or
+`blocked` task that work on the base branch already resolved. It passes
+`status: "archived"` to `orbit.task.update`, with `archive_superseded` set to a
+commit on the workspace's base branch or the ID of a `done` task, and a
+one-line reason as `note`. Orbit checks the commit is on the base branch or the task is
+`done`, and records the evidence, the reason and the cycle's action key in the
+archive note. A task a run owns or with an open pull request, a task with a
+hold or a human crew, a task tagged `no-auto-approve`, `breaking-change`,
+`security` or `design`, a task created by a person or on an operator's
+request, and a task outside the covered workspaces stay with the operator.
+Rejecting a task is never a resident's. A binary older than this right refuses
+a mandate that holds it as an unknown right.
 
 With `promote_held`, a cycle can approve bug, refactor and chore proposals.
 The `breaking-change`, `design` and `no-drain` tags exclude a proposal. Each

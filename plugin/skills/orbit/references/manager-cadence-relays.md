@@ -100,7 +100,7 @@ busy queue makes the floor the interval.
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
 `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`,
-`auto_task` and `accept_shortfall`. Grant `jobs` to let the resident invoke catalog jobs and cancel
+`auto_task`, `accept_shortfall` and `archive_superseded`. Grant `jobs` to let the resident invoke catalog jobs and cancel
 runs in covered workspaces. Grant `config` to let it set one configuration key
 in a covered workspace, held for leader approval and never a key on the
 consensus floor.
@@ -118,7 +118,11 @@ its recommended answer are low risk and reversible, the recommended answer
 archives, rejects or lands nothing, and none needs a human action.
 
 Grant `accept_shortfall` to let it complete a landed task held in review on
-partly met criteria, recording a reason and a follow-up for each. Anything else — releases,
+partly met criteria, recording a reason and a follow-up for each.
+
+Grant `archive_superseded` to let it archive a queued task the base branch
+already resolved, naming the superseding commit or `done` task and a reason.
+Anything else — releases,
 tags, publishing, host changes, config edits, secrets — is not grantable to a
 resident.
 

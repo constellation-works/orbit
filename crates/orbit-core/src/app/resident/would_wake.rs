@@ -348,7 +348,7 @@ pub(crate) fn attention_digest(fingerprints: &BTreeSet<String>) -> String {
 ///   which `orbit.attention` folds into `blocked` with `refs.decision_id` and no
 ///   `detail.plugin`, or surfaces as `decision_open` with `detail.gate == "block_triage"`).
 /// - `promote`, `promote_held`, `plugin_upgrade`, `jobs`, `config`,
-///   `accept_shortfall`: no attention kind today.
+///   `accept_shortfall`, `archive_superseded`: no attention kind today.
 pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<AttentionKind> {
     let mut kinds = BTreeSet::new();
     for right in rights {
@@ -381,7 +381,8 @@ pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<A
             | ResidentRight::Jobs
             | ResidentRight::Config
             | ResidentRight::AutoTask
-            | ResidentRight::AcceptShortfall => {}
+            | ResidentRight::AcceptShortfall
+            | ResidentRight::ArchiveSuperseded => {}
         }
     }
     kinds

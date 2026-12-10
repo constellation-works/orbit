@@ -244,6 +244,50 @@ pub(super) fn update(
                 .to_string(),
         ));
     }
+    let archive_superseded = optional_string(input, "archive_superseded")?;
+    if archive_superseded.is_some() && (resident_ticket.is_none() || status != Some("archived")) {
+        return Err(OrbitError::InvalidInput(
+            "`archive_superseded` is a resident cycle's evidence for archiving a task its base \
+             branch already resolved, sent with `status: \"archived\"`"
+                .to_string(),
+        ));
+    }
+    if let Some(ticket) = resident_ticket
+        && status == Some("archived")
+        && !optional_bool_alias(input, &["repilot"])?.unwrap_or(false)
+    {
+        let id = required_string(input, &["id"], "id")?;
+        return task::with_task_write_locked(runtime.stored(), &id, || {
+            let current = task::get_task(runtime.stored(), &id)?;
+            // The locked audit verifies the evidence and returns the archive
+            // note that records it with the reason (`note`) and the action key.
+            let note = ticket.task_archive_audit(
+                runtime.host(),
+                &current,
+                archive_superseded.as_deref(),
+                optional_string(input, "note")?.as_deref(),
+            )?;
+            let response_fields = write_response_fields(input)?;
+            let mut params = task_update_params_from_input(input, Some(TaskStatus::Archived))?;
+            params.trusted_artifact_origin = runtime.artifact_origin(caller.session_context);
+            let screen = write_screen(
+                runtime.env(),
+                false,
+                allows_missing_context(input)?,
+                caller.reservation_owner,
+            );
+            let written = task::update_task_screened_for_tool(
+                runtime,
+                &id,
+                params,
+                &screen,
+                caller.agent,
+                caller.model,
+                Some(note),
+            )?;
+            screened_write_response(runtime, &written, response_fields.as_ref())
+        });
+    }
     if let Some(ticket) = resident_ticket
         && status == Some("done")
         && !optional_bool_alias(input, &["repilot"])?.unwrap_or(false)

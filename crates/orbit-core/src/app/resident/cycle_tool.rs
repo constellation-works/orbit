@@ -51,8 +51,9 @@ pub(crate) fn resident_cycle_granted_tools(
 /// recovers an abandoned claim, and `answer_triage` answers a qualifying
 /// final-recovery triage request. `jobs` invokes and cancels pipeline runs.
 /// `config` sets one configuration key.
-/// Promotion and `accept_shortfall` (`orbit.task.update` to `done`) use tools
-/// every cycle already has; `plugin_upgrade` reaches no tool, so no cycle
+/// Promotion, `accept_shortfall` (`orbit.task.update` to `done`) and
+/// `archive_superseded` (`orbit.task.update` to `archived`) use tools every
+/// cycle already has; `plugin_upgrade` reaches no tool, so no cycle
 /// installs or upgrades a workspace plugin.
 fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
     match right {
@@ -66,6 +67,7 @@ fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
         ResidentRight::Promote
         | ResidentRight::PromoteHeld
         | ResidentRight::AcceptShortfall
+        | ResidentRight::ArchiveSuperseded
         | ResidentRight::PluginUpgrade => &[],
     }
 }

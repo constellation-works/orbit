@@ -2389,7 +2389,8 @@
           "jobs",
           "config",
           "auto_task",
-          "accept_shortfall"
+          "accept_shortfall",
+          "archive_superseded"
         ]
       },
       {
@@ -2415,7 +2416,8 @@
           "jobs",
           "config",
           "auto_task",
-          "accept_shortfall"
+          "accept_shortfall",
+          "archive_superseded"
         ]
       },
       {
@@ -3761,6 +3763,12 @@
         "name": "accept_shortfall",
         "description": "Resident: accept partial criteria.",
         "param_type": "object_array",
+        "required": false
+      },
+      {
+        "name": "archive_superseded",
+        "description": "Resident: superseding commit or task.",
+        "param_type": "string",
         "required": false
       },
       {

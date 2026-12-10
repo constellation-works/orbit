@@ -942,6 +942,10 @@
           },
           "description": "Resident: accept partial criteria."
         },
+        "archive_superseded": {
+          "type": "string",
+          "description": "Resident: superseding commit or task."
+        },
         "tags": {
           "type": "array",
           "items": {

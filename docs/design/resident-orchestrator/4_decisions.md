@@ -8,11 +8,11 @@ status: Draft
 feature: resident-orchestrator
 doc_role: decisions
 type: design
-summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, lets `recover` free an abandoned drain claim, and lets `accept_shortfall` complete a landed task held on partial criteria"
+summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, lets `recover` free an abandoned drain claim, lets `accept_shortfall` complete a landed task held on partial criteria, and lets `archive_superseded` archive work the base branch already resolved"
 tags: [resident-orchestrator]
 paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**"]
 related_features: [distributed-drain, routines, activity-job, human-decision-channel, fleet-notices]
-related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717]
+related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717, ORB-34718]
 ---
 
 # Resident Orchestrator — Decisions
@@ -699,6 +699,52 @@ goes back to the operator. `merge` no longer completes a held task: that call is
 - Cost: a cycle holding `merge` without `accept_shortfall` can no longer complete a held task,
   so an operator whose mandate relied on that must grant the new right.
 
+## A resident may archive work the base branch already resolved
+
+**Recorded:** 2026-12-10 · [ORB-34718] · approved by the operator
+
+**Code anchors:** `crates/orbit-core/src/app/resident/archive.rs::resident_task_archive_audit`, `crates/orbit-core/src/app/resident/guard.rs::ResidentCallClass::ArchiveTask`
+
+**Principles:** CP-4 over CP-1: a queued repair whose break the base branch already fixed wastes a run when a drain admits it, so a resident may retire it, and the evidence core verifies and records keeps the archive honest. CP-1: a task a person made, holds, crews or tagged for the operator, and any archive without evidence, stay with the operator.
+
+### Context
+
+On 2026-12-09 a resident found five repair tasks superseded: other deliveries had fixed the base
+break they targeted, and the base branch was green. It held no right to archive them, so they sat
+in backlog for sixteen hours, and the drain admitted one the moment its lock freed and spent a
+run on a fixed failure. The CI sweep already retires its own repairs on positive evidence at
+admission; nothing covered superseded work in general. The
+[decision-routing spec](../human-decision-channel/specs/decision-routing.md) makes archiving a
+task `irreversible`, which is operator-only.
+
+The operator approved the right on 2026-12-10, and confirmed its carve-out from the operator-only
+archive on the same day ([ORB-34679]).
+
+### Decision
+
+A new right, `archive_superseded`, lets a cycle archive a task through `orbit.task.update` with
+`status: "archived"`, an `archive_superseded` field naming the superseding evidence (a commit
+on the workspace's base branch, or a `done` task) and a one-line reason as `note`. Core admits it only when
+the task is `proposed`, `backlog` or `blocked`, no run owns it and no open pull request is bound
+to it, it carries no hold, no human crew and none of `no-auto-approve`, `breaking-change`,
+`security` and `design`, it was not created by a human or on an operator's request, and the
+cycle's grant covers its workspace. Core resolves the commit and checks the base branch contains
+it, or checks the task is `done`, and writes the evidence, the reason and the cycle's ledger key
+in the archive note.
+
+The carve-out is exactly this wide. Rejecting a task stays outside the right, and so does any
+archive these conditions do not admit. Anything wider goes back to the operator.
+
+### Consequences
+
+- Superseded work leaves the queue within a cycle, and the history shows what resolved it, why,
+  and which cycle archived it.
+- Cost: a resident's judgment that a commit or a done task resolves the task replaces a
+  person's. Core checks only that the evidence exists on the base branch, not that it fixes the
+  task; the reason is read after the fact, and an operator can reopen an archived task.
+- Cost: a task with no recorded creator, or filed on an operator's request, stays queued until
+  the operator archives it, even when it is superseded.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -712,7 +758,8 @@ goes back to the operator. `merge` no longer completes a held task: that call is
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
 - [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
 - [ORB-34717] — add the `accept_shortfall` right to complete a landed task held on partial criteria
-- [ORB-34679] — records the operator's approval of the `accept_shortfall` carve-out
+- [ORB-34718] — add the `archive_superseded` right to archive a queued task the base branch already resolved
+- [ORB-34679] — records the operator's approval of the `accept_shortfall` and `archive_superseded` carve-outs
 - [ORB-34192] — proposed letting `recover` repair a review delivery whose required checks fail; set aside by the operator
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change

@@ -6,7 +6,7 @@
 //!
 //! - MCP-only parameters: guarded writes (`request_id`, `expected_revision`,
 //!   `verdict`, `complete`), typed `relations`, a resident cycle's
-//!   `accept_shortfall` and response projections. The
+//!   `accept_shortfall` and `archive_superseded`, and response projections. The
 //!   JSON Schema conditionals guarded writes need live in `orbit-tools`'
 //!   schema-extension table.
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
@@ -502,6 +502,11 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "accept_shortfall",
                 ParamType::Array,
                 "Resident: accept partial criteria.",
+            ),
+            mcp_only(
+                "archive_superseded",
+                ParamType::String,
+                "Resident: superseding commit or task.",
             ),
             both(
                 "tags",

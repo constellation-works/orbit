@@ -8,7 +8,7 @@ status: Draft
 feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
-related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717]
+related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761, ORB-34717, ORB-34718]
 last_updated: 2026-12-10
 ---
 
@@ -101,8 +101,8 @@ the history is already the task's append-only audit trail. Folded, it reads:
 ```
 
 Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
-`recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task` and `accept_shortfall`.
-Unknown rights are refused. A right is stored by name in the authority record, so a binary older
+`recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall` and
+`archive_superseded`. Unknown rights are refused. A right is stored by name in the authority record, so a binary older
 than the right reads a mandate that holds it as an unknown right and refuses it; adding a right is
 additive, not a breaking change, and a mandate without it reads the same on either binary.
 Releases, tags, publishing, host changes and secrets are not rights; they are not grantable to a
@@ -119,6 +119,7 @@ on the floor.
 | `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
 | `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request, and for a `review` task held on its implementer's unmet-criteria report: see `accept_shortfall`) |
 | `accept_shortfall` | `orbit.task.update` to `done` with an `accept_shortfall` entry per held criterion, for a landed `review` task held on partly met criteria [ORB-34717] (see [Accepting a shortfall](#accepting-a-shortfall)); no other tool |
+| `archive_superseded` | `orbit.task.update` to `archived` with `archive_superseded` naming the superseding commit on the base branch or `done` task and the reason as `note`, for a `proposed`, `backlog` or `blocked` task the base branch already resolved [ORB-34718] (see [Archiving superseded work](#archiving-superseded-work)); no other tool. A cycle without it is refused any move to `archived` |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
 | `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
@@ -297,6 +298,49 @@ operator-only `exception` kind
 ([decision routing](../../human-decision-channel/specs/decision-routing.md)); see
 [A resident may accept a partial shortfall on a landed task](../4_decisions.md#a-resident-may-accept-a-partial-shortfall-on-a-landed-task).
 
+### Archiving superseded work
+
+A queued repair can outlive its reason: another delivery fixes the break it targets while it
+waits in backlog, and a drain would spend a run on it. A cycle holding `archive_superseded`
+archives such a task with `orbit.task.update`, `status: "archived"`, `archive_superseded` naming
+the evidence and `note` giving the reason. The evidence is one string: a revision of 7 to 40
+hexadecimal characters names a commit on the workspace's base branch, and anything else names a
+`done` task by its ID. The right maps to this
+one call and adds no tool, since every cycle already reaches `orbit.task.update`. Rejecting a
+task stays outside it: `orbit.task.reject` is refused to every cycle.
+
+Before the lock, a cycle without the right is refused, and so is a task with an open pull request
+recorded for it (a forge that cannot answer refuses as `resident_lookup_refused`). Under the
+task's write lock, core admits the call only when all of these hold, and otherwise refuses it as
+`resident_right_refused` naming the failed condition, with nothing written:
+
+- the call names the evidence, and its `note` is a non-empty, one-line reason of at most 240
+  characters;
+- the task is `proposed`, `backlog` or `blocked`;
+- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`;
+- it carries no hold (a recorded hold or the `no-drain` tag);
+- its crew is not a human crew;
+- it was not created by a human: its recorded creator is an agent or Orbit automation, and it
+  was not filed on an operator's request (`origin: operator_request`). A task with no recorded
+  creator stays with the operator;
+- the cycle's grant covers the task's workspace;
+- no live local run's selection names it, the same ownership that refuses an ordinary status
+  change as `run_still_owns_task`;
+- a commit resolves in the workspace checkout to a commit that `refs/remotes/origin/<base>` or
+  `refs/heads/<base>` contains, for the workspace's base branch; a named task exists, is `done`
+  and is not the task itself.
+
+The move to `archived` carries the archive note
+``Superseded by commit `<full revision>` on `<base>`: <reason> (resident action <key>)``, or
+``Superseded by done task `<ID>`: …``, with the cycle's action key
+(`resident:<mandate>:<cycle>:<n>`), so the task's history shows what resolved it, why, and which
+cycle acted. Outside a resident cycle, or with any status but `archived`, `archive_superseded` is
+refused as invalid input. Archiving a task is `irreversible` and operator-only; this evidenced
+archive is the one carve-out
+([decision routing §2](../../human-decision-channel/specs/decision-routing.md#2-where-a-kind-comes-from));
+see [A resident may archive work the base branch already resolved](../4_decisions.md#a-resident-may-archive-work-the-base-branch-already-resolved).
+A binary older than this right refuses a mandate that holds it as an unknown right.
+
 ## Widening
 
 `orbit.resident.grant` (CLI `orbit resident grant <task> --add <right>… --add-workspace <ws>… --quote
@@ -374,5 +418,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242].
 - [ORB-27745] — warned on `resident`-tagged task writes without a valid `resident/mandate.json` and omitted them from `orbit.resident.list`
 - [ORB-30761] — let a cycle holding `recover` read `orbit.drain.claims` and recover an expired claim with no live run
 - [ORB-34717] — add the `accept_shortfall` right to complete a landed task held in review on partly met criteria
+- [ORB-34718] — add the `archive_superseded` right to archive a queued task the base branch already resolved, with recorded evidence
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

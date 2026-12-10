@@ -104,7 +104,8 @@ currently refused, and the calls each caller class made in the current window.
 
 `orbit.resident.grant` widens or narrows a resident mandate's authority: its
 rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`,
-`promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`) and covered workspaces.
+`promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`,
+`archive_superseded`) and covered workspaces.
 
 - **Widening** (`add`, `workspaces`) is the human's. From an operator it applies
   at once. From any other caller it changes nothing and raises one
