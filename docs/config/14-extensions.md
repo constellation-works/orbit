@@ -273,7 +273,7 @@ The JSON includes `schema_version`. An unknown experiment or metric is refused.
 ### Metrics, intervals, and checks
 
 - Mean metrics report per-arm `n`, `mean` and `median`, each with a seeded bootstrap 95% interval. Rate metrics report per-arm `n`, the rate in `mean` with a Wilson 95% interval plus `successes`, and no `median` or `median_interval`. Ratio (per-line) metrics report per-arm `n`, the ratio of summed numerators over summed reviewable lines in `mean` with a paired-task bootstrap 95% interval, and no `median` or `median_interval`.
-- Differences from control are reported overall (post-stratified by complexity) and per complexity.
+- Differences from control are reported overall and per complexity. Mean and rate overall differences are post-stratified by complexity; ratio (per-line) overall differences compare the pooled per-arm ratios and ignore complexity weights.
 - Sample-ratio chi-square runs over each *segment*'s weights (a period between reweights or arm retirements); `p < 0.001` warns and withholds the verdict.
 - A `drift` warning fires when an arm saw more than one overlay digest.
 - Lagging counts track open tasks and tasks inside the 14-day regression window.
@@ -302,7 +302,7 @@ An explicit choice of the same crew does not count as delivered treatment. A lat
 | `no difference` | At or after horizon, every treatment has a primary interval, and none excludes zero in the better direction |
 | `inconclusive` | At or after horizon, no treatment qualifies as a winner, and a primary interval is missing or a treatment with an improving primary interval has a guardrail that is breached, straddles, or has unknown status |
 
-A missing interval includes cases with no settled primary outcomes, fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. A treatment with a complete winning comparison and `ok` guardrails can still win even if another arm lacks an interval or has a breached, straddling, or unknown guardrail.
+A missing interval includes cases with no settled primary outcomes. For mean and rate comparisons it also includes fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. For ratio (per-line) comparisons the overall interval needs at least two included task pairs in each arm, irrespective of shared complexity cells; a per-complexity ratio interval needs two included pairs on each side within that cell. A treatment with a complete winning comparison and `ok` guardrails can still win even if another arm lacks an interval or has a breached, straddling, or unknown guardrail.
 
 In the dashboard, **Analytics › Experiments** lists experiments with per-arm enrollment and each readout. Its readout endpoint adds a `cumulative` per-arm series of the primary metric. Operator sessions also offer **Conclude** on running or paused experiments, and **New experiment**, **Edit** and **Start** for drafts.
 
