@@ -47,13 +47,14 @@ These choices describe the current implementation.
 
 **Press binding.** The [press binding spec](../operator-act/specs/press-binding.md), approved on 2026-12-10 ([ORB-34922]), replaces the last sentence of the authority rule and adds the one Orbit Web credential this entry declined. A write to an `--operator` dashboard is to be accepted only with a press token, which a browser gets by trading a single-use ticket at `POST /api/session`. The bind stays loopback and SSH stays the way in from another machine.
 
-Built so far, in stage 1 ([ORB-34960]):
+Built so far, in stages 1 ([ORB-34960]) and 2 ([ORB-34962]):
 
 - **Press key.** 32 random bytes for each host in `~/.orbit/run/press.key`, mode 0600 in a 0700 directory that every worker sandbox hides. A server started with `--operator` writes it once. `orbit web open --reset` replaces it, which ends every token on the host.
 - **Enrolling.** The server opens its browser on a ticket URL, through a private launch file so the ticket is in no process's arguments. `orbit web connect` fetches a ticket from the remote host over SSH. `orbit web open` mints one for any other browser, and `--host <name>` writes its URL for a trusted host.
-- **Gate.** One check beside the origin guard, on every route with an unsafe method except the exchange. It checks each write and refuses none.
+- **Gate.** One check beside the origin guard, on every route with an unsafe method except the exchange. A write arriving on the owner-only forward socket passes with no token; otherwise it checks each write and refuses none.
+- **Forward socket.** The private forward socket lives under `~/.orbit/run` (with outbound Unix-socket connections denied in the macOS worker sandbox alongside the Linux tmpfs mask). No press token crosses hosts, and a forwarded write never falls back to the TCP tunnel: when the remote has no `~/.orbit/run` forward socket, the serving dashboard refuses the write before sending (`403 forward_socket_unavailable`) while reads keep working.
 
-The gate starts refusing in stage 3, after the forward socket (stage 2) and the phone and desktop paths can enrol. Until then the authority rule holds as written: a local process can still drive an `--operator` dashboard's writes. Cost: a press key to guard on each host, one command for each browser the server did not open, and a browser that reads no file under a hidden home directory, such as a snap or flatpak build, cannot follow the launch file and is enrolled with `orbit web open --no-open` instead.
+The gate starts refusing in stage 3, after the phone and desktop paths can enrol. Until then the authority rule holds as written on a host's own loopback port: a local process can still drive an `--operator` dashboard's writes over TCP. Cost: a press key to guard on each host, one command for each browser the server did not open, forwarded writes require a current remote started with `--operator`, and a browser that reads no file under a hidden home directory, such as a snap or flatpak build, cannot follow the launch file and is enrolled with `orbit web open --no-open` instead.
 
 ## Admit trusted Tailscale Serve hosts
 
@@ -113,5 +114,6 @@ The gate starts refusing in stage 3, after the forward socket (stage 2) and the 
 - [ORB-23047] — recorded that dashboard operator authority comes from the serve session, not the server terminal or `ORBIT_OPERATOR`.
 - [ORB-34922] — the press binding spec.
 - [ORB-34960] — built stage 1 of the press binding: key, ticket, token, `orbit web open` and a gate that refuses nothing yet.
+- [ORB-34962] — built stage 2 of the press binding: forward socket in `~/.orbit/run`, gate pass on `AuthenticatedForward`, and refusal before send instead of TCP write fallback.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

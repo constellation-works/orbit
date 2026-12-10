@@ -283,7 +283,7 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     check_bindable_host(args.host, args.port)?;
     #[cfg(unix)]
     let write_socket = if state.operator_session() {
-        match crate::forward_socket::bind() {
+        match crate::forward_socket::bind(env) {
             Ok((listener, directory, path)) => {
                 state.set_write_socket(path);
                 Some((listener, directory))

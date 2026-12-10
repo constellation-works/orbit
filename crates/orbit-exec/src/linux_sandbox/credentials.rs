@@ -45,12 +45,17 @@ pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialR
         denies.push(CredentialReadDeny {
             path: PathBuf::from(format!("/run/user/{uid}")),
             file: false,
+            unix_sockets: true,
         });
         if let Some(runtime) = env.xdg_runtime_dir() {
             let path = PathBuf::from(runtime);
             // XDG_RUNTIME_DIR must be absolute; ignore invalid relative values.
             if path.is_absolute() {
-                denies.push(CredentialReadDeny { path, file: false });
+                denies.push(CredentialReadDeny {
+                    path,
+                    file: false,
+                    unix_sockets: true,
+                });
             }
         }
         denies

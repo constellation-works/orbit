@@ -464,6 +464,8 @@ fn emit_default_credential_read_denies(
             .to_string();
         if deny.file {
             emit_read_deny_literal(&path, out);
+        } else if deny.unix_sockets {
+            emit_subpath_mask(&path, out);
         } else {
             emit_read_deny_subpath(&path, out);
         }
@@ -705,23 +707,41 @@ fn emit_read_deny_literal(path: &str, out: &mut String) {
     ));
 }
 
+fn emit_subpath_mask(path: &str, out: &mut String) {
+    out.push_str(&format!(
+        "(deny file-read* file-write* (subpath \"{0}\"))\n\
+         (deny network-outbound (remote unix-socket (subpath \"{0}\")))\n",
+        super::sbpl_filter::sbpl_escape(path)
+    ));
+}
+
 /// Append the plugin network clause to a compiled profile.
 ///
 /// [`compile_macos_sandbox_profile`] allows the network unconditionally, which
 /// is right for an agent CLI that must reach its provider. A plugin backend
 /// gets what its manifest declared and the operator granted, so the narrower
 /// modes are appended *after* the broad allow: SBPL is last-match-wins, so
-/// the deny takes effect and the loopback re-allows sit on top of it.
+/// the deny takes effect and the loopback re-allows sit on top of it, followed
+/// by any outbound Unix-socket masks already compiled into the profile.
 pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAccess) {
     match access {
         MacosNetworkAccess::Any => {}
         MacosNetworkAccess::None => profile.push_str("(deny network*)\n"),
         MacosNetworkAccess::Loopback => {
+            let socket_denies: Vec<String> = profile
+                .lines()
+                .filter(|line| line.starts_with("(deny network-outbound "))
+                .map(str::to_owned)
+                .collect();
             profile.push_str("(deny network*)\n");
             profile.push_str("(allow network* (local ip \"localhost:*\"))\n");
             profile.push_str("(allow network* (remote ip \"localhost:*\"))\n");
             profile.push_str("(allow network* (local unix-socket))\n");
             profile.push_str("(allow network* (remote unix-socket))\n");
+            for deny in socket_denies {
+                profile.push_str(&deny);
+                profile.push('\n');
+            }
         }
     }
 }
@@ -737,11 +757,7 @@ pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAcc
 pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
     for path in subpaths {
         let physical = crate::path_identity::physical_with_missing_tail(path);
-        profile.push_str(&format!(
-            "(deny file-read* file-write* (subpath \"{0}\"))\n\
-             (deny network-outbound (remote unix-socket (subpath \"{0}\")))\n",
-            super::sbpl_filter::sbpl_escape(&physical.display().to_string())
-        ));
+        emit_subpath_mask(&physical.display().to_string(), profile);
     }
 }
 

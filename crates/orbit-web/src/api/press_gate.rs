@@ -6,9 +6,8 @@
 //!
 //! The gate ships observing: it runs the check and refuses nothing, so no
 //! browser loses its buttons before every way to enrol one exists. Only the
-//! `test-support` hook makes it refuse. A write that arrived on the forward
-//! socket does not pass yet either; that listener moves into the press
-//! directory first.
+//! `test-support` hook makes it refuse. A write that arrived on the owner-only
+//! forward socket (`AuthenticatedForward`) passes with no token.
 
 use axum::body::Body;
 use axum::extract::State;
@@ -71,7 +70,13 @@ pub(super) async fn require_press_token(
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    if !state.operator_session() || !is_unsafe(request.method()) {
+    if !state.operator_session()
+        || !is_unsafe(request.method())
+        || request
+            .extensions()
+            .get::<super::write_caller::AuthenticatedForward>()
+            .is_some()
+    {
         return next.run(request).await;
     }
     let Some(unpressed) = unpressed(&state, request.headers()).await else {

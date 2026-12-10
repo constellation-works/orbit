@@ -38,6 +38,8 @@ use super::host::status_for;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
 #[cfg(unix)]
 use super::write_caller::FORWARDED_SESSION_HEADER;
+#[cfg(unix)]
+use crate::host_tunnels::PrivateWrite;
 use crate::host_tunnels::{ForwardError, HostTarget, Lease, RemoteIdentity};
 use crate::ssh_tunnel::TunnelOrigin;
 use crate::state::DashboardState;
@@ -183,6 +185,11 @@ enum Addressed {
     Remote(HostTarget),
 }
 
+enum ForwardSendError {
+    Refused { code: &'static str, message: String },
+    Transport(String),
+}
+
 /// `GET|POST|PUT|PATCH|DELETE /api/on/:host/*rest`.
 pub(super) async fn forward(
     State(state): State<DashboardState>,
@@ -263,7 +270,10 @@ pub(super) async fn forward(
     .await
     {
         Ok(Ok(response)) => response,
-        Ok(Err(error)) => {
+        Ok(Err(ForwardSendError::Refused { code, message })) => {
+            return failure(&target.name, code, message);
+        }
+        Ok(Err(ForwardSendError::Transport(error))) => {
             return failure(
                 &target.name,
                 "unreachable_destination",
@@ -415,6 +425,8 @@ pub(super) async fn connection(
             protocol_fingerprint: local.protocol_fingerprint,
             #[cfg(unix)]
             write_socket: None,
+            #[cfg(unix)]
+            rejected_write_socket: false,
         };
         match addressed {
             Addressed::Local { name, machine_id } => ConnectionState::reached(
@@ -642,25 +654,79 @@ async fn send_forwarded(
     lease: &Lease,
     request: Request,
     unsafe_method: bool,
-) -> Result<axum::http::Response<hyper::body::Incoming>, String> {
+) -> Result<axum::http::Response<hyper::body::Incoming>, ForwardSendError> {
+    if !unsafe_method {
+        return send(lease.local_port, request)
+            .await
+            .map_err(ForwardSendError::Transport);
+    }
     #[cfg(unix)]
-    if unsafe_method
-        && let Some(caller) = state.operator_session_id()
-        && let Some((stream, tunnel)) = state.host_tunnels().private_write(target, lease).await?
     {
+        let Some(caller) = state.operator_session_id() else {
+            return Err(ForwardSendError::Refused {
+                code: "forward_socket_unavailable",
+                message: format!(
+                    "refusing to forward a write to host '{}': this dashboard has no operator \
+                     session",
+                    target.name
+                ),
+            });
+        };
+        let (stream, tunnel) = match state
+            .host_tunnels()
+            .private_write(state.env(), target, lease)
+            .await
+            .map_err(ForwardSendError::Transport)?
+        {
+            PrivateWrite::Connected(stream, tunnel) => (stream, tunnel),
+            PrivateWrite::Unavailable => {
+                return Err(ForwardSendError::Refused {
+                    code: "forward_socket_unavailable",
+                    message: format!(
+                        "refusing to forward a write to host '{}': its dashboard advertises no \
+                         private forward socket (start it with `orbit web serve --operator` on a \
+                         current build)",
+                        target.name
+                    ),
+                });
+            }
+            PrivateWrite::LegacyOrInvalidSocket => {
+                return Err(ForwardSendError::Refused {
+                    code: "forward_socket_unavailable",
+                    message: format!(
+                        "refusing to forward a write to host '{}': its dashboard advertises no \
+                         `~/.orbit/run` forward socket (upgrade Orbit on that host and restart \
+                         `orbit web serve --operator`)",
+                        target.name
+                    ),
+                });
+            }
+        };
         let mut request = request;
         request.headers_mut().insert(
             FORWARDED_SESSION_HEADER,
-            HeaderValue::from_str(caller).map_err(|error| error.to_string())?,
+            HeaderValue::from_str(caller)
+                .map_err(|error| ForwardSendError::Transport(error.to_string()))?,
         );
         request
             .headers_mut()
             .insert(header::CONNECTION, HeaderValue::from_static("close"));
-        return exchange(stream, request, tunnel).await;
+        exchange(stream, request, tunnel)
+            .await
+            .map_err(ForwardSendError::Transport)
     }
     #[cfg(not(unix))]
-    let _ = (state, target, unsafe_method);
-    send(lease.local_port, request).await
+    {
+        let _ = (state, lease, request);
+        Err(ForwardSendError::Refused {
+            code: "forward_socket_unavailable",
+            message: format!(
+                "refusing to forward a write to host '{}': private forward sockets require a \
+                 Unix host",
+                target.name
+            ),
+        })
+    }
 }
 
 /// One HTTP/1.1 exchange over a fresh loopback connection to the forward.

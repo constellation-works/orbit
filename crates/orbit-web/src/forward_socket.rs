@@ -1,9 +1,9 @@
 //! Host-forwarded writes use SSH stream-local forwarding between private
 //! sockets. Neither end exposes the attribution channel on a TCP listener.
 
-use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir;
 use orbit_common::security::token::random_hex;
+use orbit_common::{Env, OrbitError};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
@@ -13,27 +13,54 @@ use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 
-const SOCKET_DIRECTORY_PREFIX: &str = "/tmp/orbit-web-forward-";
+use crate::press_binding::{prepare_dir, press_dir};
 
-const SOCKET_NAME: &str = "/http.sock";
+/// Suffix between a Unix home directory and its owner-only runtime directory.
+const RUN_SUBPATH: &str = "/.orbit/run/";
+
+/// Compact per-socket directory prefix inside `~/.orbit/run`, keeping
+/// `<home>/.orbit/run/fw-<8 hex>/s` within macOS and Linux `SUN_LEN` bounds.
+const SOCKET_SUBDIR_PREFIX: &str = "fw-";
+
+/// Random bytes (rendered as 8 lowercase hex digits) per socket directory.
+const SOCKET_ID_BYTES: usize = 4;
+
+const SOCKET_FILE_NAME: &str = "s";
+
+const SOCKET_SUFFIX: &str = "/s";
 
 pub(crate) struct PrivateSocketDirectory(PathBuf);
 
 impl PrivateSocketDirectory {
-    fn create() -> Result<Self, OrbitError> {
-        // Use the same short, absolute path on macOS and Linux. Unix socket
-        // paths are length-limited, and the SSH peer cannot resolve our TMPDIR.
-        let dir = PathBuf::from(format!("{SOCKET_DIRECTORY_PREFIX}{}", random_hex(16)?));
-        create_private_dir(&dir).map_err(|error| {
-            OrbitError::Io(format!(
-                "create private dashboard forward directory: {error}"
-            ))
-        })?;
-        Ok(Self(dir))
+    fn create(env: &Env) -> Result<Self, OrbitError> {
+        let run = press_dir(env)?;
+        prepare_dir(&run)?;
+        let mut last_error = None;
+        for _ in 0..8 {
+            let dir = run.join(format!(
+                "{SOCKET_SUBDIR_PREFIX}{}",
+                random_hex(SOCKET_ID_BYTES)?
+            ));
+            match create_private_dir(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    last_error = Some(error);
+                }
+                Err(error) => {
+                    return Err(OrbitError::Io(format!(
+                        "create private dashboard forward directory: {error}"
+                    )));
+                }
+            }
+        }
+        Err(OrbitError::Io(format!(
+            "create private dashboard forward directory: {}",
+            last_error.map_or_else(String::new, |error| error.to_string())
+        )))
     }
 
     fn socket(&self) -> PathBuf {
-        self.0.join(&SOCKET_NAME[1..])
+        self.0.join(SOCKET_FILE_NAME)
     }
 }
 
@@ -83,9 +110,20 @@ impl Drop for WriteTunnel {
     }
 }
 
-pub(crate) fn bind() -> Result<(UnixListener, PrivateSocketDirectory, String), OrbitError> {
-    let dir = PrivateSocketDirectory::create()?;
+pub(crate) fn bind(
+    env: &Env,
+) -> Result<(UnixListener, PrivateSocketDirectory, String), OrbitError> {
+    let dir = PrivateSocketDirectory::create(env)?;
     let path = dir.socket();
+    let rendered = path
+        .to_str()
+        .filter(|rendered| valid_path(rendered))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(
+                "private dashboard forward path cannot be forwarded over ssh".to_string(),
+            )
+        })?;
     let listener = UnixListener::bind(&path)
         .and_then(|listener| {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
@@ -93,16 +131,23 @@ pub(crate) fn bind() -> Result<(UnixListener, PrivateSocketDirectory, String), O
             Ok(listener)
         })
         .map_err(|error| OrbitError::Io(format!("bind private dashboard forward: {error}")))?;
-    Ok((listener, dir, path.to_string_lossy().into_owned()))
+    Ok((listener, dir, rendered))
 }
 
-/// Constrain a peer's advertised value to Orbit's socket namespace and keep
-/// path traversal, SSH argument separators and percent expansion out of `-L`.
+/// Constrain a peer's advertised value to Orbit's `~/.orbit/run` socket
+/// namespace and keep path traversal, SSH argument separators and percent
+/// expansion out of `-L`.
 pub(crate) fn valid_path(path: &str) -> bool {
-    path.strip_prefix(SOCKET_DIRECTORY_PREFIX)
-        .and_then(|path| path.strip_suffix(SOCKET_NAME))
+    let Some((home, tail)) = path.rsplit_once(RUN_SUBPATH) else {
+        return false;
+    };
+    if !valid_home_prefix(home) {
+        return false;
+    }
+    tail.strip_prefix(SOCKET_SUBDIR_PREFIX)
+        .and_then(|tail| tail.strip_suffix(SOCKET_SUFFIX))
         .is_some_and(|id| {
-            id.len() == 32
+            id.len() == SOCKET_ID_BYTES * 2
                 && id
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
@@ -110,6 +155,7 @@ pub(crate) fn valid_path(path: &str) -> bool {
 }
 
 pub(crate) async fn connect(
+    env: &Env,
     program: &str,
     ssh_host: &str,
     options: &[String],
@@ -118,8 +164,14 @@ pub(crate) async fn connect(
     if !valid_path(remote_path) {
         return Err("invalid private dashboard socket path".into());
     }
-    let directory = PrivateSocketDirectory::create().map_err(|error| error.to_string())?;
+    let directory = PrivateSocketDirectory::create(env).map_err(|error| error.to_string())?;
     let local_path = directory.socket();
+    let local_rendered = local_path
+        .to_str()
+        .filter(|rendered| valid_path(rendered))
+        .ok_or_else(|| {
+            "local private dashboard forward path cannot be forwarded over ssh".to_string()
+        })?;
     let mut command = Command::new(program);
     command
         .args([
@@ -136,7 +188,7 @@ pub(crate) async fn connect(
         ])
         .args(options)
         .arg("-L")
-        .arg(format!("{}:{remote_path}", local_path.display()))
+        .arg(format!("{local_rendered}:{remote_path}"))
         .args(["--", ssh_host])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -174,4 +226,18 @@ async fn wait_until_bound(path: &Path, ssh: &mut Child) -> Result<UnixStream, St
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+fn valid_home_prefix(home: &str) -> bool {
+    let Some(rest) = home.strip_prefix('/') else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest.ends_with('/')
+        && rest
+            .bytes()
+            .all(|byte| !byte.is_ascii_control() && !matches!(byte, b':' | b'%'))
+        && rest
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
