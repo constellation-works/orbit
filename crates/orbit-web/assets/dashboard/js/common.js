@@ -1549,7 +1549,24 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     // Some writes need only the status: once accepted, a broken response body
     // must not turn a committed mutation into an apparent failure.
     if (res.ok && ignoreSuccessBody) return {};
-    const text = await res.text();
+    let text;
+    try {
+      text = await res.text();
+    } catch (bodyError) {
+      // The status arrived but the body stream failed. A 2xx means the server
+      // already committed the mutation (a notice post commits before it
+      // constructs HTTP 200), so the write stands even though the reply is
+      // unreadable. Mark the rejection so a caller that can proceed
+      // conservatively (a host-wide fence) tells it apart from a failure
+      // before the status, which must still report and keep the draft.
+      if (!res.ok) throw bodyError;
+      const error = new Error(`${path}: HTTP ${res.status} (response body unreadable; the write was accepted)`);
+      error.status = res.status;
+      error.code = "success_body_unreadable";
+      error.accepted = true;
+      error.cause = bodyError;
+      throw error;
+    }
     let body = {};
     if (text) {
       try {
