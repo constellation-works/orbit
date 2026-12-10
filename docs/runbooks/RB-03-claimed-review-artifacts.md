@@ -167,9 +167,15 @@ OWNER_LANDING_RUN='<owner-landing-run-id>'
 PR_NUMBER='<pr-number>'
 START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# On both hosts, record host, version and executable hash. Record the deployed
-# commit from the authenticated deployment/build receipt; orbit --version is
-# a version string and does not prove which commit was installed.
+# On both hosts, record host, `orbit --version` output and executable hash.
+# The output has two lines: `orbit <version>`, then the build identity, which is
+# `commit <full-sha>`; `commit <full-sha> (dirty build: ...)` when the build had
+# uncommitted changes, so the binary may not match that commit; or
+# `commit unknown (not built from a Git checkout)`. The build identity is what
+# the binary embedded at compile time, not an authenticated record: keep the
+# line verbatim, treat a dirty or unknown line as not identifying the installed
+# commit, and record the deployed commit from the authenticated deployment/build
+# receipt, with the executable hash.
 hostname
 orbit --version
 shasum -a 256 "$(command -v orbit)"
@@ -326,7 +332,7 @@ in that record:
 
 | Field | Meaning |
 | --- | --- |
-| `candidate`, `owner`, `follower` | Candidate commit and executable hash; host, machine ID, version and executable hash for both hosts |
+| `candidate`, `owner`, `follower` | Candidate commit and executable hash; host, machine ID, `orbit --version` output (version and build-identity lines) and executable hash for both hosts |
 | `runs` | Drain, claimed leaf and owner landing run IDs |
 | `claim` | Claim ID and observed settlement state |
 | `review` | Attempt ID, base, candidate, final reviewed head and substantive finding/repair evidence |
