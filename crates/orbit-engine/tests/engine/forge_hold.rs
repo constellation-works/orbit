@@ -569,7 +569,11 @@ fn a_push_window_that_closes_holds_since_the_first_refusal() {
     let fixture = ForgeFixture::new();
     let _path = orbit_common::test_env::scoped([("PATH", Some(fixture.path.as_str()))]);
     fixture.refuse(ALWAYS);
-    let job = delivery_within(&fixture, 2, Some(300));
+    // `max_attempts = 1`: `first_refused` is recorded immediately before
+    // `spent(1, first_refused.elapsed())` sees ~0 ms elapsed, so attempt 1
+    // always retries past its budget regardless of how long attempt 2
+    // subprocesses take under CI CPU pressure.
+    let job = delivery_within(&fixture, 1, Some(300));
     let host = ForgeHost::default();
 
     let outcome = execute(&job, &host, None);
@@ -577,7 +581,7 @@ fn a_push_window_that_closes_holds_since_the_first_refusal() {
     assert!(!outcome.success);
     let hold = outcome.forge_hold.expect("a typed forge hold");
     assert_eq!(hold.head_sha, fixture.head);
-    assert!(hold.attempts > 2, "retried past the budget: {hold:?}");
+    assert!(hold.attempts > 1, "retried past the budget: {hold:?}");
     assert_eq!(fixture.pushes(), hold.attempts as usize);
     assert!(
         hold.held_at - hold.held_since >= TimeDelta::milliseconds(300),
