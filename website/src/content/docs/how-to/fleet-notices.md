@@ -122,7 +122,7 @@ crowd incidents out of the block. Posting guidance, from `fleet_notices: post`
 or `notice_posting_instruction`, applies whenever the activity may call
 `orbit.notice.post`, even when no block is delivered. None of these grants
 authority. See the
-[fleet notice instructions](/reference/activity-job-yaml/#fleet-notice-instructions)
+[fleet notice instructions](/reference/activity-yaml/#fleet-notice-instructions)
 reference for each level and its built-in text.
 
 ### Resident cycles

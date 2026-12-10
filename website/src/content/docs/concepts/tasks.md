@@ -231,7 +231,7 @@ A task has two tool lists:
 
 - `required_tools` adds Orbit tools to the activity's allowlist. It is fixed
   at creation and can't override a deny list. See
-  [Agent tool lists](/reference/activity-job-yaml/#agent-tool-lists).
+  [Agent tool lists](/reference/activity-yaml/#agent-tool-lists).
 - `granted_tools` lets an operator grant the implementer a tool its deny
   list excludes. Use it for one reviewed operation, not to give an agent
   operator authority.

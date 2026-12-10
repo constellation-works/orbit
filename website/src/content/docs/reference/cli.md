@@ -164,7 +164,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit job list` \| `show\|run <job_id>` \| `replay\|resume <run_id>` | List and show [job definitions](/concepts/activities-jobs/), run one, replay a run from step 0, or resume an interrupted run from its checkpoints. |
 | `orbit tool list` \| `show\|run <name>` \| `doctor [name]` | List, inspect, run and health-check registered tools. `run --input '<json>'` passes the tool input. |
 | `orbit tool add <path>` \| `remove\|enable\|disable <name>` | Register, remove, enable or disable an external tool. |
-| `orbit script list` \| `show\|grant\|revoke\|history <name>` | Grant and inspect the [workspace scripts](/reference/activity-job-yaml/#script-steps) a job step may run. Editing a script makes its grant stale. |
+| `orbit script list` \| `show\|grant\|revoke\|history <name>` | Grant and inspect the [workspace scripts](/reference/job-scripts/) a job step may run. Editing a script makes its grant stale. |
 
 ### Fleet notices
 

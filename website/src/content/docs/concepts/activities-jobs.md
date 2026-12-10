@@ -7,8 +7,8 @@ question: "what are activities and jobs, and where do they live?"
 
 An activity is one reusable unit of execution, and a job chains activities
 into a workflow. Both are YAML files, so you can read what an agent is told
-to do and change it. [Activity and Job YAML](/reference/activity-job-yaml/)
-lists every field.
+to do and change it. [Activity YAML](/reference/activity-yaml/) and
+[Job YAML](/reference/job-yaml/) list every field.
 
 ## Activity
 
@@ -33,7 +33,7 @@ every task it runs:
   activity and on your own activities, a required tool that the list covers
   refuses the run before launch.
 
-See [Agent tool lists](/reference/activity-job-yaml/#agent-tool-lists) for
+See [Agent tool lists](/reference/activity-yaml/#agent-tool-lists) for
 the full rules, and [Task tool grants](/concepts/tasks/#task-tool-grants) for
 the operator exception.
 
