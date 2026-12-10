@@ -72,11 +72,11 @@ Every message Orbit writes comes from one composer and follows one standard. Tha
 **Trailers.** Exactly one trailer block ends the message, after one blank line. It holds only these keys, in this order, each key once per value:
 
 1. `Orbit-Task` (one per task)
-2. `Fixes`, `Regression-From`, `Regression` (a fix with a classified `regression_from` relation; always written: `commit.regression_trailers` is now an unknown setting)
+2. `Fixes`, `Regression-From`, `Regression`, one group per `regression_from` relation in relation order. `Regression-From` names the target task and is always written for the relation. `Regression` is written only when the relation is classified. `Fixes` is written only when the target's landed commit has both a SHA and a subject, found from a landing recorded in its history or, failing that, a commit reachable from HEAD whose subject contains `[<target>]`. A target without that evidence gets no `Fixes`, even when the relation is classified. `commit.regression_trailers` is an unknown setting: loading ignores it with a warning, and it cannot turn these trailers off.
 3. `Orbit-Review-Attempt`, `Orbit-Review-Crew`, `Orbit-Review-Run`, `Orbit-Review-Step` (reviewer repairs and preserved partial repairs)
 4. `Orbit-Recovery-Run`, `Orbit-Recovery-Step`, `Orbit-Recovery-Activity` (step-recovery commits)
 5. `Orbit-Publication` (task-record publication)
-6. `Orchestrated-By` (always written; `commit.orchestrated_by_trailer` and `pr.orchestration_trailer` are now unknown settings)
+6. `Orchestrated-By`, one line listing the distinct orchestrators of the commit's tasks, sorted and comma-separated. Only a task's `orchestrator` field supplies it, and only when the value is nonempty and single-line after trimming, so a commit whose tasks have none has no `Orchestrated-By`; creator and implementer fields never do. The PR body's `Orchestrated-By:` line follows the same rule. `commit.orchestrated_by_trailer` and `pr.orchestration_trailer` are unknown settings: loading ignores them with a warning, and they cannot turn the trailer off.
 7. `Co-authored-by` (one per distinct co-author)
 
 No trailer-shaped paragraph appears in the body, so `git interpret-trailers --parse` reads the whole block.
