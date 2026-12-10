@@ -18,8 +18,8 @@
 # - An evidence-only verdict ends the run as `held`, before recovery or the
 #   failure handoff. The task stays in-progress awaiting named artifacts;
 #   matching evidence queues a fresh review rather than approving delivery.
-#   The next run resumes the held candidate without implementing it again
-#   (ORB-14450); the review gate counts that evidence on the resumed tree, or
+#   The next run resumes the held candidate without implementing it again.
+#   The review gate counts that evidence on the resumed tree, or
 #   on a rebase of it whose patch is unchanged. When the hold named only
 #   evidence a host-evidence rule owed and the resumed tree is unchanged,
 #   admission decides `evidence_received`: the review step is skipped and
@@ -35,7 +35,7 @@
 #   event with the blocker kind. Resume does not move that task back. Once a
 #   PR was published and the task promoted to review, a completion-stage merge
 #   failure preserves that exact candidate and review state for a safe retry.
-# - ORB-14849: with `review.timing = before_landing` captured instead, the pre-push
+# - With `review.timing = before_landing` captured instead, the pre-push
 #   gate does not apply and the PR opens at once; the `landing_review*` steps
 #   then review the published head while hosted CI runs on it, and
 #   completion merges only the head they settled. When that admission decides
@@ -51,7 +51,7 @@
 #   that advances again after a completion step's recovery is followed a
 #   bounded number of times per run before holding as base_chase_exhausted
 #   for the next authorized owner drain adoption pass.
-# - ORB-23322: a `completion.hold` rule that matches the PR's changed files
+# - A `completion.hold` rule that matches the PR's changed files
 #   or the task's complexity, type or tags stops `complete_pr` before it
 #   merges. The PR stays ready, the task stays in review with the rule and
 #   match recorded, and the step's output names the tasks as held; an
@@ -96,15 +96,15 @@ spec:
   # No job-level ceiling: the drain's own worker limit (`--concurrency`, retuned
   # live by `orbit run concurrency`) bounds how many of these run at once.
   max_active_runs: 0
-  # ORB-13907: once step recovery is spent, a crew from
+  # Once step recovery is spent, a crew from
   # `workflow.purpose_crews.final_recovery` gets one last look and returns a typed
   # decision. `resume` reruns from the failed step or an earlier one of its
   # phase; `escalate` blocks the task and still runs `failure_activity`; any
   # other decision is applied by Orbit's deterministic applier and the run ends
   # without a blocked PR. An empty crew pool skips it.
   final_recovery_activity: final_recovery
-  # Mid-run steering's promotion gate (docs/design/mid-run-steering/2_design.md
-  # §3). With `workflow.mid_run_steering.enabled`, the run does not reach
+  # Mid-run steering's promotion gate.
+  # With `workflow.mid_run_steering.enabled`, the run does not reach
   # `commit` while an operator comment past its steering watermark is
   # undelivered. Each refusal spends one of `workflow.mid_run_steering.max_rounds`
   # steering rounds: `implement_bundle` runs again, even for a carried
@@ -132,20 +132,20 @@ spec:
     # dependency-delivery check for work delivered under a different commit
     # message (`orbit run ship --ignore-dependency-delivery`).
     dependency_delivery: enforce
-    # ORB-10644: the branch this work must ultimately land on. Empty means the
+    # The branch this work must ultimately land on. Empty means the
     # base *is* the landing branch — the ordinary, non-stacked case, where the
     # obsolescence gate only checks that the base still exists on `origin`. A
     # dispatcher stacking onto an intermediate branch sets this to the real
     # landing branch so delivery fails closed once that branch has landed.
     landing_branch: ""
-    # ORB-11187: `review` (default) ends the run at the PR handoff. `done` is
+    # `review` (default) ends the run at the PR handoff. `done` is
     # explicit per-invocation operator authorization to also merge the PR and
     # complete the tasks, which only happens after the merge is verified.
     completion: review
     # `--auto-fix`: repair authority, never merge authority, over this run's
     # PR (see the header and `pr_complete`). Requires the PR route below.
     auto_fix: false
-    # ORB-11242: the run-scoped crew restriction the auto-drain admitting this
+    # The run-scoped crew restriction the auto-drain admitting this
     # run applied. Empty means unrestricted. This is the innermost carrier: the
     # agent activities below resolve their crew against this run input, so the
     # dispatch gate refuses a crew the window excluded before a provider starts.
@@ -187,18 +187,18 @@ spec:
         base_sync: "{{ input.base_sync }}"
         preflight: true
 
-    # ORB-13985: a task whose last failed run preserved a candidate resumes
+    # A task whose last failed run preserved a candidate resumes
     # it rather than re-implementing: the candidate is squash-merged onto
     # this base. A completed owner-local candidate that failed at `commit`
     # or later is carried unvalidated and skips `implement_bundle`; the final
     # gate judges its committed candidate. A conflict or review refusal hands
     # the implementer the applied candidate and that output to repair. Work
     # preserved from `implement_bundle` or before `commit` is unfinished
-    # (ORB-14024): the implementer always runs on it. A discarded candidate,
-    # a changed spec or a bundle implements fresh. ORB-14450: a candidate held
+    # The implementer always runs on it. A discarded candidate,
+    # a changed spec or a bundle implements fresh. A candidate held
     # on named evidence whose receipt arrived resumes as `resumed_held`,
     # skipping `implement_bundle`; selector edits keep any candidate.
-    # ORB-14603: after a failed claim, the candidate the owner kept from it
+    # After a failed claim, the candidate the owner kept from it
     # is continued, never a local run that shares the leaf's id.
     - id: resume_candidate
       target: activity:candidate_resume
@@ -227,10 +227,10 @@ spec:
               task_id: "{{ item }}"
               workspace_path: "{{ steps.worktree.output.workspace_path }}"
               repo_root: "{{ steps.worktree.output.workspace_path }}"
-              # ORB-15287: the pinned delivery base a deferred sandbox
+              # The pinned delivery base a deferred sandbox
               # validation must name.
               base_sha: "{{ steps.worktree.output.base_sha }}"
-              # ORB-15963: `validate` runs the required commands on the final
+              # `validate` runs the required commands on the final
               # candidate, so the envelope lists them for the implementer to
               # leave to it.
               final_validation: true
@@ -292,24 +292,24 @@ spec:
         commits_behind: "{{ steps.prepare_branch.output.commits_behind }}"
         sync_required: "{{ steps.prepare_branch.output.sync_required }}"
 
-    # ORB-13915: `workflow.required_validation_commands` run deterministically
+    # `workflow.required_validation_commands` run deterministically
     # on the exact synchronized candidate, before review and publication. An
     # agent's report that it ran them is not evidence; this step's attached
     # logs are. A failing command fails here, so step recovery can repair the
     # candidate and the post-recovery attempt reruns the whole suite on the
-    # new head. ORB-14822: the recovery sandbox keeps Git metadata read-only,
+    # new head. The recovery sandbox keeps Git metadata read-only,
     # so the agent leaves its repair uncommitted and Orbit commits it, with
     # recovery provenance, before that attempt. A repair touching Git or
     # `.orbit` metadata, an environment file, a symlink or a gitlink is
     # refused with a typed `recovery_commit_refused` reason and nothing is
     # committed. It precedes the review gate so such a repair is reviewed and
     # pinned like any other candidate change. An empty list is a no-op.
-    # ORB-14258: a network-inconclusive failure is rerun first, and one that
+    # A network-inconclusive failure is rerun first, and one that
     # survives is rerun on `base_sha`. A failure the base shares fails as a
     # typed `baseline_red`: no recovery runs, and the failure handoff keeps
     # the candidate without a PR and holds the task in the backlog until
     # `base_ref` moves to a commit where the command passes.
-    # ORB-34199: when `sync_base` rewrote the branch onto new base commits
+    # When `sync_base` rewrote the branch onto new base commits
     # (`rewritten`, also on a resumed or recovery run), the step first runs
     # `workflow.post_sync_check_commands`, so a rebase that merges cleanly but
     # no longer builds fails here with the compiler's output, goes to step
@@ -326,7 +326,7 @@ spec:
         base_ref: "{{ steps.sync_base.output.base_ref }}"
         base_synchronized: "{{ steps.sync_base.output.rewritten }}"
 
-    # ORB-11333: the before-PR review gate sits after the final planned base
+    # The before-PR review gate sits after the final planned base
     # synchronization and before push/PR creation. `review_gate_admit` and
     # `review_gate_settle` always run so later steps can read their output;
     # they report `applies: false` when the run captured no
@@ -334,7 +334,7 @@ spec:
     # a checked no-diff exemption. Transient gate and reviewer failures retry,
     # then get one diagnosed recovery before the run fails.
     #
-    # ORB-13989: one fresh reviewer per candidate fixes what it finds. The
+    # One fresh reviewer per candidate fixes what it finds. The
     # settlement commits its changes as the candidate's reviewer commit
     # (`<type>: <summary> [<task>]`) over the untouched implementation commit and posts
     # the findings on the task. `reject` or `incomplete` refuses
@@ -401,7 +401,7 @@ spec:
         base_sync: "{{ input.base_sync }}"
         admission: "{{ steps.review_gate_admit.output }}"
 
-    # ORB-13989: the owner revalidates a reviewer commit before publishing it:
+    # The owner revalidates a reviewer commit before publishing it:
     # the required validation commands on the new head, and task ownership of
     # every path the reviewer changed since the implementation head. A failure
     # is the review's `reject`: no step recovery and no second review round;
@@ -452,7 +452,7 @@ spec:
         review_fixes: "{{ steps.review_gate_settle.output.review_fixes }}"
         body: "{{ input.body }}"
         title: "{{ input.title }}"
-        # [ORB-15570] Its `prior_pull_request` is the one the claim whose
+        # Its `prior_pull_request` is the one the claim whose
         # candidate this run resumed opened (a before-landing evidence hold
         # leaves it open): closed with a comment naming this run's.
         candidate_resume: "{{ steps.resume_candidate.output }}"
@@ -487,13 +487,13 @@ spec:
         no_diff_expected: true
         already_landed_checkpoint: "{{ steps.commit.output }}"
 
-    # ORB-14849: the before-landing review of the published PR, while hosted
+    # The before-landing review of the published PR, while hosted
     # CI runs on its head. The gate steps always run and report `applies:
     # false` unless the run captured `review.timing = before_landing`, and for a
     # checked no-diff exemption; they run whatever `completion` is, so a
     # review-only run hands off a reviewed PR. One fresh reviewer from the
     # run's lineage and budget fixes what it finds as one reviewer commit
-    # (ORB-13989). `landing_review_validate` reruns owner validation and the
+    # `landing_review_validate` reruns owner validation and the
     # ownership check on that commit, and `landing_push` pushes it to the PR
     # branch under a lease on the published head, which restarts hosted CI.
     # `complete_pr` merges only the head this settle reviewed. Every step
@@ -587,15 +587,15 @@ spec:
       # A DIRTY PR is repaired only after pr_complete reuses git_rebase to
       # prove real unmerged entries. Protection, review, check, auth, stale
       # ownership, and lease failures remain ineligible for agent recovery.
-      # ORB-13890: a DIRTY PR whose head the gate reviewed is rebased locally
+      # A DIRTY PR whose head the gate reviewed is rebased locally
       # but not published; `re_review_required` routes it through the steps
       # below instead of leaving the task in review as review_gate_stale.
-      # ORB-14393: the retry after conflict recovery re-pins to the base it
+      # The retry after conflict recovery re-pins to the base it
       # fetches. A base that advanced past the certified recovery is chased:
       # a clean rebase of the recovered head is certified for the new base, a
       # conflicting one is redone from the published head for another bounded
       # recovery. After two chases per run, base_chase_exhausted holds for
-      # the next authorized owner drain adoption pass (ORB-21441).
+      # the next authorized owner drain adoption pass.
       recovery_activity: pr_conflict_recovery
       target: activity:pr_complete
       default_input:
@@ -613,14 +613,14 @@ spec:
         published_head_sha: "{{ steps.push.output.local_sha }}"
         previous_published_head_sha: "{{ steps.push.output.remote_sha_before }}"
         reviewed_head_sha: "{{ steps.review_gate_settle.output.reviewed_head_sha }}"
-        # ORB-14849: set only when the before-landing review settled; it then
+        # Set only when the before-landing review settled; it then
         # is the head to merge, and the published head after a reviewer fix.
         landing_reviewed_head_sha: "{{ steps.landing_review_gate_settle.output.reviewed_head_sha }}"
         re_review_on_conflict: true
         base: "{{ steps.sync_base.output.base }}"
         base_sync: "{{ input.base_sync }}"
 
-    # ORB-13890: review the rebased head with a fresh reviewer start from the
+    # Review the rebased head with a fresh reviewer start from the
     # same lineage, republish it under the rebase lease, then complete it.
     # Any failure here keeps the published PR and the task in review.
     # `complete_pr` may be skipped, so no `when:` reads its output:
@@ -683,10 +683,10 @@ spec:
         base_sync: "{{ input.base_sync }}"
         admission: "{{ steps.re_review_gate_admit.output }}"
 
-    # ORB-13989: a reviewer commit on the rebased head is revalidated exactly
+    # A reviewer commit on the rebased head is revalidated exactly
     # like `review_validate` before it is republished. A baseline-red failure
     # holds the task in backlog with the old published PR unchanged; the
-    # failing rebased head is not pushed. ORB-34289: every applied round runs
+    # failing rebased head is not pushed. Every applied round runs
     # it, with or without a reviewer commit, so the post-sync build check
     # gates each rewritten head a round republishes; `candidate_validate`
     # records a no-op for a head that is unchanged and not rewritten. A `when:`
@@ -737,7 +737,7 @@ spec:
         base: "{{ steps.sync_base.output.base }}"
         base_sync: "{{ input.base_sync }}"
 
-    # ORB-14332: the bounded second re-review round, the same steps over the
+    # The bounded second re-review round, the same steps over the
     # head `complete_reviewed_pr` rebased. `complete_reviewed_pr` is skipped
     # unless the first round applied, so `re_review_gate_admit_2` always runs
     # and reads its recorded checkpoint. A third conflict is
@@ -860,7 +860,7 @@ spec:
         completion: "{{ input.completion }}"
         already_landed_checkpoint: "{{ steps.commit.output }}"
 
-    # ORB-23003: landing follow-through for a delivery that ends in review
+    # Landing follow-through for a delivery that ends in review
     # with an open pull request and nothing else watching it: no merge
     # (`completion: done`) and no `--auto-fix` watcher ran above. Submitted
     # detached, so it holds no delivery slot and this run ends at once; the

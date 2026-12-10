@@ -1,4 +1,4 @@
-# Workspace logistics sequencer [ORB-10788 / ORB-10819].
+# Workspace logistics sequencer.
 #
 # Drains the workspace for a caller-supplied window instead of taking one
 # action and exiting. Each iteration re-lists the admissible work, so a task
@@ -35,10 +35,10 @@
 #   status onto the child's dispatch. A leaf that ends after the last pass
 #   (a window that expired while it ran, or every leaf of a single-tick
 #   drain) is recorded by the next reconciling read of this run, such as
-#   `orbit run show`, so a finished leaf is not left `submitted`
-#   [ORB-23198]. A terminal leaf was already explicitly not a failure of this
+#   `orbit run show`, so a finished leaf is not left `submitted`.
+#   A terminal leaf was already explicitly not a failure of this
 #   sequencer (`allow_non_success: true`).
-# - Load-failure hold [ORB-22892]: `classify_workspace_auto_tasks` also
+# - Load-failure hold: `classify_workspace_auto_tasks` also
 #   excludes a task whose own leaf of this drain ended `failed` before any
 #   activity step started. A failed leaf's run record keeps only a
 #   job-targeted diagnostic step (or none) whether it failed at load or
@@ -56,14 +56,14 @@
 #   ordinary re-admission, whatever the run record's diagnostic step and
 #   however long the leaf ran) or to a different drain.
 #
-# `--approve-proposed` [ORB-14117]
+# `--approve-proposed`
 # - Opt-in through `approve_proposed`. When no pilot of this drain is live, an
 #   iteration selects the qualifying `proposed` tasks (`no-diff-expected`, or
 #   context selectors plus an assessed complexity) and starts a detached
 #   `task_pilot_pipeline` over them under this drain's own promotion
 #   authority. A task filed while the window is open is therefore approved
 #   and shipped by this drain.
-# - The pilot never holds up admission [ORB-15381]. Its 1-3 minute run used to
+# - The pilot never holds up admission. Its 1-3 minute run used to
 #   be a blocking step ahead of admission, so every eligible backlog task and
 #   every slot freed meanwhile waited for it. Now later iterations keep
 #   admitting while it runs; the iteration that sees it finished records what
@@ -99,7 +99,7 @@
 #
 # `for_seconds` gates *starting* the next iteration. It never cancels or
 # shortens a child that has already begun. `orbit run extend` lengthens a
-# live window on this same run [ORB-15383]; once the window has expired the
+# live window on this same run; once the window has expired the
 # loop has ended, so an extension is refused then. A zero or absent window is expired
 # on its first answer, and `break_when` runs after the body, so the default is
 # exactly one tick — the behavior every pre-window caller of `orbit run auto`
@@ -129,17 +129,17 @@ spec:
     # `task_auto_pipeline` declares `max_active_runs: 0`, so it has no separate
     # active-run ceiling.
     #
-    # ORB-11253: this is the ceiling the run *starts* with, not a fixed one.
+    # This is the ceiling the run *starts* with, not a fixed one.
     # `orbit run concurrency <run_id> --set N` records a live ceiling on this
     # run's own state, and `classify_workspace_auto_tasks` prefers it on the
     # next admission pass — same run id, same deadline, same completion
     # authorization, same children. Lowering it stops new admissions until
     # enough children finish; it cancels nothing.
     #
-    # ORB-11283: `orbit run auto --stop` records `drain_admissions_stop` on
+    # `orbit run auto --stop` records `drain_admissions_stop` on
     # this same state. Classify then offers nothing and `drain_window` expires
-    # for the stop rather than the deadline. ORB-11310 makes the final check,
-    # child insert, and parent link one cross-process SQLite transaction, so a
+    # for the stop rather than the deadline. The final check, child insert,
+    # and parent link run as one cross-process SQLite transaction, so a
     # child offered before stop is either already linked or is skipped.
     # Children already submitted keep running; this is not `orbit run cancel`.
     max_active_leaf_runs: 5
@@ -148,15 +148,15 @@ spec:
     poll_sleep_seconds: 30
     # Waited when nothing is admissible at all.
     idle_sleep_seconds: 60
-    # ORB-11187: read from `input` inside the drain loop, so every iteration
+    # Read from `input` inside the drain loop, so every iteration
     # forwards it — work that entered the backlog after a windowed
     # `orbit run auto --complete` started inherits the same authorization.
     completion: review
-    # ORB-11242: opt-in, run-scoped crew restriction. Empty means unrestricted,
+    # Opt-in, run-scoped crew restriction. Empty means unrestricted,
     # which is the behavior of every caller that does not pass it. Forwarded
     # unchanged so the leaf jobs this run admits inherit the same window.
     allowed_crews: []
-    # ORB-14117: opt-in approval of qualifying proposed tasks each pass.
+    # Opt-in approval of qualifying proposed tasks each pass.
     approve_proposed: false
     # Opt-in `--auto-fix`: completion watches each PR this run opens and
     # repairs failed required checks and merge conflicts on it. Repair

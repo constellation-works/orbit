@@ -8,7 +8,6 @@
 # on warning findings (the findings `orbit task list --pilot-warnings`
 # shows). The retired `block` subject is refused with a migration message:
 # final recovery is the single decider for a blocked task.
-# Design: docs/design/automation-triggers/2_design.md (`pilot_warnings_held`).
 #
 # Selection
 # - Explicit: `orbit run job escalation_triage_pipeline --input
