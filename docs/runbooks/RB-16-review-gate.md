@@ -807,7 +807,7 @@ A host pass never overrides an open finding.
 
 Any other claim the host contradicts or cannot check, including a pass under an open finding, settles `incomplete` with a `baseline_claim_refused` escalation.
 
-A command that selects its own tests, such as `make ci-test-affected`, reports its selection and executed-test count, and the base rerun is handed the candidate's selection. A base run that tests another selection, or passes without executing a counted test, is not comparable. The claim is neither refuted nor confirmed, and the review settles `incomplete` with a `baseline_not_comparable` escalation (see the [validation summary](../development/validation-and-ci.md#validation-summary-and-base-reruns)).
+A command that selects its own tests, such as `make ci-test-affected`, reports its selection and executed-test count, and the base rerun is handed the candidate's selection. A base run that tests another selection, or passes without executing a counted test, is not comparable. The claim is neither refuted nor confirmed, and the review settles `incomplete` with a `baseline_not_comparable` escalation (see [when a base run counts](../development/validation-evidence.md#when-a-base-run-counts)).
 
 When the candidate's failures are all tests, the base replays only those (`base_replay: "failing_tests"` in `review-baseline.json`), or a full result already cached for that base is read (`cached_failure_set`).
 

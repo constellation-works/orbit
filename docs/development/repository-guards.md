@@ -1,0 +1,482 @@
+---
+type: context
+summary: "What each repository guard in make ci-guards and make ci-fast checks, how the guard runner schedules them, and how to fix what a guard reports."
+created_date: 2026-12-10
+reader: "a contributor whose repository guard failed, or who is changing a guard script"
+question: "what does each repository guard check, and how do I fix what it reports?"
+---
+
+# Repository guards
+
+This page lists the repository guards that `make ci-guards` and `make ci-fast` run, what each one checks, and how to fix what it reports. It is for a contributor whose guard failed, or who is changing a guard script.
+
+A guard is a script that checks the repository's files, not its behavior. Most run without a build. What to run before handoff is in [Validation and CI](validation-and-ci.md#run-these-before-every-handoff).
+
+**On this page**
+
+- [What make ci-guards runs](#what-make-ci-guards-runs)
+- [How make ci-fast runs the guards](#how-make-ci-fast-runs-the-guards)
+- [Rust source style](#rust-source-style)
+- [Doc links](#doc-links)
+- [Instruction word budgets](#instruction-word-budgets)
+- [Removed dashboard labels](#removed-dashboard-labels)
+- [Removed code identifiers](#removed-code-identifiers)
+- [Orphan modules and other source guards](#orphan-modules-and-other-source-guards)
+- [Unused dependencies](#unused-dependencies)
+- [Portability guards](#portability-guards)
+- [CodeQL production paths](#codeql-production-paths)
+- [Verified downloads in Linux CI](#verified-downloads-in-linux-ci)
+- [Where guard scripts live](#where-guard-scripts-live)
+
+## What make ci-guards runs
+
+`make ci-guards`, or `scripts/ci/ci-guardrails.sh --static`, runs the offline subset of the fast repository guards before candidate handoff. It includes:
+
+- unit-test admissions, the QA surface inventory and public artifact IDs;
+- test shell waits and test child runners;
+- dependency direction, including its shared clean fixture layout;
+- self-test registration and orphan modules;
+- vendored standards integrity (`docs/standards/check.sh`);
+- doc links and indexes, instruction word budgets and the skill mirror check;
+- the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`).
+
+The command uses the same bounded pool as `make ci-fast`. It names failing guards, returns a nonzero status on failure, and prints per-guard and total wall times.
+
+### What it needs, and what it leaves out
+
+It needs Python 3.11 or later, PyYAML, ripgrep and an installed Cargo toolchain ([Python setup](validation-and-ci.md#set-up-python-for-the-guards)). The Claude Code Markdown link cases also run offline, under Node 22.18 or later.
+
+Cargo is used only for metadata, with `CARGO_NET_OFFLINE=true`. No compilation, formatting, Rust tests or network requests run. The QA inventory uses `--check --static`, to omit its fixture self-tests and explicitly request offline metadata.
+
+The networked workflow action-pin check, the Node UI behavior tests, scratch plugin installation and all fixture self-tests stay in `make ci-fast` and full CI.
+
+### Body history in a shallow checkout
+
+The body-history check validates intact saved source fixtures for revisions missing from shallow Git history. It recomputes the revisions available locally.
+
+Substituted fixtures cannot reproduce the original digest. So shallow checks compare their record, fixture and marker against a committed integration ref, or against HEAD without one. Removing such a record, fixture or marker also fails.
+
+A mismatch reports the historical revision to fetch. This comparison does not independently verify the baseline itself; full history is needed for that.
+
+## How make ci-fast runs the guards
+
+`make ci-fast` runs independent repository script checks through a background pool. The pool's width is the build budget's Cargo job count, from `scripts/build-budget.py --cargo-jobs`. That is `ORBIT_CARGO_JOBS`, then `CARGO_BUILD_JOBS`, then the `cargo-jobs` file, and 4 by default. So guard fan-out never exceeds the budget Cargo receives.
+
+The pool admits a new guard whenever any running member finishes. A slow early guard therefore does not keep the slots of guards that have already exited. At most that many guards run at once.
+
+### What it prints
+
+Each script's output is captured separately and printed in launch order, with per-script wall times. Every failing script is named before the first failure's exit code is returned.
+
+The MSRV compile check is timed on its own, separate from those scripts. Make prints `ci-fast: MSRV check <seconds> s` for `cargo +<MSRV> check --workspace --locked`. Each guardrail keeps its own `ci-guardrails: <name> <seconds> s` line.
+
+### Which changes run the fixture self-tests
+
+Fixture self-tests run only when one of their inputs changes:
+
+- `scripts/`, `.github/`, `Makefile`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml` and `clippy.toml`;
+- the root Cargo manifest and lockfile, and `.config/nextest.toml`;
+- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
+- `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
+- `docs/agents/records/qa/path-leases-listener-sudo.md` and `docs/standards/`;
+- `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
+- `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
+- `server.json`, the QA npm fixture's input;
+- `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, the adapter self-test's input.
+
+Selection uses the same `CI_TEST_BASE` override and merge-base fallback as affected tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base or the diff, every self-test runs.
+
+The QA sweep inventory check still runs for crates-only changes, because it reads live CLI, MCP and web surfaces. Full `make ci` always runs all self-tests.
+
+#### A change to the removed-labels allowlist alone
+
+A pull request may change only `scripts/docs/removed-dashboard-labels-allowlist.json` among the self-test inputs. Then the core guardrails (`--guards-core`) run its live guard and the `test-ci-fast-guards.py` fixture suite that owns its cases, not every fixture suite.
+
+Other changed self-test inputs still select all suites. In `make ci-fast` and full `make ci` the allowlist selects all suites too. QA and full push selection are unchanged.
+
+### Self-tests that run alone
+
+Some self-tests assert wall-clock time or timeouts, measure build-budget admission, or drive a real Cargo target. They run one at a time, at normal priority, in a separate exclusive lane:
+
+- `test-build-budget.sh`, `test-ci-await-jobs.py`, `test-ci-fast-guards.py` and `test-rust-source-order.py`;
+- `test-ci-workspace-cache.py`, `test-installer-security.sh`, `test-ci-test-affected.py` and `test-ci-lint-affected.py`;
+- `test-codeql-rust-local.py`, `test-compiler-cache.sh` and `test-compiler-cache-namespaces.sh`.
+
+The lane starts after formatting, beside the pool. Every other guard and self-test shares the pool.
+
+`test-ci-download-verified.py` spends nearly all of its wall time in fixed slow-child and hang delays. So it starts beside the pool, outside its window, and is reaped after the pool drains. Its helper deadlines run on an injected clock.
+
+### Priority, and the overlap with the test build
+
+Each pool guard starts in Linux's idle scheduling class. In full mode, so does the workflow test build. Where idle scheduling is unavailable, the guard is launched directly with `nice -n 19`.
+
+Priority changes apply to the launching command itself, so macOS workers need no permission to renice a parent process. Nice scheduling lowers competition for CPU. Linux's idle class uses only CPU time the exclusive suites leave idle.
+
+In full mode the pool and the exclusive lane overlap the workflow test build. Both join before the workspace tests start, the pool first. So no guard shares the host with the tests' elapsed-time and timeout assertions, and a pool failure stays the job's exit status. Nothing in the pool depends on that build or takes the Cargo build lock.
+
+### Hang ceilings
+
+A fixture step is killed after 120 s without output. Each output refreshes that inactivity window. An independent 300 s absolute ceiling also kills a step that keeps writing. Neither deadline is approached by a correct fixture run.
+
+Separately, pooled workflow and fixture self-tests share a 120 s hang ceiling, `HANG_CEILING_SECONDS` in `scripts/ci/self_test_hang.py`. A step that exits is not failed for wall time. A step still running at the ceiling is killed, and the failure names the step or command.
+
+The removed 10 s and 20 s caps failed correct release and PR-state steps when idle scheduling stretched wall time. Timeouts that are the subject of a test stay as they are. These include the exclusive-lane suites and the QA sweep's supervision cases.
+
+### Process groups in the hang guard
+
+The pooled hang guard and the verified-download fixture reserve each command's process group. They do it with a separate owned child, blocked on a stdin pipe. Polling or communicating with an exited command may reap it. The anchor stays unreaped through the final group signal; then both owned children are reaped and their pipes closed.
+
+Cleanup also runs after successful commands and startup failures. This uses Python 3.11's `process_group`, without `preexec_fn`, so threaded fixtures can use it. Descendants that intentionally leave the group need their own identity-bound guard.
+
+The public runner regressions in `test-pr-state-workflows.py` and `test-ci-download-verified.py` share an intercepted process model, in `scripts/ci/self_test_hang_regression.py`. Reaping immediately permits a replacement group, and every signal must still have an owned reservation.
+
+They cover exited leaders and escaped pipe holders, without PID churn or synthetic load. The real descendant-cleanup fixtures remain enabled.
+
+### Guard fixtures
+
+The guard fixtures keep full runner success and failure checks for shell-wait routing. They then exercise the remaining syntax and exception rows directly through the checker executable.
+
+Action-pin fixtures record interleaved curl attempts and exact sleep requests, instead of waiting for simulated network retries. The production guard still performs its normal backoff.
+
+## Rust source style
+
+`scripts/rust-style/check-source-style-diff.py` checks the Rust source style of STD-12, the language and source style standard. It runs in `ci-guardrails.sh`.
+
+| Finding | When it fails |
+|---|---|
+| R12, R16, R26 and R27 | Every finding in the current checkout |
+| R1, R13, R19, R21 and R22 | A new finding against the merge base: `CI_TEST_BASE`, else `origin/agent-main` |
+
+Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-style/check-source-style-diff.py`.
+
+Existing findings for the diff-gated rules are recorded debt in [the architecture decisions](../design/architecture-restructure/4_decisions.md#shared-source-style-checker-gates-new-findings).
+
+### How it compares with the base
+
+Rename detection includes untracked, non-ignored files, using isolated Git storage. It leaves the real index and object store unchanged. Existing split-index sidecars keep their names and contents, though Git may refresh a referenced sidecar's mtime.
+
+The comparator matches findings by file, rule, message and line text. It matches the R12 module-documentation boundary finding by file, rule and message alone, even when the first item changes. But whole-tree enforcement fails for that finding even when the merge base records it.
+
+### What each whole-tree rule asks
+
+| Rule | Finding | Fix |
+|---|---|---|
+| R12 | A tight run of items with no blank line between them | `--fix` inserts the blank line |
+| R16 | A `use` brace group holding `::` | Split it into one `use` per module |
+| R26 | A path containing `super::super` | `fix-super-super.py` rewrites it to a `crate::` path |
+| R27 | A `use` run out of group order, or split by a blank line | `--fix` on the file regroups it |
+
+R12 reads each inline module's items as top-level items. It also reads every member of an `impl`: associated consts and types, as well as methods. So a tight `const` run in either is a finding. A `const` in a function body is not read.
+
+### Fix findings with --fix
+
+`python3 scripts/rust-style/check-source-style.py --fix <file.rs or directory>...` regroups each file's use block into the R27 groups. It inserts each missing R12 blank line. A block it leaves unchanged still gets the blank line R12 requires above it.
+
+Use blocks and `mod x;` blocks with an unsafe boundary are left whole instead.
+
+A directory stands for the `.rs` files beneath it that the checker reads: tracked or new, not ignored, and not under `target/`. A path that is neither a file nor a directory exits 2 before any file is rewritten.
+
+#### Rows --fix leaves for you
+
+`--fix` leaves a row unchanged in two cases:
+
+- the row that needs the blank line starts inside a multiline block comment opened on an earlier line;
+- it sits below a line ending in a trailing outer doc comment.
+
+It then prints `R12: not fixed` on stderr and still exits 0. The finding remains and the whole-tree gate reports it, so fix that row by hand.
+
+### Close up a run of mod declarations
+
+`--mod-block` also closes the blank lines inside a run of `mod x;` declarations, which R12 (STD-12@11) fails. Consecutive `mod x;` declarations form one block with no blank line inside it. An inline `mod x { … }` is an item that ends the run.
+
+R20's test modules, `#[cfg(test)] mod x;`, may follow the block after one blank line, and are then not part of it. A blank line between two of them is still a finding.
+
+A tight run is sorted test modules first. So in a file that ends in `mod x;` declarations, `--mod-block` leaves a test module that rustfmt would sort before the others after that blank line.
+
+### Rewrite super::super paths
+
+`python3 scripts/rust-style/fix-super-super.py [--dry-run] [<file.rs or directory>...]` rewrites each R26 `super::super…` path. It writes the `crate::…` path of the file's module, resolved from the crate's `mod` tree, including `#[path]` and inline modules.
+
+It names and skips a chain in any of these, and exits 1 if it skipped any:
+
+- a `macro_rules!` body;
+- a file reached under two module paths, or from no crate root;
+- a chain opening a `super::{super::…}` group.
+
+An operand is absolute or relative to the current directory, and selects the same files either way. One outside the repository, or neither a Rust source nor a directory, exits 2 before any file is rewritten.
+
+Run `--fix` and `cargo fmt` after it. Shorten by hand any macro-argument line the rewrite pushes past 100 characters, since rustfmt does not reflow it.
+
+## Doc links
+
+[check-doc-links.py](../../scripts/docs/check-doc-links.py) checks tracked and non-ignored untracked Markdown for missing relative links, heading anchors and backticked source paths. Run `python3 scripts/docs/check-doc-links.py`. Its fixtures are in `python3 scripts/ci/test-ci-fast-guards.py`.
+
+- Relative links must resolve inside the worktree.
+- Linked files and backticked source files must be tracked, or non-ignored untracked files present in the worktree.
+- Website links resolve through Starlight routes.
+- A `/`-rooted link in `website/src/content/docs/` must reach a content page, with its heading anchor checked, a `website/src/pages/` route or a `website/public/` file. A `_redirects` entry alone is never enough.
+- Code blocks are ignored.
+- Its exclusions are listed in the script: historical decisions, RCAs, templates, the changelog and fixture prose.
+
+## Instruction word budgets
+
+[check-instruction-size.py](../../scripts/assets/check-instruction-size.py) runs in `make ci-guards`. It bounds the words in each activity's `spec.instruction`, in `crates/orbit-core/assets/activities/*.yaml`. It also bounds each non-retired auto-task body, its description plus acceptance criteria, in `crates/orbit-core/assets/auto_tasks/*.yaml`. A word is a whitespace-separated token.
+
+Each file's limit is in [instruction-size-budget.json](../../scripts/assets/instruction-size-budget.json). A file without an entry takes the budget's `default`, 3000 words. The limits start at the measured size plus 5%. A failure names the file, its count and its limit.
+
+### Raise or drop a limit
+
+Raising a limit is an edit to that entry in the same change, so growth shows in review. Lowering one is encouraged.
+
+A budget entry for a file that is no longer measured fails, so a removed or retired template drops its entry. Retired templates are read from `RETIRED_AUTO_TASK_FILES` in [retired.rs](../../crates/orbit-core/src/app/auto_task/retired.rs). Self-test: `python3 scripts/assets/test-check-instruction-size.py`.
+
+## Removed dashboard labels
+
+[check-removed-dashboard-labels.py](../../scripts/docs/check-removed-dashboard-labels.py) fails when a dashboard label the delivery diff removes from `crates/orbit-web/assets/dashboard/` is still quoted in any of these:
+
+- the user-interface design docs;
+- `docs/agents/dashboard-map.md`;
+- the website or the shipped skills.
+
+It reads removed, added and remaining labels by one rule. So a label the dashboard still renders elsewhere is not a removal, and one left only in a comment, a class list or a property name is.
+
+Legitimate keeps go in `scripts/docs/removed-dashboard-labels-allowlist.json`. Its fixtures are in `python3 scripts/ci/test-ci-fast-guards.py RemovedDashboardLabelTests`.
+
+### Which diff it reads
+
+It compares the delivery diff from the merge base of HEAD and that guard's base. So labels the base branch added after a pull request's branch point never count as removed by it.
+
+A checkout that holds no merge base with `CI_TEST_BASE` fails with an insufficient-history report, instead of comparing from the base tip. A shallow clone without the common ancestor is one.
+
+## Removed code identifiers
+
+[check-removed-code-identifiers.py](../../scripts/docs/check-removed-code-identifiers.py) fails when a live document names a removed identifier as an inline backticked token. Legitimate keeps go in `scripts/docs/removed-code-identifiers-allowlist.json`, with a reason. Its fixtures are in `python3 scripts/ci/test-ci-fast-guards.py RemovedCodeIdentifierTests`.
+
+It compares the delivery diff the same way as the removed-labels guard: from the merge base of HEAD and its base. A checkout with no merge base with `CI_TEST_BASE` fails with an insufficient-history report.
+
+### What counts as removed
+
+It takes the names the diff deletes, drops any the diff re-adds or the tree still defines, and checks the rest:
+
+- the Rust `const`, `static`, `fn`, `struct`, `enum`, `trait` and `type` names;
+- the `pub use` re-export paths;
+- the CSS class selectors (`.name`).
+
+A Rust item or `pub use` inside a comment or quoted Rust literal is not a definition or re-export, whether the diff adds or deletes it. Items and re-exports are judged from the whole file, not the changed lines.
+
+A class counts wherever a selector names it, so removing the last `.retired` from `.active.retired` is a removal. Class-shaped text in a CSS comment, a quoted string, a `url(...)` or a declaration value is not a class.
+
+### Which documents are live
+
+Live documents are:
+
+- `docs/`, except `docs/design/*/4_decisions.md`, `docs/agents/records/rca/` and `docs/standards/`;
+- `website/src/content` and the shipped skills;
+- `ARCHITECTURE.md`, and the per-crate `AGENTS.md` and `CLAUDE.md` files.
+
+## Orphan modules and other source guards
+
+Repository source guards reuse work only within one invocation. Each later invocation reads the current files again. No persisted source cache, reduced guard selection or wider concurrency is involved.
+
+The CLI import guard reads each source once, with the same comment and string masking and per-crate diagnostics. The unused-dependency guard collects reference names once per file, and combines them only within the original normal, dev or build scope.
+
+### What the orphan-module guard scans
+
+The orphan-module guard enumerates the same production and sibling-test trees, and masks each source once for lexical module declarations.
+
+Its scan includes hidden, ignored and symlinked source files. This matches the physical tree checked for orphans, so ignore rules cannot hide module owners. Symlinked `lib.rs` and `main.rs` entrypoints are discovered directly. That includes roots that share a physical source but own different logical directories.
+
+Traversal starts only at conventional Cargo entrypoints: `src/lib.rs`, `src/main.rs`, and binaries under `src/bin/`. Directory `mod.rs` files, sibling `tests/mod.rs` included, must themselves be reachable. A disconnected owner cannot register its children.
+
+It accepts declarations regardless of cfg, rather than evaluating build configurations, and does not expand macros.
+
+### Path attributes it understands
+
+It resolves ordinary declarations and direct `#[path = "..."]` literals. Between attribute tokens it accepts whitespace and Rust comments, including between `#` and `[`, as in `# /* comment */ [path = "other.rs"]`. It also accepts trailing line comments and nested block comments.
+
+In the path literal it accepts ordinary Rust escapes: quote, backslash, ASCII `\xNN`, Unicode `\u{...}`, control characters and line continuations. It also accepts raw `r"..."` and hash-delimited `r#"..."#` strings, with matching hash counts.
+
+The scan masks comments and literals to find declarations. It then masks only comments within each attribute, to keep the attribute's actual path literal.
+
+### How it resolves a module's directory
+
+It uses [Rust's enclosing module directory rules](https://doc.rust-lang.org/reference/items/modules.html#the-path-attribute):
+
+- explicit paths outside inline modules start at the source directory;
+- ordinary declarations and inline modules add their directory components and, for ordinarily loaded file modules, the source stem;
+- a file loaded through an explicit path owns its containing directory for ordinary children and inline descendants.
+
+The guard follows declarations to carry that ownership into each child. An inline module's own path attribute replaces its default directory.
+
+An external module's explicit path replaces its ordinary destination. `#[path="other.rs"] mod lost;` registers only `other.rs`, leaving a sibling `lost.rs` orphaned.
+
+It tracks nested braces and compares actual destination files, including `.` and `..` components. An unrelated file with the same basename cannot register a production module or sibling test.
+
+### Symlinks
+
+Symlinked source files keep their logical owner directory and filename for child resolution. Canonical file identity is used for registration and source caching.
+
+Indexing distinguishes each source-directory and child-directory context for a physical owner. Canonical source directories make growing directory-symlink spellings converge on contexts already indexed. Finite nested reuse of the same physical file is not rejected.
+
+Directory discovery does not follow symlinks. Declared file destinations may resolve through them.
+
+### Its fixtures
+
+The disposable command fixtures are in `python3 scripts/ci/test-ci-fast-guards.py OrphanModuleTests`. They compile miniature crates with `rustc --test` and enumerate their tests. They verify ordinary, raw-string, redirected, inline and nested path registration, while keeping same-name and same-basename orphan files rejected.
+
+Several regressions also execute the registered tests: escaped or spaced attributes, separated hash and bracket openings included; trailing-comment attributes; symlink owners; and symlinked crate roots. They keep genuine orphan controls, and check that a growing symlink cycle terminates.
+
+## Unused dependencies
+
+[check-unused-dependencies.py](../../scripts/architecture/check-unused-dependencies.py) fails on any of these:
+
+- a manifest dependency its sources never use;
+- a normal dependency that only test targets use;
+- a `[workspace.dependencies]` entry no member declares.
+
+Keep a feature-only dependency in its `FEATURE_ONLY` allowlist, with a reason. Self-test: `python3 scripts/architecture/test-check-unused-dependencies.py`.
+
+## Portability guards
+
+Three lexical guards stand in for compiling on another platform.
+
+| Guard | Runs in | Fails on |
+|---|---|---|
+| [check-linux-gated-test-items.py](../../scripts/portability/check-linux-gated-test-items.py) | `make ci-guards` | A test item left ungated while every use is compiled out on macOS |
+| [check-openpty-portability.py](../../scripts/portability/check-openpty-portability.py) | `make ci-guards` | An immutable fourth or fifth `libc::openpty` argument reachable on macOS |
+| [check-windows-portability.py](../../scripts/portability/check-windows-portability.py) | `make ci-guards` and `make ci-fast` | A Unix std API reachable on Windows, test helpers included |
+
+### Test items gated to Linux
+
+`check-linux-gated-test-items.py` runs in the static guard list, beside `check-windows-portability.py`. It checks an import, a test helper `fn`, `const` or `static`, or a fixture `mod`, in a Rust test file or a `#[cfg(test)]` module.
+
+It fails when the item is left ungated while every use site is compiled out on macOS, typically by `#[cfg(target_os = "linux")]`. Such an item turns native macOS Clippy red under `-D warnings`, with `unused import` or `never used`.
+
+It reuses the Windows guard's cfg evaluation and module edges for a macOS target. It scans `crates/` and `desktop/`, and names the file, line and item of each failure.
+
+#### What it skips
+
+It is lexical. It matches use sites by name within the item's block and the modules declared or `include!`d in it. It skips:
+
+- `pub` items;
+- UpperCamel imports, since a trait import is also used implicitly through method calls;
+- items under `allow(dead_code)` or `allow(unused_imports)`. A `cfg_attr` allowance counts only where its condition may hold on macOS.
+
+It does not reach dead code behind macros. Self-test: `python3 scripts/portability/test-linux-gated-test-items.py`.
+
+### openpty arguments on macOS
+
+`check-openpty-portability.py` rejects recognizable immutable fourth or fifth `libc::openpty` arguments in Rust code reachable on macOS. It shares the Windows guard's tokenizer, cfg evaluation and module reachability. It ignores comments and literals, and reports the argument and file:line.
+
+This lexical check does not resolve aliased calls, function pointers, macro-generated calls, pointer locals, turbofish `null::<T>()` or other unknown pointer expressions. Native compilation remains necessary.
+
+Self-test: `python3 scripts/portability/test-openpty-portability.py`. The existing guard self-test route also selects it when script inputs change.
+
+### Unix APIs on Windows
+
+`check-windows-portability.py` rejects recognizable Unix std APIs reachable on Windows, test helpers included. It checks Rust files under `crates/`.
+
+No CI job compiles for Windows, and native Windows is unsupported, so this lexical check is the only Windows guard. It runs on every worker without installing a Windows target or linker, and needs no path allowlist. Self-test: `python3 scripts/portability/test-windows-portability.py`.
+
+#### What it looks for
+
+It scans for:
+
+- Unix std paths and grouped imports (`std::os::{unix,linux,macos,fd}`);
+- distinctive extension calls, such as `from_mode`, `pre_exec` and `ino`;
+- qualified permission and metadata trait calls, and `permissions().mode()`.
+
+It ignores comments and literals. It does not expand macros or infer receiver types. So ambiguous application methods, such as `mode`, `set_mode` and `blocks`, are checked only in recognizable std forms.
+
+#### Which code it treats as reachable
+
+It accepts enclosing item, module or file gates that exclude Windows. It evaluates `unix`, `windows`, `target_os`, `target_family`, `all`, `any` and `not`, and conditional `cfg_attr`. Unknown features and test flags remain potentially enabled. `cfg!(unix)` does not remove code from compilation.
+
+It follows external and inline module declarations, `#[path]` included. Ordinary and raw string literals, `r"..."` and `r#"..."#`, both count as path attributes. An inline module's `#[path]` replaces that module's directory for its children, as an external `#[path]` replaces the file.
+
+Ordinary file modules resolve children under their stem directory. `mod.rs`, Cargo roots and files loaded through `#[path]` resolve children beside the file.
+
+The shared scanner tracks these loading contexts separately, inline descendants included. So excluding one context does not activate its children through another, while independent Cargo targets remain checked.
+
+## CodeQL production paths
+
+[check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) runs in `make ci-fast`. It rejects Rust source names matched by the `paths-ignore` of `.github/codeql/codeql-config.yml`, and reports the file and pattern. It checks tracked and non-ignored untracked sources.
+
+The behavioral fixtures run in [test-codeql-production-paths.py](../../scripts/codeql/test-codeql-production-paths.py).
+
+### Which matches are allowed
+
+A source is exempt as a Cargo test target only when it is under `tests/`, `examples/` or `benches/`, directly beneath a directory containing `Cargo.toml`. A directory with one of those names elsewhere, such as `src/tests/`, is not exempt by name alone.
+
+Other matches need a test-only proof for every declaration that leads to the source. A direct `#[cfg(test)]` or `#[cfg(feature = "test-support")]` gate qualifies. The latter is the existing feature for helpers enabled from dev-dependencies.
+
+#### Composite gates
+
+The checker also recognizes composite gates:
+
+- `all(...)` when at least one condition requires tests;
+- `any(...)` only when every alternative requires tests.
+
+These rules apply recursively to nested gates. Declarations inside a test-only module inherit its proof.
+
+Unsupported gates and unrecognized module layouts fail closed. In those cases, use a filename that CodeQL includes.
+
+## Verified downloads in Linux CI
+
+Linux CI installs nextest, cargo-deny, uv and ripgrep through [ci-download-verified.sh](../../scripts/ci/ci-download-verified.sh):
+
+```bash
+scripts/ci/ci-download-verified.sh HTTPS_URL SHA256 NEW_FILE
+```
+
+Public helper and workflow installer fixtures run in the existing guardrails, through [test-ci-download-verified.py](../../scripts/ci/test-ci-download-verified.py).
+
+### Retries and the deadline
+
+Each invocation retries transient responses until one monotonic deadline is spent. There is no fixed attempt count. The default and maximum budget is 60 seconds, and `--budget-seconds` may lower it.
+
+The deadline covers every GET attempt, digest verification, and the backoff between attempts. The backoff grows one second after each failed attempt, capped at five seconds. A retry starts only when the remaining budget exceeds its backoff. If the budget runs out after transient responses, the last line reports `class=transient`.
+
+Only these can retry: curl DNS, connection and timeout exits (6, 7, 28), and HTTP 429, 500, 502, 503 and 504 with curl exit 22. TLS, authentication, partial transfers, unknown outcomes and digest mismatches fail closed.
+
+### What it publishes
+
+HTTPS-only redirects and normal certificate checks remain enabled. Curl configuration files and internal retries are disabled.
+
+Each attempt uses fresh bytes, and only a matching digest publishes the new destination. Existing destinations, including those created during publication, are refused without replacement.
+
+A warm-cache hit copies the cache entry into private destination-local scratch, verifies that copy and publishes it without replacement. So the destination holds the verified bytes, whatever happens to the cache path meanwhile.
+
+Installer traps remove scratch archives on success or failure, and archive and version checks never retry.
+
+### In the job log
+
+Attempt diagnostics and total elapsed time remain in the Check job log. All setup attempts, backoff, failures and post actions count toward the complete job's 400-second budget.
+
+### Its fixtures
+
+Offline fixtures inject file and symlink publication races on warm and cold paths. They exercise the cross-filesystem cache fallback, and check QA workspace and artifact readback against the real built-in validators.
+
+The short-deadline fixtures publish completed receipts by atomic replacement, and signal readiness through an inherited pipe.
+
+#### The virtual clock
+
+The self-test points `ORBIT_CI_DOWNLOAD_FAKE_CLOCK` at a file holding a decimal second count. The helper sleeps by advancing that clock exactly. A stalled transport waits until the helper arms the attempt deadline, then crosses it, so the same watchdog kills and reaps the child.
+
+Budgets stay 0.3 s and 1.4 s, and host scheduling cannot move the outcome. The fixtures assert exact receipt counts, the remaining second-attempt budget, an unsuccessful exit, destination absence, scratch cleanup and child reaping.
+
+Cancellation barriers reproduce interrupted in-place receipts and transport startup, without synthetic host load.
+
+Backoff in the transient-table, checksum and budget-exhaustion cases also runs on that virtual clock. Each case records its delays instead of sleeping them. The transient-table and checksum cases record one second. The exhaustion case records 1, 2, 3 and 4 seconds, before its next five-second delay exceeds the remaining budget.
+
+#### Cases on the real clock
+
+The real-TLS boundary case and the remaining download and installer cases leave the variable unset. They use `time.monotonic`, with the helper's real `subprocess` timeout. So the real-TLS recovery case keeps its one-second backoff as a real sleep.
+
+The self-test puts no short wall-clock cap on those commands. A child that exits, or keeps writing, is not failed for host speed. A child that produces no progress is killed at a hang ceiling no correct local run approaches, with a diagnostic that names the hung step.
+
+## Where guard scripts live
+
+Repository maintenance scripts live under `scripts/<subject>/`, one folder per subject, with each self-test beside the script it tests.
+
+Keep supported entrypoints at their documented paths, such as the root `install.sh`. Keep component-local scripts with their component, such as `website/scripts/`.

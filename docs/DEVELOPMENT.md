@@ -37,7 +37,7 @@ The required pull-request checks (`Check / Clippy / Test` and `Test shard 1/3`, 
 
 ## Reference pages
 
-See [Development reference](development/README.md) for the full list of development reference pages by subject, and for how job runs record build provenance.
+See [Development reference](development/README.md) for the full list of development reference pages by subject, including the validation guides, and for how job runs record build provenance.
 
 ## Moved sections
 

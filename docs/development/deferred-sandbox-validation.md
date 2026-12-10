@@ -20,7 +20,7 @@ Before you attempt or claim the handoff, follow the full [Sanctioned sandbox def
 
 ## Hand it off
 
-1. Run the gate with a [validation summary](validation-and-ci.md#validation-summary-and-base-reruns) in your scratch directory and the base pinned:
+1. Run the gate with a [validation summary](validation-evidence.md#report-a-selection-the-validation-summary) in your scratch directory and the base pinned:
 
    ```sh
    ORBIT_VALIDATION_SUMMARY="$PWD/.orbit/tmp/gate-summary.json" make ci-test-affected CI_TEST_BASE=<base_sha>
