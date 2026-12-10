@@ -780,6 +780,28 @@
   },
   {
     "surface": "tool",
+    "operation": "github.pr.state",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "github.ref.checks",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
     "operation": "github.run.list",
     "required_any": [],
     "verdicts": {
@@ -803,6 +825,17 @@
   {
     "surface": "tool",
     "operation": "github.run.view",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "github.tag.list",
     "required_any": [],
     "verdicts": {
       "operator_terminal": "allow",

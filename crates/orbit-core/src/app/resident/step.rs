@@ -728,8 +728,9 @@ fn resident_brief(
         .copied()
         .filter(|checkpoint| !synthesized.contains(checkpoint.cycle.as_str()))
         .collect();
-    let standing_warns =
-        super::standing_warn::StandingWarns(rt).brief_entries(&observed, in_scope_notices)?;
+    let warns = super::standing_warn::StandingWarns(rt);
+    let standing_warns = warns.brief_entries(&observed, in_scope_notices)?;
+    let open_warns = warns.open_entries(task_id, in_scope_notices)?;
     let mut brief = json!({
         "task_id": task_id,
         "cycle_count": 1,
@@ -764,6 +765,7 @@ fn resident_brief(
         "notices_total": quoted_notices.total,
         "notices_omitted": quoted_notices.omitted,
         "standing_warns": standing_warns,
+        "open_warns": open_warns,
         "recovery_of": grant.recovery_of,
         "recovered_actions": recovered,
     });

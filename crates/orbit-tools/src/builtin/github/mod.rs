@@ -7,9 +7,12 @@ mod log_cache;
 pub mod logs;
 mod nextest_regions;
 pub mod pr_list;
+pub mod pr_state;
+pub mod ref_check;
 pub mod repo;
 pub mod run;
 mod streaming;
+pub mod tag_list;
 pub mod task_prs;
 pub(crate) mod throttle;
 

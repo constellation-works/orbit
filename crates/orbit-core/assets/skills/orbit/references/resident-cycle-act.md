@@ -48,7 +48,11 @@ authority and hands you:
   expired ones, at most 20, each body cut to 600 characters
   (`body_truncated` marks a cut). `notices_total` counts every scoped row;
   `notices_omitted` counts the rows outside the quote, which carry no id
-  here (see below), and
+  here (see below),
+- `open_warns`: every warn this mandate posted that is still open, with its
+  key, title and evidence; a `task` evidence also carries that task's
+  current `task_status` (see [Re-check each open
+  warn](resident-cycle-checkpoint.md#re-check-each-open-warn)), and
 - — for a recovery cycle — the
   dead cycle's ledger rows.
 
@@ -74,11 +78,29 @@ refresh, delivery and claim recovery and plugin upgrade are refused. Notices nar
 ### 1. Check
 
 Re-read the mandate, the frozen authority and the watched tasks' current
-state. Work only in the covered workspaces. If the authority is unreadable,
+state, and the condition behind each of your open warns. Work only in the
+covered workspaces. If the authority is unreadable,
 the cycle runs observe-only: do no right-gated work, record
 `authority_unavailable` in the checkpoint, and stop. Compare the wake facts
 against the last checkpoint instead of assuming the wake reason says what
 changed.
+
+Read GitHub only through Orbit's read-only `github.*` tools
+([details](tool-surface-registry.md#github-tag-pull-request-and-check-reads)). The broker runs them on the host
+with its credential, so they work although your sandbox
+masks the host's `gh` login and mounts the checkout read-only:
+
+| To learn | Call |
+|---|---|
+| Whether a tag exists, or the newest tags | `github.tag.list` (`name`, or `limit`) |
+| A pull request's state (open, closed, merged) and draft flag | `github.pr.state` (`number`) |
+| Open pull requests and their heads | `github.pr.list` |
+| Whether a branch's required checks pass on its head | `github.ref.checks` (`branch`) |
+| A CI run and its jobs | `github.run.list`, `github.run.view` |
+
+Never run `gh`, `git fetch` or `git ls-remote` in your shell instead: they fail
+there and prove nothing. A refused or failed read is unknown state, not a
+negative answer: note it and do not act on it.
 
 ### 2. Recover
 

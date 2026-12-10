@@ -38,6 +38,18 @@ fn github_tools_run_gh_without_the_parent_environment() {
     for (tool, input) in [
         ("github.auth.status", json!({})),
         ("github.pr.list", json!({"repo": "acme/orbit"})),
+        (
+            "github.pr.state",
+            json!({"repo": "acme/orbit", "number": 7}),
+        ),
+        (
+            "github.tag.list",
+            json!({"repo": "acme/orbit", "name": "v1.0.0"}),
+        ),
+        (
+            "github.ref.checks",
+            json!({"repo": "acme/orbit", "branch": "main"}),
+        ),
     ] {
         let _answer = registry.execute(tool, &context, input);
         let names = gh.last_environment_names();
@@ -51,10 +63,11 @@ fn github_tools_run_gh_without_the_parent_environment() {
             "{tool}: only the baseline and the gh allowlist reach gh"
         );
     }
+    // `github.ref.checks` reads the rollup and the rulesets: two calls.
     assert_eq!(
         gh.calls().len(),
-        2,
-        "each tool ran gh once: {:?}",
+        6,
+        "each tool ran gh once, the required-check read twice: {:?}",
         gh.calls()
     );
 }

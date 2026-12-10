@@ -5,6 +5,7 @@ Contents:
 - [Registry tool details](#registry-tool-details)
   - [GitHub run logs](#github-run-logs)
   - [GitHub auth status](#github-auth-status)
+  - [GitHub tag, pull-request and check reads](#github-tag-pull-request-and-check-reads)
   - [Resident tools](#resident-tools)
   - [Distributed drain tools](tool-surface-registry-drain.md#distributed-drain-tools)
   - [Experiment tools](#experiment-tools)
@@ -99,6 +100,20 @@ API quota record for this account: per resource (`core`, `graphql`) the limit,
 remaining count and reset time (`state: unknown` when GitHub's rate-limit
 answer could not be read), whether agent, background or delivery reads are
 currently refused, and the calls each caller class made in the current window.
+
+### GitHub tag, pull-request and check reads
+
+`github.tag.list`, `github.pr.state` and `github.ref.checks` are read-only; a
+sandboxed agent's broker runs them on the host with its credential.
+
+- `github.tag.list` with `name` answers `found` for that exact tag, never a
+  prefix match; without `name` it lists up to `limit` tags.
+- `github.pr.state` answers `state`, `draft`, head, base, `merge_state` and
+  `review_decision`.
+- `github.ref.checks` with `branch` answers each required check (branch
+  protection and rulesets) and one `outcome`: `failed`, `pending` (also while
+  one is missing), `passed` or `no_required_checks`. `required_complete:
+  false` means the rulesets were unreadable.
 
 ### Resident tools
 

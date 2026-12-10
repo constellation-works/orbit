@@ -168,6 +168,10 @@ spec:
     and `list`. If the status read is refused, note the refusal and its code
     in this cycle's notes, and do not retry it another way.
 
+    Forge reads. Read GitHub only through the host-credentialed `github.*`
+    tools (`github.tag.list`, `github.pr.state`, `github.ref.checks`); `gh`
+    and `git fetch` in your shell fail and prove nothing.
+
     Consensus. Open the records needed to judge each `open_requests` entry
     addressed to your seat, then answer it with `orbit.decision.answer`.
     Raise a decision under consensus policy with `orbit.decision` action
@@ -200,6 +204,9 @@ spec:
       this cycle lacks. Shape, key, re-post and close it as Status line and
       warns in `resident-cycle-checkpoint.md` says. A warn never carries a
       choice alone: raise the choice as an operator decision.
+    - Before restating a warn, re-read its condition (`brief.open_warns`):
+      close it when it no longer holds, re-post it when it changed. Re-check
+      each open warn in `resident-cycle-checkpoint.md` says how.
 
     End the cycle with exactly one accepted `orbit.resident.checkpoint` record:
     `{"task_id":"<brief.task_id>","record":{"kind":"resident.checkpoint",
