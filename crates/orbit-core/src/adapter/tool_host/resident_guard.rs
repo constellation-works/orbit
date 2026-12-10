@@ -134,8 +134,9 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::List | DecisionVerb::Show | DecisionVerb::Digest => Read,
             DecisionVerb::ChannelList => Read,
             DecisionVerb::Raise => Open,
-            // Core admits only a final-recovery triage request whose every
-            // answer is low risk and reversible, with its recommended answer.
+            // Core admits only a final-recovery triage request whose request
+            // and recommended answer are low risk and reversible, answered
+            // with its recommended answer.
             DecisionVerb::Answer => Gated(AnswerTriage),
             // Every other answer, reversals, channel administration and
             // apply-tool consent are the human's.
