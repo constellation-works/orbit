@@ -37,11 +37,14 @@ pub enum ResidentRight {
     AutoTask,
     /// Set one configuration key in a covered workspace, never a key on the floor.
     Config,
+    /// Complete a landed task held in review on partly met acceptance
+    /// criteria, recording the resident's acceptance of each shortfall.
+    AcceptShortfall,
 }
 
 impl ResidentRight {
     /// Every right, in contract order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Dispatch,
         Self::Promote,
         Self::Merge,
@@ -53,10 +56,11 @@ impl ResidentRight {
         Self::Jobs,
         Self::Config,
         Self::AutoTask,
+        Self::AcceptShortfall,
     ];
 
     /// Every right name, in contract order.
-    pub const ALL_NAMES: [&'static str; 11] = [
+    pub const ALL_NAMES: [&'static str; 12] = [
         "dispatch",
         "promote",
         "merge",
@@ -68,11 +72,13 @@ impl ResidentRight {
         "jobs",
         "config",
         "auto_task",
+        "accept_shortfall",
     ];
 
     /// The right names, for refusal messages.
     pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh, recover, \
-                                     promote_held, answer_triage, jobs, config or auto_task";
+                                     promote_held, answer_triage, jobs, config, auto_task or \
+                                     accept_shortfall";
 
     /// Stable right name.
     pub fn as_str(self) -> &'static str {
@@ -88,6 +94,7 @@ impl ResidentRight {
             Self::Jobs => "jobs",
             Self::Config => "config",
             Self::AutoTask => "auto_task",
+            Self::AcceptShortfall => "accept_shortfall",
         }
     }
 

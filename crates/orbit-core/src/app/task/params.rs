@@ -276,6 +276,11 @@ pub struct TaskUpdateParams {
     /// task input; only the decision answer that resumes the reviewed
     /// candidate sets it.
     pub finding_acceptance: Option<String>,
+    /// A resident's acceptance of the partly met criteria that held the task,
+    /// recorded as a `shortfall_accepted` history entry carrying this note.
+    /// Absent from public task input parsing; only the resident cycle's
+    /// locked completion audit sets it.
+    pub shortfall_acceptance: Option<String>,
     /// Allow replacing tags when the replacement list drops a system identity tag (`ci-failure:*`).
     pub allow_drop_system_tags: bool,
 }
@@ -319,9 +324,11 @@ impl TaskUpdateParams {
             upsert_artifacts,
             discard_candidate,
             finding_acceptance,
+            shortfall_acceptance,
         } = self;
         comment.is_some()
             && finding_acceptance.is_none()
+            && shortfall_acceptance.is_none()
             && review_settlement.is_none()
             && title.is_none()
             && description.is_none()

@@ -99,8 +99,8 @@ busy queue makes the floor the interval.
 ## Relay grants verbatim
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config` and
-`auto_task`. Grant `jobs` to let the resident invoke catalog jobs and cancel
+`refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`,
+`auto_task` and `accept_shortfall`. Grant `jobs` to let the resident invoke catalog jobs and cancel
 runs in covered workspaces. Grant `config` to let it set one configuration key
 in a covered workspace, held for leader approval and never a key on the
 consensus floor.
@@ -114,7 +114,10 @@ call before it reaches the broker.
 Grant `promote_held` to let a mandate approve eligible `no-auto-approve`
 proposals with a current clean pilot. Grant `answer_triage` to let it answer a
 final-recovery triage request with its recommended answer when every answer is
-low risk and reversible and none needs a human action. Anything else — releases,
+low risk and reversible and none needs a human action.
+
+Grant `accept_shortfall` to let it complete a landed task held in review on
+partly met criteria, recording a reason and a follow-up for each. Anything else — releases,
 tags, publishing, host changes, config edits, secrets — is not grantable to a
 resident.
 

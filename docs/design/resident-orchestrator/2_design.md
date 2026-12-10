@@ -2,7 +2,7 @@
 title: Resident Orchestrator — Design
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-12-04
+updated_date: 2026-12-10
 last_validated: 2026-12-04
 status: Draft
 feature: resident-orchestrator
@@ -99,7 +99,9 @@ not the prompt.
   pilot), `answer_triage` (answer a final-recovery block-triage request with its low-risk,
   reversible recommended answer), `jobs` (invoke a directly runnable catalog job or cancel a run
   in a covered workspace), `config` (set one non-floor configuration key in a covered workspace)
-  and `auto_task` (create or update an auto-task definition in a covered workspace). Task-pilot assessment
+  `auto_task` (create or update an auto-task definition in a covered workspace) and
+  `accept_shortfall` (complete a landed task held in review on partly met criteria, recording a
+  reason and a follow-up for each [ORB-34717]). Task-pilot assessment
   is a separate gate: it can assess
   eligible `proposed` or `backlog` tasks. Reading (including `orbit.attention` runtime attention
   for covered workspaces [ORB-25254]), commenting, filing `proposed` tasks, filing
@@ -999,5 +1001,6 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
 - [ORB-26833] — let resident cycles update friction records in covered workspaces without a right and without `rehome_to`
 - [ORB-27590] — stamped `orbit.workflow` and `orbit.task.recover` in the cycle's nested MCP toolset when holding delivery rights
 - [ORB-27591] — excluded the resident's mandatory status-line notice key from the `max_open_per_resident` warning cap
+- [ORB-34717] — added the `accept_shortfall` right to complete a landed task held on partly met criteria
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

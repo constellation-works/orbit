@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, glossary]
 related_features: [resident-orchestrator]
 related_artifacts: [ORB-21229]
-last_updated: 2026-11-27
+last_updated: 2026-12-10
 ---
 
 # Resident Orchestrator — Glossary
@@ -21,7 +21,7 @@ where they are used.
 | Term | Meaning |
 |---|---|
 | Action key | `resident:<mandate>:<cycle>:<n>`, attached to every mutating action so a recovery cycle never repeats one ([2_design.md §5](../2_design.md#5-the-cycle)) |
-| Authority | The rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) and covered workspaces a mandate grants. The human widens it. [Mandate and authority](../specs/mandate-and-authority.md) |
+| Authority | The rights (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall`) and covered workspaces a mandate grants. The human widens it. [Mandate and authority](../specs/mandate-and-authority.md) |
 | Cadence floor | Minimum interval between cycle starts for one mandate ([2_design.md §4.3](../2_design.md#43-cadence-floor)) |
 | Checkpoint | The `resident.checkpoint` comment a cycle leaves; the resident's memory ([checkpoint-contract](../specs/checkpoint-contract.md)) |
 | Cycle | One run of `resident_cycle_pipeline`: observe, one agent loop, finalize ([2_design.md §5](../2_design.md#5-the-cycle)) |

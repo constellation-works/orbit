@@ -6,7 +6,9 @@
 //! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
 //! delivery or recovers an expired claim with no live run, `answer_triage`
 //! answers a qualifying final-recovery triage request, and `jobs` invokes
-//! catalog jobs or cancels runs, and `config` sets one configuration key. Filing a `proposed` task,
+//! catalog jobs or cancels runs, `config` sets one configuration key, and
+//! `accept_shortfall` moves a landed task held on partly met criteria to
+//! `done` (`merge` moves any other). Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 

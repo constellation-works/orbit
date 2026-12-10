@@ -32,8 +32,10 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
     }
     let fx = fixture();
     let task = fx.task("Watched task");
-    let cases: [(&[&str], &[&str]); 8] = [
+    let cases: [(&[&str], &[&str]); 9] = [
         (&["promote", "plugin_upgrade"], &[]),
+        // `orbit.task.update` to `done` is in every cycle's list.
+        (&["accept_shortfall"], &[]),
         (&["dispatch"], &["orbit.task.recover", "orbit.workflow"]),
         (&["merge"], &["orbit.workflow"]),
         (&["refresh"], &["orbit.workflow"]),

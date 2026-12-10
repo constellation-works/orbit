@@ -42,6 +42,7 @@ pub(crate) const RIGHTS: &[EnumValue] = &[
     EnumValue::plain("jobs"),
     EnumValue::plain("config"),
     EnumValue::plain("auto_task"),
+    EnumValue::plain("accept_shortfall"),
 ];
 
 const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
@@ -83,7 +84,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task), repeatable",
+        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task, accept_shortfall), repeatable",
     ),
     both(
         "workspaces",

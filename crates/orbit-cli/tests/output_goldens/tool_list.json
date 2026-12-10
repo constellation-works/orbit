@@ -2355,7 +2355,8 @@
           "answer_triage",
           "jobs",
           "config",
-          "auto_task"
+          "auto_task",
+          "accept_shortfall"
         ]
       },
       {
@@ -2380,7 +2381,8 @@
           "answer_triage",
           "jobs",
           "config",
-          "auto_task"
+          "auto_task",
+          "accept_shortfall"
         ]
       },
       {
@@ -3719,6 +3721,12 @@
       {
         "name": "relations",
         "description": "New relations.",
+        "param_type": "object_array",
+        "required": false
+      },
+      {
+        "name": "accept_shortfall",
+        "description": "Resident cycles only, with status done: per held partial criterion {criterion, reason, follow_up: task ID or none, follow_up_reason when none}.",
         "param_type": "object_array",
         "required": false
       },

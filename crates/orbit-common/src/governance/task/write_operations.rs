@@ -5,7 +5,8 @@
 //! differ the most of any task verb:
 //!
 //! - MCP-only parameters: guarded writes (`request_id`, `expected_revision`,
-//!   `verdict`, `complete`), typed `relations` and response projections. The
+//!   `verdict`, `complete`), typed `relations`, a resident cycle's
+//!   `accept_shortfall` and response projections. The
 //!   JSON Schema conditionals guarded writes need live in `orbit-tools`'
 //!   schema-extension table.
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
@@ -497,6 +498,11 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Replacement dependency task IDs; repeat or comma-separate (empty string clears)",
             )),
             mcp_only("relations", ParamType::Array, "New relations."),
+            mcp_only(
+                "accept_shortfall",
+                ParamType::Array,
+                "Resident cycles only, with status done: per held partial criterion {criterion, reason, follow_up: task ID or none, follow_up_reason when none}.",
+            ),
             both(
                 "tags",
                 ParamType::StringList,

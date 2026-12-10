@@ -935,6 +935,13 @@
           },
           "description": "New relations."
         },
+        "accept_shortfall": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Resident cycles only, with status done: per held partial criterion {criterion, reason, follow_up: task ID or none, follow_up_reason when none}."
+        },
         "tags": {
           "type": "array",
           "items": {
