@@ -15,7 +15,8 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_common::governance::task::{
-    TASK_CLI_OPTIONS_PARAM, TASK_ID_WIRE_ALIAS, TaskVerb, artifact_listing_hint,
+    TASK_CLI_OPTIONS_PARAM, TASK_COMPLEXITY_VALUES, TASK_ID_WIRE_ALIAS, TaskVerb,
+    artifact_listing_hint,
 };
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, reject_unknown_tool_fields, required_string,
@@ -333,6 +334,16 @@ impl GuardedModes for TaskVerb {
                 if input.get(TASK_CLI_OPTIONS_PARAM).is_none() {
                     required_string(input, &["title"], "title")?;
                     required_string(input, &["description"], "description")?;
+                }
+                if input.get("complexity").is_none() {
+                    let values = TASK_COMPLEXITY_VALUES
+                        .iter()
+                        .map(|value| value.name)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(OrbitError::InvalidInput(format!(
+                        "missing `complexity` (required for ordinary creation; expected one of {values})"
+                    )));
                 }
                 required_string(input, &["complexity"], "complexity")?;
                 resolve_workspace_argument(ctx, input, "orbit.task.add")?;
