@@ -36,6 +36,7 @@ mod rendering;
 pub(crate) mod rules;
 
 pub use answering::answer_decision_request_as_human;
+pub(crate) use answering::as_dashboard_press;
 pub(crate) use answering::option_returns_blocked_task_to_backlog;
 pub(crate) use answering::resident_triage_refusal;
 pub(crate) use answering::{

@@ -46,8 +46,10 @@ them to match the calls, because the operator sees both.
 
 ## Approval and what it records
 
-Only the operator approves, with `orbit decision answer <id> <answer>` from
-their own terminal. An agent session is refused `caller_not_allowed`.
+Only the operator approves: with `orbit decision answer <id> <answer>` from
+their own terminal, or with one press on the request's card on a dashboard
+served with `--operator`, which shows the same account. An agent session, or
+a dashboard without the operator session, is refused.
 
 Each act stores a digest of its call and, for a task it names, the task's
 description, acceptance criteria and status at the raise. If any of those has

@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -638,8 +638,12 @@ tagged `operator-act`.
 
 **Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
 `act_request` gate and its `authority` tier, the raise checks, the digest and bindings, the
-two-phase apply, `preview` on the task status moves and the card in `orbit decision show`. The
-dashboard half is [ORB-34926]. Four points stand short of the text above:
+two-phase apply, `preview` on the task status moves and the card in `orbit decision show`. On
+the dashboard ([ORB-34926]): the same card in the decision view, one press per option, the apply
+rows after the press and in the decision history, and the operator-session check on the answer
+route, a governed dashboard operation `decision.act_approve`. A press on another host's request
+is forwarded through that host's dashboard, which checks its own session. Five points stand
+short of the text above:
 
 - **No `request_id` is passed (§3.4).** Every tool that takes one today gives it another
   meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
@@ -648,8 +652,12 @@ dashboard half is [ORB-34926]. Four points stand short of the text above:
   re-raise that would create the same thing twice is not yet stopped by the tool. The operator
   is asked which way to settle it in [ORB-35161].
 - **`needs` is not built (§2).** An act that names it is refused at the raise.
-- **Only the command line approves.** Until the dashboard's operator-session check lands, an
-  answer to an act request from any other surface is refused `caller_not_allowed`.
+- **Only the command line and the operator's dashboard approve.** An answer from any other
+  surface, or from a dashboard served without `--operator`, is refused `caller_not_allowed`.
+- **A press runs under the serving process's identity.** The calls a dashboard press makes read
+  the agent identity from the dashboard process's environment, as every dashboard write does. A
+  dashboard started inside an agent's session runs them as that agent, and a tool that checks the
+  agent family can refuse them.
 - **A task binding covers what a task revision covers**: the description, the acceptance
   criteria and the status. Another edit to a target does not supersede the approval.
 

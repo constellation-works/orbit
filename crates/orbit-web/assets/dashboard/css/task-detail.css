@@ -2057,8 +2057,45 @@ input.field-editor-input {
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
 .decision-answered-meta, .decision-answered-note, .decision-answered-apply { color: var(--fg-dim); }
 .decision-apply-failed, .decision-apply-unknown { color: var(--warn-fg); }
+/* Act cards (operator acts §3.1): Orbit's account of each call above the
+   raiser's words, which sit in a tinted block of their own. Label/value rows
+   share one grid; nothing is cut or folded, so values wrap. */
+.act-card { display: grid; gap: var(--space-12); min-width: 0; }
+.act-account { display: grid; gap: var(--space-12); min-width: 0; }
+.act-option { display: grid; gap: var(--space-8); min-width: 0; }
+.act-option-head, .act-call-head, .act-raiser-title, .act-outcome-title { font-size: var(--text-md); font-weight: 600; color: var(--fg-strong); }
+.act-call { display: grid; gap: var(--space-6); min-width: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.act-call-fields, .act-raiser-fields, .act-input-fields {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-4) var(--space-14); margin: 0; align-items: baseline;
+}
+/* The call and the raiser's words share one label column, so their values start on one edge. */
+.act-call-fields, .act-raiser-fields { grid-template-columns: 160px minmax(0, 1fr); }
+.act-label { color: var(--fg-dim); font-size: var(--text-sm); }
+.act-value { margin: 0; min-width: 0; color: var(--fg-soft); font-size: var(--text-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
+.act-label.mono, .act-value.mono { font-family: var(--font-mono); }
+.act-value.mono { color: var(--fg-strong); }
+.act-value > .act-input-fields { margin: 0; }
+.act-targets { display: grid; gap: var(--space-2); }
+.act-refused { color: var(--warn-fg); }
+.act-raiser { display: grid; gap: var(--space-8); min-width: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--warn-line); border-radius: var(--radius); background: var(--bg-control); }
+.act-raiser-head { display: grid; gap: var(--space-2); }
+.act-raiser-meta { color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.decision-act-answers { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.act-rows { flex-basis: 100%; display: grid; gap: var(--space-4); margin: 0; padding-left: var(--space-20); font-size: var(--text-sm); }
+.act-row { min-width: 0; color: var(--fg-soft); }
+.act-row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-8); min-width: 0; }
+.act-row-call { color: var(--fg-strong); overflow-wrap: anywhere; }
+.act-row-state { color: var(--fg-dim); }
+.act-row-failed, .act-row-unknown { color: var(--warn-fg); }
+.act-row-message { flex-basis: 100%; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-outcomes { display: grid; gap: var(--space-12); }
+.act-outcome { display: grid; gap: var(--space-8); }
+.act-outcome-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
 @media (max-width: 480px) {
   .decision-option { grid-template-columns: minmax(0, 1fr); }
+  .act-call-fields, .act-raiser-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .act-call-fields > dd, .act-raiser-fields > dd { margin-bottom: var(--space-6); }
   .decision-option .decision-answer { grid-row: auto; justify-self: start; }
   .decision-option .decision-consequence { grid-column: 1; }
 }

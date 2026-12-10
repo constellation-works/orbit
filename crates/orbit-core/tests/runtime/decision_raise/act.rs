@@ -1,11 +1,15 @@
 //! Acts on a decision option: an agent raises registered tool calls on an
-//! option, and the operator's approval on the command line makes them, in
-//! order, after checking that nothing they read has moved.
+//! option, and the operator's approval on the command line or the operator's
+//! dashboard makes them, in order, after checking that nothing they read has
+//! moved.
 
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::{DecisionRefusalCode, OrbitError};
-use orbit_core::app::task::{self, Command, Input, TaskUpdateParams};
-use orbit_core::composition::core_for_command;
+use orbit_core::app::task::{
+    self, Command, DashboardAction, DashboardWrite, Input, TaskUpdateParams,
+};
+use orbit_core::app::{DashboardOrigin, Session};
+use orbit_core::composition::{core_for_command, core_for_session};
 use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState,
     DecisionRiskTier, TaskStatus,
@@ -58,6 +62,31 @@ fn approve(fx: &Fixture, request_id: &str) -> Result<DecisionRequest, OrbitError
     task::exec(
         &core_for_command(fx.operator()),
         Command::Decision(DecisionVerb::Answer, Input::new(fields)),
+    )
+    .and_then(|outcome| outcome.into_decision_request())
+    .map(|request| *request)
+}
+
+/// A dashboard press on option 1, from a session that holds the operator
+/// capability when `operator` is set.
+fn press(fx: &Fixture, request_id: &str, operator: bool) -> Result<DecisionRequest, OrbitError> {
+    task::exec(
+        &core_for_session(fx.operator(), Session::new(operator)),
+        Command::dashboard(DashboardWrite {
+            verb: "decision_answer",
+            target_id: None,
+            caller: None,
+            role: Some("human:operator".into()),
+            model: None,
+            detail: json!({ "decision_id": request_id, "answer": "1" }),
+            origin: DashboardOrigin::default(),
+            action: DashboardAction::AnswerDecision {
+                id: request_id.to_string(),
+                answer: "1".into(),
+                note: None,
+                author: "human:operator".into(),
+            },
+        }),
     )
     .and_then(|outcome| outcome.into_decision_request())
     .map(|request| *request)
@@ -238,6 +267,39 @@ fn a_refused_call_fails_its_row_and_stops_the_acts_after_it() {
     assert_eq!(status(&fx, &holder), TaskStatus::Backlog);
 }
 
+/// The dashboard approves an act only for a session the server started with
+/// the operator capability; core checks it whatever the route checked.
+fn a_dashboard_press_approves_only_with_the_operator_session() {
+    let fx = Fixture::new();
+    let holder = fx.task("Withdraw the design", "dk");
+    let target = fx.task("Design part 1", "sol");
+    let raised = raise_acts(&fx, &holder, json!([rejects(&target)])).unwrap();
+    let request_id = raised["id"].as_str().unwrap();
+
+    let error = press(&fx, request_id, false).unwrap_err();
+    let OrbitError::DecisionRefused { code, message } = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*code, DecisionRefusalCode::CallerNotAllowed, "{message}");
+    assert!(message.contains("operator session"), "{message}");
+    assert_eq!(status(&fx, &target), TaskStatus::Backlog);
+    let request = holder_request(&fx, &holder);
+    assert_eq!(request.state, DecisionRequestState::Open);
+    assert!(request.resolution.is_none());
+
+    let answered = press(&fx, request_id, true).unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    let resolution = answered.resolution.as_ref().unwrap();
+    assert_eq!(resolution.provenance.as_deref(), Some("dashboard"));
+    let rows = &resolution.act_apply.as_ref().unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, DecisionActState::Applied, "{:?}", rows[0]);
+    assert_eq!(status(&fx, &target), TaskStatus::Rejected);
+    assert_eq!(status(&fx, &holder), TaskStatus::Done);
+    // The press is final: a second one is refused and calls nothing again.
+    assert!(press(&fx, request_id, true).is_err());
+}
+
 fn a_raise_refuses_an_act_that_cannot_run_as_written() {
     let fx = Fixture::new();
     let holder = fx.task("Withdraw the design", "dk");
@@ -286,5 +348,6 @@ crate::scenario_table!(
     four_approved_acts_run_in_order_and_complete_the_holder,
     a_target_edited_after_the_raise_supersedes_the_approval,
     a_refused_call_fails_its_row_and_stops_the_acts_after_it,
+    a_dashboard_press_approves_only_with_the_operator_session,
     a_raise_refuses_an_act_that_cannot_run_as_written,
 );

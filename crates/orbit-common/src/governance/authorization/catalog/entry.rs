@@ -358,6 +358,16 @@ pub const DASHBOARD_PLUGIN_PAGE_ACTION: GovernedOperation = GovernedOperation {
     rationale: "a page action runs a plugin's mutating tool with the operator's authority",
 };
 
+/// Approve an act request from the dashboard: the press that makes the
+/// Orbit calls an option carries (operator acts §3.4).
+pub const DASHBOARD_ACT_APPROVE: GovernedOperation = GovernedOperation {
+    id: "decision.act_approve",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "approving an act request makes its option's calls with the operator's authority",
+};
+
 /// Grant a workspace script at the digest the operator reviewed, from the
 /// dashboard Scripts view (script steps §2, route 2).
 pub const DASHBOARD_SCRIPT_GRANT: GovernedOperation = GovernedOperation {

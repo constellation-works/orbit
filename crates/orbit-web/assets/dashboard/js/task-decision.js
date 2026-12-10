@@ -4,6 +4,7 @@
 import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson } from './common.js';
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
+import { actAnswerLabel, actOutcomeNotice, buildActAccount, buildActRows, requestHasActs } from './decision-act.js';
 
 // Long enough to read the recovery the refusal names, then gone on its own.
 // Quick-action errors use the same window. Dismiss clears it sooner.
@@ -20,6 +21,16 @@ function openDecisions(task) {
 // comes from an older server and carries its options inline.
 function optionsDeferred(request) {
   return request?.options_state === "deferred";
+}
+
+// An act request's card is Orbit's account of each call, which only the
+// request's own read carries, so it always reads the request.
+function isActRequest(request) {
+  return request?.gate === "act_request";
+}
+
+function readsDetail(request) {
+  return optionsDeferred(request) || isActRequest(request);
 }
 
 // One answer read at a time per request: `loading`, `loaded` (the
@@ -170,7 +181,9 @@ export function buildDecisionCard(task, request, detail, context) {
   const card = el("div", { class: "decision-fields" });
   card.dataset.key = `decision-${task.id}-${request.id}`;
   card.dataset.requestId = request.id;
-  if (request.summary) card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
+  // An act request's question is the raiser's: it shows with the raiser's
+  // words, below Orbit's account of the calls.
+  if (request.summary && !isActRequest(request)) card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
   if (request.human_action) {
     card.appendChild(el("p", { class: "decision-human-action" }, [
       el("strong", { text: "Do this: " }),
@@ -179,7 +192,8 @@ export function buildDecisionCard(task, request, detail, context) {
   }
   const refusalKey = decisionRefusalKey(task, request.id);
   let listed = request.options;
-  if (optionsDeferred(request)) {
+  let actRequest = null;
+  if (readsDetail(request)) {
     const load = decisionDetailLoads.get(decisionDetailKey(task, request.id))
       || loadDecisionDetail(task, request.id, context);
     card.decisionDetailLoad = load;
@@ -193,10 +207,15 @@ export function buildDecisionCard(task, request, detail, context) {
     }
     listed = deferred.options;
     if (deferred.notice) card.appendChild(deferred.notice);
+    if (requestHasActs(load.request)) {
+      actRequest = load.request;
+      card.appendChild(buildActAccount(actRequest));
+    }
   }
-  // Recommended first, stable for the rest (server order otherwise).
+  // Recommended first, stable for the rest (server order otherwise). An act
+  // card keeps the raiser's order: the recommendation is the raiser's claim.
   const options = (Array.isArray(listed) ? [...listed] : [])
-    .sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
+    .sort((a, b) => actRequest ? 0 : Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
   if (!options.length) {
     if (!request.human_action) {
       card.appendChild(el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
@@ -215,6 +234,27 @@ export function buildDecisionCard(task, request, detail, context) {
   const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
   if (refusal) card.appendChild(decisionRefusalNode(refusalKey, refusal, context));
   const list = el("div", { class: "decision-answers" });
+  if (actRequest) {
+    // One press answers: the card above is what the operator approves, and
+    // the raiser's label and consequence are already shown as theirs.
+    list.classList.add("decision-act-answers");
+    for (const answer of options) {
+      const btn = el("button", {
+        class: "action decision-answer",
+        type: "button",
+        text: actAnswerLabel(actRequest, answer),
+        "aria-description": `Answer ${request.id} with option ${answer.id}; Orbit makes the option's calls at once`,
+      });
+      btn.disabled = !mutable;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        answerDecision(task, detail, request.id, String(answer.id), note.value.trim(), btn, context);
+      });
+      list.appendChild(btn);
+    }
+    card.appendChild(list);
+    return card;
+  }
   for (const answer of options) {
     const answerId = String(answer.id);
     const option = el("div", { class: answer.recommended ? "decision-option recommended" : "decision-option" });
@@ -327,6 +367,7 @@ export function buildAnsweredDecisions(task) {
           el("span", { class: "decision-answered-meta", text: `by ${res.answered_by || "unknown"}${when ? ` · ${when}` : ""}` }),
           res.note ? el("span", { class: "decision-answered-note", text: res.note }) : null,
           applyLine(request),
+          buildActRows(request),
         ]));
       }
       if (payload.truncated) {
@@ -364,6 +405,57 @@ export function buildOpenDecisions(task, detail, context) {
   return wrap;
 }
 
+// The act rows a press answered with, per task and request, shown on the
+// task until they expire or are dismissed; the decision history keeps them.
+const actOutcomes = new Map();
+const actOutcomeTimers = new Map();
+onWorkspaceChange(() => {
+  for (const timer of actOutcomeTimers.values()) clearTimeout(timer);
+  actOutcomeTimers.clear();
+  actOutcomes.clear();
+});
+
+function showActOutcome(key, request, context) {
+  clearTimeout(actOutcomeTimers.get(key));
+  actOutcomes.set(key, request);
+  actOutcomeTimers.set(key, setTimeout(() => {
+    actOutcomeTimers.delete(key);
+    if (actOutcomes.delete(key)) taskShared.rerender(context);
+  }, DECISION_ANSWER_REFUSAL_MS));
+}
+
+function dismissActOutcome(key, context) {
+  clearTimeout(actOutcomeTimers.get(key));
+  actOutcomeTimers.delete(key);
+  if (actOutcomes.delete(key)) taskShared.rerender(context);
+}
+
+function taskActOutcomes(task) {
+  const prefix = `${taskShared.taskDispatchIdentity(task)}:`;
+  return [...actOutcomes].filter(([key]) => key.startsWith(prefix));
+}
+
+// The rows of this task's latest presses: one block per request, each call
+// and how it ended. Null when there is none to show.
+export function buildActOutcomes(task, context) {
+  const shown = taskActOutcomes(task);
+  if (!shown.length) return null;
+  return el("div", { class: "act-outcomes" }, shown.map(([key, request]) => {
+    const dismiss = el("button", { class: "action", type: "button", text: "Dismiss", "aria-description": "Hide these results; the decision history keeps them" });
+    dismiss.addEventListener("click", (event) => {
+      event.stopPropagation();
+      dismissActOutcome(key, context);
+    });
+    return el("div", { class: "act-outcome" }, [
+      el("div", { class: "act-outcome-head" }, [
+        el("span", { class: "act-outcome-title", text: `${request.id} · ${actOutcomeNotice(request)}` }),
+        dismiss,
+      ]),
+      buildActRows(request),
+    ]);
+  }));
+}
+
 // One answer per request may be in flight: a second, contradictory POST
 // would race the first and let arrival order pick the recorded answer.
 const decisionAnswersInFlight = new Set();
@@ -383,6 +475,7 @@ export function decisionAnswerSignature(task) {
     if (!key.startsWith(prefix)) continue;
     parts.push(`${key.slice(prefix.length)}=${message}`);
   }
+  for (const [key, request] of taskActOutcomes(task)) parts.push(`${key}#acts=${JSON.stringify(request.resolution?.act_apply || null)}`);
   parts.sort();
   return `${parts.join("\n")}\n${decisionDetailSignature(task)}`;
 }
@@ -441,7 +534,7 @@ function decisionRefusalNode(key, message, context) {
 // A retained detail keeps its editors. Refresh only a decision card whose
 // options changed, or update its refusal without replacing the controls.
 export function refreshDecisionAnswerFeedback(wrap, task, context) {
-  for (const request of openDecisions(task).filter(optionsDeferred)) {
+  for (const request of openDecisions(task).filter(readsDetail)) {
     const card = wrap.querySelector(`.decision-fields[data-request-id="${CSS.escape(request.id)}"]`);
     if (card && card.decisionDetailLoad !== decisionDetailLoads.get(decisionDetailKey(task, request.id))) {
       card.replaceWith(buildDecisionCard(task, request, card.closest(".task-detail"), context));
@@ -483,8 +576,9 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
     ? [...card.querySelectorAll(".decision-answer, .decision-note")]
     : [btnNode];
   for (const control of controls) control.disabled = true;
+  let answered = null;
   try {
-    await postJson(requestPath, note ? { answer, note } : { answer });
+    answered = (await postJson(requestPath, note ? { answer, note } : { answer }))?.request || null;
   } catch (error) {
     decisionAnswersInFlight.delete(flightKey);
     if (!visit.isCurrent()) return;
@@ -510,7 +604,11 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
   if (!visit.isCurrent()) return;
   taskShared.taskState.decisionAnswerRefusals.delete(flightKey);
   forgetDecisionDetail(task, requestId);
-  taskShared.taskState.taskActionNotice = `${task.id}: decision ${requestId} answered (${answer})`;
+  const actOutcome = actOutcomeNotice(answered);
+  if (actOutcome) showActOutcome(flightKey, answered, context);
+  taskShared.taskState.taskActionNotice = actOutcome
+    ? `${task.id}: decision ${requestId} approved; ${actOutcome}`
+    : `${task.id}: decision ${requestId} answered (${answer})`;
   forgetTaskDetailLoad(task);
   taskShared.notifyDecisionAnswered();
   await taskShared.refreshTasks(context);

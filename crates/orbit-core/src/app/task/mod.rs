@@ -1461,7 +1461,9 @@ impl<'a> App for TaskApp<'a> {
                 Request::Tool(fields, call) => operation::dispatch(runtime, *call, verb, fields)
                     .map(|(value, persisted)| Outcome::ToolAnswer(value, persisted)),
                 Request::Fields(fields) => surface::operation_fields(core, verb, fields),
-                Request::Dashboard(write) => web::write(runtime, *write),
+                Request::Dashboard(write) => {
+                    web::write(runtime, *write, core.caller().is_dashboard_operator())
+                }
             },
             Command::Decision(verb, input) => match input.request {
                 Request::Tool(fields, call) => decision_dispatch::dispatch(
@@ -1475,7 +1477,9 @@ impl<'a> App for TaskApp<'a> {
                 )
                 .map(|value| Outcome::ToolAnswer(value, None)),
                 Request::Fields(fields) => surface::decision_fields(core, verb, fields),
-                Request::Dashboard(write) => web::write(runtime, *write),
+                Request::Dashboard(write) => {
+                    web::write(runtime, *write, core.caller().is_dashboard_operator())
+                }
             },
             Command::Archive(archive) => surface::archive(runtime, archive),
             Command::Contention => task_lock_contention(runtime.stored(), &[TaskStatus::Backlog])
@@ -1510,7 +1514,9 @@ impl<'a> App for TaskApp<'a> {
             )
             .map(Outcome::Reindexed),
             Command::Publication(command) => publication::run(runtime.base(), command),
-            Command::Record(write) => web::write(runtime, write),
+            Command::Record(write) => {
+                web::write(runtime, write, core.caller().is_dashboard_operator())
+            }
             Command::Read(read) => web::read(runtime, read),
         }
     }

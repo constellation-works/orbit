@@ -677,6 +677,9 @@ export function buildTaskDetail(task, context, drain = null) {
       count: disclosedDecisions.length,
     });
   }
+  // The rows an act request's press answered with, until they expire.
+  const actOutcomes = taskDecision.buildActOutcomes(task, context);
+  if (actOutcomes) addField(disclosures, "Act results", actOutcomes);
   // Answered state (picked option, by whom, when) for any task.
   const decisionHistoryBlock = addField(disclosures, "Decision history", taskDecision.buildAnsweredDecisions(task), true, true);
   decisionHistoryBlock.hidden = true;
