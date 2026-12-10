@@ -13,7 +13,29 @@ last_validated: 2026-11-14
 
 # Resolve an Upgrade Refusal or an Interrupted Update
 
-This part covers an update or migration that upgrade admission refused, or that stopped after the binary was swapped, and installing an older release. It is part of [Upgrade Orbit Safely](./RB-20-upgrades.md); the ordinary procedure, with the backup and verification steps, stays there.
+Resolve a refused or interrupted update or migration by addressing its refusal and re-running it, or install an older release. Check the installed binary's compatibility identity to start:
+
+```sh
+orbit update --contract
+```
+
+Contents:
+
+- [Understand upgrade admission](#upgrade-admission-compatibility-generations)
+- [Resume an interrupted update](#recovery-and-resumption)
+- [Install an older release](#downgrades)
+
+Choose the route that matches the problem:
+
+| What happened | Where to go |
+| --- | --- |
+| Admission named an authority or the workspace has none | [Find the protecting authority](#the-authority-that-protects-a-workspace) or [adopt one](#adopt-a-workspace-that-recorded-no-authority). |
+| A development or candidate build was refused | [Check the installed Orbit guard](#a-build-that-is-not-the-installed-orbit). |
+| Live processes did not yield | [Resolve the quiesce wait](#a-migration-older-processes-cannot-keep-the-quiesce-wait). |
+| An update stopped after replacing the binary | [Resume convergence](#recovery-and-resumption). |
+| You need an older release | [Check downgrade admission](#downgrades). |
+
+For the ordinary upgrade procedure, including backup and verification, see [Upgrade Orbit Safely](./RB-20-upgrades.md).
 
 ## Upgrade admission: compatibility generations
 
@@ -24,8 +46,7 @@ authority** before runtime bootstrap and holds that membership until it exits.
 Admission follows `compatibility-generation-v2`: it asks whether the binaries'
 *state versions* are compatible, not whether their executables are identical.
 
-Each binary is compiled with a **compatibility identity**, which `orbit update
---contract` reports:
+Each binary is compiled with a **compatibility identity**, reported by the command above. It contains:
 
 - the store schema, task registry and workspace layout ledgers, each as the newest
   version the binary migrates to plus two floors — the newest migration an older binary cannot
@@ -43,7 +64,9 @@ participant in `.generation-compat.json`, and each live process registers a
 record — pid, role, access, digest, identity and start time — under
 `.generation-participants/`, once however many stores and checkouts it opens. The next joiner replaces that envelope when it can
 take `.generation.lock` exclusively, which happens only after every previous
-holder has exited. An exited process does not stay in the envelope, and it does
+holder has exited.
+
+An exited process does not stay in the envelope, and it does
 not make a process that is still running yield. A newcomer is admitted beside
 the live processes when:
 
@@ -56,8 +79,9 @@ the live processes when:
 So a new build with the **same schema, layout and feature schemas** runs task, clock,
 `migrate` and `workspace sync` commands while older `mcp serve`, dashboard and drain
 processes stay up. A build that adds only **additive** migrations migrates the store
-while they are live, and the older processes keep reading *and writing* it. The same
-holds for a build whose newer feature migrations are all additive or data-only: it
+while they are live, and the older processes keep reading *and writing* it.
+
+The same holds for a build whose newer feature migrations are all additive or data-only: it
 applies them beside an older drain instead of waiting for it. Builds from before
 feature migrations declared compatibility compare feature versions exactly, so such a
 build stays refused beside a newer feature schema. Distinct executables share the
@@ -69,40 +93,60 @@ The generation authority is chosen from `--root`, `ORBIT_ROOT` or the home direc
 (`~/.orbit`), while the workspace `.orbit` is discovered from the working directory.
 An explicit root resolves the way the runtime opens it: a directory whose `.orbit/` is
 an initialized workspace (`--root <checkout>`, or `--root ..` from inside `.orbit/`)
-joins that `.orbit/` authority, not the directory itself. An explicit root that is a
-git working tree but neither an Orbit root nor the parent of one is refused before
+joins that `.orbit/` authority, not the directory itself.
+
+An explicit root that is a git working tree but neither an Orbit root nor the parent of one is refused before
 anything is written there, naming the `<checkout>/.orbit` to pass instead; any other
 uninitialized directory stays its own authority so `orbit init --root <new>` can create
-it. The two can still disagree. A process with a fresh home, run from an uninitialized directory
+it.
+
+The authority and discovered workspace can still disagree. A process with a fresh home, run from an uninitialized directory
 inside a live checkout, joins an empty authority but discovers that checkout. So can a
 process whose `--root` names the workspace data directory itself, or one whose home
-merely registered the same checkout. The workspace layout is the one part of a
-compatibility identity that belongs to the workspace, so a pending layout migration is
+merely registered the same checkout.
+
+The workspace layout is the one part of a compatibility identity that belongs to the workspace, so a pending layout migration is
 admitted only under the authority whose participants use the workspace:
 
-- A workspace records that authority's canonical path in
+#### How the workspace records its authority
+
+A workspace records that authority's canonical path in
   `.orbit/state/generation-authority.json`. Only two things write it: the first open of
   a workspace that no layout-versioned Orbit has stamped records its creator, and
   `orbit migrate --adopt-authority` records the authority it runs under. An open never
-  records anything otherwise. Neither does a registered open, the data directory used as
+  records anything otherwise.
+
+Neither does a registered open, the data directory used as
   its own explicit root, or an open of a current layout. Each of those is just as true
   of an unrelated authority. A record is never replaced.
-- A pending layout migration under any other authority is refused before bootstrap
+
+#### A different authority
+
+A pending layout migration under any other authority is refused before bootstrap
   writes anything to the workspace. The refusal reads `upgrade admission refused:
   workspace '<path>' has a pending layout upgrade (vN to vM) but its clients are
   protected by generation authority '<A>', not this process's '<B>'`.
-- A workspace that recorded nothing refuses every pending layout migration, from
+
+#### No recorded authority
+
+A workspace that recorded nothing refuses every pending layout migration, from
   every authority including its own, with `it has recorded no generation authority`.
   This applies, for example, to a workspace last opened by an older binary, or to a data
   directory used as its own `--root`. Adopt it as described below. An unreadable or
   malformed record also refuses, and Orbit never rewrites it.
-- Every opening authority is also listed in `.orbit/state/generation-authorities.json`.
+
+#### Other authorities that used the workspace
+
+Every opening authority is also listed in `.orbit/state/generation-authorities.json`.
   A pending migration under the recorded authority additionally holds admission on every
   other listed authority. It is refused, naming that authority, while one of that
   authority's long-lived clients is live (`which has also used this workspace, still has
   clients this process's authority cannot protect`). Short-lived commands are waited
   for. Stop those clients and re-run; this authority cannot wait for them.
-- The guard applies only when a layout migration is pending. Opening a current
+
+#### When the guard applies
+
+The guard applies only when a layout migration is pending. Opening a current
   workspace, or joining read-only beside a foreign generation, never consults the record.
   Registered followers, managed children (which use the dispatching host's registry
   authority) and a fresh explicit-root data directory record or match their own authority
@@ -110,8 +154,9 @@ admitted only under the authority whose participants use the workspace:
 
 To recover from a refusal that names a recorded authority, run the command under that
 authority: the same home directory, `--root` or `ORBIT_ROOT`. Admission there waits for
-incompatible clients to quiesce, as described below. Do not delete the record, the
-ledger, the layout marker or admission files, and do not point a scratch home at a live
+incompatible clients to quiesce, as described below.
+
+Do not delete the record, the ledger, the layout marker or admission files, and do not point a scratch home at a live
 checkout. Retrying from a fresh home does not help: releasing the other authority's
 clients does not authorize a process that does not protect the workspace.
 
@@ -123,15 +168,15 @@ cannot tell which authority's clients use it. Adopt it explicitly:
 1. Stop every Orbit process that uses the workspace, under every home directory,
    `--root` and `ORBIT_ROOT`: `mcp serve` sessions, the dashboard, drains and clock
    ticks. Adoption refuses rather than restarting any of them.
-2. Under the authority those clients use, run:
+2. `PATH` must name the authority the command runs under, and that authority must have
+   registered the checkout or be the workspace data directory itself. Under the authority
+   those clients use, run:
 
    ```sh
    orbit migrate --adopt-authority ~/.orbit        # home authority, from the checkout
    orbit --root /srv/orbit migrate --adopt-authority /srv/orbit   # explicit-root data directory
    ```
 
-   `PATH` must name the authority the command runs under, and that authority must have
-   registered the checkout or be the workspace data directory itself.
 3. Re-run the refused command, or `orbit migrate --confirm`. The migration is then
    admitted under the recorded authority, and still waits for its incompatible clients.
 
@@ -183,9 +228,9 @@ home with their own workspace, or install this build first with
 - Additive migrations and a fresh workspace or store (version 0) are never refused, and
   neither is the installed executable itself, however it is reached.
 - When an `orbit` exists in the managed install directory but does not report its compatibility in time,
-  nothing is refused and the open logs a warning instead. With no `orbit` there (as on a Homebrew,
-  npm or `cargo install` host, or in a disposable QA home), nothing is refused and this guard logs
-  no compatibility warning because there is no executable to query.
+  nothing is refused and the open logs a warning instead.
+- With no `orbit` there (as on a Homebrew, npm or `cargo install` host, or in a disposable QA home),
+  nothing is refused and this guard logs no compatibility warning because there is no executable to query.
 - Run QA builds against their own home and workspace
   ([Manual QA from a managed lane](../development/qa.md#manual-qa-from-a-managed-lane)), or
   deploy the build ([Deploy a locally built candidate](RB-47-mirror-and-candidate-deploys.md#deploy-a-locally-built-candidate-pinned-to-a-source-commit)),
@@ -215,19 +260,21 @@ read-compatible or breaking migration beyond them) does not fail at once:
      its run **`interrupted`** with error code `upgrade_quiesce` — not failed — and
      exits. Once the generation settles, the clock tick sweep resumes it
      automatically at most once from that checkpoint (`orbit job resume <run_id>`
-     remains available for manual continuation). The clock resumes only runs the
-     current upgrade interrupted — within the last 30 minutes. It skips a run
+     remains available for manual continuation).
+
+The clock resumes only runs the current upgrade interrupted — within the last 30 minutes. It skips a run
      interrupted by an earlier upgrade, a drain whose window has elapsed or whose
      admissions were stopped, and a run
      superseded by a newer run of the same drain or routine. Each resume and skip
      is recorded once as a `pipeline.run.upgrade_resume` audit event with its
      reason, and a run with a recorded decision is not reconsidered.
-     A claimed leaf on a follower is the
-     exception: generic resume refuses it, so recover its claim on the owner and let a
+
+A claimed leaf on a follower is the exception: generic resume refuses it, so recover its claim on the owner and let a
      drain re-admit it. A drain coordinator yields between admission passes and admits
      no new leaves meanwhile; its already running leaves yield at their own step boundaries.
-4. Once every participant is gone the switch takes the authority, records its own
-   identity, and runs.
+
+Once every participant is gone the switch takes the authority, records its own
+identity, and runs.
 
 If the bound expires first, the command is refused and names every blocker:
 
@@ -249,10 +296,14 @@ read-only command whose readers would break is refused the same way.
 Re-running the update is the resume. At the installed version it skips the replacement and
 re-runs the same idempotent convergence steps, so a run that failed at `migrate --confirm`,
 `workspace sync`, or `clock repair` is finished by running it again — or by running that one
-command directly and reading its diagnostics. A bare `orbit update` resolves the newest published
+command directly and reading its diagnostics.
+
+A bare `orbit update` resolves the newest published
 release, so it resumes only when that release is the installed one. The recovery output for a
 published release names the exact command instead: `orbit update --version <installed>`, plus
-`--allow-downgrade` when the run replaced a newer binary with an older one. `clock repair` fails when the unit manager
+`--allow-downgrade` when the run replaced a newer binary with an older one.
+
+`clock repair` fails when the unit manager
 refuses to reload the rewritten unit; it names the `launchctl`/`systemctl` command to run. When `--root` or `ORBIT_ROOT` selected the workspace, recovery output
 includes that root explicitly, so retrying from a different checkout does not silently switch the
 workspace being repaired.
@@ -261,8 +312,9 @@ A re-run at the installed version hands a live process that already runs the ins
 executable digest and compatibility identity over in place, so finishing convergence after a
 standalone `orbit migrate --confirm` needs no session shutdown when every live client is that
 build and understands the in-place refresh (sessions started by a build that predates it keep
-holding, and the re-run refuses after `ORBIT_UPGRADE_QUIESCE_SECS`). A re-run still refuses,
-naming them, while other long-lived processes or unregistered holders are live: stop those
+holding, and the re-run refuses after `ORBIT_UPGRADE_QUIESCE_SECS`).
+
+A re-run still refuses, naming them, while other long-lived processes or unregistered holders are live: stop those
 and retry. When `migrate --confirm` fails because the update could not fence another
 authority that has used the workspace, its detail names that authority and its live
 clients; stop them and re-run the update. Do not delete admission files, records or
@@ -286,6 +338,7 @@ dispatched agents inherit the replacement build.
 
 A release older than the **currently installed** binary — re-read under the update lock, not
 the version the running process started with — is refused unless `--allow-downgrade` is passed.
+
 Even then, the staged older binary must be able to open this workspace's state — `orbit update`
 runs its `migrate --dry-run --json` *before* replacing anything and requires an
 explicit up-to-date report with matching current/supported layout and schema versions.
