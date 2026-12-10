@@ -93,6 +93,7 @@ pub fn settle_recovered_claim_merge(
         &landing,
         None,
         super::persistence::SettlementNote::Rescued(&rescue),
+        &[],
     )
 }
 

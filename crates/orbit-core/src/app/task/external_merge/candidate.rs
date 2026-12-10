@@ -11,7 +11,10 @@ use orbit_types::workflow::handoff::{
     AcceptedHandoff, HandoffDelivery, LandingAttempt, LandingAttemptState, LandingStartState,
     LandingStopEvidence,
 };
-use orbit_types::workflow::{ConventionTemplate, UnmetCriteriaReport};
+use orbit_types::workflow::{
+    ConventionTemplate, MetByPipelineRecord, ObservedEvidence, PostHandoffEvidence,
+    UnmetCriteriaReport,
+};
 use serde_json::Value;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,14 +171,53 @@ fn settlement_claims<'a>(
     cache.as_ref().and_then(|claims| claims.as_deref())
 }
 
-/// `task` as a settlement candidate, or why it is not one.
+/// `task` as a settlement candidate, or why it is not one. `pre_merge` is
+/// the post-handoff evidence the caller's landing step checks, or checked,
+/// before the merge; see [`settlement_candidate_with_claims`].
 pub(super) fn settlement_candidate(
     rt: &OrbitRuntime,
     task: Task,
     carried: &BTreeSet<String>,
+    pre_merge: &[ObservedEvidence],
 ) -> Result<Candidate, String> {
     let mut cache = None;
-    settlement_candidate_with_claims(rt, task, carried, &mut cache)
+    settlement_candidate_with_claims(rt, task, carried, pre_merge, &mut cache)
+}
+
+/// The required-checks evidence a landing step checks before it asks the
+/// forge to merge, anticipated while it selects the candidate.
+pub(super) fn landing_checks_required() -> ObservedEvidence {
+    ObservedEvidence::new(
+        PostHandoffEvidence::RequiredChecks,
+        "the landing checks every required check passed before it merges",
+    )
+}
+
+/// The merge a settlement verified, as post-handoff evidence.
+pub(super) fn merged_evidence(landing: &MergedPullRequest) -> ObservedEvidence {
+    ObservedEvidence::new(
+        PostHandoffEvidence::Merged,
+        format!(
+            "pull request #{} merged head {} into {} as {}",
+            landing.pull.number, landing.head_sha, landing.base_branch, landing.merge_commit
+        ),
+    )
+}
+
+/// The criteria `observed` meets in `task_id`'s current unmet-criteria
+/// report, to record beside its settlement. `None` when it meets none or the
+/// history or report is unreadable (which holds the settlement anyway).
+pub(super) fn settlement_met(
+    stored: &Stored,
+    task_id: &str,
+    observed: &[ObservedEvidence],
+) -> Option<MetByPipelineRecord> {
+    let history = task::get_task_history(stored, task_id).ok()?;
+    UnmetCriteriaReport::current(&history)
+        .ok()
+        .flatten()?
+        .settle_with(observed)
+        .met
 }
 
 /// `task` as a refresh candidate (held/blocked or review delivery PR with
@@ -338,10 +380,17 @@ fn refresh_handoff_with_claims(
 }
 
 /// [`settlement_candidate`] reusing `cache`'s one ledger read.
+///
+/// Every settlement verifies the merge before it writes, so a `partial`
+/// criterion owed to the merge does not refuse the candidate, nor does one
+/// owed to `pre_merge` evidence. The write rechecks against the evidence it
+/// actually observed. A stopped or revoked handoff anticipates nothing: its
+/// claim settlement records no criterion met.
 pub(super) fn settlement_candidate_with_claims(
     rt: &OrbitRuntime,
     task: Task,
     carried: &BTreeSet<String>,
+    pre_merge: &[ObservedEvidence],
     claims_cache: &mut SettlementClaimsCache,
 ) -> Result<Candidate, String> {
     if !SETTLEABLE_STATUSES.contains(&task.status) {
@@ -371,7 +420,16 @@ pub(super) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
-    if let Some(owed) = settlement_hold(rt, &task.id, task.status, revoked.as_ref()) {
+    let anticipated = match revoked {
+        Some(_) => Vec::new(),
+        None => std::iter::once(ObservedEvidence::new(
+            PostHandoffEvidence::Merged,
+            "the settlement verifies the merge before it writes",
+        ))
+        .chain(pre_merge.iter().cloned())
+        .collect(),
+    };
+    if let Some(owed) = settlement_hold(rt, &task.id, task.status, revoked.as_ref(), &anticipated) {
         return Err(owed);
     }
     build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
@@ -783,12 +841,14 @@ pub(super) fn stopped_publication_mismatch(
 /// (the operator's merge decides). Approval (a
 /// `review` task only), or a later handoff that reports every criterion met,
 /// releases an unclaimed task; a blocked one must first move back to work; a
-/// `handed_off` claim must be recovered instead.
+/// `handed_off` claim must be recovered instead. A `partial` criterion owed to
+/// evidence in `observed` does not hold.
 pub(super) fn settlement_hold(
     rt: &OrbitRuntime,
     task_id: &str,
     status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
+    observed: &[ObservedEvidence],
 ) -> Option<String> {
     let task = match task::get_task(rt.stored(), task_id) {
         Ok(task) => task,
@@ -811,6 +871,7 @@ pub(super) fn settlement_hold(
             status,
             revoked,
             blocked_recovery.as_ref(),
+            observed,
         ),
         Err(error) => Some(match revoked {
             Some(revoked) => format!(
@@ -886,15 +947,19 @@ fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext
 /// unclaimed `blocked` task cannot be approved, so a readable shortfall
 /// names runnable routes back to work with their plan and preservation
 /// prerequisites; an unreadable report on an unclaimed task returns only
-/// the unreadability reason.
+/// the unreadability reason. Only the criteria `observed` does not meet
+/// hold, and only they are named.
 fn unmet_criteria_hold(
     history: &[TaskHistoryEntry],
     task_id: &str,
     status: TaskStatus,
     revoked: Option<&RevokedHandoff>,
     blocked_recovery: Option<&BlockedRecoveryContext>,
+    observed: &[ObservedEvidence],
 ) -> Option<String> {
-    match UnmetCriteriaReport::current(history) {
+    let current = UnmetCriteriaReport::current(history)
+        .map(|report| report.and_then(|report| report.settle_with(observed).remaining));
+    match current {
         Ok(None) => None,
         Ok(Some(report)) => Some(match revoked {
             Some(revoked) => format!(

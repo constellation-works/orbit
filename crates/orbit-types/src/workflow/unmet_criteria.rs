@@ -6,7 +6,15 @@
 //! leaves the task in `review` for a person to decide instead of moving it to
 //! `done`. A later handoff that reports every criterion met clears the
 //! report.
+//!
+//! A `partial` criterion may name the post-handoff evidence it is owed to
+//! ([`PostHandoffEvidence`]): evidence only the pipeline can observe after the
+//! handoff, such as the pull request's required checks. A completion or
+//! landing step that observed that evidence on the head it landed records the
+//! criterion met by the pipeline ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`])
+//! instead of holding the task. Any other shortfall still holds.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,8 +33,76 @@ pub const UNMET_CRITERIA_REPORTED_EVENT: &str = "unmet_criteria_reported";
 /// task in `review` because its current report names an unmet criterion.
 pub const UNMET_CRITERIA_HELD_EVENT: &str = "unmet_criteria_held";
 
+/// Task history event recording that a completion or landing step observed
+/// the post-handoff evidence a `partial` criterion was owed to, so it did not
+/// hold the task for it. Its note is a [`MetByPipelineRecord`].
+pub const UNMET_CRITERIA_MET_BY_PIPELINE_EVENT: &str = "unmet_criteria_met_by_pipeline";
+
+/// The field of an owner landing's completion evidence that carries the
+/// [`ObservedEvidence`] list the landing step observed on the merged head.
+pub const POST_HANDOFF_EVIDENCE_FIELD: &str = "post_handoff_evidence";
+
+/// The post-handoff evidence a `partial` criterion is owed to: something only
+/// the pipeline can observe after the implementer hands off.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PostHandoffEvidence {
+    /// Every check branch protection requires passed on the pull request head
+    /// that landed.
+    RequiredChecks,
+    /// The delivery merged into its target branch at the handed-off head.
+    Merged,
+    /// The base branch's CI passed on the commit the delivery landed as.
+    BaseCi,
+}
+
+impl PostHandoffEvidence {
+    /// Every kind, in a fixed order.
+    pub const ALL: [Self; 3] = [Self::RequiredChecks, Self::Merged, Self::BaseCi];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequiredChecks => "required_checks",
+            Self::Merged => "merged",
+            Self::BaseCi => "base_ci",
+        }
+    }
+}
+
+/// Post-handoff evidence a completion or landing step observed on the head it
+/// landed, with what it saw.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservedEvidence {
+    pub kind: PostHandoffEvidence,
+    /// What was observed, such as `pull request #42 merged as <sha>`.
+    pub detail: String,
+}
+
+impl ObservedEvidence {
+    /// The list under [`POST_HANDOFF_EVIDENCE_FIELD`] of a JSON completion
+    /// evidence string. Absent, unparseable or malformed evidence observes
+    /// nothing, so every owed criterion keeps holding.
+    pub fn from_completion_evidence(evidence: &str) -> Vec<Self> {
+        serde_json::from_str::<serde_json::Value>(evidence)
+            .ok()
+            .and_then(|value| value.get(POST_HANDOFF_EVIDENCE_FIELD).cloned())
+            .and_then(|list| serde_json::from_value(list).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn new(kind: PostHandoffEvidence, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            detail: detail.into(),
+        }
+    }
+}
+
 /// How far short of an acceptance criterion a handoff falls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CriterionShortfall {
     /// Nothing the criterion asks for is delivered.
@@ -45,7 +121,7 @@ impl CriterionShortfall {
 }
 
 /// One acceptance criterion a handoff does not fully meet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UnmetCriterion {
     /// 1-based index of the task's acceptance criteria.
@@ -54,6 +130,11 @@ pub struct UnmetCriterion {
     pub status: CriterionShortfall,
     /// What is missing and why.
     pub reason: String,
+    /// The post-handoff evidence a `partial` criterion is owed to. A step
+    /// that observes it on the landed head records the criterion met instead
+    /// of holding the task. Never set on an `unmet` criterion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owed_to: Option<PostHandoffEvidence>,
 }
 
 impl UnmetCriterion {
@@ -67,15 +148,17 @@ impl UnmetCriterion {
         let unmet: Vec<Self> = serde_json::from_value(value.clone()).map_err(|error| {
             format!(
                 "`{UNMET_CRITERIA_FIELD}` must be `[{{\"criterion\": N, \"status\": \
-                 \"unmet\"|\"partial\", \"reason\": ...}}]`: {error}"
+                 \"unmet\"|\"partial\", \"reason\": ..., \"owed_to\": \
+                 \"required_checks\"|\"merged\"|\"base_ci\" (optional, partial only)}}]`: \
+                 {error}"
             )
         })?;
         Self::check_all(&unmet)?;
         Ok(unmet)
     }
 
-    /// Refuse a list that names a criterion twice, names criterion 0 or
-    /// leaves a reason empty.
+    /// Refuse a list that names a criterion twice, names criterion 0, leaves
+    /// a reason empty or owes an `unmet` criterion to post-handoff evidence.
     pub fn check_all(unmet: &[Self]) -> Result<(), String> {
         let mut seen = Vec::new();
         for entry in unmet {
@@ -87,6 +170,13 @@ impl UnmetCriterion {
             if entry.reason.trim().is_empty() {
                 return Err(format!(
                     "`{UNMET_CRITERIA_FIELD}` criterion {} needs a non-empty reason",
+                    entry.criterion
+                ));
+            }
+            if entry.owed_to.is_some() && entry.status != CriterionShortfall::Partial {
+                return Err(format!(
+                    "`{UNMET_CRITERIA_FIELD}` criterion {} is unmet; only a partial criterion \
+                     may be owed to post-handoff evidence",
                     entry.criterion
                 ));
             }
@@ -142,17 +232,81 @@ impl UnmetCriteriaReport {
 
     /// Why a completion-authorized run must keep the task in `review`, or
     /// `None` when its current report names no criterion. An unreadable
-    /// report holds too.
+    /// report holds too. No post-handoff evidence is observed here; see
+    /// [`Self::settle`].
     pub fn hold_reason(history: &[TaskHistoryEntry]) -> Option<String> {
+        Self::settle(history, &[]).hold
+    }
+
+    /// Weigh the task's current report against the post-handoff evidence a
+    /// completion or landing step `observed` on the head it landed. A
+    /// `partial` criterion owed to an observed kind is met by the pipeline;
+    /// every other criterion still holds, and an unreadable report holds.
+    pub fn settle(
+        history: &[TaskHistoryEntry],
+        observed: &[ObservedEvidence],
+    ) -> CriteriaSettlement {
         match Self::current(history) {
-            Ok(None) => None,
-            Ok(Some(report)) => Some(format!(
-                "held for review: the implementer of run {} handed off {}",
-                report.run_id,
-                report.summary()
-            )),
-            Err(reason) => Some(format!("held for review: {reason}")),
+            Ok(None) => CriteriaSettlement::default(),
+            Ok(Some(report)) => report.settle_with(observed),
+            Err(reason) => CriteriaSettlement {
+                hold: Some(format!("held for review: {reason}")),
+                met: None,
+                remaining: None,
+            },
         }
+    }
+
+    /// [`Self::settle`] for this report.
+    pub fn settle_with(&self, observed: &[ObservedEvidence]) -> CriteriaSettlement {
+        let mut met = Vec::new();
+        let mut remaining = Vec::new();
+        for entry in &self.criteria {
+            let evidence = entry
+                .owed_to
+                .filter(|_| entry.status == CriterionShortfall::Partial)
+                .and_then(|kind| observed.iter().find(|seen| seen.kind == kind));
+            match evidence {
+                Some(evidence) => met.push(MetCriterion {
+                    criterion: entry.criterion,
+                    owed_to: evidence.kind,
+                    evidence: evidence.detail.clone(),
+                }),
+                None => remaining.push(entry.clone()),
+            }
+        }
+        let remaining = Self {
+            run_id: self.run_id.clone(),
+            criteria: remaining,
+        };
+        CriteriaSettlement {
+            hold: (!remaining.criteria.is_empty()).then(|| {
+                format!(
+                    "held for review: the implementer of run {} handed off {}",
+                    remaining.run_id,
+                    remaining.summary()
+                )
+            }),
+            met: (!met.is_empty()).then(|| MetByPipelineRecord {
+                run_id: self.run_id.clone(),
+                criteria: met,
+            }),
+            remaining: (!remaining.criteria.is_empty()).then_some(remaining),
+        }
+    }
+
+    /// The post-handoff evidence kinds this report's `partial` criteria are
+    /// owed to, so a step reads only the evidence a criterion waits on.
+    pub fn owed_kinds(&self) -> Vec<PostHandoffEvidence> {
+        let mut kinds: Vec<_> = self
+            .criteria
+            .iter()
+            .filter(|entry| entry.status == CriterionShortfall::Partial)
+            .filter_map(|entry| entry.owed_to)
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
     }
 
     /// One line naming each criterion and its shortfall, such as
@@ -163,6 +317,63 @@ impl UnmetCriteriaReport {
             .map(|entry| format!("criterion {} {}", entry.criterion, entry.status.as_str()))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+/// The outcome of weighing an unmet-criteria report against observed
+/// post-handoff evidence.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CriteriaSettlement {
+    /// Why the task stays in `review`, or `None` when nothing holds it.
+    pub hold: Option<String>,
+    /// The criteria the observed evidence met, to record beside the
+    /// transition, or `None` when it met none.
+    pub met: Option<MetByPipelineRecord>,
+    /// The readable report's criteria the evidence did not meet; `None` when
+    /// none remain or the report is unreadable.
+    pub remaining: Option<UnmetCriteriaReport>,
+}
+
+/// One `partial` criterion the pipeline met with the evidence it was owed to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetCriterion {
+    pub criterion: usize,
+    pub owed_to: PostHandoffEvidence,
+    /// What the step observed.
+    pub evidence: String,
+}
+
+/// The note of an [`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`]: the run whose
+/// implementer handed the criteria off, and each criterion the pipeline met
+/// with its evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetByPipelineRecord {
+    pub run_id: String,
+    pub criteria: Vec<MetCriterion>,
+}
+
+impl MetByPipelineRecord {
+    /// The history note: this record as JSON.
+    pub fn note(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| self.summary())
+    }
+
+    /// One line naming each criterion and the evidence that met it.
+    pub fn summary(&self) -> String {
+        self.criteria
+            .iter()
+            .map(|entry| {
+                format!(
+                    "criterion {} met by {}: {}",
+                    entry.criterion,
+                    entry.owed_to.as_str(),
+                    entry.evidence
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 

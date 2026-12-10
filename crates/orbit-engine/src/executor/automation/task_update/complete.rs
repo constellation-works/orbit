@@ -7,7 +7,9 @@
 //! `--complete` run can never make a `proposed` task shippable, and it never
 //! writes a review verdict, so no independent-review signal is fabricated.
 //! A task that still owes a criterion after deploy stays in `review`, and so
-//! does one whose implementer handed off a criterion unmet or partly met.
+//! does one whose implementer handed off a criterion unmet or partly met,
+//! unless each such criterion is a `partial` owed to post-handoff evidence the
+//! route observed on the head it landed: those are recorded met.
 //!
 //! `completion.hold` [ORB-23365]: a task whose complexity, type or tags
 //! match a rule is held here too, at the canonical transition, so no path
@@ -18,6 +20,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
+use orbit_types::workflow::{MetByPipelineRecord, ObservedEvidence};
 use serde_json::{Value, json};
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
@@ -26,7 +29,7 @@ use crate::executor::automation::vcs::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold,
 };
 use crate::executor::automation::vcs::unmet_criteria::{
-    record_unmet_criteria_hold, unmet_criteria_hold,
+    record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
 
 /// Apply the guarded completion transition to every task named by the input.
@@ -41,14 +44,23 @@ pub fn task_complete<H: RunLifecycle + HostEnvironment + ?Sized>(
 ) -> Result<Value, OrbitError> {
     let run_id = required_job_run_id(input, "task_complete")?;
     let task_ids = completion_task_ids(input)?;
-    complete_tasks(host, run_id, &task_ids, &authorization_note(input, run_id))
+    // This action observes no post-handoff evidence of its own.
+    complete_tasks(
+        host,
+        run_id,
+        &task_ids,
+        &authorization_note(input, run_id),
+        &[],
+    )
 }
 
 /// The transition itself, over an already-resolved task selection.
 ///
 /// PR-mode completion resolves and validates its bundle through the shared
 /// handoff context first, so it calls this directly rather than re-deriving the
-/// selection from raw input.
+/// selection from raw input. `observed` is the post-handoff evidence the
+/// route observed on the head it landed; it meets only `partial` criteria
+/// owed to its kinds.
 pub(in crate::executor::automation) fn complete_tasks<
     H: RunLifecycle + HostEnvironment + ?Sized,
 >(
@@ -56,6 +68,7 @@ pub(in crate::executor::automation) fn complete_tasks<
     run_id: &str,
     task_ids: &[String],
     authorization: &str,
+    observed: &[ObservedEvidence],
 ) -> Result<Value, OrbitError> {
     // Validate the whole batch before mutating any task: a refusal for a
     // later task must not leave earlier tasks already completed behind a
@@ -63,6 +76,7 @@ pub(in crate::executor::automation) fn complete_tasks<
     let mut skipped_task_ids = Vec::new();
     let mut owed_task_ids = Vec::new();
     let mut unmet_holds: Vec<(String, String)> = Vec::new();
+    let mut met_records: Vec<(String, MetByPipelineRecord)> = Vec::new();
     let mut planned: Vec<Task> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for task_id in task_ids {
@@ -91,11 +105,15 @@ pub(in crate::executor::automation) fn complete_tasks<
         }
         // The implementer's own report that a criterion is unmet or partly
         // met is a person's decision, not the run's: hold the task. An owed
-        // task is checked too, so the hold stays on record beside it.
-        let unmet = unmet_criteria_hold(host, task_id)?;
-        let held = unmet.is_some();
-        if let Some(reason) = unmet {
+        // task is checked too, so the hold stays on record beside it. Only a
+        // partial owed to evidence this route observed is met instead.
+        let settlement = unmet_criteria_settlement(host, task_id, observed)?;
+        let held = settlement.hold.is_some();
+        if let Some(reason) = settlement.hold {
             unmet_holds.push((task_id.clone(), reason));
+        }
+        if let Some(met) = settlement.met {
+            met_records.push((task_id.clone(), met));
         }
         if owed || held {
             continue;
@@ -103,6 +121,9 @@ pub(in crate::executor::automation) fn complete_tasks<
         planned.push(task);
     }
 
+    for (task_id, record) in &met_records {
+        record_met_by_pipeline(host, task_id, record)?;
+    }
     for (task_id, reason) in &unmet_holds {
         record_unmet_criteria_hold(host, task_id, run_id, reason)?;
     }
@@ -148,12 +169,14 @@ pub(in crate::executor::automation) fn complete_tasks<
     }
 
     let unmet_task_ids: Vec<&String> = unmet_holds.iter().map(|(task_id, _)| task_id).collect();
+    let met_task_ids: Vec<&String> = met_records.iter().map(|(task_id, _)| task_id).collect();
     Ok(json!({
         "phase": "complete",
         "completed_task_ids": completed_task_ids,
         "skipped_task_ids": skipped_task_ids,
         "owed_task_ids": owed_task_ids,
         "unmet_criteria_task_ids": unmet_task_ids,
+        "criteria_met_by_pipeline_task_ids": met_task_ids,
         "held_task_ids": held_task_ids,
         "completion_hold": completion_hold,
         "authorization": authorization,

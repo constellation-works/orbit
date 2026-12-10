@@ -17,7 +17,8 @@ use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::handoff::*;
 use orbit_types::workflow::{
-    PostDeployRecord, UNMET_CRITERIA_HELD_EVENT, UnmetCriteriaReport, unmet_criteria_hold_comment,
+    CriteriaSettlement, ObservedEvidence, PostDeployRecord, UNMET_CRITERIA_HELD_EVENT,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport, unmet_criteria_hold_comment,
     unmet_criteria_hold_note,
 };
 
@@ -458,7 +459,10 @@ impl TaskCoordination {
     /// `unmet_criteria_held` entry and returns the comment to write beside
     /// it, whether or not a post-deploy criterion is also owed. An operator's
     /// approval of this handoff is the person's decision the hold waits for,
-    /// so it lands as approved.
+    /// so it lands as approved. A `partial` criterion owed to post-handoff
+    /// evidence the landing step observed on the merged head (the evidence's
+    /// `post_handoff_evidence` list) does not hold: it is recorded met by the
+    /// pipeline in an `unmet_criteria_met_by_pipeline` entry.
     pub(super) fn complete_landing_attempt(
         &self,
         auth: &ClaimInvocation,
@@ -497,10 +501,22 @@ impl TaskCoordination {
         // An owed post-deploy criterion and an unmet acceptance criterion are
         // distinct obligations: both keep the task in review, and each leaves
         // its own record.
-        let unmet = self.owner_policy_unmet_hold(auth, history)?;
+        let CriteriaSettlement {
+            hold: unmet, met, ..
+        } = self.owner_policy_unmet_hold(
+            auth,
+            history,
+            &ObservedEvidence::from_completion_evidence(evidence),
+        )?;
         params.status = (!owes && unmet.is_none()).then_some(TaskStatus::Done);
         params.status_note = Some(evidence.into());
         params.status_event = Some(LANDING_COMPLETED_EVENT.into());
+        if let Some(met) = met {
+            params.append_history.push(
+                TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+                    .with_note(Some(met.note())),
+            );
+        }
         Ok(unmet.map(|reason| {
             params.append_history.push(
                 TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_HELD_EVENT)
@@ -512,19 +528,23 @@ impl TaskCoordination {
 
     /// Why a landing the owner's completion policy authorized must leave the
     /// task in `review`: its current unmet-criteria report names a criterion
-    /// or is unreadable. `None` under an operator's approval.
+    /// the `observed` evidence did not meet, or is unreadable. Nothing holds
+    /// under an operator's approval, and nothing is recorded met then.
     fn owner_policy_unmet_hold(
         &self,
         auth: &ClaimInvocation,
         history: &[TaskHistoryEntry],
-    ) -> Result<Option<String>, OrbitError> {
+        observed: &[ObservedEvidence],
+    ) -> Result<CriteriaSettlement, OrbitError> {
         let authorization =
             self.current_landing_authorization(&self.accepted_handoff(&auth.claim_id)?)?;
         Ok(match authorization.source {
             HandoffAuthorizationSource::OwnerPolicy { .. } => {
-                UnmetCriteriaReport::hold_reason(history)
+                UnmetCriteriaReport::settle(history, observed)
             }
-            HandoffAuthorizationSource::Operator | HandoffAuthorizationSource::Grant { .. } => None,
+            HandoffAuthorizationSource::Operator | HandoffAuthorizationSource::Grant { .. } => {
+                CriteriaSettlement::default()
+            }
         })
     }
 

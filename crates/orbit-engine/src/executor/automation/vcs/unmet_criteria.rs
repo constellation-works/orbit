@@ -6,18 +6,26 @@
 //! instead of the run. A later handoff that reports every criterion met
 //! clears an earlier report. A claimed leaf's handoff carries the list to its
 //! owner, which records it on acceptance and holds an owner-policy landing.
+//!
+//! A `partial` criterion owed to post-handoff evidence does not hold when the
+//! completing step observed that evidence on the head it landed: the step
+//! records it met by the pipeline instead.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
-    CONTRACT_REFUSAL_MARKER, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
-    UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport, UnmetCriterion,
-    unmet_criteria_hold_comment, unmet_criteria_hold_note,
+    CONTRACT_REFUSAL_MARKER, CriteriaSettlement, MetByPipelineRecord, ObservedEvidence,
+    PostHandoffEvidence, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport,
+    UnmetCriterion, unmet_criteria_hold_comment, unmet_criteria_hold_note,
 };
 use serde_json::Value;
+use std::path::Path;
 
-use crate::context::{RunLifecycle, TaskAutomationUpdate};
+use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::pr_answers::answers::read_required_checks;
+use crate::executor::automation::vcs::pr_answers::{CheckState, DeliveryEvidence};
 
 const SYSTEM_ACTOR: &str = "system";
 
@@ -84,16 +92,71 @@ pub(crate) fn record_implementer_unmet_criteria<H: RunLifecycle + ?Sized>(
     Ok((!unmet.is_empty()).then_some(unmet))
 }
 
-/// Why `task_id` must stay in `review` despite a completion authorization,
-/// or `None` when its current handoff reports every criterion met. An
-/// unreadable report holds too.
-pub(crate) fn unmet_criteria_hold<H: RunLifecycle + ?Sized>(
+/// Weigh `task_id`'s current unmet-criteria report against the post-handoff
+/// evidence the completing step `observed` on the landed head: whether it
+/// must stay in `review` despite a completion authorization, and which
+/// `partial` criteria the evidence met. An unreadable report holds.
+pub(crate) fn unmet_criteria_settlement<H: RunLifecycle + ?Sized>(
     host: &H,
     task_id: &str,
-) -> Result<Option<String>, OrbitError> {
-    Ok(UnmetCriteriaReport::hold_reason(
+    observed: &[ObservedEvidence],
+) -> Result<CriteriaSettlement, OrbitError> {
+    Ok(UnmetCriteriaReport::settle(
         &host.get_task_history(task_id)?,
+        observed,
     ))
+}
+
+/// The post-handoff evidence kinds the current reports of `task_ids` are
+/// owed to, so a step reads only evidence some criterion waits on. A task
+/// whose history or report is unreadable contributes none: it holds anyway.
+pub(crate) fn owed_evidence_kinds<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_ids: &[String],
+) -> Vec<PostHandoffEvidence> {
+    let mut kinds: Vec<_> = task_ids
+        .iter()
+        .filter_map(|task_id| host.get_task_history(task_id).ok())
+        .filter_map(|history| UnmetCriteriaReport::current(&history).ok().flatten())
+        .flat_map(|report| report.owed_kinds())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds
+}
+
+/// Record on `task_id` the `partial` criteria the pipeline met with the
+/// evidence they were owed to. A resumed run that already recorded the same
+/// record records nothing again.
+pub(crate) fn record_met_by_pipeline<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    record: &MetByPipelineRecord,
+) -> Result<(), OrbitError> {
+    let note = record.note();
+    let history = host.get_task_history(task_id)?;
+    if history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+        .is_some_and(|entry| entry.note.as_deref() == Some(note.as_str()))
+    {
+        return Ok(());
+    }
+    host.apply_task_automation_update(
+        task_id,
+        TaskAutomationUpdate {
+            append_history: vec![
+                TaskHistoryEntry::new(
+                    Utc::now(),
+                    SYSTEM_ACTOR,
+                    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+                )
+                .with_note(Some(note)),
+            ],
+            ..TaskAutomationUpdate::default()
+        },
+    )
 }
 
 /// Record the hold on `task_id`: a comment and an
@@ -135,9 +198,88 @@ pub(crate) fn record_unmet_criteria_hold<H: RunLifecycle + ?Sized>(
     )
 }
 
+/// The post-handoff evidence a step observed by verifying pull request
+/// `delivered` merged: always [`PostHandoffEvidence::Merged`], and
+/// [`PostHandoffEvidence::RequiredChecks`] when a report of `task_ids` is owed
+/// to it and a fresh read shows every required check passed on the merged
+/// head. Base CI after the merge is not observed here.
+pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
+    H: HostEnvironment + RunLifecycle + ?Sized,
+>(
+    host: &H,
+    workspace_path: &Path,
+    delivered: &DeliveryEvidence,
+    task_ids: &[String],
+) -> Vec<ObservedEvidence> {
+    let pr_number = delivered.pr_number();
+    let head = delivered.head_sha();
+    let mut observed = vec![ObservedEvidence::new(
+        PostHandoffEvidence::Merged,
+        match head {
+            Some(head) => format!(
+                "pull request #{pr_number} merged head {head} as {}",
+                delivered.merge_commit()
+            ),
+            None => format!(
+                "pull request #{pr_number} merged as {}",
+                delivered.merge_commit()
+            ),
+        },
+    )];
+    if let Some(head) = head
+        && owed_evidence_kinds(host, task_ids).contains(&PostHandoffEvidence::RequiredChecks)
+        && let Some(checks) = required_checks_evidence(host, workspace_path, pr_number, head)
+    {
+        observed.push(checks);
+    }
+    observed
+}
+
+/// [`PostHandoffEvidence::RequiredChecks`] when branch protection requires at
+/// least one check on `head` and every one passed there. A failed read, a
+/// different head, no required check or any check not passed observes
+/// nothing, so the criterion keeps holding.
+fn required_checks_evidence<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+    head: &str,
+) -> Option<ObservedEvidence> {
+    let required = match read_required_checks(host, workspace_path, pr_number) {
+        Ok(required) => required,
+        Err(error) => {
+            tracing::warn!(
+                pr_number,
+                %error,
+                "unmet criteria: required checks unreadable; an owed criterion keeps holding"
+            );
+            return None;
+        }
+    };
+    let passed = required.head_sha == head
+        && !required.checks.is_empty()
+        && required
+            .checks
+            .iter()
+            .all(|check| check.state == Some(CheckState::Passed));
+    passed.then(|| {
+        let names = required
+            .checks
+            .iter()
+            .map(|check| check.display_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        ObservedEvidence::new(
+            PostHandoffEvidence::RequiredChecks,
+            format!("pull request #{pr_number} required checks passed on head {head}: {names}"),
+        )
+    })
+}
+
 fn refusal(reason: String) -> String {
     format!(
         "{CONTRACT_REFUSAL_MARKER}: {reason}. List each acceptance criterion the handoff does \
-         not fully meet as `{{\"criterion\": N, \"status\": \"unmet\"|\"partial\", \"reason\": ...}}`."
+         not fully meet as `{{\"criterion\": N, \"status\": \"unmet\"|\"partial\", \"reason\": ...}}`, \
+         adding `\"owed_to\"` only to a partial criterion owed to post-handoff evidence."
     )
 }

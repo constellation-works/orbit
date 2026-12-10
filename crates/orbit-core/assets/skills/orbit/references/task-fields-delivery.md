@@ -3,6 +3,7 @@
 ## Contents
 
 - [Task projections and delivery evidence](#task-projections-and-delivery-evidence)
+- [Unmet criteria owed to pipeline evidence](#unmet-criteria-owed-to-pipeline-evidence)
 
 Projections of a task and its delivery evidence. Selectors, listing and updates are in [task-fields-projections.md](task-fields-projections.md).
 
@@ -217,3 +218,33 @@ review_reason, workspace
 For `orbit.task.show` with `view: "bounded"`, `workspace` is required and
 `limit`, `comments_offset`, `history_offset`, and `artifacts_offset` are
 accepted; `fields`, `field`, `run_id`, and `snapshot` are rejected.
+
+## Unmet criteria owed to pipeline evidence
+
+A handoff's `unmet_criteria` entry with `status: "partial"` may add `owed_to`
+when only the pipeline can prove the rest of the criterion after the handoff:
+
+```json
+{"criterion": 2, "status": "partial", "reason": "CI proves it", "owed_to": "required_checks"}
+```
+
+- `required_checks`: every required check passed on the merged head.
+  `pr_complete` and owner landing read the merged head's required checks;
+  `orbit workflow land` and auto-landing check them before they merge.
+- `merged`: the pull request merged. Every merge path observes it:
+  `pr_complete`, batch merge, owner landing, `orbit workflow land`,
+  auto-landing and external-merge settlement.
+- `base_ci`: base-branch CI passed after the merge. No step observes it yet,
+  so the criterion always holds.
+
+`owed_to` is refused on an `unmet` entry. When completion or landing observes
+the evidence, it records the criterion met in an
+`unmet_criteria_met_by_pipeline` history entry naming the run, the criterion,
+its kind and the evidence. A task whose every named criterion was met this way
+reaches `done` with no `unmet_criteria_held` entry.
+
+A partial without
+`owed_to`, or one whose evidence was not observed or could not be read, still
+holds the task in `review`; the hold names only the criteria left. Landing
+does not refuse a task whose only partials are owed to evidence it checks
+before it merges.

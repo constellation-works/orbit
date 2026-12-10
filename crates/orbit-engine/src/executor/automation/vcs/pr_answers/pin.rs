@@ -168,6 +168,19 @@ impl DeliveryPin {
 }
 
 impl DeliveryEvidence {
+    pub(in crate::executor::automation::vcs) fn pr_number(&self) -> &str {
+        &self.pr_number
+    }
+
+    /// The head commit the merged pull request reported.
+    pub(in crate::executor::automation::vcs) fn head_sha(&self) -> Option<&str> {
+        self.head_sha.as_deref()
+    }
+
+    pub(in crate::executor::automation::vcs) fn merge_commit(&self) -> &str {
+        &self.merge_commit
+    }
+
     pub(in crate::executor::automation::vcs) fn as_json(&self) -> Value {
         json!({
             "pr_number": self.pr_number,

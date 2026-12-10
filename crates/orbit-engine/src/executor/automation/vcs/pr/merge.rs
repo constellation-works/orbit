@@ -25,7 +25,7 @@ use crate::executor::automation::vcs::git::{
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::MergeCapabilities;
 use crate::executor::automation::vcs::unmet_criteria::{
-    record_unmet_criteria_hold, unmet_criteria_hold,
+    record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,15 +347,25 @@ pub(super) fn merge_batch_pr<
     // fallback (see `ship_done_attribution`).
     // Unresolved post-deploy criteria survive candidate reuse by a fresh run,
     // and an implementer's unmet-criteria report keeps the task in review.
+    // The merge request succeeded at the reviewed head: a partial owed to
+    // the merge is met. Required checks and base CI are not read here.
+    let observed = [orbit_types::workflow::ObservedEvidence::new(
+        orbit_types::workflow::PostHandoffEvidence::Merged,
+        format!("pull request #{pr_number} merged head {reviewed_head_sha}"),
+    )];
     for task in &batch_tasks {
         let mut completes = task.status == TaskStatus::Review
             && host.outstanding_owed_criteria(&task.id, None)?.is_empty();
         // A task still owing a post-deploy criterion records the hold too.
-        if task.status == TaskStatus::Review
-            && let Some(reason) = unmet_criteria_hold(host, &task.id)?
-        {
-            record_unmet_criteria_hold(host, &task.id, batch_id, &reason)?;
-            completes = false;
+        if task.status == TaskStatus::Review {
+            let settlement = unmet_criteria_settlement(host, &task.id, &observed)?;
+            if let Some(met) = &settlement.met {
+                record_met_by_pipeline(host, &task.id, met)?;
+            }
+            if let Some(reason) = settlement.hold {
+                record_unmet_criteria_hold(host, &task.id, batch_id, &reason)?;
+                completes = false;
+            }
         }
         host.apply_task_automation_update(
             &task.id,
