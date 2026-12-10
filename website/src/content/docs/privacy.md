@@ -1,10 +1,22 @@
 ---
 title: Privacy
 description: "What Orbit, its MCP server, its agent plugins, and orbit-cli.com do with your data."
+reader: "anyone deciding whether to use Orbit or this website"
+question: "what do Orbit, its MCP server, its plugins and this website do with my data?"
 tableOfContents:
   minHeadingLevel: 2
   maxHeadingLevel: 2
 ---
+
+<a id="summary"></a>
+
+Orbit runs on your machine. We run no service that receives your data. The CLI,
+MCP server, and plugins send no telemetry, analytics, usage statistics, or crash
+reports to us or to anyone else.
+
+Your data leaves your machine only through tools you configure and commands you
+run, such as your AI coding agent, your Git host, and npm. Each handles that data
+under its own terms.
 
 **Effective date: 15 November 2026**
 
@@ -16,16 +28,6 @@ This policy covers the Orbit project maintained by
 - the Orbit MCP server (`orbit mcp serve` and `orbit mcp listen`);
 - the Orbit plugins for Claude Code, Codex, and Cursor; and
 - this website, `orbit-cli.com`.
-
-## Summary
-
-Orbit runs on your machine. We run no service that receives your data. The CLI,
-MCP server, and plugins send no telemetry, analytics, usage statistics, or crash
-reports to us or to anyone else.
-
-Your data leaves your machine only through tools you configure and commands you
-run, such as your AI coding agent, your Git host, and npm. Each handles that data
-under its own terms.
 
 ## Data Orbit stores on your machine
 
@@ -66,13 +68,13 @@ does not contact any AI provider's API.
 Delivery workflows run `git push` and `git fetch` against your repository's
 remotes. They use the GitHub CLI (`gh`) to open, update, and merge pull requests
 and to read code-scanning and Dependabot alerts. These requests go to the Git
-host you configured, under that host's terms. Scheduled routines that contact
-GitHub or perform delivery are shipped disabled until you enable them. When
-selected by the seeding policy, the local `worktree-gc` and `task-pilot`
-routines seed enabled.
-The local `host-health` auto-task seeds disabled, like the other shipped
-auto-tasks. Unattended scheduled runs require the host's Orbit scheduler clock
-to be enabled.
+host you configured, under that host's terms.
+
+Scheduled routines that contact GitHub or perform delivery are shipped
+disabled until you enable them. When selected by the seeding policy, the local
+`worktree-gc` and `task-pilot` routines seed enabled. The local `host-health`
+auto-task seeds disabled, like the other shipped auto-tasks. Unattended
+scheduled runs require the host's Orbit scheduler clock to be enabled.
 
 ### Task publication (optional)
 
@@ -112,16 +114,19 @@ under their own terms.
   `orbit host list --no-probe` reads the stored registry locally.
 - `orbit workspace readiness`, run on a replica, opens an SSH session only to the
   replica's selected owner, for its `owner-host` row. `orbit doctor`'s `hosts` row
-  probes every registered host; the readiness report probes only the owner.
-  Separately, it runs a read-only admission preflight with the replica's owner: it
-  first asks whether the owner admits this replica. It sends a second probe to
-  exchange protocol fingerprints only if the first call succeeds and its reply has
-  a compatible protocol schema and fingerprint. A compatible first reply may report
-  an admission refusal; that refusal does not decide the verdict or stop the second
-  probe. An error from either call or an incompatible reply stops the preflight and
-  is reported. The verdict uses the owner identity and admission result in the
-  second successful, compatible reply. The owner's probes use separate SSH sessions.
-  Its other rows read local state only.
+  probes every registered host; the readiness report probes only the owner. Its
+  other rows read local state only.
+  - Separately, it runs a read-only admission preflight with the replica's
+    owner: it first asks whether the owner admits this replica. The owner's
+    probes use separate SSH sessions.
+  - It sends a second probe to exchange protocol fingerprints only if the
+    first call succeeds and its reply has a compatible protocol schema and
+    fingerprint.
+  - A compatible first reply may report an admission refusal; that refusal
+    does not decide the verdict or stop the second probe. An error from either
+    call or an incompatible reply stops the preflight and is reported.
+  - The verdict uses the owner identity and admission result in the second
+    successful, compatible reply.
 
 ## Local servers
 

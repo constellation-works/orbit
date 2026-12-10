@@ -1,6 +1,8 @@
 ---
 title: Routines and auto-tasks
 description: "How Orbit starts unattended work: the host scheduler clock, routines that fire jobs, and auto-tasks that file recurring chores as tasks."
+reader: "an engineer who wants work to start unattended"
+question: "what starts scheduled work, and how do routines and auto-tasks differ?"
 ---
 
 Scheduling decides when work starts. Each clock tick checks two kinds of
@@ -70,12 +72,13 @@ which the seeded task-pilot routine uses), when deliveries land on a branch
 [Condition triggers](/reference/scheduling-yaml/#condition-triggers).
 
 - **Runs on every owner machine.** A cron routine runs on each owner machine
-  that has the checkout registered and its clock on. A replica checkout
-  schedules only a cron routine whose target is the worktree-GC or store-GC
-  job; a delivery, state or condition trigger stays with the owner, even on
-  those jobs. `orbit routine pause` keeps a routine off one machine;
-  `enabled: false` in the file retires it. A `state` trigger runs only on
-  the machine named in `owner_machine`.
+  that has the checkout registered and its clock on.
+  - A replica checkout schedules only a cron routine whose target is the
+    worktree-GC or store-GC job. A delivery, state or condition trigger stays
+    with the owner, even on those jobs.
+  - `orbit routine pause` keeps a routine off one machine; `enabled: false`
+    in the file retires it.
+  - A `state` trigger runs only on the machine named in `owner_machine`.
 - **Missed slots collapse.** After a sleep, `missed_run: skip` waits for the
   next slot and `catch_up_once` fires one make-up run. `orbit doctor` warns
   when an enabled cron routine's last success is older than three times its

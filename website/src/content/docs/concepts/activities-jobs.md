@@ -1,6 +1,8 @@
 ---
 title: Activities and jobs
 description: "Activities are reusable execution units, and jobs chain them into workflows."
+reader: "an engineer who wants to read or change what an agent is told to do"
+question: "what are activities and jobs, and where do they live?"
 ---
 
 An activity is one reusable unit of execution, and a job chains activities

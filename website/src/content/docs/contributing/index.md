@@ -1,18 +1,20 @@
 ---
 title: Contributing
 description: "Where to find Orbit's contributor guides, and the few rules every pull request follows."
+reader: "a contributor to Orbit"
+question: "where are the contributor guides, and what does every pull request follow?"
 ---
 
-Orbit is developed at
-[constellation-works/orbit](https://github.com/constellation-works/orbit). The
-contributor guides live in the repository, next to the code they describe:
+The contributor guides live in the Orbit repository,
+[constellation-works/orbit](https://github.com/constellation-works/orbit), next
+to the code they describe:
 
 | Guide | Covers |
 |---|---|
-| [`CONTRIBUTING.md`](https://github.com/constellation-works/orbit/blob/main/CONTRIBUTING.md) | Prerequisites, the first build, and how to propose a change. |
-| [`docs/development/README.md`](https://github.com/constellation-works/orbit/blob/main/docs/development/README.md) | Local commands, validation and CI, and which checks a change needs. |
-| [`ARCHITECTURE.md`](https://github.com/constellation-works/orbit/blob/main/ARCHITECTURE.md) | What each crate owns and which way dependencies point. |
-| [`website/README.md`](https://github.com/constellation-works/orbit/blob/main/website/README.md) | Building and editing this site. |
+| [Contributing guide](https://github.com/constellation-works/orbit/blob/main/CONTRIBUTING.md) | Prerequisites, the first build, and how to propose a change. |
+| [Development guide](https://github.com/constellation-works/orbit/blob/main/docs/development/README.md) | Local commands, validation and CI, and which checks a change needs. |
+| [Architecture](https://github.com/constellation-works/orbit/blob/main/ARCHITECTURE.md) | What each crate owns and which way dependencies point. |
+| [Website guide](https://github.com/constellation-works/orbit/blob/main/website/README.md) | Building and editing this site. |
 
 ## Pull requests
 

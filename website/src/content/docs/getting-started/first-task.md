@@ -1,6 +1,8 @@
 ---
 title: First task
 description: "Take one task through its whole life: your agent files it, you approve and ship it, then you review the pull request and close it."
+reader: "an engineer who has finished the Quickstart setup"
+question: "how does one task go from request to merged pull request?"
 ---
 
 Take one task from request to merged pull request: your agent files it, you
@@ -70,16 +72,25 @@ ways:
 - Click **Approve** on the task.
 - Let Orbit settle it. Each `orbit run auto` delivery window, and
   `orbit task settle-merged <id>`, moves a task to `done` once its pull
-  request has merged. A task with a live run or claim, or with a post-deploy
-  criterion not yet recorded, stays open. So does a task whose implementer
-  reported an acceptance criterion unmet or only partly met, or left a report
-  Orbit cannot read: it stays in `review` after the merge until you approve it
-  after reading the reasons, or a later handoff reports every criterion met.
-  Approve refuses a task that a local run or an execution claim still holds,
-  including a handoff whose authority you revoked.
+  request has merged. [A few tasks stay open](#when-a-merged-task-stays-open).
 
 Neither route merges anything for you. Merging stays your decision unless you
 [let runs merge](/getting-started/workflows/#completing-work-with---complete).
+
+### When a merged task stays open
+
+Settling leaves a task in `review` after its pull request merges when:
+
+- a live run or claim still holds it;
+- a post-deploy criterion is not yet recorded; or
+- its implementer reported an acceptance criterion unmet or only partly met,
+  or left a report Orbit cannot read.
+
+In the last case the task stays in `review` until you approve it after
+reading the reasons, or a later handoff reports every criterion met.
+
+Approve refuses a task that a local run or an execution claim still holds,
+including a handoff whose authority you revoked.
 
 ### If the run fails
 
