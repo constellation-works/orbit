@@ -1126,8 +1126,8 @@ fn repairable_tool_findings_and_expected_denials_remain_advisory() {
     assert_admission(&workspace, &task, None);
 }
 
-/// [ORB-23900] A criterion that needs an owner sign-off recorded is flagged as
-/// operator-only, and a criterion that only mentions a decision in docs is not.
+/// [ORB-23900] [ORB-34723] A criterion that requires an owner or operator
+/// sign-off recorded is flagged, while doc/past-act/negated mentions stay clear.
 fn owner_sign_off_criterion_is_flagged_as_operator_only() {
     for (criterion, flagged) in [
         (
@@ -1138,26 +1138,43 @@ fn owner_sign_off_criterion_is_flagged_as_operator_only() {
             "Record the operator sign-off as a decision before promotion.",
             true,
         ),
+        ("Obtain operator approval before merge.", true),
+        ("Owner sign-off must be recorded before promotion.", true),
+        (
+            "The operator must sign off on the migration before promotion.",
+            true,
+        ),
+        ("Submit the owner sign-off before editing src/lib.rs.", true),
         ("The design doc records the retry decision.", false),
         (
             "The docs describe how the operator decision flow works.",
+            false,
+        ),
+        (
+            "The configuration guide states that the unmet-criteria hold is exempted on the operator-approval route (`crates/orbit-store/src/claim/landing.rs`), while outstanding post-deploy measurements still hold completion.",
+            false,
+        ),
+        (
+            "A task started by an operator's approval whose delivery PR merges outside Orbit settles to done on the next clock tick.",
+            false,
+        ),
+        (
+            "The pilot returns no sign-off warning for a repilot whose description mentions the operator's approval.",
+            false,
+        ),
+        (
+            "Operator approval is not required for documentation edits.",
+            false,
+        ),
+        (
+            "The guide explains that operator sign-off is required for breaking changes.",
             false,
         ),
     ] {
         let (workspace, task) = fresh_validation(criterion);
         assess(&workspace, &task, None);
         let audit = last_audit(&workspace, &task);
-        let sign_off_findings = audit["assessment"]["validation_tool_warnings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|warning| {
-                warning
-                    .as_str()
-                    .unwrap()
-                    .contains("requires an owner or operator sign-off to be recorded")
-            })
-            .count();
+        let sign_off_findings = sign_off_warning_count(&audit);
         assert_eq!(
             sign_off_findings,
             usize::from(flagged),
@@ -1177,6 +1194,128 @@ fn reserved_findings(workspace: &Workspace, task: &Task) -> usize {
         .iter()
         .filter(|warning| warning.as_str().unwrap().contains(RESERVED_FINDING))
         .count()
+}
+
+fn sign_off_warning_count(audit: &serde_json::Value) -> usize {
+    audit["assessment"]["validation_tool_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| {
+            warning
+                .as_str()
+                .unwrap()
+                .contains("requires an owner or operator sign-off to be recorded")
+        })
+        .count()
+}
+
+/// [ORB-34723] Rewriting criteria to remove a sign-off clears the warning on
+/// repilot (both full and recheck) even when the description mentions an
+/// operator's past approval or act.
+fn repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_description() {
+    let operator_history_desc = concat!(
+        "The operator moved the earlier task to done after the operator's approval. ",
+        "This task only settles reviewed merges."
+    );
+    let workspace = Workspace::new();
+
+    // Full repilot path: initial pilot flags the real sign-off requirement;
+    // rewriting criteria to name no sign-off clears it despite the description.
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "Settle merged operator-started delivery".into(),
+            description: operator_history_desc.into(),
+            acceptance_criteria: vec![
+                "Record the operator sign-off as a decision before promotion.".into(),
+            ],
+            status: Some(TaskStatus::Proposed),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assess(&workspace, &task, None);
+    assert_eq!(sign_off_warning_count(&last_audit(&workspace, &task)), 1);
+
+    set_criteria(
+        &workspace,
+        &task,
+        vec![
+            "A task started by an operator's approval settles to done on the next clock tick."
+                .into(),
+            "A repilot of this task returns no sign-off warning.".into(),
+        ],
+    );
+    assess(&workspace, &task, None);
+    let repilot_audit = last_audit(&workspace, &task);
+    assert_eq!(
+        repilot_audit["assessment"]["mode"], "full",
+        "{repilot_audit}"
+    );
+    assert_eq!(sign_off_warning_count(&repilot_audit), 0, "{repilot_audit}");
+
+    // Recheck path: when another holding finding triggers `recheck` mode,
+    // `validation_tool_warnings` is recomputed and never carried from prior_assessment.
+    let held_task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "Settle merged delivery with prior utility hold".into(),
+            description: operator_history_desc.into(),
+            acceptance_criteria: vec!["Obtain operator approval before merge.".into()],
+            status: Some(TaskStatus::Proposed),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assess(&workspace, &held_task, Some("utility_warnings"));
+    assert_eq!(
+        sign_off_warning_count(&last_audit(&workspace, &held_task)),
+        1
+    );
+
+    set_criteria(
+        &workspace,
+        &held_task,
+        vec!["The settled task records no extra sign-off.".into()],
+    );
+    let prepared = workspace.prepare(&[&held_task.id]);
+    assert_eq!(prepared["tasks"][0]["pilot_mode"], "recheck", "{prepared}");
+    assert_eq!(
+        prepared["tasks"][0]["validation_tool_warnings"],
+        json!([]),
+        "{prepared}"
+    );
+    let applied = workspace.action(
+        "apply_task_pilot_results",
+        json!({
+            "workspace_path": workspace.repo,
+            "prepared": prepared,
+            "results": [{
+                "partition_index": 0,
+                "task_ids": [held_task.id],
+                "tasks": [{
+                    "task_id": held_task.id,
+                    "recheck_findings": [{
+                        "id": "utility_warnings[0]",
+                        "status": "resolved",
+                        "evidence": "The utility check now passes.",
+                    }],
+                }],
+            }],
+        }),
+    );
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let recheck_audit = last_audit(&workspace, &held_task);
+    assert_eq!(
+        recheck_audit["assessment"]["mode"], "recheck",
+        "{recheck_audit}"
+    );
+    assert_eq!(sign_off_warning_count(&recheck_audit), 0, "{recheck_audit}");
 }
 
 /// [ORB-21291] A criterion that names an operator-only tool only as what the
@@ -2346,6 +2485,7 @@ crate::scenario_table!(
     operator_validation_holds_human_approved_work_and_requires_an_evidenced_decision,
     repairable_tool_findings_and_expected_denials_remain_advisory,
     owner_sign_off_criterion_is_flagged_as_operator_only,
+    repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_description,
     changed_criteria_make_the_pilot_validation_assessment_stale,
     legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit,
     recorded_requirements_edit_stales_only_the_receipt_it_names,

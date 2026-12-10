@@ -76,6 +76,113 @@ const SIGN_OFF_TERMS: &[&str] = &[
 /// operator as the one who must give the sign-off.
 const SIGN_OFF_AUTHORITIES: &[&str] = &["owner", "operator"];
 
+const SIGN_OFF_NEGATIONS: &[&str] = &["no", "not", "never", "without", "neither", "nor"];
+
+const CLAUSE_SCOPE_BREAKS: &[&str] =
+    &["until", "unless", "before", "after", "when", "while", "but"];
+
+const SIGN_OFF_META_NOUNS: &[&str] = &[
+    "warning", "warnings", "finding", "findings", "hold", "holds", "route", "routes", "flow",
+    "flows", "path", "paths", "step", "steps", "message", "messages", "text", "wording", "rule",
+    "rules", "policy", "policies",
+];
+
+const DOC_OR_TEST_SUBJECTS: &[&str] = &[
+    "doc",
+    "docs",
+    "documentation",
+    "guide",
+    "runbook",
+    "manual",
+    "readme",
+    "reference",
+    "changelog",
+    "comment",
+    "summary",
+    "description",
+    "test",
+    "tests",
+    "fixture",
+    "fixtures",
+    "spec",
+    "criterion",
+    "criteria",
+    "pilot",
+    "repilot",
+    "warning",
+    "warnings",
+];
+
+const SIGN_OFF_BEFORE_CUES: &[&str] = &[
+    "record",
+    "records",
+    "recording",
+    "obtain",
+    "obtains",
+    "obtaining",
+    "submit",
+    "submits",
+    "submitting",
+    "require",
+    "requires",
+    "requiring",
+    "need",
+    "needs",
+    "needing",
+    "await",
+    "awaits",
+    "awaiting",
+    "wait",
+    "waits",
+    "waiting",
+    "request",
+    "requests",
+    "requesting",
+    "get",
+    "gets",
+    "getting",
+    "secure",
+    "secures",
+    "securing",
+    "collect",
+    "collects",
+    "collecting",
+    "ensure",
+    "ensures",
+    "ensuring",
+    "attach",
+    "attaches",
+    "attaching",
+    "include",
+    "includes",
+    "including",
+    "grant",
+    "grants",
+    "give",
+    "gives",
+    "provide",
+    "provides",
+];
+
+const SIGN_OFF_PASSIVE_AUXILIARIES: &[&str] = &[
+    "is", "are", "be", "been", "must", "shall", "should", "need", "needs", "has", "have",
+];
+
+const SIGN_OFF_AFTER_PARTICIPLES: &[&str] = &[
+    "required",
+    "needed",
+    "recorded",
+    "obtained",
+    "submitted",
+    "granted",
+    "given",
+    "provided",
+    "awaited",
+    "mandatory",
+    "attached",
+    "included",
+];
+
 /// Finding for a criterion that needs an owner or operator sign-off recorded.
 /// No implementing lane can record it: `orbit.decision.submit` is operator-only
 /// and governance refuses it to agent sessions.
@@ -354,6 +461,11 @@ impl Findings {
     }
 }
 
+struct ClauseToken {
+    clause: usize,
+    word: String,
+}
+
 /// Whether the clause of `sentence` that names `tool` states that the run
 /// needs no `credential`. Only that clause counts: credential wording in
 /// another clause describes something else, and wording in another sentence
@@ -543,15 +655,262 @@ fn normalize_prose(text: &str) -> String {
     normalized
 }
 
-/// Whether `sentence` requires an owner or operator sign-off. A sign-off term
-/// and an authority word must both appear, so a criterion that only mentions a
-/// decision in docs stays unflagged.
+/// Split `sentence` into clause-tagged normalized words at `,`, `;`, `(`, `)`,
+/// and `: ` (keeping `crate:symbol` or `path:line` intact).
+fn prose_clause_tokens(sentence: &str) -> Vec<ClauseToken> {
+    let mut tokens = Vec::new();
+    let (mut clause, mut chunk_start, bytes) = (0usize, 0usize, sentence.as_bytes());
+    let mut push = |chunk: &str, id: usize| {
+        for word in normalize_prose(chunk).split_whitespace() {
+            tokens.push(ClauseToken {
+                clause: id,
+                word: word.to_string(),
+            });
+        }
+    };
+    for (idx, ch) in sentence.char_indices() {
+        let colon_sep = ch == ':'
+            && bytes
+                .get(idx + 1)
+                .is_none_or(|byte| byte.is_ascii_whitespace());
+        if matches!(ch, ',' | ';' | '(' | ')') || colon_sep {
+            push(&sentence[chunk_start..idx], clause);
+            clause += 1;
+            chunk_start = idx + ch.len_utf8();
+        }
+    }
+    push(&sentence[chunk_start..], clause);
+    tokens
+}
+
+/// Whether `sentence` requires an owner or operator sign-off to be recorded or
+/// obtained. Each [`SIGN_OFF_TERMS`] match must be unnegated, bound to a nearby
+/// [`SIGN_OFF_AUTHORITIES`] word, outside doc/test/meta reporting clauses, and
+/// governed by a requirement or active sign-off cue — so a rewritten criterion
+/// or a mention of an operator's past approval stays unflagged.
 fn requires_owner_sign_off(sentence: &str) -> bool {
-    let lowered = sentence.to_ascii_lowercase();
-    SIGN_OFF_TERMS.iter().any(|term| lowered.contains(term))
-        && SIGN_OFF_AUTHORITIES
+    let tokens = prose_clause_tokens(sentence);
+    let terms: Vec<Vec<String>> = SIGN_OFF_TERMS
+        .iter()
+        .map(|term| {
+            normalize_prose(term)
+                .split_whitespace()
+                .map(str::to_string)
+                .collect()
+        })
+        .collect();
+    (0..tokens.len()).any(|start| {
+        terms.iter().any(|term| {
+            let end = start + term.len();
+            !term.is_empty()
+                && end <= tokens.len()
+                && tokens[start..end].iter().enumerate().all(|(offset, tok)| {
+                    tok.clause == tokens[start].clause && tok.word == term[offset]
+                })
+                && sign_off_match_requires_operator(&tokens, start, end, term)
+        })
+    })
+}
+
+fn sign_off_match_requires_operator(
+    tokens: &[ClauseToken],
+    start: usize,
+    end: usize,
+    term: &[String],
+) -> bool {
+    let clause = tokens[start].clause;
+    let clause_start = tokens[..start]
+        .iter()
+        .rposition(|token| token.clause != clause)
+        .map_or(0, |index| index + 1);
+    let clause_end = tokens[end..]
+        .iter()
+        .position(|token| token.clause != clause)
+        .map_or(tokens.len(), |off| end + off);
+    let words: Vec<&str> = term.iter().map(String::as_str).collect();
+    let is_active_verb = words == ["signs", "off"];
+    let is_participle = words == ["signed", "off"];
+    if !is_active_verb
+        && !is_participle
+        && end < clause_end
+        && SIGN_OFF_META_NOUNS.contains(&tokens[end].word.as_str())
+    {
+        return false;
+    }
+    // Ignore doc, test, or meta-criterion `that`/`how`/`whether` reporting clauses.
+    let in_doc_or_test_report = tokens[..start].iter().enumerate().any(|(idx, tok)| {
+        matches!(tok.word.as_str(), "that" | "how" | "whether")
+            && tokens[..idx]
+                .iter()
+                .rev()
+                .take_while(|prev| prev.clause == tok.clause)
+                .any(|prev| DOC_OR_TEST_SUBJECTS.contains(&prev.word.as_str()))
+    });
+    if in_doc_or_test_report {
+        return false;
+    }
+    let window_start = clause_start.max(start.saturating_sub(5));
+    let neg_start = tokens[window_start..start]
+        .iter()
+        .rposition(|token| CLAUSE_SCOPE_BREAKS.contains(&token.word.as_str()))
+        .map_or(window_start, |off| window_start + off + 1);
+    if tokens[neg_start..start]
+        .iter()
+        .any(|token| SIGN_OFF_NEGATIONS.contains(&token.word.as_str()))
+    {
+        return false;
+    }
+    let has_auth = |slice: &[ClauseToken]| {
+        slice
             .iter()
-            .any(|authority| lowered.contains(authority))
+            .any(|token| SIGN_OFF_AUTHORITIES.contains(&token.word.as_str()))
+    };
+    let authority_before = has_auth(&tokens[window_start..start])
+        || (start == clause_start
+            && start > 0
+            && SIGN_OFF_AUTHORITIES.contains(&tokens[start - 1].word.as_str()));
+    let authority_after = has_auth(&tokens[end..clause_end.min(end + 4)]);
+    if !(authority_before || authority_after) {
+        return false;
+    }
+    if is_active_verb {
+        return authority_before
+            && !tokens[clause_start..start]
+                .iter()
+                .any(|token| matches!(token.word.as_str(), "when" | "if" | "once" | "after"));
+    }
+    let before_start = clause_start.max(start.saturating_sub(6));
+    let before = &tokens[before_start..start];
+    let after = &tokens[end..clause_end.min(end + 6)];
+    if is_participle {
+        return participle_requires_sign_off(before, after);
+    }
+    if words == ["sign", "off"] && infinitive_sign_off_cued(tokens, clause_start, start, before) {
+        return true;
+    }
+    before_cue_requires_sign_off(tokens, clause_start, before_start, before)
+        || after_cue_requires_sign_off(after)
+}
+
+fn participle_requires_sign_off(before: &[ClauseToken], after: &[ClauseToken]) -> bool {
+    let modal_or_mandate = before.iter().enumerate().any(|(idx, token)| {
+        matches!(
+            token.word.as_str(),
+            "must"
+                | "shall"
+                | "should"
+                | "need"
+                | "needs"
+                | "require"
+                | "requires"
+                | "ensure"
+                | "ensures"
+                | "get"
+                | "gets"
+        ) && !negated_in_slice(&before[..idx])
+    });
+    if modal_or_mandate {
+        return true;
+    }
+    let present_be = before
+        .iter()
+        .any(|token| matches!(token.word.as_str(), "is" | "are" | "be" | "been"))
+        && !before
+            .iter()
+            .any(|token| matches!(token.word.as_str(), "was" | "were"));
+    present_be
+        && after
+            .iter()
+            .any(|token| matches!(token.word.as_str(), "before" | "until"))
+}
+
+fn infinitive_sign_off_cued(
+    tokens: &[ClauseToken],
+    clause_start: usize,
+    start: usize,
+    before: &[ClauseToken],
+) -> bool {
+    let modal = before.iter().enumerate().any(|(idx, token)| {
+        matches!(token.word.as_str(), "must" | "shall" | "should")
+            && !negated_in_slice(&before[..idx])
+    });
+    modal
+        || (before.last().is_some_and(|token| token.word == "to")
+            && tokens[clause_start..start].iter().any(|token| {
+                matches!(
+                    token.word.as_str(),
+                    "need"
+                        | "needs"
+                        | "has"
+                        | "have"
+                        | "require"
+                        | "requires"
+                        | "ask"
+                        | "asks"
+                        | "wait"
+                        | "waits"
+                        | "for"
+                )
+            }))
+}
+
+fn before_cue_requires_sign_off(
+    tokens: &[ClauseToken],
+    clause_start: usize,
+    before_start: usize,
+    before: &[ClauseToken],
+) -> bool {
+    before.iter().enumerate().any(|(idx, tok)| {
+        if !SIGN_OFF_BEFORE_CUES.contains(&tok.word.as_str()) || negated_in_slice(&before[..idx]) {
+            return false;
+        }
+        let abs_idx = before_start + idx;
+        if matches!(tok.word.as_str(), "record" | "records")
+            && tokens[clause_start..abs_idx]
+                .iter()
+                .rev()
+                .take(2)
+                .any(|prev| {
+                    DOC_OR_TEST_SUBJECTS.contains(&prev.word.as_str())
+                        || matches!(prev.word.as_str(), "history" | "audit" | "log")
+                })
+        {
+            return false;
+        }
+        !(matches!(
+            tok.word.as_str(),
+            "grant" | "grants" | "give" | "gives" | "provide" | "provides"
+        ) && tokens[clause_start..abs_idx]
+            .iter()
+            .any(|prev| matches!(prev.word.as_str(), "when" | "if" | "once" | "after")))
+    })
+}
+
+fn after_cue_requires_sign_off(after: &[ClauseToken]) -> bool {
+    let Some(aux_idx) = after
+        .iter()
+        .position(|token| SIGN_OFF_PASSIVE_AUXILIARIES.contains(&token.word.as_str()))
+    else {
+        return false;
+    };
+    let denied = |token: &ClauseToken| {
+        matches!(token.word.as_str(), "was" | "were" | "not" | "never" | "no")
+    };
+    if after[..aux_idx].iter().any(denied) {
+        return false;
+    }
+    let rest = &after[aux_idx + 1..];
+    rest.iter()
+        .position(|token| SIGN_OFF_AFTER_PARTICIPLES.contains(&token.word.as_str()))
+        .is_some_and(|part_idx| !rest[..part_idx].iter().any(denied))
+}
+
+fn negated_in_slice(tokens: &[ClauseToken]) -> bool {
+    tokens
+        .iter()
+        .rev()
+        .take(3)
+        .any(|token| matches!(token.word.as_str(), "no" | "not" | "never"))
 }
 
 /// The finding for a tool reserved for a non-agent capability, or `None` when
