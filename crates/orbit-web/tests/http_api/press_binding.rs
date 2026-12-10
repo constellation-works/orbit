@@ -27,6 +27,13 @@ const TRUSTED_HOST: &str = "dash.tailnet.ts.net";
 
 const TRUSTED_LOGIN: &str = "alice@example.com";
 
+/// The desktop opener, as a stub: it records its arguments in `opened` and
+/// exits with the status its `status` file holds.
+const OPENER_STUB: &str = r#"#!/bin/sh
+printf '%s\n' "$@" > "$(dirname "$0")/opened"
+exit "$(cat "$(dirname "$0")/status")"
+"#;
+
 /// The fixture server's home is the fixture root, so its press key is there.
 fn host_env(fixture: &Fixture) -> Env {
     Env::from_vars([("HOME", fixture.path(""))])
@@ -218,11 +225,7 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
             let fixture = Fixture::new();
             let bin = fixture.path("bin");
             fs::create_dir(&bin).unwrap();
-            let opener = bin.join(if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            });
+            let opener = bin.join(opener_name());
             let opened = bin.join("opened");
             fs::write(
                 &opener,
@@ -266,6 +269,116 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
             );
             // The file leads to this server with a ticket that enrols.
             enrol(&server, &ticket);
+        },
+    );
+}
+
+fn opener_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    }
+}
+
+/// Puts `bin` first on this process's `PATH`, so the opener that
+/// `open_dashboard` starts is the stub.
+fn stub_first_on_path(bin: &Path) {
+    let path = std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    // SAFETY: this runs only in an `isolated` child, a test process that runs
+    // this one test (`--exact`, `--test-threads=1`). No other thread reads the
+    // environment while it is written.
+    unsafe { std::env::set_var("PATH", path) };
+}
+
+/// The arguments the stub opener recorded, and the launch file they name,
+/// which must sit in `run` with owner-only mode.
+fn launcher_arguments(bin: &Path, run: &Path) -> (String, PathBuf) {
+    let arguments = fs::read_to_string(bin.join("opened")).unwrap();
+    let launch = PathBuf::from(arguments.trim_end());
+    assert_eq!(launch.parent(), Some(run), "{arguments}");
+    assert_eq!(
+        fs::metadata(&launch).unwrap().permissions().mode() & 0o777,
+        0o600,
+        "launch file"
+    );
+    (arguments, launch)
+}
+
+/// `orbit web open` reports a launcher that refuses the private launch file,
+/// and a launcher that takes it opens with the ticket only in that file.
+#[test]
+fn orbit_web_open_reports_a_launcher_that_refuses_the_launch_file() {
+    isolated(
+        "press_binding::orbit_web_open_reports_a_launcher_that_refuses_the_launch_file",
+        || {
+            let fixture = Fixture::new();
+            let bin = fixture.path("bin");
+            fs::create_dir(&bin).unwrap();
+            let opener = bin.join(opener_name());
+            fs::write(&opener, OPENER_STUB).unwrap();
+            fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).unwrap();
+            let status = bin.join("status");
+            fs::write(&status, "0\n").unwrap();
+            stub_first_on_path(&bin);
+            // On macOS a fresh executable's first exec can outlast the
+            // launcher's exit window on a loaded host; prime it so the window
+            // times the refusal, not the assessment.
+            orbit_common::test_env::prime_executable(&mut std::process::Command::new(&opener));
+            // This host's press key, which the launch file's ticket is minted under.
+            open_ticket(&fixture, true);
+            let run = fixture.path(".orbit/run");
+            let open = || {
+                orbit_web::open_dashboard(
+                    &orbit_web::OpenArgs {
+                        no_open: false,
+                        host: None,
+                        port: 7878,
+                        bind: Ipv4Addr::LOCALHOST.into(),
+                        reset: false,
+                    },
+                    None,
+                    &host_env(&fixture),
+                )
+            };
+
+            // A launcher that refuses the launch file fails the open: the error
+            // names the `--no-open` remedy and no opened receipt comes back.
+            fs::write(&status, "3\n").unwrap();
+            let error = open()
+                .err()
+                .expect("a refused launch file must not report an opened browser");
+            let message = error.to_string();
+            assert!(message.contains("--no-open"), "{message}");
+            let (arguments, launch) = launcher_arguments(&bin, &run);
+            let ticket = ticket_in(&fs::read_to_string(&launch).unwrap());
+            assert!(
+                !message.contains(&ticket),
+                "the error must not carry the ticket: {message}"
+            );
+            assert!(
+                !arguments.contains(&ticket) && !arguments.contains("press-ticket"),
+                "a ticket in the launcher's arguments is readable by other processes: {arguments}"
+            );
+
+            // The same launcher taking the file: an opened receipt, and the
+            // ticket reaches the browser only through the file.
+            fs::write(&status, "0\n").unwrap();
+            let receipt = open().unwrap();
+            assert!(
+                receipt.ticket_url.is_none(),
+                "an opened browser returns no URL"
+            );
+            assert_eq!(receipt.dashboard, "http://127.0.0.1:7878");
+            let (arguments, launch) = launcher_arguments(&bin, &run);
+            let ticket = ticket_in(&fs::read_to_string(&launch).unwrap());
+            assert!(
+                !arguments.contains(&ticket) && !arguments.contains("press-ticket"),
+                "a ticket in the launcher's arguments is readable by other processes: {arguments}"
+            );
         },
     );
 }
