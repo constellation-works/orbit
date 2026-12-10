@@ -234,7 +234,7 @@ If the run's final recovery already settled the task (for example archived or re
 
 ### A follower's pull request merged at another head
 
-A follower delivery whose pull request already merged at a head other than its reviewed candidate cannot be re-gated: the merged head is immutable. Reconcile it with `orbit task reconcile-review`, as described in the [distributed drain runbook](./RB-07-distributed-drain.md). A reconciliation is a separate owner record, not a review-gate certificate.
+A follower delivery whose pull request already merged at a head other than its reviewed candidate cannot be re-gated: the merged head is immutable. Reconcile it with `orbit task reconcile-review`, as described in the [distributed drain runbook](./RB-39-owner-landing.md#operator-updates-and-external-merges-of-handed-off-prs). A reconciliation is a separate owner record, not a review-gate certificate.
 
 <a id="4-verify"></a>
 
@@ -560,7 +560,7 @@ A failed check is classified first:
 | --- | --- |
 | Inherited from the base | Gets a branch update. While the base stays red, the landing waits within its deadline for a newer passing base and updates again: at most three updates per handoff, recording each wait and update in task history. |
 | Logged transient | Uses the configured bounded infrastructure reruns ([below](#infrastructure-reruns)). |
-| Caused by the candidate | Returns the task to the backlog with its candidate for repair ([distributed drain runbook](RB-07-distributed-drain.md)). |
+| Caused by the candidate | Returns the task to the backlog with its candidate for repair ([distributed drain runbook](RB-39-owner-landing.md)). |
 | Base-suspect: a new failure whose log cites only files the candidate did not change | Waits for a successful same-check push run on the accepted base ancestry, then requests one rerun of the original run ([below](#base-suspect-failures)). |
 | No cause evidence | Gets one eligible classification rerun on the unchanged head ([below](#failures-with-no-cause-evidence)). |
 
@@ -1098,7 +1098,7 @@ A `macos` requirement that no claimed leaf fulfilled always waits for an operato
 | Certificate | The `review-gate.json` artifact the gate writes when it settles a review. It is authoritative over the report's own verdict. |
 | Settlement | The gate's step that reads the reviewer's report, checks its evidence, and records the verdict. |
 | Lineage | One chain of review for a task's candidate. A fresh run starts a new lineage; resuming the same run continues it and its budget. |
-| Claimed leaf | The delivery run a distributed drain follower makes after it claims one of the owner's tasks. The owner keeps the task and lands what the leaf hands off. See the [distributed drain runbook](./RB-07-distributed-drain.md). |
+| Claimed leaf | The delivery run a distributed drain follower makes after it claims one of the owner's tasks. The owner keeps the task and lands what the leaf hands off. See the [distributed drain runbook](./RB-37-follower-drain.md). |
 | Owner | The host that holds a workspace's tasks and lands their deliveries. In a distributed drain, followers claim work from it. |
 | Held run | A run that ends `held` rather than `failed`: nothing went wrong, and it waits for evidence, a base or a decision. |
 

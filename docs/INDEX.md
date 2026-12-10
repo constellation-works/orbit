@@ -151,6 +151,14 @@ CLI behavior, state layout, or recovery semantics change.
 | [Recover tasks held for owner sign-off, blockers, or landing review](./runbooks/RB-31-operator-decision-holds.md) | Resolve tasks held for owner sign-off, blocked by an implementer-declared blocker, or held at the landing review gate. |
 | [Recover an unwatched, conflicting, or red delivery pull request](./runbooks/RB-32-unwatched-delivery-prs.md) | Adopt a delivery leaf that died after opening its pull request and repair a conflicting or red pull request no live run is watching. |
 | [Settle or merge an orphaned delivery pull request](./runbooks/RB-33-settle-merged-delivery-prs.md) | Settle a delivery pull request merged outside Orbit, auto-land a green pull request nobody is left to merge, and settle revoked or recovered claimed handoffs. |
+| [Set Up an Owner and Its Followers for a Distributed Drain](./runbooks/RB-35-distributed-drain-setup.md) | Set up a distributed drain: keep one owner, register followers as replicas, transfer tasks, open SSH owner access, probe the owner, verify the setup and roll it back. |
+| [Inspect Hosts Before Changing a Distributed Drain](./runbooks/RB-36-distributed-drain-inspection.md) | Inspect every host of a distributed drain before changing it: versions, roles, review crews, validation commands, operating systems, browser kits and the owner holds that keep tasks off a follower. |
+| [Start and Run a Follower's Pull Drain](./runbooks/RB-37-follower-drain.md) | Start a follower's pull drain and read what it claims, runs, hands back and settles with the owner. |
+| [Inspect and Recover Distributed Drain Claims](./runbooks/RB-38-claim-recovery.md) | Recover a stuck or interrupted distributed drain claim: list claims on the owner, resolve a refused claimed-run resume, a dead leaf and its pull request, or an interrupted review. |
+| [Let the Owner Land Follower Deliveries](./runbooks/RB-39-owner-landing.md) | Let the owner land follower deliveries, and settle handed-off or stopped deliveries whose pull requests were updated or merged outside Orbit. |
+| [Clean Up Leftover State and Replica Hosts](./runbooks/RB-40-replica-cleanup.md) | Clean up after a distributed drain: reconcile leftover epic, child, review and reservation state, retire the ship-sweep routine, and garbage-collect replica worktrees and the replica store. |
+| [Keep a Drain Going with the Standing Drain Keeper](./runbooks/RB-41-standing-drain.md) | Read the recorded drain intent and keep a drain going with the opt-in standing drain keeper, its breaker and its audit events. |
+| [Admissions Held for a Host Shutdown or Resource Pressure](./runbooks/RB-42-host-shutdown-and-pressure.md) | Recover admissions held because the host has a shutdown or reboot scheduled, or is under CPU, memory, disk I/O or filesystem pressure. |
 
 ### Develop and release
 

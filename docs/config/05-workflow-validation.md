@@ -145,7 +145,7 @@ Commands run sequentially in list order, and the first failing command fails the
 
 ### Implementer and pipeline checks
 
-A [claimed leaf](../runbooks/RB-07-distributed-drain.md#claim-inspection-and-manual-recovery) is a task executed on a follower host for its owner.
+A [claimed leaf](../runbooks/RB-38-claim-recovery.md#claim-inspection-and-manual-recovery) is a task executed on a follower host for its owner.
 
 These pipelines and the claimed leaves set `final_validation` on their implementer's input, and its envelope lists the commands this validation will run as `task.final_validation_commands`: this host's list, or the owner's list a claim captured. For a diff the implementer leaves those to the pipeline, but still runs before handoff each pre-handoff check the workspace guide requires (such as `make ci-guards`) even when the list names it, plus focused checks and every workspace check the list omits.
 
@@ -332,7 +332,7 @@ In `review`, `orbit job resume` reads the forge again and continues completion f
 
 For a parked task in `blocked`, a requeue is refused while the run is held: its block decision offers no requeue and names `orbit job resume <run>`, which reads the forge again and readmits the task on the same candidate; discarding stays an explicit `--discard-candidate` choice.
 
-The owner's landing also holds this way when GitHub rate-limits its failed-check job or log reads past its bounded waits or its deadline (the reason names the reset), or when a pre-write transient forge-observation failure exhausts its three landing passes. Pull-request holds whose attempt stop and typed `waiting_gate` (`job_logs_unavailable` or `forge_observation_unavailable`) are recorded are retried automatically by the owner sweep within its retry budget, or an operator can use **Retry landing** / `orbit task retry-handoff` ([landing a handoff](../runbooks/RB-07-distributed-drain.md#let-the-owner-land-follower-deliveries)).
+The owner's landing also holds this way when GitHub rate-limits its failed-check job or log reads past its bounded waits or its deadline (the reason names the reset), or when a pre-write transient forge-observation failure exhausts its three landing passes. Pull-request holds whose attempt stop and typed `waiting_gate` (`job_logs_unavailable` or `forge_observation_unavailable`) are recorded are retried automatically by the owner sweep within its retry budget, or an operator can use **Retry landing** / `orbit task retry-handoff` ([landing a handoff](../runbooks/RB-39-owner-landing.md#let-the-owner-land-follower-deliveries)).
 
 If the task store stays locked while that stop is written, no stop or waiting gate is recorded, so the sweep cannot re-observe the forge. The dispatched attempt remains open until its job is terminal; the owner's landing outbox then opens the next attempt without the waiting-gate probe or retry backoff, and an operator can use **Retry landing** / `orbit task retry-handoff` to retry sooner.
 

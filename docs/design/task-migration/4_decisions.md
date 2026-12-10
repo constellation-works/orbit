@@ -57,7 +57,7 @@ mirror sync rather than a collision.
 ## Execute where you mint (superseded for claimed execution)
 
 **Recorded:** 2026-09 · [ORB-12126]
-**Status:** Superseded for execution placement by the [distributed-drain pull-claim procedure](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup). An admitted follower may execute the owner's task under its original ID and return the candidate and evidence through a fenced claim. The owner remains the sole task authority; mirrors remain read-only.
+**Status:** Superseded for execution placement by the [distributed-drain pull-claim procedure](../../runbooks/RB-35-distributed-drain-setup.md#procedure-owner-and-follower-setup). An admitted follower may execute the owner's task under its original ID and return the candidate and evidence through a fenced claim. The owner remains the sole task authority; mirrors remain read-only.
 
 ### Context
 

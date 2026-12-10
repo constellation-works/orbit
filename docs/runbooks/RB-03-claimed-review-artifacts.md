@@ -31,7 +31,7 @@ the agent sandbox, which masks `~/.ssh`, so it cannot reach the owner
 itself. Its nested `orbit`, from `orbit tool run` or `orbit mcp serve`, hands
 a claimed worker's owner calls to the run's coordinator: the plugin broker
 that the step runner starts outside the sandbox (`ORBIT_PLUGIN_BROKER`). The
-[distributed drain runbook](./RB-07-distributed-drain.md) lists them. The review
+[distributed drain runbook](./RB-37-follower-drain.md) lists them. The review
 gate's `review-*` artifacts keep the running attempt's scope, which carries
 only these:
 
@@ -100,7 +100,7 @@ attaching a report by hand, or disabling before-PR review.
 | Error the reviewer sees | Cause | Recovery |
 | --- | --- | --- |
 | `review_attempt_stale` | The reviewer finished or ran past its deadline, or its attempt was settled or replaced | Preserve the call and run evidence. Do not replay it. After the normal run reaches terminal settlement, verify there is no live owner, diagnose the cause, and use the existing authorized backlog recovery to start a fresh attempt. |
-| `stale_claim` | The owner no longer holds the claim as active: it was released, failed, revoked by recovery, or superseded by a later pull, or it is bound to another run | Preserve the refusal, the claim's owner state (`ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'` on the owner) and the follower's ledger. Do not replay the call. The claim's lifecycle already ended, so the review cannot finish in this run. Let the run settle. Then follow the [distributed drain runbook](./RB-07-distributed-drain.md) for that claim state. |
+| `stale_claim` | The owner no longer holds the claim as active: it was released, failed, revoked by recovery, or superseded by a later pull, or it is bound to another run | Preserve the refusal, the claim's owner state (`ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'` on the owner) and the follower's ledger. Do not replay the call. The claim's lifecycle already ended, so the review cannot finish in this run. Let the run settle. Then follow the [distributed drain runbook](./RB-38-claim-recovery.md) for that claim state. |
 | `review_manifest_stale` | The owner holds another attempt's manifest | Preserve the call and run evidence. Do not replay it. After terminal settlement and cause diagnosis, use the existing authorized recovery to start a fresh attempt. |
 | `claimed_review_bridge_refused` | Another activity, path in the review gate's `review-*` namespace (including an evidence path the owner's current hold does not name), request field, report attempt, or a malformed report | Preserve the refusal and inspect the bound task, run, claim and review attempt. Correct the diagnosed prompt or binary cause before any normally authorized fresh run. |
 | `claimed_owner_bridge_refused` | A request field the coordinator does not carry, a task outside the claimed workspace, a `review-*` artifact get or put naming another task (refused before any review scope), a write (artifact put or friction) for another task, a new task's relation other than `spawned_from` the claimed task or a finding's `regression_from`, or, inside the sandbox, an owner call outside the claimed worker's list, or an `orbit.search` or `orbit.task.list` asking for a federated scope | As for `claimed_review_bridge_refused`. A finding that cannot be filed belongs in the implementer's `unfiled_findings`, which the handoff attaches to the claimed task as `unfiled-findings.json`; file it from there on the owner. |
@@ -112,7 +112,7 @@ attaching a report by hand, or disabling before-PR review.
 An owner that cannot be reached over SSH fails the call outside the sandbox
 with the owner-route error, which the coordinator returns unchanged. Recover it
 as an unreachable owner in the
-[distributed drain runbook](./RB-07-distributed-drain.md).
+[distributed drain runbook](./RB-37-follower-drain.md).
 
 If the report PUT is refused, the reviewer cannot persist an authoritative
 `incomplete` report. Keep its refusal as diagnostic evidence and let the gate
@@ -374,7 +374,7 @@ a clean review with no substantive finding does not prove the repair leg.
 ## 5. Related references
 
 - [Review gate runbook](./RB-16-review-gate.md#decide-what-to-do-next) — deciding a blocked review.
-- [Distributed drain runbook](./RB-07-distributed-drain.md) — claimed leaves and
+- [Distributed drain runbook](./RB-37-follower-drain.md) — claimed leaves and
   unreachable owners.
 - [Agent-call broker design](../design/plugins/specs/agent-call-broker.md) — the
   broker, its peer authentication and its error codes.

@@ -246,7 +246,7 @@
   },
   {
     "identifier": "host_local",
-    "doc": "docs/runbooks/RB-07-distributed-drain.md",
+    "doc": "docs/runbooks/RB-38-claim-recovery.md",
     "reason": "Names the `host_local` field of a requeue answer, not the removed routine list zone-conversion helper."
   },
   {

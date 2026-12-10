@@ -467,7 +467,7 @@ Only a pull drain's **auth-excluded** providers run a probe. It never runs:
 
 The first attempt is due ten minutes after the failed leaf. Failures wait twenty minutes, then thirty, which is the cap.
 
-Without a probe, the exclusion lasts the whole window. Re-login and start a new drain. Owner-local drains use timed, task-specific [provider holds](07-crew-recovery.md#provider-failure-holds) instead. For the drain-side view, see the [distributed drain runbook](../runbooks/RB-07-distributed-drain.md).
+Without a probe, the exclusion lasts the whole window. Re-login and start a new drain. Owner-local drains use timed, task-specific [provider holds](07-crew-recovery.md#provider-failure-holds) instead. For the drain-side view, see the [distributed drain runbook](../runbooks/RB-37-follower-drain.md).
 
 ### What a probe changes
 

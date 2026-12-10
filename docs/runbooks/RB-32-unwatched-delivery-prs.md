@@ -89,7 +89,7 @@ or requeue the task. When an operator moves the task back to `backlog`, any of i
 pull requests that no live run is delivering are closed
 ([`[pr]` rules](../config/12-delivery.md#pr--pull-requests)). A claimed leaf on a follower is
 never adopted this way: its claim's release keeps the candidate and pull request,
-and the task's next claim continues them ([distributed drain](RB-07-distributed-drain.md)).
+and the task's next claim continues them ([distributed drain](RB-38-claim-recovery.md#dead-leaves-and-their-pull-requests)).
 
 ## A conflicting or red pull request no run is watching
 

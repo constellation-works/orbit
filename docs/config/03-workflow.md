@@ -590,7 +590,7 @@ Init never writes `[crews.system]`, `[crews.custom]` or `[crews.qa]`.
 
 CPU, memory, disk I/O (Linux) or a watched filesystem can reach its high mark and stay there. Admission that uses those thresholds is held until the reading falls below the resume mark.
 
-Drain, ship and readiness behavior is in the [host resource pressure runbook](../runbooks/RB-07-distributed-drain.md#host-resource-pressure).
+Drain, ship and readiness behavior is in the [host resource pressure runbook](../runbooks/RB-42-host-shutdown-and-pressure.md#host-resource-pressure).
 
 ### Set the marks
 
@@ -699,7 +699,7 @@ Missing, stale or future-dated baselines require a new sampling pair across the 
 
 A scheduled host shutdown is a separate hold. It stands new unattended work down only when the schedule is 180 minutes away or sooner. So a reboot set for tomorrow does not idle the host all day.
 
-Readiness still names a later schedule. See [scheduled host shutdown](../runbooks/RB-07-distributed-drain.md#scheduled-host-shutdown-or-reboot).
+Readiness still names a later schedule. See [scheduled host shutdown](../runbooks/RB-42-host-shutdown-and-pressure.md#scheduled-host-shutdown-or-reboot).
 
 ### Workspace overrides
 
@@ -1140,7 +1140,7 @@ The keeper admits no task. The drain it submits goes through the unchanged admis
 - A skip leaves `drain.keeper.skip` with its `reason`, when the reason differs from the keeper's previous decision.
 - While it is enabled, `orbit run readiness`, the owner's `orbit doctor` `standing-drain` row and the attention kinds `drain_paused` and `drain_breaker_open` report it. `drain_paused` means paused over 12 hours with work waiting.
 
-Operation: [distributed-drain runbook](../runbooks/RB-07-distributed-drain.md#standing-drain-keeper-phase-2).
+Operation: [distributed-drain runbook](../runbooks/RB-41-standing-drain.md#standing-drain-keeper-phase-2).
 
 <a id="task-riskiness-scores"></a>
 

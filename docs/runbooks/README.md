@@ -20,6 +20,13 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 ## Drains, runs and review
 
 - [Set up and recover a single-owner distributed drain](./RB-07-distributed-drain.md): run followers that pull work while only the owner lands it.
+- [Set up an owner and its followers for a distributed drain](./RB-35-distributed-drain-setup.md): keep one owner, register followers as replicas, probe the owner, verify the setup and roll it back.
+- [Inspect hosts before changing a distributed drain](./RB-36-distributed-drain-inspection.md): check versions, roles, review crews and operating systems on every host, and read why the owner keeps a task off a follower.
+- [Start and run a follower's pull drain](./RB-37-follower-drain.md): start a follower's pull drain and read what it claims, runs, hands back and settles.
+- [Inspect and recover distributed drain claims](./RB-38-claim-recovery.md): recover a stuck claim, a refused claimed-run resume, a dead leaf and its pull request, or an interrupted review.
+- [Let the owner land follower deliveries](./RB-39-owner-landing.md): land follower handoffs on the owner, and settle handed-off pull requests updated or merged outside Orbit.
+- [Clean up leftover state and replica hosts](./RB-40-replica-cleanup.md): reconcile leftover epic and reservation state, retire the ship sweep, and garbage-collect replica worktrees and stores.
+- [Keep a drain going with the standing drain keeper](./RB-41-standing-drain.md): read the recorded drain intent and let the opt-in keeper resubmit drains.
 - [Verify and recover claimed-review artifacts](./RB-03-claimed-review-artifacts.md): fix a follower's before-PR review when its artifacts do not reach the owner.
 - [Recover stuck job runs](./RB-18-stuck-job-runs.md): inspect a stuck or held job run and pick the right recovery runbook.
 - [Diagnose and cancel stuck or orphaned runs](./RB-25-orphaned-and-stuck-runs.md): check agent subprocess liveness, read orphan reconciliation and worker exit evidence, and cancel a stuck run.
@@ -46,6 +53,7 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 - [Inspect the audit trail](./RB-01-audit-trail.md): query and read the history of invocations, runs, steps and activities.
 - [Inspect and retain logs](./RB-12-logging.md): find, filter, rotate and keep Orbit process and sweep logs.
 - [Evaluate a forecast cohort](./RB-09-forecast-accuracy.md): compare forecast errors and tell idle, partial and missing measurements apart.
+- [Admissions held for a host shutdown or resource pressure](./RB-42-host-shutdown-and-pressure.md): let a host admit work again after a scheduled shutdown or reboot, or CPU, memory, disk I/O or filesystem pressure, held it.
 
 ## Build and test Orbit
 

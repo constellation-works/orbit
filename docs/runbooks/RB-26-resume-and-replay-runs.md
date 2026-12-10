@@ -63,7 +63,7 @@ claim/run binding, so the command refuses and names deliberate recovery.
 Inspect the claim on the owner with
 `ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims`, reconcile any uncertain
 merge, and do not ship the same task again. See
-[distributed-drain setup](./RB-07-distributed-drain.md).
+[claimed-run resume refusal](./RB-38-claim-recovery.md#interrupted-claimed-run-resume-refusal).
 
 When final recovery of a claimed leaf escalated an exhausted review budget,
 the escalation's open decision request names the owner host and the exact

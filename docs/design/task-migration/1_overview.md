@@ -286,7 +286,7 @@ coherent are:
   follower's pull drain requests a fenced claim from the owner, runs the
   claimed task under its original ID, and returns its candidate and evidence
   through the claim protocol. Owner-routed task access keeps the owner as the
-  only writer. See the [distributed-drain setup procedure](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup)
+  only writer. See the [distributed-drain setup procedure](../../runbooks/RB-35-distributed-drain-setup.md#procedure-owner-and-follower-setup)
   for the shipped operator path.
 - **Off-host clients that own no checkout reach the owner over MCP** rather than
   minting locally (`orbit mcp serve --mode remote <host>`,
@@ -321,7 +321,7 @@ coherent are:
 Prefix ownership keeps task authority singular while permitting fenced
 execution on an admitted follower. The historical execute-where-you-mint rule
 is superseded for claimed execution; see [4_decisions](./4_decisions.md) for
-that record and the current [distributed-drain setup procedure](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup).
+that record and the current [distributed-drain setup procedure](../../runbooks/RB-35-distributed-drain-setup.md#procedure-owner-and-follower-setup).
 
 ## Task References
 

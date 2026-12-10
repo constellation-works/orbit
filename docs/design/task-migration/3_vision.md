@@ -88,7 +88,7 @@ refs; local-prefix bundles are your branches.
 - [federated-mcp](../federated-mcp/1_overview.md) is the implemented cross-host
   discovery surface; a mirror that is visible but read-only is a natural fit for
   its capability split.
-- [distributed-drain setup](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup)
+- [distributed-drain setup](../../runbooks/RB-35-distributed-drain-setup.md#procedure-owner-and-follower-setup)
   documents the shipped pull-claim path: an admitted follower executes an
   owner task without changing its ID or taking mutation authority.
 
