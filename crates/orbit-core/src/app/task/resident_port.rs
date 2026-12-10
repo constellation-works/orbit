@@ -146,6 +146,10 @@ pub(crate) trait TaskResidentPort {
     /// already has another live mandate.
     fn ensure_stored_seat_mandate_allowed(&self, task_id: &str) -> Result<(), OrbitError>;
 
+    /// The full commit `task_id`'s latest delivery landed as, or `None`
+    /// when no merged commit is recorded in its delivery evidence.
+    fn landed_task_commit(&self, task_id: &str) -> Option<String>;
+
     /// Activate an eligible assignment after storage and report the cycle-routine status.
     fn apply_task_mandate_attachment(
         &self,
@@ -171,4 +175,26 @@ pub(crate) trait TaskResidentTicket {
         tags: Option<&[String]>,
         assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
     ) -> Result<Option<String>, OrbitError>;
+
+    /// Check the resident's authority to move the locked `task` to `done`.
+    /// `accept_shortfall` is the call's acceptance of the partly met
+    /// criteria that hold it in review. Return the acceptance to record:
+    /// the `shortfall_accepted` history note and the comment beside it.
+    /// `None` when the task is not held on an implementer's report and the
+    /// call accepts nothing. `landed_commit` reads the commit a task's
+    /// delivery landed as.
+    fn task_done_audit(
+        &self,
+        rt: &crate::runtime::Stored,
+        task: &Task,
+        accept_shortfall: Option<&Value>,
+        landed_commit: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError>;
+}
+
+/// A resident's recorded acceptance of a held task's shortfall: the
+/// `shortfall_accepted` history note and the task comment beside it.
+pub(crate) struct ShortfallAcceptanceRecord {
+    pub(crate) note: String,
+    pub(crate) comment: String,
 }

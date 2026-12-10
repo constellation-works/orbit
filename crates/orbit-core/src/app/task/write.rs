@@ -26,7 +26,7 @@ use super::input::{
 };
 use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
 use super::write_response::STORED_ARTIFACTS_KEY;
-use super::{TaskDispatchPort, TaskResidentTicket, ToolCaller};
+use super::{TaskDispatchPort, TaskResidentPort, TaskResidentTicket, ToolCaller};
 use crate::OrbitRuntime;
 use crate::app::port::TaskJob;
 use crate::app::task::{self, parse_task_create_status, parse_task_status};
@@ -223,6 +223,63 @@ pub(super) fn update(
     resident_ticket: Option<&dyn TaskResidentTicket>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let status = input.get("status").and_then(Value::as_str).map(str::trim);
+    let accept_shortfall = input
+        .get("accept_shortfall")
+        .filter(|value| !value.is_null());
+    if accept_shortfall.is_some() && (resident_ticket.is_none() || status != Some("done")) {
+        return Err(OrbitError::InvalidInput(
+            "`accept_shortfall` is a resident cycle's acceptance of the partly met criteria \
+             holding a landed task in review, sent with `status: \"done\"`"
+                .to_string(),
+        ));
+    }
+    if let Some(ticket) = resident_ticket
+        && status == Some("done")
+        && !optional_bool_alias(input, &["repilot"])?.unwrap_or(false)
+    {
+        let id = required_string(input, &["id"], "id")?;
+        return task::with_task_write_locked(runtime.stored(), &id, || {
+            let current = task::get_task(runtime.stored(), &id)?;
+            let landed_commit =
+                |task_id: &str| crate::app::port::TaskResident(runtime).landed_task_commit(task_id);
+            let Some(record) = ticket.task_done_audit(
+                runtime.stored(),
+                &current,
+                accept_shortfall,
+                &landed_commit,
+            )?
+            else {
+                return update_tool_task(runtime, caller, input, operator);
+            };
+            // The locked audit admitted the acceptance: the update records it
+            // beside its comment.
+            let response_fields = write_response_fields(input)?;
+            let note = optional_string(input, "note")?;
+            let mut params = task_update_params_from_input(input, Some(TaskStatus::Done))?;
+            params.trusted_artifact_origin = runtime.artifact_origin(caller.session_context);
+            params.comment = Some(match params.comment.take() {
+                Some(comment) => format!("{comment}\n\n{}", record.comment),
+                None => record.comment,
+            });
+            params.shortfall_acceptance = Some(record.note);
+            let screen = write_screen(
+                runtime.env(),
+                false,
+                allows_missing_context(input)?,
+                caller.reservation_owner,
+            );
+            let written = task::update_task_screened_for_tool(
+                runtime,
+                &id,
+                params,
+                &screen,
+                caller.agent,
+                caller.model,
+                note,
+            )?;
+            screened_write_response(runtime, &written, response_fields.as_ref())
+        });
+    }
     if let Some(ticket) = resident_ticket
         && (matches!(status, Some("backlog" | "in-progress"))
             || (status.is_none() && input.get("tags").is_some()))
@@ -785,6 +842,8 @@ fn task_update_params_from_input(
         // Accepting findings is recorded only by the derived decision answer,
         // never from task-update input.
         finding_acceptance: None,
+        // Set only by a resident cycle's locked completion audit.
+        shortfall_acceptance: None,
         allow_drop_system_tags: optional_bool_alias(input, &["allow_drop_system_tags"])?
             .unwrap_or(false),
     })

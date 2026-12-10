@@ -424,7 +424,8 @@ pub(crate) use requeue::{
     OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
 pub(crate) use resident_port::{
-    DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket,
+    DisabledCycleRoutine, ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort,
+    TaskResidentTicket,
 };
 #[cfg(test)]
 pub(crate) use resolve::FAIL_HISTORY_READ;

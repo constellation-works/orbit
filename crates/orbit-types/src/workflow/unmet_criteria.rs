@@ -13,6 +13,12 @@
 //! landing step that observed that evidence on the head it landed records the
 //! criterion met by the pipeline ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`])
 //! instead of holding the task. Any other shortfall still holds.
+//!
+//! A resident holding the `accept_shortfall` right may complete a landed
+//! task held this way when every held criterion is only partly met: it
+//! names, per held criterion, why it accepts the shortfall and the follow-up
+//! task or `none` with a reason ([`ShortfallAcceptance`]), and the
+//! completion records them as a [`SHORTFALL_ACCEPTED_EVENT`].
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,6 +47,18 @@ pub const UNMET_CRITERIA_MET_BY_PIPELINE_EVENT: &str = "unmet_criteria_met_by_pi
 /// The field of an owner landing's completion evidence that carries the
 /// [`ObservedEvidence`] list the landing step observed on the merged head.
 pub const POST_HANDOFF_EVIDENCE_FIELD: &str = "post_handoff_evidence";
+
+/// Task history event recording a resident's acceptance of the partly met
+/// criteria that held a landed task in review, written with the move to
+/// `done`. Its note is a [`ShortfallAcceptedNote`].
+pub const SHORTFALL_ACCEPTED_EVENT: &str = "shortfall_accepted";
+
+/// The `follow_up` value of a [`ShortfallAcceptance`] that files no
+/// follow-up task.
+pub const NO_FOLLOW_UP: &str = "none";
+
+/// Longest acceptance or no-follow-up reason, in characters.
+const MAX_ACCEPTANCE_REASON_CHARS: usize = 1000;
 
 /// The post-handoff evidence a `partial` criterion is owed to: something only
 /// the pipeline can observe after the implementer hands off.
@@ -230,6 +248,44 @@ impl UnmetCriteriaReport {
         Ok((!report.criteria.is_empty()).then_some(report))
     }
 
+    /// The current report when a completion held the task on it: an
+    /// automation-written [`UNMET_CRITERIA_HELD_EVENT`] follows the report's
+    /// entry. Criteria the pipeline has since recorded met
+    /// ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`]) no longer hold it, so they
+    /// are left out. `Ok(None)` when there is no current report or nothing
+    /// held the task on it; an unreadable newest report is an error, as in
+    /// [`Self::current`].
+    pub fn current_hold(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
+        let Some(mut report) = Self::current(history)? else {
+            return Ok(None);
+        };
+        let reported = history
+            .iter()
+            .rposition(|entry| {
+                entry.event == UNMET_CRITERIA_REPORTED_EVENT && is_automation_actor(&entry.by)
+            })
+            .unwrap_or_default();
+        let held = history[reported..].iter().any(|entry| {
+            entry.event == UNMET_CRITERIA_HELD_EVENT && is_automation_actor(&entry.by)
+        });
+        for met in history[reported..]
+            .iter()
+            .filter(|entry| {
+                entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT
+                    && is_automation_actor(&entry.by)
+            })
+            .filter_map(|entry| entry.note.as_deref())
+            .filter_map(|note| serde_json::from_str::<MetByPipelineRecord>(note).ok())
+        {
+            report.criteria.retain(|held| {
+                met.criteria
+                    .iter()
+                    .all(|met| met.criterion != held.criterion)
+            });
+        }
+        Ok((held && !report.criteria.is_empty()).then_some(report))
+    }
+
     /// Why a completion-authorized run must keep the task in `review`, or
     /// `None` when its current report names no criterion. An unreadable
     /// report holds too. No post-handoff evidence is observed here; see
@@ -377,6 +433,156 @@ impl MetByPipelineRecord {
     }
 }
 
+/// A resident's acceptance of one partly met criterion that holds a landed
+/// task in review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShortfallAcceptance {
+    /// 1-based index of the held acceptance criterion.
+    pub criterion: usize,
+    /// Why the resident accepts the shortfall.
+    pub reason: String,
+    /// The follow-up task's ID, or [`NO_FOLLOW_UP`].
+    pub follow_up: String,
+    /// Why no follow-up is needed; required when `follow_up` is
+    /// [`NO_FOLLOW_UP`], refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up_reason: Option<String>,
+}
+
+impl ShortfallAcceptance {
+    /// The acceptances a call's `value` carries, refused when malformed.
+    pub fn from_input(value: &Value) -> Result<Vec<Self>, String> {
+        serde_json::from_value(value.clone()).map_err(|error| {
+            format!(
+                "`accept_shortfall` must be `[{{\"criterion\": N, \"reason\": ..., \
+                 \"follow_up\": \"<task ID>\"|\"none\", \"follow_up_reason\": ...}}]`: {error}"
+            )
+        })
+    }
+
+    /// Why `acceptances` do not accept exactly the criteria `report` holds,
+    /// or `Ok` when they do: every held criterion must be `partial` (an
+    /// `unmet` one stays with the operator) and accepted once, with a reason
+    /// and a follow-up task or [`NO_FOLLOW_UP`] with a reason, and no
+    /// criterion the report does not hold may be accepted.
+    pub fn check_against(report: &UnmetCriteriaReport, acceptances: &[Self]) -> Result<(), String> {
+        if let Some(unmet) = report
+            .criteria
+            .iter()
+            .find(|entry| entry.status != CriterionShortfall::Partial)
+        {
+            return Err(format!(
+                "criterion {} is held {}, not partial; only the operator waives it",
+                unmet.criterion,
+                unmet.status.as_str()
+            ));
+        }
+        let mut seen = Vec::new();
+        for acceptance in acceptances {
+            let criterion = acceptance.criterion;
+            if seen.contains(&criterion) {
+                return Err(format!("criterion {criterion} is accepted twice"));
+            }
+            seen.push(criterion);
+            if !report
+                .criteria
+                .iter()
+                .any(|held| held.criterion == criterion)
+            {
+                return Err(format!("criterion {criterion} is not held"));
+            }
+            check_reason(&acceptance.reason, criterion, "reason")?;
+            match (acceptance.follow_up_task(), &acceptance.follow_up_reason) {
+                (Some(""), _) => {
+                    return Err(format!(
+                        "criterion {criterion} needs a `follow_up` task ID or `{NO_FOLLOW_UP}`"
+                    ));
+                }
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "criterion {criterion} names a follow-up task, so it takes no \
+                         `follow_up_reason`"
+                    ));
+                }
+                (Some(_), None) => {}
+                (None, reason) => check_reason(
+                    reason.as_deref().unwrap_or_default(),
+                    criterion,
+                    "follow_up_reason",
+                )?,
+            }
+        }
+        if let Some(missing) = report
+            .criteria
+            .iter()
+            .find(|held| !seen.contains(&held.criterion))
+        {
+            return Err(format!(
+                "held criterion {} has no acceptance reason",
+                missing.criterion
+            ));
+        }
+        Ok(())
+    }
+
+    /// The follow-up task's ID, or `None` for [`NO_FOLLOW_UP`].
+    pub fn follow_up_task(&self) -> Option<&str> {
+        let follow_up = self.follow_up.trim();
+        (follow_up != NO_FOLLOW_UP).then_some(follow_up)
+    }
+}
+
+/// The note of a [`SHORTFALL_ACCEPTED_EVENT`]: the resident action that
+/// accepted the shortfall, the report and landed commit it judged, and each
+/// acceptance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShortfallAcceptedNote {
+    /// The cycle's `resident:<mandate>:<cycle>:<n>` ledger key.
+    pub action_key: String,
+    /// The run whose implementer's report held the task.
+    pub report_run_id: String,
+    /// The commit the task's delivery landed as.
+    pub landed_commit: String,
+    /// One acceptance per held criterion.
+    pub criteria: Vec<ShortfallAcceptance>,
+}
+
+impl ShortfallAcceptedNote {
+    /// The task comment beside the event: one line per criterion.
+    pub fn comment(&self) -> String {
+        let lines = self
+            .criteria
+            .iter()
+            .map(|acceptance| {
+                let follow_up = match acceptance.follow_up_task() {
+                    Some(task) => format!("follow-up {task}"),
+                    None => format!(
+                        "no follow-up: {}",
+                        acceptance
+                            .follow_up_reason
+                            .as_deref()
+                            .unwrap_or_default()
+                            .trim()
+                    ),
+                };
+                format!(
+                    "- criterion {} (partial): {}; {follow_up}",
+                    acceptance.criterion,
+                    acceptance.reason.trim()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "Shortfall accepted by resident action {} on landed commit {}, completing the task \
+             held on the report of run {}:\n{lines}",
+            self.action_key, self.landed_commit, self.report_run_id
+        )
+    }
+}
+
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the
 /// completion run it held.
 pub fn unmet_criteria_hold_note(reason: &str, run_id: &str) -> String {
@@ -389,4 +595,16 @@ pub fn unmet_criteria_hold_comment(reason: &str, run_id: &str) -> String {
         "{reason}. Run {run_id} was authorized to complete this task; it stays in review for a \
          person to accept the shortfall or follow it up."
     )
+}
+
+fn check_reason(reason: &str, criterion: usize, field: &str) -> Result<(), String> {
+    if reason.trim().is_empty() {
+        return Err(format!("criterion {criterion} needs a non-empty `{field}`"));
+    }
+    if reason.chars().count() > MAX_ACCEPTANCE_REASON_CHARS {
+        return Err(format!(
+            "criterion {criterion} `{field}` is longer than {MAX_ACCEPTANCE_REASON_CHARS} characters"
+        ));
+    }
+    Ok(())
 }

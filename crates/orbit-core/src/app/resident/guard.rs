@@ -10,7 +10,10 @@
 //! hold none), and any `workspace` the call names must be the assignment's
 //! own workspace or one the grant covers. Moving a task to `done` also needs
 //! its recorded pull requests closed: `orbit.workflow.land` is how a cycle lands
-//! an open one. Each admitted write gets the next
+//! an open one. Moving a task held in review on its implementer's
+//! unmet-criteria report to `done` waives those criteria: it needs the
+//! `accept_shortfall` right and the call's acceptance of each held, partly
+//! met criterion, judged under the task's write lock. Each admitted write gets the next
 //! `resident:<mandate>:<cycle>:<n>` key and a `started` row before it runs,
 //! then one result row. In a recovery cycle, a call identical (tool and
 //! canonical input) to one the dead cycle completed returns `already_done`
@@ -35,6 +38,7 @@ use std::collections::BTreeSet;
 
 use super::cycle::live_cycle_from_history;
 use super::due::cycle_grant;
+use super::shortfall::ACCEPT_SHORTFALL_FIELD;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::auto_approval_opted_out;
@@ -83,7 +87,8 @@ pub(crate) enum ResidentCallClass {
     Gated(ResidentRight),
     /// A backlog move whose right depends on the task under its write lock.
     PromoteTask,
-    /// Moving a task to `done`: needs the `merge` right and no open pull
+    /// Moving a task to `done`: needs the `merge` right, or `accept_shortfall`
+    /// when the call accepts a held task's shortfall, and no open pull
     /// request recorded for the task.
     CompleteTask,
     /// Moving a task to `review`: refused, naming the route that does it.
@@ -132,6 +137,12 @@ impl ResidentActionTicket {
             row,
             update_grant,
         }
+    }
+
+    /// The cycle grant a task update was admitted under, for the audit
+    /// under the task's write lock.
+    pub(super) fn update_grant(&self) -> Option<&ResidentCycleGrant> {
+        self.update_grant.as_deref()
     }
 
     pub(crate) fn resident_action_key(&self) -> &str {
@@ -634,7 +645,17 @@ fn check_resident_cycle_grant_for(
             }
         }
         ResidentCallClass::CompleteTask => {
-            require_right(&grant, tool, ResidentRight::Merge)?;
+            // The task write's locked audit judges the hold, the landing and
+            // each acceptance; this refuses a call its grant cannot make.
+            let accepts = input
+                .get(ACCEPT_SHORTFALL_FIELD)
+                .is_some_and(|value| !value.is_null());
+            let right = if accepts {
+                ResidentRight::AcceptShortfall
+            } else {
+                ResidentRight::Merge
+            };
+            require_right(&grant, tool, right)?;
             refuse_done_with_open_pull_request(rt.host(), input)?;
         }
         ResidentCallClass::Refused => {
@@ -1123,7 +1144,7 @@ pub(super) fn refused(code: &str, detail: impl std::fmt::Display) -> OrbitError 
 }
 
 /// Refuse a right-gated write the grant does not hold the right for.
-fn require_right(
+pub(super) fn require_right(
     grant: &ResidentCycleGrant,
     tool: &str,
     right: ResidentRight,

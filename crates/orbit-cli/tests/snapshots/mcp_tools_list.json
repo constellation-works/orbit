@@ -935,6 +935,13 @@
           },
           "description": "New relations."
         },
+        "accept_shortfall": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Resident: accept partial criteria."
+        },
         "tags": {
           "type": "array",
           "items": {
@@ -966,7 +973,7 @@
         },
         "allow_drop_system_tags": {
           "type": "boolean",
-          "description": "Allow dropping system tags."
+          "description": "Drop system tags."
         },
         "plan": {
           "type": "string",
@@ -989,7 +996,7 @@
         },
         "note": {
           "type": "string",
-          "description": "Status transition note."
+          "description": "Status note."
         },
         "priority": {
           "type": "string",
@@ -1023,19 +1030,19 @@
         },
         "source_task_id": {
           "type": "string",
-          "description": "Source bug ID (empty clears)."
+          "description": "Source bug ID."
         },
         "planned_by": {
           "type": "string",
-          "description": "Planner (empty clears)."
+          "description": "Planner."
         },
         "implemented_by": {
           "type": "string",
-          "description": "Implementer (empty clears)."
+          "description": "Implementer."
         },
         "execution_summary": {
           "type": "string",
-          "description": "Summary (empty clears)."
+          "description": "Summary."
         },
         "comment": {
           "type": "string",
@@ -1043,11 +1050,11 @@
         },
         "pr_status": {
           "type": "string",
-          "description": "PR status (empty clears)."
+          "description": "PR status."
         },
         "job_run_id": {
           "type": "string",
-          "description": "Job run ID (empty clears)."
+          "description": "Job run ID."
         },
         "crew": {
           "type": "string",
@@ -1055,7 +1062,7 @@
         },
         "orchestrator": {
           "type": "string",
-          "description": "Orchestrator (empty clears)."
+          "description": "Orchestrator."
         },
         "origin": {
           "type": "string",
@@ -1071,7 +1078,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Selectors (replaces list; empty clears)."
+          "description": "Selectors (replaces; empty clears)."
         },
         "allow_missing_context": {
           "type": "boolean",

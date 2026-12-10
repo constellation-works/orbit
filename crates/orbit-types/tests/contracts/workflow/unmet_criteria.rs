@@ -1,7 +1,8 @@
 use chrono::Utc;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
-    ObservedEvidence, POST_HANDOFF_EVIDENCE_FIELD, PostHandoffEvidence,
+    ObservedEvidence, POST_HANDOFF_EVIDENCE_FIELD, PostHandoffEvidence, ResidentRight,
+    ShortfallAcceptance, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
     UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport, UnmetCriterion,
 };
 use serde_json::json;
@@ -177,6 +178,49 @@ fn observed_evidence_meets_only_the_partial_owed_to_it() {
 }
 
 #[test]
+fn a_report_holds_only_once_a_completion_held_the_task_on_it() {
+    let held = TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_HELD_EVENT)
+        .with_note(Some("held".into()));
+    let reported_only = vec![report("system", Some(PARTIAL))];
+    assert!(
+        UnmetCriteriaReport::current_hold(&reported_only)
+            .expect("readable")
+            .is_none()
+    );
+    let held_on_it = vec![report("system", Some(PARTIAL)), held.clone()];
+    assert!(
+        UnmetCriteriaReport::current_hold(&held_on_it)
+            .expect("readable")
+            .is_some()
+    );
+    // A criterion the pipeline met is no longer held; the rest still are.
+    let settled = UnmetCriteriaReport::settle(
+        &[report("system", Some(OWED_TO_CHECKS))],
+        &[ObservedEvidence::new(
+            PostHandoffEvidence::RequiredChecks,
+            "checks passed",
+        )],
+    );
+    let met = TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+        .with_note(settled.met.map(|met| met.note()));
+    let one_met = vec![report("system", Some(OWED_TO_CHECKS)), met, held.clone()];
+    assert_eq!(
+        UnmetCriteriaReport::current_hold(&one_met)
+            .expect("readable")
+            .expect("still held")
+            .summary(),
+        "criterion 4 partial"
+    );
+    // A hold on an earlier report does not hold a newer one.
+    let newer = vec![held, report("system", Some(PARTIAL))];
+    assert!(
+        UnmetCriteriaReport::current_hold(&newer)
+            .expect("readable")
+            .is_none()
+    );
+}
+
+#[test]
 fn completion_evidence_carries_the_observed_list_and_anything_else_observes_nothing() {
     let evidence = json!({
         "delivery": {"pr_number": "42"},
@@ -200,4 +244,100 @@ fn completion_evidence_carries_the_observed_list_and_anything_else_observes_noth
             "{nothing}"
         );
     }
+}
+
+#[test]
+fn shortfall_acceptances_must_cover_exactly_the_held_partial_criteria() {
+    let report = |criteria: serde_json::Value| -> UnmetCriteriaReport {
+        serde_json::from_value(json!({"run_id": "r1", "criteria": criteria})).unwrap()
+    };
+    let partial = report(json!([
+        {"criterion": 1, "status": "partial", "reason": "x"},
+        {"criterion": 3, "status": "partial", "reason": "y"},
+    ]));
+    let accept = |value: serde_json::Value| ShortfallAcceptance::from_input(&value).unwrap();
+    let both = accept(json!([
+        {"criterion": 1, "reason": "ok", "follow_up": "ORB-9"},
+        {"criterion": 3, "reason": "ok", "follow_up": "none", "follow_up_reason": "gone"},
+    ]));
+    ShortfallAcceptance::check_against(&partial, &both).expect("covers every held criterion");
+    assert_eq!(both[0].follow_up_task(), Some("ORB-9"));
+    assert_eq!(both[1].follow_up_task(), None);
+
+    for (acceptances, refusal) in [
+        (
+            json!([{"criterion": 1, "reason": "ok", "follow_up": "ORB-9"}]),
+            "held criterion 3 has no acceptance reason",
+        ),
+        (
+            json!([
+                {"criterion": 1, "reason": "ok", "follow_up": "ORB-9"},
+                {"criterion": 3, "reason": "ok", "follow_up": "ORB-9"},
+                {"criterion": 2, "reason": "ok", "follow_up": "ORB-9"},
+            ]),
+            "criterion 2 is not held",
+        ),
+        (
+            json!([
+                {"criterion": 1, "reason": " ", "follow_up": "ORB-9"},
+                {"criterion": 3, "reason": "ok", "follow_up": "ORB-9"},
+            ]),
+            "criterion 1 needs a non-empty `reason`",
+        ),
+        (
+            json!([
+                {"criterion": 1, "reason": "ok", "follow_up": "none"},
+                {"criterion": 3, "reason": "ok", "follow_up": "ORB-9"},
+            ]),
+            "criterion 1 needs a non-empty `follow_up_reason`",
+        ),
+        (
+            json!([
+                {"criterion": 1, "reason": "ok", "follow_up": ""},
+                {"criterion": 3, "reason": "ok", "follow_up": "ORB-9"},
+            ]),
+            "criterion 1 needs a `follow_up` task ID or `none`",
+        ),
+        (
+            json!([
+                {"criterion": 1, "reason": "ok", "follow_up": "ORB-9"},
+                {"criterion": 1, "reason": "ok", "follow_up": "ORB-9"},
+            ]),
+            "criterion 1 is accepted twice",
+        ),
+    ] {
+        let error =
+            ShortfallAcceptance::check_against(&partial, &accept(acceptances)).expect_err(refusal);
+        assert!(error.contains(refusal), "{refusal}: {error}");
+    }
+
+    let unmet = report(json!([{"criterion": 2, "status": "unmet", "reason": "x"}]));
+    let error = ShortfallAcceptance::check_against(
+        &unmet,
+        &accept(json!([{"criterion": 2, "reason": "ok", "follow_up": "ORB-9"}])),
+    )
+    .expect_err("an unmet criterion stays with the operator");
+    assert!(
+        error.contains("criterion 2 is held unmet, not partial"),
+        "{error}"
+    );
+    assert!(ShortfallAcceptance::from_input(&json!([{"criterion": 1, "reason": "ok"}])).is_err());
+}
+
+#[test]
+fn accept_shortfall_is_the_last_right_in_contract_order() {
+    assert_eq!(
+        ResidentRight::ALL.last(),
+        Some(&ResidentRight::AcceptShortfall)
+    );
+    assert_eq!(ResidentRight::ALL_NAMES.last(), Some(&"accept_shortfall"));
+    assert_eq!(
+        ResidentRight::parse("accept_shortfall"),
+        Some(ResidentRight::AcceptShortfall)
+    );
+    assert!(ResidentRight::NAMES.ends_with("auto_task or accept_shortfall"));
+    for (right, name) in ResidentRight::ALL.iter().zip(ResidentRight::ALL_NAMES) {
+        assert_eq!(right.as_str(), name);
+    }
+    assert_eq!(ResidentRight::parse("waive_everything"), None);
 }
