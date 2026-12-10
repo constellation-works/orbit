@@ -276,6 +276,8 @@ export default defineConfig({
             { slug: 'reference/job-yaml', label: 'Job YAML' },
             { slug: 'reference/job-scripts', label: 'Job scripts' },
             { slug: 'reference/scheduling-yaml', label: 'Scheduling YAML' },
+            { slug: 'reference/auto-task-yaml', label: 'Auto-task YAML' },
+            { slug: 'reference/routine-yaml', label: 'Routine YAML' },
             { slug: 'reference/policy-format', label: 'Policies' },
             { slug: 'reference/executor-yaml', label: 'Executor YAML' },
             { slug: 'reference/plugin-manifest', label: 'Plugin manifest' },
