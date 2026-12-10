@@ -1,6 +1,8 @@
 ---
 title: Report and triage friction
 description: "Record what made work harder than it should have been, then find, triage, resolve and rehome the record."
+reader: "an operator or agent recording, searching, triaging, or measuring friction"
+question: "how do I report, find, triage, measure, and rehome friction records?"
 ---
 
 A friction record says what made the work harder than it should have been: a
@@ -193,14 +195,18 @@ orbit search "reservation limit" --kind friction --scope shared
 orbit friction stats --scope shared --month 2026-12
 ```
 
-Two filters answer different questions. **Origin** (`--origin`) is where the
-report was filed; it is set when the record is created and never changes.
-**Applicability** (`--applies-to`) is where the problem applies: add
-`--tag workspace:orbit` when a report is specific to another workspace. Use
-origin to see what one repository's agents hit, and applicability to see what
-affects one repository, whoever reported it. The tag follows that workspace when
-its name changes. Editing or clearing the tag leaves the original report
-and its origin in place. Existing taxonomy tags remain available.
+Two filters answer different questions:
+
+- **Origin** (`--origin`) is where the report was filed; it is set when the
+  record is created and never changes. Use origin to see what one repository's
+  agents hit.
+- **Applicability** (`--applies-to`) is where the problem applies: add
+  `--tag workspace:orbit` when a report is specific to another workspace. Use
+  applicability to see what affects one repository, whoever reported it.
+
+The applicability tag follows that workspace when its name changes. Editing or
+clearing the tag leaves the original report and its origin in place. Existing
+taxonomy tags remain available.
 
 Each filing is its own report: a second agent hitting the same problem files a
 second record, and the shared view lists both. Shared output carries each

@@ -1,6 +1,8 @@
 ---
 title: Find what needs attention
 description: "List what is waiting on an operator across workspaces and hosts, filter it, and follow changes with a cursor."
+reader: "an operator checking what work is waiting across workspaces and hosts"
+question: "how do I list what needs attention, filter it, and follow changes?"
 ---
 
 `orbit attention` lists what is waiting on an operator, with the reason and a
@@ -16,47 +18,54 @@ Each row shows severity, kind, workspace, reference, age, reason and the
 suggested command. Federated results also show the host. To act on an item,
 run the command or open the workspace in the [dashboard](/how-to/dashboard/).
 
-The kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
-`review_waiting`, `review_delivery_stalled`, `run_failed`, `run_stuck`, `claim_stale`,
-`delivery_stale_base`, `ci_red`,
-`friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`
-(a routine whose circuit breaker is open after repeated failures),
-`host_unhealthy`, `drain_paused` (with the
-[standing-drain keeper](/reference/config/#settable-keys) enabled, the
-workspace's drain intent has been paused for over 12 hours while work waits)
-`drain_breaker_open` (with the keeper enabled, its crash breaker is open,
-so it submits no drain until a person starts one) and `held_ready` (a backlog
-task that only its `no-drain` tag has kept out of every drain for two hours;
-low when the hold states a reason, medium and rising with age when it does
-not), and `provider_limit_wait` (a backlog task that has been ready for at
-least an hour, for which current provider limits prevent every eligible
-executor from taking it, and whose earliest usable reset is more than an hour
-away), `parked_lock` (a task parked in review, or in progress under `no-drain`, for two hours
-whose footprint locks keep an eligible backlog task out of every drain; it names
-the holder and the tasks it blocks), and `final_recovery_wait` (a backlog task held after final recovery
-while waiting for a dependency to finish, required base checks to pass, or a
-provider hold or live gating usage limit to clear — a hold lifts when the
-outage ends, whereas a live usage limit clears on reset or a below-limit
-reading; its detail shows the condition, reason and expiry). An
-open decision may be folded into its hold, block or review.
+## What kinds it reports
 
-`review_delivery_stalled` names a review task's PR when owner landing
-stopped or when its current head conflicts or fails a required check for
-30 minutes without a delivery run or repair. The same warning appears on the
-task board row and in the detail view.
+An open decision may be folded into its hold, block or review.
+
+| Kind | When it appears |
+| --- | --- |
+| `pilot_warning` | A task-pilot assessment raised a warning that needs review. |
+| `pilot_hold` | Task-pilot admission is holding a task. |
+| `blocked` | A task is in `blocked` status. |
+| `decision_open` | A decision request is waiting on a human answer. |
+| `review_waiting` | A task is waiting in `review`. |
+| `review_delivery_stalled` | A review task's PR stopped landing, or its current head conflicts or fails a required check for 30 minutes without a delivery run or repair. |
+| `run_failed` | A recent job run failed. |
+| `run_stuck` | A job run has stalled without progress. |
+| `claim_stale` | A distributed execution claim has gone stale. |
+| `delivery_stale_base` | Deliveries are held because the local base is stale or diverged. |
+| `ci_red` | Required CI checks are failing on a tracked branch. |
+| `friction_untriaged` | A friction record is still open and untriaged. |
+| `notice_open` | An active fleet notice is open. |
+| `resident_stalled` | A resident mandate missed its checkpoint window or stalled. |
+| `routine_tripped` | A routine whose circuit breaker is open after repeated failures. |
+| `host_unhealthy` | A host health check reported a warning or error. |
+| `drain_paused` | With the [standing-drain keeper](/reference/config/#settable-keys) enabled, the workspace's drain intent has been paused for over 12 hours while work waits. |
+| `drain_breaker_open` | With the keeper enabled, its crash breaker is open, so it submits no drain until a person starts one. |
+| `held_ready` | A backlog task kept out of every drain for two hours only by its `no-drain` tag. Low when the hold states a reason; medium and rising with age when it does not. |
+| `provider_limit_wait` | A backlog task ready for at least an hour where current provider limits block every eligible executor and the earliest usable reset is over an hour away. |
+| `parked_lock` | A task parked in review, or in progress under `no-drain`, for two hours whose footprint locks keep an eligible backlog task out of every drain. Names the holder and blocked tasks. |
+| `final_recovery_wait` | A backlog task held after final recovery while waiting for a dependency, required base checks, a provider hold or a live gating usage limit to clear. Its detail shows condition, reason and expiry. |
+
+For `final_recovery_wait`, a provider hold lifts when the outage ends, whereas a live
+gating usage limit clears on reset or a below-limit reading. The `review_delivery_stalled`
+warning also appears on the task board row and in the detail view.
 
 :::caution
 An empty list does not prove that nothing waits. Check `degraded` in the JSON
 output, or the messages below the table: a source or host may have been
-unreadable. The `run_failed`, `run_stuck`, `claim_stale`,
-`delivery_stale_base` and `host_unhealthy` kinds need Operator capability; a
-session without it reports those sources as degraded. A live resident cycle
-reads them, read-only, for the workspaces its mandate covers. On a replica, a
-`run_failed` item that names a task is also degraded: the owner's task status
-is not readable there, so the item does not by itself mean the task is still
-open. In JSON, `detail.held_claim` is true only while that run's claim is still
-live; `detail.claimed_leaf` records that the run was a claimed leaf, including
-after the claim settled.
+unreadable.
+
+The `run_failed`, `run_stuck`, `claim_stale`, `delivery_stale_base` and
+`host_unhealthy` kinds need Operator capability; a session without it reports
+those sources as degraded. A live resident cycle reads them, read-only, for the
+workspaces its mandate covers.
+
+On a replica, a `run_failed` item that names a task is also degraded: the
+owner's task status is not readable there, so the item does not by itself mean
+the task is still open. In JSON, `detail.held_claim` is true only while that
+run's claim is still live; `detail.claimed_leaf` records that the run was a
+claimed leaf, including after the claim settled.
 :::
 
 ## Choose scope and filter

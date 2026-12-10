@@ -1,6 +1,8 @@
 ---
 title: Run an experiment
 description: "Compare agent treatments with orbit experiment: define arms, enroll tasks, read the verdict and conclude."
+reader: "an operator comparing agent treatments before changing workspace defaults"
+question: "how do I define, run, read, and conclude an experiment?"
 ---
 
 Run an experiment when you want evidence before you make a treatment the
@@ -129,10 +131,12 @@ between steps without improving the whole task. Use them in guardrails and with
 The per-line metrics divide an arm's total cost, or total lead time in hours,
 by its total reviewable lines: the lines the task's own commits added and
 deleted, minus pure renames and paths in `workflow.non_reviewable_paths`
-(empty unless you set it). A run with zero reviewable lines, or with no
-recorded line count, is left out and counted on its arm. A per-line primary
-requires a `lines_changed` guardrail, for example `{"lines_changed": "+0"}`.
-You choose the threshold; an arm that breaches it is not named the winner.
+(empty unless you set it).
+
+A run with zero reviewable lines, or with no recorded line count, is left out
+and counted on its arm. A per-line primary requires a `lines_changed` guardrail,
+for example `{"lines_changed": "+0"}`. You choose the threshold; an arm that
+breaches it is not named the winner.
 
 `--guardrails` maps a metric to the threshold its difference from control may
 not pass: a signed number with an optional `pt` or `%` unit, such as `"-5pt"`
@@ -275,6 +279,7 @@ runs. For an arm whose overlay sets instructions, skills or tools, a task
 counts as delivered when one of its runs dispatched the targeted role with
 the overlay and that step succeeded. The arm's `delivery` reports `assigned`,
 `delivered`, `pending` and `rate`; the CLI shows it in the `DELIVERED` column.
+
 When any arm's rate is below 0.9, the readout adds an `undelivered` warning
 and withholds the verdict. A crew overlay counts as delivered only when the
 run used the experiment's crew draw; an explicit choice of the same crew does
