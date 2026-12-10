@@ -230,9 +230,82 @@ fn regression_detection_lags_and_unknown_costs_are_not_discarded() {
                 0.0
             );
             assert_eq!(outside["forecast"]["usd"]["p90"], 3.0);
+            // Supported draws whose follow-ups all fall past the horizon have
+            // no filing lag: a measured zero, not an unknown.
+            assert_eq!(
+                outside["forecast"]["wait_hours"]["regression_detection"]["p50"], 0.0,
+                "{outside}"
+            );
             let missing = risk_forecast(&["file:risky.rs"], Duration::hours(1), true);
             assert!(missing["forecast"]["usd"]["p90"].is_null());
             assert!(missing["forecast"]["tokens"]["p90"].as_f64().unwrap() > 0.0);
+        },
+    );
+}
+
+/// Five regressed origins, each with two measured fixes, and five clean
+/// tasks. Every bundle therefore holds two follow-ups.
+fn double_fix_history(fixture: &Fixture, lag: Duration) {
+    let now = Utc::now();
+    for index in 0..5 {
+        let risky = completed(fixture, now - Duration::days(2) - lag);
+        edit_task(fixture, &risky, |task| {
+            task.context_files = vec!["file:risky.rs".into()]
+        });
+        for suffix in ["a", "b"] {
+            let path = format!("file:fix-{index}{suffix}.rs");
+            measured_fix(fixture, &risky, &[path.as_str()]);
+        }
+        let safe = completed(fixture, now - Duration::days(2));
+        edit_task(fixture, &safe, |task| {
+            task.context_files = vec!["file:safe.rs".into()]
+        });
+    }
+}
+
+#[test]
+fn capped_regression_draws_without_arrivals_withhold_their_filing_lag() {
+    isolated(
+        "backlog_rework::capped_regression_draws_without_arrivals_withhold_their_filing_lag",
+        || {
+            let fixture = Fixture::new();
+            double_fix_history(&fixture, Duration::days(10));
+            backlog_task(&fixture, "Future work", &["file:risky.rs"], &[], &[]);
+            // A bound of one generated follow-up cuts every bundle of two.
+            let server = fixture.server_with_envs(
+                false,
+                &[(
+                    orbit_core::test_support::BACKLOG_FORECAST_MAX_GENERATED_ENV,
+                    "1".as_ref(),
+                )],
+            );
+            let read = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
+            let forecast = &read["forecast"];
+            assert!(
+                forecast["simulation_truncated"].as_u64().unwrap() > 0,
+                "{forecast}"
+            );
+            // Only complete draws may sample filing lag. A cut draw holds
+            // about 240 hours of it, which the quantiles must not carry.
+            let detection = &forecast["wait_hours"]["regression_detection"];
+            for quantile in ["p50", "p90"] {
+                assert!(
+                    detection[quantile]
+                        .as_f64()
+                        .is_none_or(|hours| hours == 0.0),
+                    "{quantile} carries a cut draw's filing lag: {forecast}"
+                );
+            }
+            // The same cut draws must not reach the critical path, which
+            // includes filing lag: its complete draws are about one hour.
+            for quantile in ["p50", "p90"] {
+                assert!(
+                    forecast["critical_path_hours"][quantile]
+                        .as_f64()
+                        .is_none_or(|hours| hours < 240.0),
+                    "{quantile} carries a cut draw's filing lag: {forecast}"
+                );
+            }
         },
     );
 }
@@ -729,6 +802,18 @@ fn missing_regression_evidence_is_not_free_work() {
             assert_eq!(
                 forecast["forecast"]["pre_regression_baseline"]["time_to_drain_hours"]["p50"],
                 1.0
+            );
+            // Missing history leaves filing lag unknown, not a measured zero.
+            let unknown = json!({"p50": null, "p90": null});
+            let scenario = &forecast["forecast"];
+            assert_eq!(
+                scenario["wait_hours"]["regression_detection"], unknown,
+                "{forecast}"
+            );
+            let baseline = &scenario["pre_regression_baseline"];
+            assert_eq!(
+                baseline["wait_hours"]["regression_detection"], unknown,
+                "{forecast}"
             );
         },
     );

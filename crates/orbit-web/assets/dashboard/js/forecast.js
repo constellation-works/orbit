@@ -917,7 +917,8 @@ function waitsSection(scenario) {
   if (!waits || !scenario.source?.tasks) return null;
   const items = WAITS.filter(([key]) => waits[key] !== undefined).map(([key, label, hint]) => el("div", { class: "fc-wait" }, [
     el("dt", {}, [label, pinnedInfoHint(hint)]),
-    el("dd", { class: "fc-wait-value", text: formatForecastQuantileRange(waits[key], formatForecastHours) }),
+    // A withheld figure reads unknown, never a zero or a bare dash.
+    el("dd", { class: "fc-wait-value", text: formatForecastRange(waits[key], formatForecastHours) ?? "unknown" }),
   ]));
   return forecastMoreSection("waits", "Wait breakdown", "task-hours, p50 – p90", [
     el("p", { class: "mx-blurb", text: "Summed over every waiting task, so hours add up across tasks and exceed the time to drain. A task counts under the first gate it fails; regression detection is the filing lag of each follow-up fix, not a gate." }),
