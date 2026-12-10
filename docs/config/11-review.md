@@ -141,6 +141,7 @@ The machine label is caller-chosen, so this is policy, not a security boundary. 
 A red base is a base commit whose own checks already fail. `review.baseline_commands` lists commands settlement may rerun on the host, besides `workflow.required_validation_commands`, to confirm a [reviewer's red-base claim](05-workflow-validation.md#a-red-base-is-held-not-blocked).
 
 - A listed command is binding. It needs a passing record or a claim that settlement reproduces, or the review settles incomplete.
+- A confirmed claim holds the task in the backlog until the command passes on the base.
 - Orbit captures the list when the delivery or claim is admitted.
 - With the required commands, these are also the gates an implementer may hand off when its sandbox deferred only one kind's tests: Bubblewrap, Seatbelt, or `ps` on a macOS claimed leaf. See [required validation](05-workflow-validation.md#required-validation).
 - List only commands whose base rerun tests what the candidate tested. A command that selects by diff must report and honour its selection, as `make ci-test-affected` and `make ci-lint-affected` do.
@@ -284,20 +285,26 @@ A workspace `timing = "off"` clears the hold. Direct `task_local_pipeline` admis
 
 ## Owed host evidence
 
-Some checks run only on one OS, so a claimed leaf on another OS cannot run them. A `[[review.host_evidence]]` rule says which checks a leaf owes and who fulfils them. A rule Orbit could never fulfil fails load.
+Some checks run only on one OS, so a claimed leaf on another OS cannot run them. A Linux CodeQL run needs Linux extraction, and a sandbox test needs its own host's sandbox. A `[[review.host_evidence]]` rule says which checks a leaf owes and who fulfils them. A rule Orbit could never fulfil fails load.
 
 Each rule has these fields:
 
 | Field | Meaning |
 |---|---|
 | `kind` | `codeql` or `host_sandbox_test`. |
-| `name` | The rule's name. |
-| `paths` | Workspace-relative globs. |
-| `tags` | Optional. Task tags that make the rule owed. |
+| `name` | The rule's name. Required. |
+| `paths` | At least one workspace-relative glob. `*` stays within one path component and `**` spans components. |
+| `tags` | Optional, since Orbit 0.51.0. Task tags that make the rule owed. |
 | `os` | `linux` or `macos`. |
-| `command` | The exact command. |
-| `artifact` | A relative `.json` path for the result, unique across rules. |
+| `command` | The exact command. Required. |
+| `artifact` | A relative `.json` path for the result, never starting with `./`, unique across rules. |
 | `hosted_check` | Optional, `linux` `codeql` rules only. See [Let a hosted check stand in for the run](#let-a-hosted-check-stand-in-for-the-run). |
+
+### What fails the load
+
+- A missing `name` or `command`, an empty `paths` list, or a glob that does not compile.
+- A `host_sandbox_test` command that is not a focused cargo form: `cargo test -p <crate> --test <target> [<filter>]` or `cargo test -p <crate> --lib [<filter>]`.
+- A rule naming an owner required-validation command. Such a command is admitted only at settlement, against the owner's captured `workflow.required_validation_commands`.
 
 ### When a rule is owed
 
@@ -307,13 +314,21 @@ Tags compare case-insensitively after trimming. An empty or blank tag fails load
 
 For example, `tags = ["security", "security-review"]` on a Linux `codeql` rule makes a security-tagged task claimed on macOS owe the Linux run, even when it changes only a JavaScript manifest. The implementer records the command `not_run`, and the review holds for the owner's run.
 
-A rule without `tags` is sent to followers in its older shape. Adding the field changes the distributed-drain protocol fingerprint, so a follower on an older build refuses with `protocol_skew` before it can claim.
+A rule without `tags` is sent to followers in its older shape. Adding the field changes the distributed-drain protocol fingerprint, so a follower on an older build refuses with `protocol_skew` before it can claim. Keep rules path-only, or upgrade every follower to 0.51.0 or later.
+
+So the CodeQL rule in [Set up a CodeQL rule](#set-up-a-codeql-rule), with those tags, is owed by a macOS follower that changes a `.rs` file, or that works a `security`-tagged task. A Linux follower owes nothing for it.
 
 ### Who fulfils a rule
 
 - A `codeql` rule is owed on a host of another OS and fulfilled by the owner on `os`.
 - A `host_sandbox_test` rule is owed on a host of `os`. That host runs it outside the agent sandbox at settlement, so its command must be one settlement admits. A held `linux` rule the leaf could not run is fulfilled by a Linux owner whose host can create namespaces.
-- The owner captures the rules on each claim. The reviewer records an owed check `not_run` and never attempts it. A verdict whose only gaps are owed checks holds for them instead of blocking.
+- The owner captures the rules on each claim, and the follower runs that captured contract, never its own settings.
+- The implementer records an owed command `not_run` with the reason, such as the platform refusal, and hands off. The missing run is not a failure.
+- The reviewer names the requirement in its owed evidence, records it `not_run` and never attempts it. A verdict whose only gaps are owed checks holds for them instead of blocking.
+
+The owner's host then fulfils the hold. It runs the admitted command fresh: CodeQL through Bubblewrap namespaces in a standalone checkout of the held commit, a sandbox test outside the agent sandbox in a fresh detached worktree. It attaches the result at the rule's `artifact` path, with a log. Receipt sends the task back for a fresh review, which checks the evidence.
+
+A complete CodeQL run whose SARIF has findings is a verdict on the candidate, not evidence. It does not wait under the hold.
 
 ### Set up a CodeQL rule
 

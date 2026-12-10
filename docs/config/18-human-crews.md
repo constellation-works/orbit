@@ -59,6 +59,30 @@ statuses, and the human crew in a note (`human-crew bypass`).
 Two limits still apply. A local run that owns the task and has not finished still refuses
 the move. Leaving `done` or `archived` still needs `--force`.
 
+### Write a human-crew task body
+
+The person doing the task copies each step, so write the body as a short card:
+
+1. A one- or two-line summary.
+2. Numbered steps, with each command in its own fenced shell block.
+3. A `Verify:` line followed by one fenced command.
+
+````markdown
+Renew the domain before it lapses.
+
+1. Open the registrar's renewal page and pay the fee.
+2. Run the check below.
+
+Verify:
+
+```sh
+whois example.com | grep -i "registry expiry"
+```
+````
+
+Filing warns, and never refuses, when the body lacks one of those parts or runs past
+2,000 characters. Attach long evidence as a task artifact instead.
+
 ### Where human crews show
 
 - `orbit config show` lists a human crew with provider `human`.

@@ -336,7 +336,7 @@
   },
   {
     "identifier": "crew_memory",
-    "doc": "website/src/content/docs/reference/config.md",
+    "doc": "docs/config/15-validation.md",
     "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
   },
   {
@@ -467,11 +467,6 @@
   {
     "identifier": "evolution",
     "doc": "docs/config/README.md",
-    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
-  },
-  {
-    "identifier": "evolution",
-    "doc": "website/src/content/docs/reference/config.md",
     "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
   },
   {

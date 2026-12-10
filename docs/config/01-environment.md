@@ -35,6 +35,12 @@ You set most of these yourself. Some are set for you:
 
 To pass a variable on to agents, or to give one crew its own credential, see [what an agent subprocess receives](10-execution.md#see-what-an-agent-subprocess-receives).
 
+Most commands also accept the global `--root` option, which overrides the Orbit root directory ahead of `ORBIT_ROOT` and every other source:
+
+```bash
+orbit --root /path/to/orbit-root task list
+```
+
 ## Names that are not in the table
 
 A few lookups use a name that Orbit works out when it runs, so the table cannot list it.

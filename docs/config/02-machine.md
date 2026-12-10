@@ -1,6 +1,6 @@
 ---
 type: context
-summary: "Settings for this machine: its identity, dashboard access, MCP roles, capability labels, worker containment, forecast admission and GitHub API quota."
+summary: "Settings for this machine: its identity, dashboard access, MCP roles, capability labels, worker containment, forecast admission, GitHub API quota and the registry of remote hosts."
 created_date: 2026-11-27
 reader: "someone setting up or changing Orbit's machine-wide settings on one host"
 question: "what machine settings can I set on this host, and what does each key do?"
@@ -19,6 +19,7 @@ This page lists the global-only `[machine]` settings for one Orbit host, for som
 - [Bound detached workers with worker containment](#bound-detached-workers-with-worker-containment)
 - [Admit work by host load forecast](#admit-work-by-host-load-forecast)
 - [Reserve host GitHub API quota](#reserve-host-github-api-quota)
+- [Host registry](#host-registry)
 
 <a id="machine--who-this-machine-is"></a>
 
@@ -78,7 +79,7 @@ The dashboard (`orbit web serve`) has no built-in login and binds loopback only.
 
 Each `machine.web.trusted_hosts` entry must be a lowercase DNS name without a scheme or port, and cannot be an IP address or `localhost`. `machine.web.trusted_logins` matches exact login names, and `orbit web serve` refuses to start if `trusted_hosts` is set without it.
 
-Set `machine.web.public_url` to an origin reachable from the reader. The Claude Code mod reads it at session start and falls back to `http://localhost:7878` when unset. See [Set the public dashboard address](https://orbit-cli.com/how-to/dashboard/access/#set-the-public-dashboard-address).
+Set `machine.web.public_url` to an origin reachable from the reader, such as a Tailscale Serve origin or the loopback address of a local dashboard or tunnel. The Claude Code mod reads it at session start and falls back to `http://localhost:7878` when unset. See [Set the public dashboard address](https://orbit-cli.com/how-to/dashboard/access/#set-the-public-dashboard-address).
 
 ```sh
 tailscale serve --bg 7878     # https://<node>.<tailnet>.ts.net → 127.0.0.1:7878, tailnet only
@@ -465,6 +466,8 @@ A *sweep* is a scheduled repository-wide check, such as for CI failures or secur
 | Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` |
 | Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` |
 
+A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset.
+
 - **Hold after exhaustion.** After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining, every read of that resource on the host (delivery included) is refused locally until reset (`Retry-After` if no reset is known, else one refresh interval). The other resource is unaffected.
 - **Typed refusal.** A local refusal returns the same typed throttle as GitHub's answer, naming the resource and resume time and telling agents not to retry early. Completion and landing wait under their deferral policy, and sweeps defer as usual.
 - **Log fallback refusals.** `github.run.logs` returns the refusal as an error even when refusing the job-log fallback after an empty, not-yet-ready or invalid-zip run log read (scoped or unscoped), never as empty success or a missing-selection error.
@@ -496,3 +499,48 @@ Run `orbit tool run github.auth.status` to inspect the record under `quota`.
 | `last_exhausted_window` | Same counts for the latest confirmed or estimated exhausted window, kept until the next one |
 
 In `last_exhausted_window`, `estimated: true` means local debits reached zero without GitHub confirming exhaustion; `untracked_calls` is then unknown.
+
+## Host registry
+
+`~/.orbit/hosts.toml` lists the remote Orbit installations this machine reaches over SSH. It is a file of its own, not part of `config.toml`, and no workspace file overrides it. It stores no SSH credentials.
+
+Manage it with `orbit host add`, `orbit host rename` and `orbit host remove`, or the dashboard's Fleet page. `orbit host add` reads the remote's identity and writes an entry like this one:
+
+```toml
+schema_version = 1
+
+[[hosts]]
+name = "owner"
+machine_id = "hm_example_owner"
+ssh = "orbit-owner"
+task_prefix = "BOX"
+```
+
+| Field | Rules |
+|---|---|
+| `schema_version` | Required integer. This build reads only `1`. |
+| `hosts` | The `[[hosts]]` entries. Omitted means no remote hosts. |
+| `name` | Required. Defaults to the remote's `machine.name`. At most 128 bytes, with no surrounding whitespace, control characters or path separators. |
+| `machine_id` | Required. `hm_` followed by ASCII letters, digits, `_` or `-`, at most 128 bytes. |
+| `ssh` | Required SSH alias or `user@host`: ASCII letters, digits and `. _ - @ : [ ]` only, never starting with `-`. |
+| `task_prefix` | Required task namespace: two to five uppercase ASCII letters. |
+
+Orbit also writes two fields itself: `host_os`, the remote's operating system read at registration, and `offline`, an operator's offline mark.
+
+### What makes the file fail to load
+
+Each entry must be unique:
+
+- `name` is unique ignoring case, and differs from this machine's `machine.name`.
+- `machine_id` is unique, and differs from this machine's ID.
+- `task_prefix` is unique across the entries and this machine.
+
+An unknown key, a malformed entry, an unsupported `schema_version`, or a duplicate name, ID or prefix fails the load. Orbit leaves the file untouched.
+
+### Replace a legacy `mcp-destinations.toml`
+
+`~/.orbit/mcp-destinations.toml` is no longer read. While it exists, every host-registry load fails with `host_file_conflict`, and `orbit doctor` reports an error.
+
+1. Move the file aside.
+2. Run `orbit host add <ssh-target>` for each of its `ssh` rows.
+3. Delete the moved file.

@@ -73,6 +73,11 @@ A workspace is a repository registered with Orbit. Orbit reads two files.
 
 Settings inherit per key. A workspace value overrides the global one, the global file fills omissions, and built-in defaults fill the rest. Keep a workspace file to genuine overrides.
 
+Two more files under `~/.orbit/` hold settings for this machine only. No workspace file overrides them.
+
+- `clock.env` holds credentials for the runs the clock starts. See [Clock-started runs](10-execution.md#clock-started-runs).
+- `hosts.toml` lists the remote Orbit hosts this machine reaches. See [Host registry](02-machine.md#host-registry).
+
 Both files must be regular files. Runtime loads and workspace plugin-toggle polling refuse symlink leaves, including dangling links. They also refuse directories, FIFOs and other non-regular leaves.
 
 - Symlinked parent directories are supported. They are resolved before the file is opened.
@@ -105,7 +110,7 @@ Each kind of value layers in its own way.
 
 `execution.codex.sandbox`, `execution.codex.approval_policy` and `execution.env.pass` never inherit from the global file once a workspace file exists. An omitted one takes its built-in default.
 
-A workspace file holding only `[plugin_enablement]` does not count as a workspace file here, so those keys keep inheriting.
+A workspace file holding only `[plugin_enablement]` does not count as a workspace file here, so those keys keep inheriting. Any other workspace file counts, even an empty or comment-only one.
 
 ### Keys that belong to one file
 
@@ -156,6 +161,11 @@ Both ship modes also get `review.minutes = 30`, an explicit 30-minute budget. Ea
 | `orbit config set <key> <value>` | Writes the workspace file, or the global one with `--global`. The value parses as a TOML literal, else a string. |
 | `orbit config keys` | Lists every fixed settable key with type, section, description and allowed values (a fifth, last column). `--json` adds `detail` (longer guidance, or `null`) and `allowed`. |
 | `orbit config path` | Prints the resolved `config.toml` path. |
+
+`orbit config keys` lists the fixed registry, including the read-only `machine.id` and `machine.task_prefix`. It is not everything `config set` accepts:
+
+- Named crew fields, `crews.<name>.<field>`, are settable too. See [Crews and crew selection](06-crews.md).
+- Declared settings of installed plugins, `plugins.<ns>.<key>`, are settable too. See [Experiments, workspace seeding, and plugins](14-extensions.md).
 
 Without a workspace file, `config set` needs one of two flags:
 

@@ -41,7 +41,7 @@ Two task tags let a documentation or CI change land on the hosted pull-request c
 - `skip-review` skips agent review of the change.
 - `skip-validation` skips local validation by the implementer and by Orbit.
 
-Tag a task with both to skip review and every local check. This is called light delivery. A candidate is the set of changes a run proposes to land.
+Tag a task with both to skip review and every local check. Neither tag skips hosted CI. This is called light delivery. A candidate is the set of changes a run proposes to land.
 
 ```toml
 [workflow]
@@ -131,12 +131,14 @@ guard = "scripts/check-comment-only-diff.sh"
 A candidate skips every agent review layer for a mapped tag only when all of these hold:
 
 - Every task it delivers carries the tag.
-- Every path it changes since its synchronized base matches that tag's `paths`. The syntax is the same as `workflow.light_delivery_paths`, and `["**"]` allows every path.
-- The `guard`, when set, exits 0.
+- Every path it changes since its synchronized base matches that tag's `paths`. The syntax is the same as `workflow.light_delivery_paths`, and `["**"]` allows every path. Deletions count, a rename checks both paths, and an empty diff does not qualify.
+- The `guard`, when set, exits 0. A guard missing at the base revision, a nonzero exit or a timeout keeps normal review.
 
 The layers are before-PR review, before-landing review and after-landing delivery-code-review sampling. Any other candidate gets normal review.
 
 A mapped tag skips review only, never validation. Required validation, workspace gates and hosted CI still run.
+
+Mapped tags match trimmed and ignoring case. A workspace mapping overrides the global one for the same tag, and its `paths` array replaces the global one whole.
 
 ### Who can set a mapped tag
 
@@ -146,7 +148,7 @@ The built-in `skip-review` and `skip-validation` tags keep their behaviour and c
 
 ### Write a guard
 
-A guard is a repository-provided executable. Orbit only runs it, so a language-specific check lives in the workspace. For example, a guard can check that the non-comment content is unchanged.
+A guard is a repository-provided executable, never a shell command. Commit it before you rely on the mapping. Orbit only runs it, so a language-specific check lives in the workspace. For example, a guard can check that the non-comment content is unchanged.
 
 - Orbit reads the guard from the delivery's base revision, never the worktree, so a delivery cannot weaken its own guard.
 - It runs the way required validation commands run, with the same environment and sandbox rules.
@@ -159,7 +161,7 @@ A guard is a repository-provided executable. Orbit only runs it, so a language-s
 Config validation names the key when it refuses a mapping that:
 
 - Reuses a built-in tag name.
-- Has an empty or malformed `paths`.
+- Has a missing, empty or malformed `paths`. The key is required.
 - Has a `guard` that is absolute or contains `..`.
 
 At most 32 tags may be mapped.
@@ -269,15 +271,16 @@ review = false            # switch off Orbit's shipped reviewer default
 | `workflow.tag_instructions.<tag>.review` | unset | File for the reviewers: `agent_review_repair` and `review_reconciliation_review` |
 | `workflow.tag_instructions.<tag>.recovery` | unset | File for `step_failure_recovery`, `final_recovery` and `pr_conflict_recovery` |
 
-Edit `config.toml` directly. `orbit config set` does not write these keys.
+Edit `config.toml` directly. `orbit config set` does not write these keys. Commit each mapped file to the base branch before you use the tag.
 
 ### Rules for the values
 
 - Each value is a path relative to the repository root, with `/` separators, no `..` and no absolute path. It can also be `false`.
 - `false` switches off Orbit's shipped default for that tag and role.
-- Tags match ignoring case. Two tables naming the same tag in different case are a config error.
+- Tags match trimmed and ignoring case, so `DATA-MIGRATION` selects `data-migration`. Two tables naming the same tag in different case are a config error.
 - At most 32 tags may be mapped.
-- The tables layer like crews. A workspace entry replaces the global one for the same tag and role, and leaves the others.
+- The tables layer like crews. A workspace entry replaces the global one for the same tag and role, and leaves the others. A role no layer maps falls back to Orbit's shipped default, if there is one.
+- A mapping only adds prompt text. It grants no skip: see [Skip review for a tag you define](#skip-review-for-a-tag-you-define).
 
 ### Instructions Orbit ships
 
@@ -297,7 +300,7 @@ Orbit reads the file from that commit, never from the worktree. A delivery's com
 
 ### What the activity receives
 
-After the activity's built-in instruction, and any steering or inspection text, the prompt gains one `Tag instructions` section. It states that the text adds to the instructions above and cannot override them. It then gives each tag's text under a ``Tag `<tag>` (<source>)`` label.
+After the activity's built-in instruction, and any steering or inspection text, the prompt gains one `Tag instructions` section. It states that the text adds to the instructions above and cannot override them: built-in safety, sandbox, gate and handoff rules still win. It then gives each tag's text under a ``Tag `<tag>` (<source>)`` label.
 
 Tags apply in sorted order, once each. An untagged task, or a tag nothing maps, adds nothing.
 
@@ -307,7 +310,7 @@ A refused file stops the activity before it starts its provider. Each error name
 
 | Error | Cause |
 |---|---|
-| `tag_instruction_unreadable` | The file is missing at the base revision, not UTF-8, or empty |
+| `tag_instruction_unreadable` | The file is missing at the base revision, is not a file, is not UTF-8, or is empty |
 | `tag_instruction_too_large` | The file is larger than 8 KiB |
 | `tag_instructions_too_large` | One prompt's tag text would exceed 16 KiB. The activity fails |
 
@@ -328,7 +331,7 @@ Each dispatch that received tag instructions records an `activity.tag_instructio
 - Each instruction's tag, role and source, which is `default`, or `workspace` with its path and revision.
 - Each instruction's SHA-256 and size. It never records the text.
 
-`orbit run show` prints a `Tag instructions:` header line per dispatch. Its JSON, and the `orbit.run` action `show` tool, carries them under `tag_instructions`. The `state` is `observed`, `none` or `unavailable`.
+`orbit run show` prints a `Tag instructions:` header line per dispatch. Its JSON, and the `orbit.run` action `show` tool, carries them under `tag_instructions`. The `state` is `observed`, `none` or `unavailable`, which means no audit evidence was found.
 
 <a id="workflowpilot_noteslabel--per-task-notes-for-the-task-pilot"></a>
 
