@@ -706,11 +706,6 @@
   },
   {
     "identifier": "enforce",
-    "doc": "docs/runbooks/RB-07-distributed-drain.md",
-    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
-  },
-  {
-    "identifier": "enforce",
     "doc": "docs/runbooks/RB-09-forecast-accuracy.md",
     "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
   },
@@ -718,6 +713,11 @@
     "identifier": "enforce",
     "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
     "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/runbooks/RB-37-follower-drain.md",
+    "reason": "Names the unrelated `enforce` mode values (auto-concurrency mode and gap-fit reservations), not the removed test-only press-gate switch."
   },
   {
     "identifier": "enforce",

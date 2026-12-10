@@ -57,15 +57,15 @@ trusted name, as text and a code to scan. The desktop app enrols its window.
 `--bind ::1` writes the URL for a dashboard started with `orbit web serve
 --host ::1`; the default is `127.0.0.1`.
 
-On a host with several owned workspaces the browser picks, in order: a valid
+With several owned workspaces the browser picks, in order: a valid
 `?workspace=` link (including `?workspace=all`), the choice remembered for that
 host (including **All workspaces**), a live drain on an active owned workspace,
 the server hint if it names an active owned workspace, then the first active
 owned workspace in registry order.
 
-If none is available, the picker selects the first owned entry in registry order
-and its board is unavailable. With exactly one owned workspace the browser opens
-it only if active; with none there is no board.
+If none is available, it selects the first owned entry in registry order, whose
+board is unavailable. With one owned workspace it opens only if active; with none
+there is no board.
 
 The default port is 7878. `connect` reuses an existing remote loopback server,
 or starts one and owns its lifetime. The browser offers workspace selection,
@@ -86,9 +86,7 @@ unavailable` line. Typing part of a task ID or title lists compact matches.
 
 An exact task ID or run ID with Enter opens the full task or run page,
 resolving across the other active workspaces and selecting the owning one.
-Nothing to configure. To verify, type a known title fragment, choose the
-suggestion and confirm the task page opens; then enter a known run ID with
-Enter and confirm the run page opens.
+Nothing to configure.
 
 The left rail's **Workspace** picker is single-select. It lists the workspaces
 the selected host owns (replica checkouts are not listed), marks unavailable
@@ -120,19 +118,12 @@ Analytics uses this score.
 
 `@auto` effort instead uses configured bands from complexity and declared files
 (or review diff lines), falling back to the crew's configured effort; it does
-not read the riskiness score. To verify, open one task with an estimate and one
-without and check each Tasks row and detail for the percentage or the matching
-no-estimate state and reason. Nothing to configure.
+not read the riskiness score. Nothing to configure.
 
-Under **All workspaces**, each status section lists tasks workspace by workspace
-in Workspace-picker order, each pill in that workspace's colour, and paging
-continues in that order; the **Workspaces** chip can narrow which appear, the
-rest staying in picker order. Nothing to configure.
-
-To verify order, check each status section keeps one workspace's rows together
-in picker order and the next page continues it. To verify colours, open the
-**Workspaces** chip: each pill matches its entry's colour there, which is the
-key. The rail picker has no colours; use it for order only.
+Under **All workspaces**, each status section lists one workspace's tasks together
+in picker order, paging included; the **Workspaces** chip narrows which appear.
+Nothing to configure. Pill colours are keyed in the **Workspaces** chip; the rail
+picker has none.
 
 **Observe › Fleet › Drains** lists live drain rows across registered
 hosts and their workspaces when their drain readings are available. The workspace picker does not filter Fleet.
