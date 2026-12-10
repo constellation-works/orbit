@@ -144,6 +144,17 @@ fn reviewed_with_hosted_jobs(
     windows: Option<Check>,
     named: &[&str],
 ) -> (Fixture, Arc<QueuedCheckForge>) {
+    reviewed_with_uncovered_gaps(at_settle, windows, named, &[])
+}
+
+/// As [`reviewed_with_hosted_jobs`], with one more unrun `make ci` record for
+/// each of `uncovered`, a host no named hosted job answers.
+fn reviewed_with_uncovered_gaps(
+    at_settle: Check,
+    windows: Option<Check>,
+    named: &[&str],
+    uncovered: &[&str],
+) -> (Fixture, Arc<QueuedCheckForge>) {
     let mut fixture = Fixture::before_landing();
     published(&fixture);
     fixture.input["before_landing"] = json!(true);
@@ -184,6 +195,13 @@ fn reviewed_with_hosted_jobs(
             "id": format!("V{}", index + 3), "command": "make ci", "outcome": "not_run",
             "role": "required",
             "note": format!("This Linux host cannot run {job}; the job is queued."),
+        }));
+    }
+    for (index, host) in uncovered.iter().enumerate() {
+        validation.push(json!({
+            "id": format!("V{}", named.len() + index + 3), "command": "make ci",
+            "outcome": "not_run", "role": "required",
+            "note": format!("This Linux host cannot run {host}; no hosted job covers it."),
         }));
     }
     fixture.put_report(&json!({
@@ -402,4 +420,27 @@ pub(super) fn a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_
         assert!(certificate(&fixture).owner_owed_evidence.is_empty());
         assert!(!forge.merged.load(Ordering::Relaxed));
     }
+}
+
+pub(super) fn an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete() {
+    // The macOS job is queued and answers one unrun `make ci`; an unrun
+    // Windows `make ci` shares the command but no required check covers it.
+    let (fixture, forge) =
+        reviewed_with_uncovered_gaps(Check::Pending, None, &[MACOS], &["windows-latest"]);
+    let refused = fixture
+        .settle()
+        .expect_err("the uncovered record keeps the review incomplete")
+        .to_string();
+    assert!(refused.contains("review_gate_blocked"), "{refused}");
+    let certificate = certificate(&fixture);
+    assert!(certificate.owner_owed_evidence.is_empty());
+    assert!(
+        certificate
+            .validation
+            .iter()
+            .all(|record| record.role != ValidationRole::Excluded),
+        "{:?}",
+        certificate.validation
+    );
+    assert!(!forge.merged.load(Ordering::Relaxed));
 }
