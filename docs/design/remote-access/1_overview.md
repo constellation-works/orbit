@@ -33,7 +33,8 @@ The committed scope is shipped. [ORB-10708] delivered attach-first connection;
 [ORB-14679] delivered the on-demand host forward. [ORB-16130] repaired its
 initial port-bind collision handling, [ORB-25377] extended that repair to the
 spawn child that reuses the attach port, and [ORB-18488] added optional browser
-session tickets, which [ORB-22808] later removed. [ORB-28627] added the opt-in
+session tickets, which [ORB-22808] later removed with `orbit web open` and
+[ORB-34960] restored as press enrollment. [ORB-28627] added the opt-in
 trusted Tailscale Serve host check. Background reconnect and
 replication remain vision, not pending implementation slices.
 
@@ -47,7 +48,7 @@ The registry is refreshed at request boundaries. A successful refresh atomically
 
 ## Remote Web connection
 
-Web's SSH transport is a local port forward. It first probes for an existing remote dashboard through a commandless forward. If /healthz answers, connect attaches to that process without stopping or replacing it. Otherwise it starts `orbit web serve --no-open` through a second SSH process, waits for health, and owns that process's lifetime. Either way, connect then opens the plain local URL unless `--no-open` is set.
+Web's SSH transport is a local port forward. It first probes for an existing remote dashboard through a commandless forward. If /healthz answers, connect attaches to that process without stopping or replacing it. Otherwise it starts `orbit web serve --no-open` through a second SSH process, waits for health, and owns that process's lifetime. Either way, connect then fetches a press ticket from the remote host over SSH and opens the ticket URL — printing it when `--no-open` is set — falling back to the plain local URL for an older remote, a host with no press key, or `--no-operator`.
 
 This tunnel belongs to orbit-web. It is separate from MCP remote mode: MCP uses direct non-PTY SSH stdio and no local-forward listener.
 
@@ -72,7 +73,7 @@ See [2_design.md](./2_design.md) for mechanics, [3_vision.md](./3_vision.md) for
 |---------|----------------|----------|
 | Attach-first foreground connection | [connect.rs](../../../crates/orbit-web/src/connect.rs), [ssh_tunnel.rs](../../../crates/orbit-web/src/ssh_tunnel.rs) | [ORB-10708] delivered attach before spawn |
 | Registered-host forwarding and identity checks | [api/forward.rs](../../../crates/orbit-web/src/api/forward.rs), [host_tunnels.rs](../../../crates/orbit-web/src/host_tunnels.rs) | [ORB-14679] delivered the host forward; [ORB-16130] repaired initial bind collisions; [ORB-25377] extended that to the spawn child |
-| Optional browser-session ticket acquisition over SSH | Removed | [ORB-18488] delivered browser credentials; [ORB-22808] removed them with `orbit web open` |
+| Press ticket acquisition over SSH (`orbit web open`) | [press_open.rs](../../../crates/orbit-web/src/press_open.rs), [connect.rs](../../../crates/orbit-web/src/connect.rs) | [ORB-18488] delivered browser credentials; [ORB-22808] removed them with `orbit web open`; [ORB-34960] restored `orbit web open` as press enrollment |
 | Opt-in trusted Tailscale Serve Host and login check | [api/origin.rs](../../../crates/orbit-web/src/api/origin.rs), [state/trusted_hosts.rs](../../../crates/orbit-web/src/state/trusted_hosts.rs) | [ORB-28627] delivered the Host and login check |
 
 ## Task References
@@ -82,6 +83,7 @@ See [2_design.md](./2_design.md) for mechanics, [3_vision.md](./3_vision.md) for
 - [ORB-16130] — repaired initial host-forward port-bind races while preserving child ownership.
 - [ORB-18488] — added optional browser-session credentials and ticket acquisition through SSH.
 - [ORB-22808] — removed browser sessions and `orbit web open`.
+- [ORB-34960] — restored `orbit web open` as press enrollment and made `orbit web connect` fetch the remote ticket over SSH.
 - [ORB-25377] — extended the proven bind-collision reallocation to the spawn child that reuses the attach port.
 - [ORB-28627] — admitted configured trusted Tailscale Serve hosts with a listed login, behind the Host and Origin gate.
 

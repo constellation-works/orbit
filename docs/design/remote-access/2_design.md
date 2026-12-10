@@ -98,7 +98,12 @@ connect's --workspace is POSIX-quoted and forwarded to the remote serve as --wor
 
 [ORB-18488] added optional browser-session tickets, which connect fetched over
 a separate `ssh <host> orbit web open --no-open`. [ORB-22808] removed browser
-sessions and `orbit web open`; connect always opens the plain local URL.
+sessions and `orbit web open`; connect then always opened the plain local URL.
+[ORB-34960] restored `orbit web open` as press enrollment: it mints a
+single-use ticket for this host's `--operator` dashboard, and connect fetches
+that ticket from the remote host over SSH — opening the ticket URL, or printing
+it with `--no-open` — falling back to the plain local URL for an older remote,
+a host with no press key, or `--no-operator`.
 
 ## 3a. Host forward
 
@@ -156,6 +161,7 @@ Operational limitations:
 - [ORB-16130] — bounded initial bind-collision reallocation without replaying remote commands.
 - [ORB-18488] — added optional browser-session tickets while preserving existing API authority.
 - [ORB-22808] — removed browser sessions and `orbit web open`.
+- [ORB-34960] — restored `orbit web open` as press enrollment and made `orbit web connect` fetch the remote ticket over SSH.
 - [ORB-25377] — extended the proven bind-collision reallocation to the spawn child that reuses the attach port.
 - [ORB-28627] — admitted configured trusted Tailscale Serve hosts with a listed login, behind the Host and Origin gate.
 
