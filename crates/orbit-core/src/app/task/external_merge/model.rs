@@ -1,5 +1,7 @@
-use orbit_types::task::TaskStatus;
-use orbit_types::workflow::ObservedEvidence;
+use chrono::{DateTime, Utc};
+use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::task::NativePublicationIdentity;
@@ -13,10 +15,18 @@ pub(super) const SETTLEABLE_STATUSES: [TaskStatus; 4] = [
     TaskStatus::Review,
 ];
 
+/// History event of the required-check evidence a landing observed on the
+/// head it then merged. Its note is a [`HeadObservedEvidence`] naming the pull
+/// request, head and merge commit. A settlement that cannot verify the merge
+/// in the landing's own call reads it back, so a retry after a failed
+/// post-merge read still proves the checks of that one merge.
+pub(super) const PRE_MERGE_EVIDENCE_RECORDED_EVENT: &str = "pre_merge_evidence_recorded";
+
 /// Post-handoff evidence observed on a specific pull request head before it
 /// merged. Settlement admits it only for a merge of that same pull request,
 /// head and (when known) merge commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct HeadObservedEvidence {
     pr_number: u64,
     head_sha: String,
@@ -39,6 +49,22 @@ impl HeadObservedEvidence {
         }
     }
 
+    /// The required-check evidence Orbit recorded in `history` for merges it
+    /// made, oldest first. Only Orbit's own entries that name the merge
+    /// commit count; an unreadable entry proves nothing.
+    pub(super) fn recorded(history: &[TaskHistoryEntry], by: &str) -> Vec<Self> {
+        history
+            .iter()
+            .filter(|entry| entry.event == PRE_MERGE_EVIDENCE_RECORDED_EVENT && entry.by == by)
+            .filter_map(|entry| entry.note.as_deref())
+            .filter_map(|note| serde_json::from_str::<Self>(note).ok())
+            .filter(|bound| {
+                bound.merge_commit.is_some()
+                    && bound.evidence.kind == PostHandoffEvidence::RequiredChecks
+            })
+            .collect()
+    }
+
     pub(super) fn matches_landing(&self, landing: &MergedPullRequest) -> bool {
         self.pr_number == landing.pull.number
             && self.head_sha.eq_ignore_ascii_case(&landing.head_sha)
@@ -50,6 +76,12 @@ impl HeadObservedEvidence {
 
     pub(super) fn evidence(&self) -> &ObservedEvidence {
         &self.evidence
+    }
+
+    /// The history entry recording this evidence of a merge Orbit made.
+    pub(super) fn history_entry(&self, at: DateTime<Utc>, by: &str) -> TaskHistoryEntry {
+        TaskHistoryEntry::new(at, by, PRE_MERGE_EVIDENCE_RECORDED_EVENT)
+            .with_note(serde_json::to_string(self).ok())
     }
 }
 

@@ -8,8 +8,8 @@ use orbit_types::workflow::{ObservedEvidence, UNMET_CRITERIA_MET_BY_PIPELINE_EVE
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
 use super::candidate::{
-    delivery_target_branch, merged_evidence, proven_while_held, settlement_candidate,
-    settlement_hold, settlement_met,
+    delivery_target_branch, merged_evidence, proven_while_held, recorded_pre_merge,
+    settlement_candidate, settlement_hold, settlement_met,
 };
 use super::handoff::external_handoff_settlement_context;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
@@ -184,9 +184,9 @@ fn write_revoked_handoff_settlement(
 
 /// Write `observed` to `done` from `landing`, re-checking under the task
 /// lock that it has not moved and that nothing of it went live since. A
-/// `partial` criterion owed to the verified merge, or to `pre_merge`
-/// evidence matching `landing`'s pull request, head and merge commit, is
-/// recorded met in the same write.
+/// `partial` criterion owed to the verified merge, or to `pre_merge` or
+/// recorded pre-merge evidence matching `landing`'s pull request, head and
+/// merge commit, is recorded met in the same write.
 pub(super) fn write_external_merge_settlement_as(
     rt: &OrbitRuntime,
     observed: &Task,
@@ -195,11 +195,13 @@ pub(super) fn write_external_merge_settlement_as(
     source: SettlementNote<'_>,
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    let matching_pre_merge: Vec<ObservedEvidence> = pre_merge
-        .iter()
-        .filter(|bound| bound.matches_landing(landing))
-        .map(|bound| bound.evidence().clone())
-        .collect();
+    let recorded = recorded_pre_merge(rt.stored(), &observed.id);
+    let mut matching_pre_merge: Vec<ObservedEvidence> = Vec::new();
+    for bound in pre_merge.iter().chain(&recorded) {
+        if bound.matches_landing(landing) && !matching_pre_merge.contains(bound.evidence()) {
+            matching_pre_merge.push(bound.evidence().clone());
+        }
+    }
     let evidence: Vec<ObservedEvidence> = std::iter::once(merged_evidence(landing))
         .chain(matching_pre_merge.iter().cloned())
         .collect();

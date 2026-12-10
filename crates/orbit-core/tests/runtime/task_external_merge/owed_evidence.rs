@@ -4,7 +4,9 @@
 //! settle the task to done and record the criterion met with the evidence. A
 //! partial with no evidence kind still refuses before anything merges, and an
 //! external merge settles a partial owed to the merge but not one owed to
-//! required checks it never observed.
+//! required checks it never observed. When the first read of a merge Orbit
+//! made fails, a retry settles that same merge with the check evidence the
+//! landing recorded, and never merges again.
 
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT;
@@ -26,7 +28,8 @@ crate::scenario_table!(
     a_verified_merge_records_its_criterion_beside_a_manual_one_once,
     an_unverified_merge_records_no_criterion_beside_a_manual_one,
     land_binds_settlement_and_check_evidence_to_the_merged_pr_head,
-    land_holds_when_merged_pr_identity_disagrees_with_checked_head
+    land_holds_when_merged_pr_identity_disagrees_with_checked_head,
+    a_retry_settles_a_native_merge_whose_first_settlement_read_failed
 );
 
 fn report_owed(fx: &Fixture, task: &str, owed_to: Option<&str>) {
@@ -398,5 +401,74 @@ fn land_holds_when_merged_pr_identity_disagrees_with_checked_head() {
             met_entries(&fx, &task).is_empty(),
             "{mismatch}: check evidence from another {mismatch} must not discharge the criterion"
         );
+        // A retry reads the same disagreeing merge: the recorded evidence
+        // binds to the merge Orbit made, so it still holds.
+        let error = fx.settle_err(&task, "the recorded evidence names another merge");
+        assert!(error.contains("criterion 3 partial"), "{mismatch}: {error}");
+        fx.assert_status(&task, TaskStatus::Review, mismatch);
+        assert!(met_entries(&fx, &task).is_empty(), "{mismatch}: retry");
+        assert_eq!(forge.merges().len(), 1, "{mismatch}: no second merge");
+    }
+}
+
+fn a_retry_settles_a_native_merge_whose_first_settlement_read_failed() {
+    for (auto_land, sweep_retry) in [(false, false), (false, true), (true, true)] {
+        let case = format!("auto landing {auto_land}, sweep retry {sweep_retry}");
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        if auto_land {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            auto_landing::observe_passed(&fx, &task);
+        } else {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        }
+        report_owed(&fx, &task, Some("required_checks"));
+        // The forge merges, then its first read of the merged pull request fails.
+        forge.fail_merged_reads(1);
+        if auto_land {
+            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            assert_eq!(landed.len(), 1, "{case}: {landed:?}");
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("the forge merge itself succeeded");
+            assert_eq!(landed.status, TaskStatus::Review, "{case}: {landed:?}");
+            assert!(landed.settlement_pending.is_some(), "{case}: {landed:?}");
+        }
+        assert_eq!(
+            forge.merges(),
+            vec![(LAND_PR, LAND_HEAD.to_string())],
+            "{case}"
+        );
+        fx.assert_status(&task, TaskStatus::Review, &case);
+        assert!(met_entries(&fx, &task).is_empty(), "{case}");
+
+        // The forge recovered: the retry reads the same merge and settles it
+        // with the required checks the landing observed on its head.
+        if sweep_retry {
+            let settled = fx.settle_all();
+            assert_eq!(settled.len(), 1, "{case}: {settled:?}");
+            assert_eq!(settled[0].merge_commit, MERGE_COMMIT, "{case}");
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("the retry settles the merge");
+            assert_eq!(landed.status, TaskStatus::Done, "{case}: {landed:?}");
+            assert_eq!(landed.merge_commit, MERGE_COMMIT, "{case}");
+        }
+        fx.assert_done(&task, &case);
+        assert_met(
+            &fx,
+            &task,
+            "required_checks",
+            &[
+                &format!("#{LAND_PR}"),
+                &format!("passed on head {LAND_HEAD}"),
+                "Test",
+            ],
+            &case,
+        );
+        // Further retries neither merge again nor record the evidence twice.
+        assert!(fx.settle_all().is_empty(), "{case}");
+        land_err(&fx, &task, &case);
+        assert_eq!(forge.merges().len(), 1, "{case}: one merge");
+        assert_eq!(met_entries(&fx, &task).len(), 1, "{case}: recorded once");
     }
 }

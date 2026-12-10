@@ -20,7 +20,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::entry::backlog_delivery;
-use super::model::{BacklogDelivery, SETTLEABLE_STATUSES};
+use super::model::{BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES};
 use super::persistence::OwnerPublicationRevision;
 use super::persistence::owner_publication_revision;
 use crate::OrbitRuntime;
@@ -226,6 +226,17 @@ pub(super) fn settlement_met(
         .find(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
         .is_some_and(|entry| entry.note.as_deref() == Some(met.note().as_str()));
     (!already_recorded).then_some(met)
+}
+
+/// The pre-merge evidence Orbit recorded for the merges it made of
+/// `task_id`'s delivery pull requests. Each binds to one pull request, head
+/// and merge commit, so a settlement admits only the entries matching the
+/// merge it verifies. Unreadable history yields none: the criteria it would
+/// prove keep holding.
+pub(super) fn recorded_pre_merge(stored: &Stored, task_id: &str) -> Vec<HeadObservedEvidence> {
+    task::get_task_history(stored, task_id)
+        .map(|history| HeadObservedEvidence::recorded(&history, task::SYSTEM_ACTOR_LABEL))
+        .unwrap_or_default()
 }
 
 /// The criteria a settlement hold leaves open that `observed` still proves
@@ -443,7 +454,7 @@ pub(super) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
-    let anticipated = match revoked {
+    let mut anticipated: Vec<ObservedEvidence> = match revoked {
         Some(_) => Vec::new(),
         None => std::iter::once(ObservedEvidence::new(
             PostHandoffEvidence::Merged,
@@ -452,7 +463,17 @@ pub(super) fn settlement_candidate_with_claims(
         .chain(pre_merge.iter().cloned())
         .collect(),
     };
-    if let Some(owed) = settlement_hold(rt, &task.id, task.status, revoked.as_ref(), &anticipated) {
+    let mut hold = settlement_hold(rt, &task.id, task.status, revoked.as_ref(), &anticipated);
+    if hold.is_some() && revoked.is_none() {
+        // A merge Orbit made after observing its required checks recorded
+        // that evidence; the write admits it only for that same merge.
+        let recorded = recorded_pre_merge(rt.stored(), &task.id);
+        if !recorded.is_empty() {
+            anticipated.extend(recorded.iter().map(|bound| bound.evidence().clone()));
+            hold = settlement_hold(rt, &task.id, task.status, None, &anticipated);
+        }
+    }
+    if let Some(owed) = hold {
         // A held task still settles far enough to record the criteria the
         // verified merge proves, so it stays a candidate when one is unrecorded.
         // The write verifies the merge before it records anything.

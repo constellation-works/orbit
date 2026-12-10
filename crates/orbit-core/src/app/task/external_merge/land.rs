@@ -5,7 +5,10 @@
 //! decides whether it merges: there is no bypass. Every condition that would
 //! leave a merged PR unable to settle is checked before the merge, and a PR that
 //! already merged settles without another request, so a retry after a lost reply
-//! never merges twice.
+//! never merges twice. The required-check evidence the merge was judged on is
+//! recorded on the task with the merged pull request, head and merge commit,
+//! so a retry whose first settlement read failed still settles that merge with
+//! its checks proven.
 
 use orbit_common::{Env, OrbitError};
 use orbit_types::task::{Task, TaskStatus};
@@ -22,7 +25,9 @@ use super::entry::settle_externally_merged_task_as;
 use super::model::{HeadObservedEvidence, LandedPullRequest};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{TaskReviewPort, TaskWorkspaceAutoPort};
+use crate::app::task::{
+    TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
+};
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
@@ -464,6 +469,9 @@ pub(super) fn merge_delivery_pull_request(
     )? {
         PullRequestMergeOutcome::Merged { merge_commit } => {
             let required_checks = required_checks_evidence(number, &blockers, &merge_commit);
+            if let Some(evidence) = &required_checks {
+                record_pre_merge_evidence(rt.stored(), id, evidence);
+            }
             Ok(DeliveryMergeOutcome::Merged {
                 head_sha: blockers.head_sha,
                 merge_commit,
@@ -523,6 +531,30 @@ fn required_checks_evidence(
             ),
         )
     })
+}
+
+/// Record on task `id` the required-check evidence of the merge Orbit just
+/// made, so a settlement that cannot verify that merge in this call (a failed
+/// post-merge read, a lost process) still proves its checks when it retries.
+/// The merge has already happened, so a failed write is logged, not returned:
+/// this call's settlement still carries the evidence, and a later one holds.
+fn record_pre_merge_evidence(rt: &Stored, id: &str, evidence: &HeadObservedEvidence) {
+    let entry = evidence.history_entry(chrono::Utc::now(), task::SYSTEM_ACTOR_LABEL);
+    if let Err(error) = rt.stores().task_records().update(
+        id,
+        TaskRecordUpdateParams {
+            actor: task::SYSTEM_ACTOR_LABEL.to_string(),
+            append_history: vec![entry],
+            ..TaskRecordUpdateParams::default()
+        },
+    ) {
+        tracing::warn!(
+            target: "orbit.core.external_merge",
+            task_id = id,
+            error = %error,
+            "merged a delivery pull request but could not record its required-check evidence"
+        );
+    }
 }
 
 /// Whether `task` has a recorded review certificate whose reviewed commit
