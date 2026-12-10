@@ -148,3 +148,70 @@ pub(super) fn merge_in_progress_refusal_scenarios(sandbox: &Path) {
         assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{field}");
     }
 }
+
+/// A batch `git_merge` answered "merge already in progress" releases a
+/// merge-owed partial only when one read shows the pinned head merged, and
+/// never sends a second merge request.
+pub(super) fn merge_in_progress_batch_scenarios(sandbox: &Path) {
+    use orbit_types::workflow::{
+        DeliveryRefusal, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+        UNMET_CRITERIA_REPORTED_EVENT,
+    };
+    for (case, merged_on_read) in [("never lands", None), ("lands", Some(1))] {
+        let (fx, host) = fx_host(sandbox);
+        approve_batch(&fx, &host);
+        locked(&host.history)
+            .entry(TASK_ID.to_string())
+            .or_default()
+            .push(
+                TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+                    .with_note(Some(
+                        concat!(
+                            r#"{"run_id":"impl-run","criteria":[{"criterion":3,"#,
+                            r#""status":"partial","reason":"owed to the merge","#,
+                            r#""owed_to":"merged"}]}"#,
+                        )
+                        .to_string(),
+                    )),
+            );
+        fx.script_merges(&["in_progress"]);
+        if let Some(read) = merged_on_read {
+            fx.write_forge("merge-after-polls", read.to_string());
+        }
+        let result = action(&host, "git_merge", &batch_merge_input(&fx));
+        let met = host
+            .history(TASK_ID)
+            .into_iter()
+            .filter(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+            .count();
+        assert_eq!(fx.merge_requests().len(), 1, "{case}: no second request");
+        if merged_on_read.is_some() {
+            let merged = result.unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(merged["merged"], true, "{case}");
+            assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
+            assert_eq!(met, 1, "{case}: the merge meets the owed partial");
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::MergeInProgress,
+                        ..
+                    }
+                ),
+                "{case}: {error}"
+            );
+            assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+            assert_eq!(met, 0, "{case}: no met-by-pipeline event");
+            assert!(
+                host.history(TASK_ID)
+                    .iter()
+                    .all(|entry| entry.event != UNMET_CRITERIA_HELD_EVENT),
+                "{case}: the refusal records no hold"
+            );
+            assert_eq!(fx.remote_tip(BASE), fx.base_sha, "{case}: nothing landed");
+        }
+        test_env::record_scenario_pass(case);
+    }
+}

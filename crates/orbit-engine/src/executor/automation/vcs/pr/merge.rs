@@ -23,7 +23,10 @@ use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_command_success, git_output,
 };
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::MergeCapabilities;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    MergeCapabilities, ReviewedMergeOutcome, read_pr_status,
+};
+use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::unmet_criteria::{
     record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
@@ -331,7 +334,16 @@ pub(super) fn merge_batch_pr<
             &pr_number,
         )?);
     }
-    host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+    let response = host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+    confirm_batch_merge(
+        host,
+        &response,
+        &workspace_path,
+        &pr_number,
+        &head,
+        &base,
+        &reviewed_head_sha,
+    )?;
 
     // Best-effort remote branch cleanup.  Some repos have GitHub's
     // "Automatically delete head branches" enabled, so the remote ref may
@@ -347,8 +359,9 @@ pub(super) fn merge_batch_pr<
     // fallback (see `ship_done_attribution`).
     // Unresolved post-deploy criteria survive candidate reuse by a fresh run,
     // and an implementer's unmet-criteria report keeps the task in review.
-    // The merge request succeeded at the reviewed head: a partial owed to
-    // the merge is met. Required checks and base CI are not read here.
+    // The merge request succeeded at the reviewed head, or a read confirmed
+    // the in-flight merge landed it: a partial owed to the merge is met.
+    // Required checks and base CI are not read here.
     let observed = [orbit_types::workflow::ObservedEvidence::new(
         orbit_types::workflow::PostHandoffEvidence::Merged,
         format!("pull request #{pr_number} merged head {reviewed_head_sha}"),
@@ -382,6 +395,51 @@ pub(super) fn merge_batch_pr<
         "merged": true,
         "strategy": merge_strategy.as_str(),
     }))
+}
+
+/// Settle what the `pr.merge` reply means before any merge evidence exists.
+///
+/// An accepted reply stands as before. GitHub's "merge already in progress"
+/// refusal proves nothing landed, so one read-only status observation must
+/// show the pull request merged at the reviewed head; no second merge request
+/// is sent. Anything else holds the batch with its tasks still in review.
+fn confirm_batch_merge<H: HostEnvironment + ?Sized>(
+    host: &H,
+    response: &Value,
+    workspace_path: &Path,
+    pr_number: &str,
+    head: &str,
+    base: &str,
+    reviewed_head_sha: &str,
+) -> Result<(), OrbitError> {
+    match ReviewedMergeOutcome::from_response(response) {
+        ReviewedMergeOutcome::Accepted { .. } => Ok(()),
+        ReviewedMergeOutcome::InProgress { diagnostic } => {
+            let status = read_pr_status(host, workspace_path, pr_number)?;
+            let delivered = matches!(classify_pr_state(&status), PrMergeState::Merged)
+                && DeliveryPin::pinned(head, base, reviewed_head_sha)
+                    .ensure_delivered(&status, pr_number)
+                    .is_ok();
+            if delivered {
+                return Ok(());
+            }
+            Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::MergeInProgress,
+                message: format!(
+                    "merge_batch_pr: pull request #{pr_number} merge is already in progress \
+                     ({diagnostic}); a read-only observation did not show head \
+                     {reviewed_head_sha} merged, so no merge evidence is recorded and the \
+                     tasks stay in review"
+                ),
+            })
+        }
+        ReviewedMergeOutcome::BaseModified { diagnostic }
+        | ReviewedMergeOutcome::Conflict { diagnostic }
+        | ReviewedMergeOutcome::Ambiguous { diagnostic } => Err(OrbitError::Execution(format!(
+            "merge_batch_pr: pull request #{pr_number} merge was not accepted ({diagnostic}); \
+             the tasks stay in review"
+        ))),
+    }
 }
 
 fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
