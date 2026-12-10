@@ -42,7 +42,10 @@ orbit run task-pilot <id> --json                # machine-readable dispatch outp
 
 The first pilot runs automatically once per eligible task. Creators may add
 `no-pilot` when footprint, complexity, testable criteria and deduplication are
-settled; readiness still applies and an explicit pilot stays available.
+settled; readiness still applies. An explicit pilot of a task tagged
+`no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless forced with
+`orbit task repilot <id> --force`, or `orbit.task.recover` action `repilot` with
+`force: true`.
 
 The routine queues a later pilot only when a certified description or
 acceptance-criteria edit stales the applied assessment of a proposed or backlog
@@ -70,8 +73,10 @@ an operator acts.
 Operator requests submit one pending pilot and refuse a second while a pilot is
 pending or running, while delivery holds the task, or on a replica, with one stable
 `code` across CLI, MCP and dashboard (`task_pilot_unsupported_status`,
-`_human_crew`, `_already_running`, `_delivery_running` or `_replica_checkout`). A
-decision option with action `re_pilot` also requests one pilot, without a rewrite.
+`task_pilot_human_crew`, `task_pilot_already_running`,
+`task_pilot_delivery_running`, `task_pilot_replica_checkout` or
+`task_pilot_no_diff_task`). A decision option with action `re_pilot` also requests
+one pilot, without a rewrite.
 
 An answered decision rewriting an assessed task's description or acceptance
 criteria queues a pilot when the task returns to backlog with a stale assessment;
