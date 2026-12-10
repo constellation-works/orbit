@@ -1,0 +1,146 @@
+---
+title: Routine YAML
+description: "Fields, defaults and examples for routine definitions."
+reader: "An operator writing a scheduling definition."
+question: "What can I put in a routine file?"
+---
+
+A routine file defines a trigger, a job target and a run policy.
+
+## Routine definitions
+
+A routine fires a job from `orbit job list`. To run an activity or a script, wrap it in a one-step job.
+
+```yaml
+schemaVersion: 1
+name: weekly-report
+description: Run the weekly report job.
+enabled: false
+trigger:
+  cron: "0 9 * * 1"
+  missed_run: skip
+target: job:weekly_report_pipeline
+policy:
+  timeout_minutes: 60
+  overlap: forbid
+  retries:
+    max: 0
+    backoff_minutes: 2
+```
+
+`job:weekly_report_pipeline` is a placeholder: replace it with a name from `orbit job list`, or add a
+job you wrote to the workspace's job catalog first. A target missing from a successfully loaded
+catalog fails to load unless it names a known retired job, which is reported as retired. Definitions
+from inactive plugins are skipped and shown as inactive.
+
+A cron routine runs on every machine that has this checkout registered as an owner and the clock on.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `schemaVersion`, `name`, `description`, `enabled` | — | As in an [auto-task definition](/reference/auto-task-yaml/). |
+| `trigger` | Required | See [One trigger](#one-trigger). |
+| `target` | Required | `job:<name>`. |
+| `policy.timeout_minutes` | `60` | 1 through 10080 (7 days). After this, an in-flight fire is recorded as timed out and stops blocking `overlap: forbid`. |
+| `policy.overlap` | `forbid` | `forbid` skips a fire while one is in flight. `allow` dispatches anyway. |
+| `policy.retries.max` | `0` | Re-dispatches after the first fire fails. |
+| `policy.retries.backoff_minutes` | `2` | Minutes before a re-dispatch. At most 10080. |
+
+A `hosts:` key is retired: the file loads, and the key is ignored with a warning.
+
+`orbit doctor` warns when an enabled cron routine's last success is older than three times its schedule interval. After three fires in a row fail with the same error class, this host stops firing that routine until a successful trial or an operator reset closes the breaker; see [Recover a tripped routine](/how-to/recurring-work/#recover-a-tripped-routine).
+
+`orbit clock tick --dry-run --verbose` prints the decision for every routine and auto-task without dispatching any of them. It is not write-free: it still persists the validation status of registered checkouts and opens the host's scheduler store, creating or migrating it when needed.
+
+### One trigger
+
+`trigger` carries exactly one of these forms:
+
+| Form | Rule |
+|---|---|
+| `cron` | Five-field cron in the host's local time. |
+| `state` | See [State triggers](#state-triggers). `policy.overlap` must be `forbid`. |
+| `deliveries_landed` | The [delivery trigger](/reference/scheduling-yaml/#delivery-triggers) object. `policy.overlap` must be `forbid`. |
+| `condition` | The [condition trigger](/reference/scheduling-yaml/#condition-triggers) object. It takes no `when` guard. |
+
+| Field | Default | Meaning |
+|---|---|---|
+| `trigger.missed_run` | `skip` | For cron slots missed while the machine was down. `skip` records each missed slot and dispatches nothing. `catch_up_once` fires one make-up run. |
+| `trigger.when`, `trigger.guard_miss` | None | See [Guard a schedule with `when`](/reference/scheduling-yaml/#guard-a-schedule-with-when). |
+
+### State triggers
+
+A state trigger watches for members of its `kind` (tasks, resident mandates or warn notices), waits out a debounce and starts the job that `kind` names. Only `owner_machine` evaluates it.
+
+| Field | Meaning |
+|---|---|
+| `kind` | Which tasks qualify, and which job `target` must name. |
+| `owner_machine` | Required machine id from `orbit host list`. `orbit workspace init` writes this host's id. |
+| `branch` | Required. No leading `-` and no spaces. Init writes the registered base branch. |
+| `debounce_minutes` | Greater than 0. A member is due once it has stayed unchanged this long. |
+| `max_wait_minutes` | At least `debounce_minutes`. A member that keeps changing is due once it has waited this long. |
+| `max_items` | How many members are remembered, 1 through 50. |
+| `batch_size` | How many due members one run takes, 1 through `max_items`. Default 5. |
+| `retries` | Extra attempts after one that closed without accepted evidence, 0 through 5. Each retry waits 5 minutes. `policy.retries.max` caps it. |
+| `deadline_minutes` | 1 through 1440. The retry budget ends this long after admission. |
+
+| `kind` | Required `target` | What it watches |
+|---|---|---|
+| `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
+| `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` must be 1. |
+| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
+| `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
+| `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
+
+`decision_requested` is implemented: a routine of this kind observes each open decision request while the decision channel is on, and nothing while it is off. Its target, `job:decision_request_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
+
+Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs.
+
+A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
+
+`notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
+
+Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs.
+
+A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
+
+A routine that targets a removed job is also skipped as retired. `orbit workspace sync` removes an unedited seeded copy; delete a file you wrote yourself. Do not add a second routine of the same kind: each enabled routine fires.
+
+`eligibility` and `freshness` are legal only on `preparation_eligible`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `eligibility.statuses` | `[proposed, backlog]` | A non-empty subset of those two. |
+| `eligibility.exclude_tags` | `[no-diff-expected, no-diff-needed, no-pilot]` | Tasks with any of these tags are skipped. |
+| `eligibility.require_tags` | `[]` | Tags a task must carry. A tag cannot be both required and excluded. |
+| `eligibility.task_types` | `[]` | Task types to admit. Empty admits every type. |
+| `freshness.material_fields` | Config value | A non-empty list from `title`, `description`, `criteria`, `plan`, `selectors`, `tags`, `crew`, `tools`, `type`, `complexity`, `relations`, `dependencies` and `instructions`. |
+| `freshness.source_sensitivity` | Config value | `ignore`, `context_files` or `any`. |
+
+`freshness` overrides [`workflow.task_pilot_freshness`](/reference/config/#settable-keys) for that routine only. Changing either block does not re-pilot a task that already has an assessment; use `orbit task repilot`.
+
+### Blocked tasks: final recovery decides
+
+No routine triages blocked tasks. Final recovery decides each one. It first tries bounded mechanical steps: resume the failed run, rerun the pull request's failed CI jobs, requeue, complete a no-diff task, or link a friction record.
+
+What remains gets a decision card. Answer it from the dashboard or with `orbit decision answer`; the answer moves the task out of `blocked`.
+
+### Delivery routine
+
+A routine can watch landings instead of a clock. `policy.overlap` stays `forbid`, and `policy.retries.max` caps the trigger's `retries`, so set them equal when you want a retry.
+
+```yaml
+trigger:
+  deliveries_landed:
+    branch: main
+    threshold: 3
+    max_wait_minutes: 360
+    coverage: landed_code_review_v1
+    retries: 1
+target: job:weekly_report_pipeline
+policy:
+  retries:
+    max: 1
+```
+
+The owner, baseline and exclusion rules of [delivery triggers](/reference/scheduling-yaml/#delivery-triggers) apply. The routine submits the job and files no task.
+
