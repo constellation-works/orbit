@@ -306,7 +306,8 @@ pub(crate) fn finalize_v2_pipeline_run(
         Err(error) => {
             // [ORB-15202] A red base or a refusal awaiting a recorded
             // decision kept its candidate: the run holds, it did not fail.
-            // So do local provider capacity/limit/unavailability/refusal holds
+            // So do local provider capacity/limit/unavailability/refusal holds,
+            // local upgrade-admission refusals (`upgrade_pending`),
             // and a claimed leaf its provider's usage limit stopped [ORB-15517].
             let typed_code = error.step_failure_code();
             let held = held_error(&run.job_id, error);
@@ -536,8 +537,9 @@ fn persist_detached_worker_steps(
 }
 
 /// The hold an unsuccessful run of `job_id` ends on instead of failing, if
-/// its typed `error_code` or failure `message` names one. Owner-local runs hold on provider
-/// capacity, usage limits, unavailability and refusals; claimed leaves hold on usage limits.
+/// its typed `error_code` or failure `message` names one. Owner-local runs hold on upgrade
+/// refusals and provider capacity, usage limits, unavailability and refusals; claimed leaves
+/// hold on usage limits.
 fn held_failure(
     job_id: &str,
     error_code: Option<&str>,

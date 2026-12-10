@@ -19,11 +19,13 @@ blocker (no well-formed kind, or empty evidence) is an ordinary result, not a st
 
 Recognise it in `orbit run show <run_id> --json`:
 
-- On an owner run, `run.state` is `failed` — not `held` (the
-  `task_blocked_by_agent` stop) nor `interrupted` (the `upgrade_quiesce` pause).
-- Match the failure text, not an error code: its first line starts
-  `[upgrade_pending] kind=<kind>`, then the agent's evidence. `run.error_message`
-  and the failing `steps` entry's `error_message` both carry it.
+- On an owner run, `run.state` is `held` — like the `task_blocked_by_agent` stop,
+  not `failed` nor `interrupted` (the `upgrade_quiesce` pause).
+- Match `run.error_code` (`upgrade_pending`) or the failure text: a normalized
+  blocker's first line starts `[upgrade_pending] kind=<kind>`, then the agent's
+  evidence; a declared-failure envelope keeps `error.code=upgrade_pending` in
+  `run.error_code` and `error.message` in `run.error_message`. Both `run.error_message`
+  and the failing `steps` entry's `error_message` carry the diagnostic.
 - `steps_source` says where top-level `steps` came from: `audit` when the record
   holds only the job-level failure (usual for v2) and the audit trail has step
   entries — rebuilt, so `error_code` is always null; use `error_message` — else
@@ -47,10 +49,12 @@ Recognise it in `orbit run show <run_id> --json`:
     `error_diagnostic` is that object, redacted; else null. A legacy message also
     replaces `error_message` with a readable one for its code and reason, even when
     the structured value exists.
-- `run.error_code` is `upgrade_pending` only when the run record kept that code,
-  else null. `root_cause` is null: the owner run failed on its own.
-- It is not reported as `upgrade_paused`, so `--failures` and the reliability
-  counts treat it as a failure.
+- `run.error_code` is `upgrade_pending` when finalized as `held` (or when the run
+  record kept that code). `root_cause` is null on the owner run, and its
+  `task_gate_pipeline` and `task_auto_pipeline` parents pass `pipeline_success_guard`.
+- It is not reported as `upgrade_paused` (which covers `interrupted` under
+  `upgrade_quiesce`); instead the owner run ends `held` (counted under `held` and
+  excluded from the failure rate) and records a `pipeline.run.deferred` audit row.
 
 What happens to the step and the task:
 
@@ -181,13 +185,15 @@ Three look-alike outcomes, told apart by state and code:
 - `upgrade_quiesce` ([Check Parent And Child Runs](run-debugging-history.md#check-parent-and-child-runs)):
   a worker yields at a step boundary, keeps its checkpoint, and the run is
   `interrupted`; the clock resumes it once the generation settles.
-- `upgrade_pending` (this section): the step stops mid-run and the run is
-  `failed`. The first two qualifying outcomes in the shared readmission episode
-  requeue the task (`upgrade_pending_requeued`); the third blocks it
-  (`upgrade_readmission_exhausted`). Separately, a claimed release can exhaust
-  its 2-in-24h claim-release budget (`claim_release_budget_exhausted`). Check the
-  event and note on the task and, for a claim, `last_event` on its settlement to
-  identify which hold applies.
+- `upgrade_pending` (this section): owner runs end `held` (`upgrade_pending`,
+  passing parent `pipeline_success_guard`s); claimed leaves release as
+  `transient`.
+  - Outcomes 1–2 in the shared readmission episode requeue the task
+    (`upgrade_pending_requeued`); outcome 3 blocks it
+    (`upgrade_readmission_exhausted`).
+  - Separately, a claimed release can exhaust its 2-in-24h budget
+    (`claim_release_budget_exhausted`). Check task history and claim settlement
+    `last_event` to tell them apart.
 
 To avoid this, let long agent steps finish before replacing the installed `orbit`,
 or install with no drain live: a running step survives the swap, but its `orbit`

@@ -551,7 +551,7 @@ In the latter case the owner records a placement conflict, keeps the candidate, 
 
 A blocker whose kind names an Orbit upgrade refusal (`upgrade_pending`, `upgrade_admission_refused`, `orbit.generation_switch_pending` and similar spellings) is the host's state, not the task's. It ends any agent step, reviewers included, with error code `upgrade_pending` instead.
 
-The step is not retried or recovered, the candidate is kept, and on an owner run or an in-budget claimed release the task returns to the backlog (`upgrade_pending_requeued`) rather than `blocked`; a claimed release that exhausts the 2-in-24h release budget instead moves the task to `blocked` (`claim_release_budget_exhausted`) until an operator returns it to the backlog.
+The step is not retried or recovered, the candidate is kept, and on an owner run (which ends `held` with `upgrade_pending`) or an in-budget claimed release the task returns to the backlog (`upgrade_pending_requeued`) rather than `blocked`; a claimed release that exhausts the 2-in-24h release budget instead moves the task to `blocked` (`claim_release_budget_exhausted`) until an operator returns it to the backlog.
 
 The owner counts both kinds per task: the third refusal since the task last reached `review` or `done`, or since an operator reset, blocks it with the candidate kept (`upgrade_readmission_exhausted`) until an operator requeues it once the upgrade settles. See [in-flight agent steps during a binary swap](../runbooks/RB-20-upgrades.md#in-flight-agent-steps-during-a-binary-swap).
 
