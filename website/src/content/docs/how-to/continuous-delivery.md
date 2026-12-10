@@ -509,11 +509,17 @@ orbit gc worktrees --reclaim --confirm   # free build output, keep checkouts
 ```
 
 `orbit gc worktrees` collects worktrees whose task is `done`, `rejected` or
-`archived`, or has been parked in `someday` for 14 days (336 hours). `--reclaim` deletes only
-the paths in `worktree.reclaim`. A failed run's checkout stays available for
-rescue. The [`worktree-gc` routine](/how-to/recurring-work/#2-turn-on-routines)
-does the same on a schedule, and also prunes entries in the checkout's
-`.orbit/tmp` that have not changed for 24 hours.
+`archived`, or has been parked in `someday` for 14 days (336 hours). With
+`--reclaim`, each eligible checkout is kept while paths configured in
+`worktree.reclaim` are removed from inside it. Eligible host validation output
+stored outside the checkout can also be reclaimed when it belongs to a terminal,
+inactive run. Without `--confirm`, reclaim mode previews the output it would
+remove; add `--confirm` to remove it. Output that is still in use or cannot be
+attributed safely is retained. A failed run's checkout stays available for
+rescue. The
+[`worktree-gc` routine](/how-to/recurring-work/#2-turn-on-routines) does the
+same on a schedule, and also prunes entries in the checkout's `.orbit/tmp`
+that have not changed for 24 hours.
 
 A delivery window changes a lot of task state. To snapshot it somewhere you
 can restore from, see [Publish and restore tasks](/how-to/task-publication/).
