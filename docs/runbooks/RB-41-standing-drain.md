@@ -13,113 +13,148 @@ last_validated: 2026-11-29
 
 # Keep a Drain Going with the Standing Drain Keeper
 
-Use this runbook to read a workspace's drain intent and to keep a drain going with the standing drain keeper. Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) first.
+This shows which drain intent a workspace has recorded and how the opt-in standing drain keeper uses it to resubmit drains. Use it when a drain ended and nothing restarted it, or before you let a workspace keep draining on its own.
 
-## Drain intent (standing drain phase 1)
+```sh
+orbit run readiness --json
+```
 
-Each workspace records one drain intent in its store, beside its drain runs
-([design](../design/standing-drain/2_design.md)):
+The output has a `drain_intent` object and a `drain_keeper` object. A drain is one `orbit run auto` run that admits waiting tasks. Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) first.
 
-- `off`: the default. No drain has been started or stopped by hand since the
-  intent existed.
-- `paused`: the last hand action was a stop. `orbit run auto --stop`, the
-  dashboard's Stop, the desktop control's Stop and the `orbit.workflow` auto
-  stop record it, with who stopped it (the acting identity), from which surface,
-  the reason if one was given, and when. A stop records the pause even when no
-  drain was live. Only the `orbit.workflow` auto stop (and the desktop control,
-  which uses the same handler) accepts `force`, which also cancels live drains
-  in flight; the force setting does not change whether the pause is recorded.
-  `orbit run auto` has no `--force` flag, the dashboard's Stop takes none, and
-  `orbit run cancel --force` does not record a pause.
-- `on`: the last hand action was a start. `orbit run auto` from the CLI, the
-  dashboard or MCP records it, and so does `orbit run auto --pull` on a replica.
-  A routine-submitted run records nothing.
+**On this page**
 
-Recording the intent changes no drain behaviour. Only the opt-in keeper
-([phase 2](#standing-drain-keeper-phase-2)) reads it, and only while
-`workflow.standing_drain.enabled` is set; with the keeper off (the default) nothing
-starts, extends or refuses a drain because of it, on any workspace or host, and
-no attention item is raised. If the write fails, the stop or start still
-succeeds and the failure is logged.
+- [Read the recorded drain intent](#read-the-recorded-drain-intent)
+- [Understand the standing drain keeper](#understand-the-standing-drain-keeper)
+- [Pause the keeper, close the breaker or turn it off](#pause-the-keeper-close-the-breaker-or-turn-it-off)
 
-Where to read it:
+<a id="drain-intent-standing-drain-phase-1"></a>
 
-- `orbit run readiness --json` has a `drain_intent` object: `intent` (`off`,
-  `on` or `paused`), and, once recorded, `by`, `source`, `at` and `reason`. An
-  unreadable row reports `intent: "unknown"` with `error`. The human output
-  prints a `Drain intent:` line.
-- The dashboard's Auto-drain card shows a pause, with who and when, in every
-  phase. While no drain is live it also shows `Intent on` or `Intent off`.
-- `orbit doctor` on the owner host has a `standing-drain` row (`skipped` on a
-  replica). It names the intent and reports the time over the last 7 UTC days,
-  today included, when `backlog` or `proposed` work existed but no auto drain
-  held an admission window. It also gives the same time summed per waiting
-  task (task-hours), the hours drains admitted, and one figure per UTC day. This
-  daily series is the idle-with-work figure a perf review can read
-  (`orbit doctor --json`, row `standing-drain`).
+## Read the recorded drain intent
 
-The idle figure is rebuilt on each read from task status histories and drain
-runs. A drain's admission window runs from its start until its deadline, an
-admissions stop, a cancel or its end, whichever comes first. The figure counts
-every `backlog` and `proposed` task as waiting, including those held by unmet
-dependencies or pilot refusals, so it is a ceiling on idle time with admissible
-work.
+Each workspace records one drain intent in its store, beside its drain runs ([design](../design/standing-drain/2_design.md)). Recording it changes no drain behaviour.
 
-## Standing drain keeper (phase 2)
+### Where to read it
 
-The keeper is off by default on every workspace and host. Turning it on
-(`workflow.standing_drain.enabled = true`) and choosing its flags, including
-`approve_proposed`, is the operator's (Daniel's) decision. No agent session sets
-it on a live host, for a test or otherwise; QA uses a disposable home. Keys and
-defaults: [configuration reference](../config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper).
+- `orbit run readiness --json` has a `drain_intent` object. Its `intent` is `off`, `on` or `paused`.
+- Once an intent is recorded, the object also has `by`, `source`, `at` and `reason`.
+- An unreadable row reports `intent: "unknown"` with `error`.
+- The human output prints a `Drain intent:` line.
+- The dashboard's Auto-drain card shows a pause, with who and when, in every phase. While no drain is live it also shows `Intent on` or `Intent off`.
+- `orbit doctor` on the owner host has a `standing-drain` row. It is `skipped` on a replica.
 
-While it is enabled, each clock tick on the workspace's owner host checks, after
-the clock's upgrade resume, whether to submit one drain. It submits only when all
-of these hold:
+The doctor row names the intent. It also reports the time over the last 7 UTC days, today included, when `backlog` or `proposed` work existed but no auto drain held an admission window.
+
+The row gives that time summed per waiting task (task-hours), the hours drains admitted, and one figure per UTC day. This daily series is the idle-with-work figure a perf review can read with `orbit doctor --json`, row `standing-drain`.
+
+### What each intent means
+
+| Intent | Set by | What it records |
+|---|---|---|
+| `off` | The default. | No drain has been started or stopped by hand since the intent existed. |
+| `paused` | A hand stop: `orbit run auto --stop`, the dashboard's Stop, the desktop control's Stop, or the `orbit.workflow` auto stop. | Who stopped it (the acting identity), from which surface, the reason if one was given, and when. It is recorded even when no drain was live. |
+| `on` | A hand start: `orbit run auto` from the CLI, the dashboard or MCP, or `orbit run auto --pull` on a replica. | The last hand action was a start. A routine-submitted run records nothing. |
+
+### What recording the intent does
+
+Only the opt-in keeper ([below](#standing-drain-keeper-phase-2)) reads the intent, and only while `workflow.standing_drain.enabled` is set.
+
+- With the keeper off (the default), nothing starts, extends or refuses a drain because of the intent. This holds on any workspace or host.
+- No attention item is raised while the keeper is off.
+- If the write fails, the stop or start still succeeds and the failure is logged.
+
+### How a stop relates to force
+
+- Only the `orbit.workflow` auto stop accepts `force`, and so does the desktop control, which uses the same handler. `force` also cancels live drains in flight.
+- The `force` setting does not change whether the pause is recorded.
+- `orbit run auto` has no `--force` flag, and the dashboard's Stop takes none.
+- `orbit run cancel --force` does not record a pause.
+
+### How the idle figure is counted
+
+The idle figure is rebuilt on each read from task status histories and drain runs.
+
+A drain's admission window runs from its start until the first of its deadline, an admissions stop, a cancel or its end.
+
+The figure counts every `backlog` and `proposed` task as waiting, including those held by unmet dependencies or pilot refusals. It is therefore a ceiling on idle time with admissible work.
+
+<a id="standing-drain-keeper-phase-2"></a>
+
+## Understand the standing drain keeper
+
+The keeper is off by default on every workspace and host. Keys and defaults are in the [configuration reference](../config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper).
+
+### Who may turn it on
+
+Turning it on (`workflow.standing_drain.enabled = true`) and choosing its flags, including `approve_proposed`, is the operator's (Daniel's) decision.
+
+No agent session sets it on a live host, for a test or otherwise. QA uses a disposable home.
+
+### When it submits a drain
+
+While it is enabled, each clock tick on the workspace's owner host checks, after the clock's upgrade resume, whether to submit one drain. It submits only when all of these hold:
 
 - the drain intent is `on` (a hand start set it), never `paused` or `off`;
 - this checkout is the owner (a replica never submits);
 - no `workspace_auto_pipeline` run is pending or running, and the newest one is not `held`;
 - a `backlog` or `proposed` task is waiting;
 - `min_resubmit_interval` (default 10 min) has passed since the newest drain ended;
-- the crash breaker is closed: no `max_failed_resubmits` (default 3) keeper drains
-  ended `failed` or `interrupted` within one hour of each other since the last hand
-  start. The breaker latches: once tripped it stays open however much time passes,
-  until a hand start. Upgrade interruptions do not count.
+- the crash breaker is closed.
 
-The drain goes through `orbit run auto`'s own submission path and admission
-ladder. Its window, concurrency, `complete`, `approve_proposed` and `auto_fix`
-come from config, never from the previous run. Its trigger names the routine
-`standing-drain-keeper`, so `orbit run history` shows that name, and a keeper
-submission leaves the drain intent unchanged. A window end or a crash does not
-pause, so the keeper resubmits after the interval. A pending host shutdown holds
-it like every other clock submission.
+### How the crash breaker works
 
-Audit events (`orbit audit` tool names):
+The breaker is open when `max_failed_resubmits` (default 3) keeper drains ended `failed` or `interrupted` within one hour of each other since the last hand start.
 
-- `drain.keeper.submit`: `run_id`, `window_seconds`, `concurrency` (`null` uses the
-  job default), `complete`, `approve_proposed`, `auto_fix`.
-- `drain.keeper.skip`: the same flags plus `reason`, one of `intent_off`,
-  `intent_paused`, `drain_live`, `drain_held`, `min_resubmit_interval`, `no_work`,
-  `breaker_open`, or `submit_refused` (a refused submission, recorded as a failure
-  with the error). A skip is recorded when its reason differs from the keeper's
-  previous decision, not on every tick.
+The breaker latches. Once tripped it stays open however much time passes, until a hand start. Upgrade interruptions do not count.
 
-Where to read it while it is enabled:
+### What a keeper drain is
 
-- `orbit run readiness --json` → `drain_keeper`: `enabled`, `flags`,
-  `min_resubmit_interval_seconds`, `breaker` (`open`, `failed_in_last_hour` (the failures
-  inside the hour that tripped it, once open), `threshold`) and `last_decision`. The human output adds a
-  `Standing-drain keeper:` line. With the keeper off, `drain_keeper` is
-  `{"enabled": false}` and no line is printed.
-- The owner's `orbit doctor` `standing-drain` row adds the effective flags, the
-  breaker and the last decision.
-- Attention: `drain_paused` (medium) when the intent has been `paused` for over
-  12 hours while work waits, and `drain_breaker_open` (high) while the breaker is
-  open. Neither kind is ever raised while the keeper is off.
+The drain goes through `orbit run auto`'s own submission path and admission ladder.
 
-To pause the keeper, stop the drain (`orbit run auto --stop`); it stays paused
-until someone starts a drain by hand. To close an open breaker, find why the
-keeper's drains failed (`orbit run history`), then start a drain by hand. To turn
-the keeper off, set `workflow.standing_drain.enabled = false`; the next tick stops
-submitting. A live keeper drain keeps running until its window ends or it is stopped.
+- Its window, concurrency, `complete`, `approve_proposed` and `auto_fix` come from config, never from the previous run.
+- Its trigger names the routine `standing-drain-keeper`, so `orbit run history` shows that name.
+- A keeper submission leaves the drain intent unchanged.
+- A window end or a crash does not pause, so the keeper resubmits after the interval.
+- A pending host shutdown holds it like every other clock submission.
+
+### Audit events
+
+These are the `orbit audit` tool names:
+
+- `drain.keeper.submit`: `run_id`, `window_seconds`, `concurrency` (`null` uses the job default), `complete`, `approve_proposed`, `auto_fix`.
+- `drain.keeper.skip`: the same flags plus `reason`. A skip is recorded when its reason differs from the keeper's previous decision, not on every tick.
+
+The `reason` is one of these:
+
+| Reason | Meaning |
+|---|---|
+| `intent_off` | No intent is recorded. |
+| `intent_paused` | The last hand action was a stop. |
+| `drain_live` | A drain is pending or running. |
+| `drain_held` | The newest drain is `held`. |
+| `min_resubmit_interval` | The interval since the newest drain ended has not passed. |
+| `no_work` | No `backlog` or `proposed` task is waiting. |
+| `breaker_open` | The crash breaker is open. |
+| `submit_refused` | The submission was refused. It is recorded as a failure with the error. |
+
+### Where to read its state
+
+These show the keeper's state while it is enabled:
+
+- `orbit run readiness --json` has `drain_keeper`, with `enabled`, `flags`, `min_resubmit_interval_seconds`, `breaker` and `last_decision`.
+- `breaker` holds `open`, `threshold` and `failed_in_last_hour`. Once the breaker is open, `failed_in_last_hour` is the failures inside the hour that tripped it.
+- The human output adds a `Standing-drain keeper:` line.
+- With the keeper off, `drain_keeper` is `{"enabled": false}` and no line is printed.
+- The owner's `orbit doctor` `standing-drain` row adds the effective flags, the breaker and the last decision.
+
+Two attention kinds report it. Neither is ever raised while the keeper is off.
+
+- `drain_paused` (medium): the intent has been `paused` for over 12 hours while work waits.
+- `drain_breaker_open` (high): the breaker is open while the intent is `on`.
+
+## Pause the keeper, close the breaker or turn it off
+
+| Goal | Do this | What follows |
+|---|---|---|
+| Pause the keeper | Stop the drain with `orbit run auto --stop`. | It stays paused until someone starts a drain by hand. |
+| Close an open breaker | Find why the keeper's drains failed with `orbit run history`, then start a drain by hand. | The hand start closes the breaker. |
+| Turn the keeper off | Set `workflow.standing_drain.enabled = false`. | The next tick stops submitting. A live keeper drain keeps running until its window ends or it is stopped. |
