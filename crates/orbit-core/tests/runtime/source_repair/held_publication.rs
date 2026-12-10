@@ -214,35 +214,298 @@ fn operator_resume_delivery_refusal(f: &Fixture) -> String {
     .to_string()
 }
 
-/// A run whose failure handoff published a `[BLOCKED]` pull request has a
-/// published candidate even though its pipeline never pushed, so a refusal of
-/// its recovery does not send the caller to requeue.
-fn blocked_handoff_publication_refusal_does_not_name_the_requeue_route() {
-    let f = held_completion_fixture();
-    let mut state = strip_publication_evidence(&f);
+/// A blocked task whose `Failed` run (without settled final recovery, e.g.
+/// after a transient `upgrade_pending`) published a `[BLOCKED]` pull request
+/// through `pr_failure_handoff` with an authentic binding receipt.
+fn unsettled_handoff_fixture() -> Fixture {
+    let mut f = Fixture::handoff();
+    std::fs::write(
+        f._root.path().join("bin/gh"),
+        format!(
+            concat!(
+                "#!/bin/sh\n",
+                "case \"$1 $2\" in\n",
+                " 'pr list') printf '['; cat '{}'; printf ']';;\n",
+                " 'pr create') echo https://github.com/owner/repository/pull/17;;\n",
+                " 'pr view') cat '{}';;\n",
+                " *) exit 99;;\n",
+                "esac\n",
+            ),
+            f.answer.display(),
+            f.answer.display()
+        ),
+    )
+    .unwrap();
+
+    let definition_path = f
+        ._root
+        .path()
+        .join("global/resources/jobs/task_pr_pipeline.yaml");
+    let mut job: Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&definition_path).unwrap()).unwrap();
+    job["spec"]["failure_activity"] = json!("pr_failure_handoff");
+    job["spec"]["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"validate","target":"activity:candidate_validate"}));
+    std::fs::write(&definition_path, serde_yaml::to_string(&job).unwrap()).unwrap();
+
+    let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .insert_job_run(
+            "task_pr_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({
+                "task_ids": [f.task],
+                "base_branch": "main",
+                "completion": "review",
+                "auto_fix": false,
+            })),
+            None,
+        )
+        .unwrap();
+    run.state = JobRunState::Running;
+    run.pid = Some(std::process::id());
+    super::published_owner::save_run(&f, &run);
+    orbit_core::app::run::write_run_state(
+        f.runtime.stored(),
+        &run.run_id,
+        &PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input.clone().unwrap(),
+        ),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let setup = f.action(
+        "worktree_setup",
+        json!({
+            "job_run_id": run.run_id,
+            "run_id": run.run_id,
+            "task_ids": [f.task],
+            "base": "main",
+            "base_sync": "remote",
+        }),
+    );
+    super::published_owner::checkpoint(&f, &run.run_id, 0, "worktree", setup.clone());
+    let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    f.branch = setup["head_ref"].as_str().unwrap().into();
+    std::fs::write(
+        checkout.join("qa-inventory.txt"),
+        "inventory awaiting repair\n",
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                execution_summary: Some(
+                    "Outcome: success\nChanges: prepare candidate inventory.\n\
+                     Assessment: host checks required."
+                        .into(),
+                ),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let commit = f.action(
+        "git_commit",
+        json!({
+            "job_run_id": run.run_id,
+            "scope": "all",
+            "workspace_path": checkout,
+            "base_sha": setup["base_sha"],
+            "base_ref": setup["base_ref"],
+        }),
+    );
+    super::published_owner::checkpoint(&f, &run.run_id, 1, "commit", commit);
+    let validation = json!({
+        "job_run_id": run.run_id,
+        "completed_task_ids": [f.task],
+        "workspace_path": checkout,
+        "base_sha": setup["base_sha"],
+        "base_ref": setup["base_ref"],
+    });
+    let error = execute_deterministic_action(
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        "candidate_validate",
+        &json!({}),
+        &validation,
+        false,
+        &HashMap::new(),
+        None,
+    )
+    .unwrap_err();
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id)
+        .unwrap()
+        .unwrap();
+    state.record_step(8, JobRunState::Failed, None, Some(json!(error.to_string())));
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
+    f.source = run.clone();
+    block_fixture_task(&f);
+
+    std::fs::write(
+        checkout.join("qa-fixed.txt"),
+        "retained QA inventory repair\n",
+    )
+    .unwrap();
+    let handoff = f.action(
+        "pr_failure_handoff",
+        json!({
+            "run_id": run.run_id,
+            "failed_step_id": "validate",
+            "activity_name": "candidate_validate",
+            "error_code": "execution",
+            "error_message": error.to_string(),
+            "job_input": run.input,
+            "pipeline": state.pipeline,
+        }),
+    );
+    assert_eq!(handoff["decision"], "blocked_failure_pr");
     state.record_failure_activity(
         "pr_failure_handoff".into(),
-        "implement".into(),
-        json!({"phase": "failure_handoff", "decision": "blocked_failure_pr", "pr_number": "17"}),
+        "validate".into(),
+        handoff.clone(),
     );
-    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
-    block_fixture_task(&f);
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
+    f.head = handoff["head_sha"].as_str().unwrap().into();
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefName"] = json!(f.branch);
+    answer["headRefOid"] = json!(f.head);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id).unwrap();
+    run.state = JobRunState::Failed;
+    run.pid = None;
+    run.finished_at = Some(Utc::now());
+    super::published_owner::save_run(&f, &run);
+    f.source = run;
+    f.state = state;
+    git(&f.repo, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git(&f.repo, &["branch", "-D", &f.branch]);
+    f
+}
+
+/// A blocked task whose failed run published a `[BLOCKED]` pull request
+/// through its failure handoff that `requeue` can adopt (a valid handoff
+/// receipt binds the candidate) gets the requeue route on `resume_delivery`
+/// refusals for both an operator and a resident cycle, without writing anything.
+fn blocked_handoff_publication_refusal_names_the_requeue_route() {
+    let f = unsettled_handoff_fixture();
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
 
     let message = operator_resume_delivery_refusal(&f);
     assert!(message.contains("source repair refused"), "{message}");
-    assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+    assert!(message.contains(REQUEUE_ROUTE), "{message}");
+    assert!(!message.contains("has no published candidate"), "{message}");
 
     let (_, broker) = resident_recovery_cycle(&f);
     let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
     assert!(refused.contains("source repair refused"), "{refused}");
-    assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+    assert!(refused.contains(REQUEUE_ROUTE), "{refused}");
+    assert!(!refused.contains("has no published candidate"), "{refused}");
     assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
     assert_eq!(
         task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
         history
     );
+
+    let requeued = super::handoff_requeue::requeue(&f, false).unwrap();
+    assert_eq!(requeued["resumes"]["source"], "failure_handoff");
+}
+
+/// When `requeue` cannot adopt a published candidate (no binding handoff
+/// receipt, changed specification after handoff, or pipeline publication
+/// without a handoff receipt), `resume_delivery` refusals keep the original
+/// error without naming `requeue`, and write nothing.
+fn unbound_handoff_publication_refusal_does_not_name_the_requeue_route() {
+    // 1. A `[BLOCKED]` handoff marker with no valid binding receipt (`requeue` refuses).
+    {
+        let f = held_completion_fixture();
+        let mut state = strip_publication_evidence(&f);
+        state.record_failure_activity(
+            "pr_failure_handoff".into(),
+            "implement".into(),
+            json!({
+                "phase": "failure_handoff",
+                "decision": "blocked_failure_pr",
+                "pr_number": "17",
+            }),
+        );
+        orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state)
+            .unwrap();
+        block_fixture_task(&f);
+        let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+
+        let message = operator_resume_delivery_refusal(&f);
+        assert!(message.contains("source repair refused"), "{message}");
+        assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+
+        let (_, broker) = resident_recovery_cycle(&f);
+        let refused = format!("{:?}", resident_resume_delivery(&f, &broker).unwrap_err());
+        assert!(refused.contains("source repair refused"), "{refused}");
+        assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+        assert_eq!(task::get_task(f.runtime.stored(), &f.task).unwrap(), task);
+        assert_eq!(
+            task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
+            history
+        );
+    }
+
+    // 2. A `[BLOCKED]` handoff PR whose task specification changed after publication.
+    {
+        let spec_changed = unsettled_handoff_fixture();
+        task::update_task_with_identity(
+            &spec_changed.runtime,
+            &spec_changed.task,
+            orbit_core::app::task::TaskUpdateParams {
+                description: Some("Changed description after handoff".into()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let message = operator_resume_delivery_refusal(&spec_changed);
+        assert!(message.contains("source repair refused"), "{message}");
+        assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+        let (_, broker) = resident_recovery_cycle(&spec_changed);
+        let refused = format!(
+            "{:?}",
+            resident_resume_delivery(&spec_changed, &broker).unwrap_err()
+        );
+        assert!(refused.contains("source repair refused"), "{refused}");
+        assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+    }
+
+    // 3. A failed run without settled final recovery that published through its
+    //    own pipeline (no failure-handoff receipt).
+    {
+        let mut pipeline_only = held_completion_fixture();
+        pipeline_only.source.state = JobRunState::Failed;
+        super::published_owner::save_run(&pipeline_only, &pipeline_only.source);
+        block_fixture_task(&pipeline_only);
+        let message = operator_resume_delivery_refusal(&pipeline_only);
+        assert!(message.contains("source repair refused"), "{message}");
+        assert!(!message.contains(REQUEUE_ROUTE), "{message}");
+        let (_, broker) = resident_recovery_cycle(&pipeline_only);
+        let refused = format!(
+            "{:?}",
+            resident_resume_delivery(&pipeline_only, &broker).unwrap_err()
+        );
+        assert!(refused.contains("source repair refused"), "{refused}");
+        assert!(!refused.contains(REQUEUE_ROUTE), "{refused}");
+    }
 }
 
 /// The unpublished run's refusal names the requeue route only when requeue is
@@ -1597,7 +1860,8 @@ crate::scenario_table!(
     published_completion_hold_starts_repair_at_published_head,
     unpublished_held_run_cannot_authorize_repair,
     blocked_unpushed_run_refusal_names_the_requeue_route,
-    blocked_handoff_publication_refusal_does_not_name_the_requeue_route,
+    blocked_handoff_publication_refusal_names_the_requeue_route,
+    unbound_handoff_publication_refusal_does_not_name_the_requeue_route,
     unrelated_source_repair_refusal_does_not_name_the_requeue_route,
     settled_claim_history_keeps_the_requeue_route,
     held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget,

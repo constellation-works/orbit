@@ -556,10 +556,11 @@ pub(crate) fn submit_delivery_recovery(
     rt.ensure_coordination_task_write_permitted()?;
     let mut response = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        // A refusal of a blocked task whose stopped run never published names
+        // A refusal of a blocked task whose stopped run never published, or
+        // whose failure handoff published an adoptable `[BLOCKED]` PR, names
         // the requeue route; the refusal and its admission are unchanged.
         let refused = RefusedRecovery {
-            rt: rt.stored(),
+            rt,
             task_id,
             source_id,
         };

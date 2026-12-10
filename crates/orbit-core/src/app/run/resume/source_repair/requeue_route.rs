@@ -1,16 +1,27 @@
-//! The requeue direction a delivery-recovery refusal carries when the task's
-//! stopped run never published a candidate.
+//! The requeue direction a delivery-recovery refusal carries when `requeue`
+//! is the valid way forward for a blocked task: either its stopped run never
+//! published a candidate, or its stopped failure handoff published a
+//! `[BLOCKED]` pull request that `requeue` can adopt.
 
 use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{self, FailureHandoffDecision, PipelineState};
 use std::collections::BTreeSet;
 
+use super::published_owner::{failure_handoff_requeue_record_with, preservation_to_append_with};
 use super::refuse_active_task_deliveries;
+use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
-use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
+
+/// The route for a blocked task whose stopped run published a `[BLOCKED]`
+/// failure-handoff pull request that `requeue` can adopt.
+const FAILURE_HANDOFF_REQUEUE_ROUTE: &str = concat!(
+    "This blocked task's run published a `[BLOCKED]` pull request through its failure ",
+    "handoff, which `requeue` can resume; requeue it with `orbit.task.recover` action ",
+    "`requeue` (a resident cycle does so under its `dispatch` right)",
+);
 
 /// The route for a blocked task whose stopped run never published. No
 /// candidate is there for `resume_delivery` to resume, and `requeue` returns
@@ -23,7 +34,7 @@ const UNPUSHED_REQUEUE_ROUTE: &str = concat!(
 
 /// A blocked task's stopped run whose delivery recovery was refused.
 pub(super) struct RefusedRecovery<'a> {
-    pub(super) rt: &'a Stored,
+    pub(super) rt: &'a OrbitRuntime,
     pub(super) task_id: &'a str,
     pub(super) source_id: &'a str,
 }
@@ -31,37 +42,51 @@ pub(super) struct RefusedRecovery<'a> {
 impl RefusedRecovery<'_> {
     /// `refusal`, with the requeue route appended when the source is the
     /// blocked task's own stopped, owner-local `task_pr_pipeline` run, nothing
-    /// else is running or holds an unsettled claim for the task, and the run
-    /// published neither
-    /// through its pipeline nor as a `[BLOCKED]` failure-handoff pull request.
-    /// Any other refusal, and any failed read, stays as it was: the admission
-    /// is unchanged.
+    /// else is running or holds an unsettled claim for the task, and either:
+    /// - the run published neither through its pipeline nor as a `[BLOCKED]`
+    ///   failure-handoff pull request, or
+    /// - the run published a `[BLOCKED]` failure-handoff pull request that
+    ///   `requeue` can adopt (a valid handoff receipt binds the candidate, so
+    ///   `requeue` now resumes the failure-handoff candidate).
+    ///
+    /// When the run published through its pipeline or recorded an unadoptable
+    /// publication without a binding handoff receipt, or for any other refusal
+    /// or failed read, `refusal` stays as it was: the admission is unchanged.
     pub(super) fn name_requeue_route(&self, refusal: OrbitError) -> OrbitError {
         let OrbitError::JobValidation(message) = &refusal else {
             return refusal;
         };
-        if self.stopped_without_candidate() {
-            OrbitError::JobValidation(format!("{message}. {UNPUSHED_REQUEUE_ROUTE}"))
-        } else {
-            refusal
+        match self.requeue_route_suffix() {
+            Some(route) => OrbitError::JobValidation(format!("{message}. {route}")),
+            None => refusal,
         }
     }
 
-    fn stopped_without_candidate(&self) -> bool {
+    fn adoptable_failure_handoff(&self, task: &Task) -> bool {
+        let stored = self.rt.stored();
+        let Ok(history) = task::get_task_history(stored, self.task_id) else {
+            return false;
+        };
+        let Ok((entry, _)) =
+            failure_handoff_requeue_record_with(self.rt, task, Some(&history), true)
+        else {
+            return false;
+        };
+        preservation_to_append_with(stored, task, entry, Some(&history)).is_ok()
+    }
+
+    fn requeue_route_suffix(&self) -> Option<&'static str> {
         let Self {
             rt,
             task_id,
             source_id,
         } = *self;
-        let Ok(task) = task::get_task(rt, task_id) else {
-            return false;
-        };
-        let Ok(Some(source)) = crate::app::run::get_job_run_backend(rt, source_id) else {
-            return false;
-        };
-        let Some(local) = rt.automation_machine_identity() else {
-            return false;
-        };
+        let stored = rt.stored();
+        let task = task::get_task(stored, task_id).ok()?;
+        let source = crate::app::run::get_job_run_backend(stored, source_id)
+            .ok()
+            .flatten()?;
+        let local = stored.automation_machine_identity()?;
         let owner_local_run = task.status == TaskStatus::Blocked
             && task.job_run_id.as_deref() == Some(source_id)
             && source.job_id == workflow::TASK_PR_PIPELINE_JOB
@@ -77,36 +102,40 @@ impl RefusedRecovery<'_> {
                     && carried_task_ids(input) == BTreeSet::from([task_id.to_string()])
             });
         if !owner_local_run
-            || refuse_active_task_deliveries(rt.stores().jobs(), task_id, Some(source_id)).is_err()
+            || refuse_active_task_deliveries(stored.stores().jobs(), task_id, Some(source_id))
+                .is_err()
         {
-            return false;
+            return None;
         }
         // Settled claims are history that requeue ignores; an unsettled claim,
         // or a ledger that cannot be read, keeps the original refusal.
-        let claims = task::resolve_task_execution_claims(rt, task_id).ok();
+        let claims = task::resolve_task_execution_claims(stored, task_id).ok();
         if !matches!(
             task::unsettled_task_claim_with_claims(&task, claims.as_deref()),
             Ok(None)
         ) {
-            return false;
+            return None;
         }
-        crate::app::run::read_run_state(rt, source_id)
+        let state = crate::app::run::read_run_state(stored, source_id)
             .ok()
-            .flatten()
-            .is_some_and(|state| !published_candidate(&state))
+            .flatten()?;
+        if blocked_handoff_pull_request(&state) {
+            return self
+                .adoptable_failure_handoff(&task)
+                .then_some(FAILURE_HANDOFF_REQUEUE_ROUTE);
+        }
+        (!state.published_through_pipeline()).then_some(UNPUSHED_REQUEUE_ROUTE)
     }
 }
 
-/// Whether the run published a pull request: through its own pipeline, or as a
-/// `[BLOCKED]` pull request from `pr_failure_handoff`.
-fn published_candidate(state: &PipelineState) -> bool {
-    state.published_through_pipeline()
-        || state
-            .failure_activity_checkpoint
-            .as_ref()
-            .is_some_and(|checkpoint| {
-                checkpoint.activity_name == "pr_failure_handoff"
-                    && FailureHandoffDecision::from_output(&checkpoint.output)
-                        .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
-            })
+/// Whether `state` records a `[BLOCKED]` pull request from `pr_failure_handoff`.
+fn blocked_handoff_pull_request(state: &PipelineState) -> bool {
+    state
+        .failure_activity_checkpoint
+        .as_ref()
+        .is_some_and(|checkpoint| {
+            checkpoint.activity_name == "pr_failure_handoff"
+                && FailureHandoffDecision::from_output(&checkpoint.output)
+                    .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
+        })
 }
