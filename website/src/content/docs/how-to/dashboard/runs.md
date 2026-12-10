@@ -124,8 +124,11 @@ narrow the list with a task ID or job ID, and pick a time window (**Running**
 ignores the window).
 
 Under **Running**, the panel header counts the tasks and runs in flight as
-`N tasks, M runs in flight` (`nothing in flight` when none is). **All** and
-**Failed** show the number of runs listed instead.
+`N tasks, M runs in flight` (`nothing in flight` when none is). When the result
+is truncated, the header omits the task count so it does not imply the listed
+runs cover every task in flight. It shows `M runs in flight` from the run total
+the server reports for the query, and `in-flight runs truncated` when no total
+is reported. **All** and **Failed** show the number of runs listed instead.
 
 Click a run for its steps, events, and child runs. A failed, timed-out, or
 interrupted run opens on the step it stopped at and the error it recorded.
