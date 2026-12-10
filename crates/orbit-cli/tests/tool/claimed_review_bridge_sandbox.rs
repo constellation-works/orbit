@@ -1563,6 +1563,15 @@ fn sandbox_fixture() {
         running["mcp_put"].get("error").is_none() && running["mcp_put"]["id"] == task.as_str(),
         "the MCP put answered success for the task: {running}"
     );
+    assert_eq!(
+        running["mcp_put"]["stored_artifacts"],
+        json!([{
+            "path": REVIEW_REPORT_ARTIFACT,
+            "size": mcp_report.len(),
+            "media_type": "application/json"
+        }]),
+        "the MCP receipt identifies the attached report: {running}"
+    );
     drop(broker);
 
     let text = running.to_string();
@@ -1598,6 +1607,15 @@ fn sandbox_fixture() {
     }
     for write in ["cli_put", "cli_put_replay", "retry_put", "nested_cli_put"] {
         assert_eq!(running[write]["code"], 0, "{write}: {running}");
+        assert_eq!(
+            running[write]["output"]["stored_artifacts"],
+            json!([{
+                "path": REVIEW_REPORT_ARTIFACT,
+                "size": report.len(),
+                "media_type": "application/json"
+            }]),
+            "{write}: {running}"
+        );
     }
     assert_ne!(
         running["lost_put"]["code"], 0,
