@@ -7,7 +7,7 @@ use orbit_core::app::run;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -118,6 +118,10 @@ pub(in crate::state) struct StateInner {
     session_id: String,
     #[cfg(unix)]
     write_socket: std::sync::OnceLock<String>,
+    /// The directory holding this host's press key, set at boot once an
+    /// operator server has loaded or written the key. Unset on a server
+    /// without `--operator`, and when the key could not be prepared.
+    press_dir: std::sync::OnceLock<PathBuf>,
     /// Test seam: paused just before a freshly-built runtime is published.
     #[cfg(test)]
     pub(super) on_pre_publish: Mutex<Option<PrePublishHook>>,
@@ -290,6 +294,7 @@ impl DashboardState {
                 ),
                 #[cfg(unix)]
                 write_socket: std::sync::OnceLock::new(),
+                press_dir: std::sync::OnceLock::new(),
                 #[cfg(test)]
                 on_pre_publish: Mutex::new(None),
                 #[cfg(test)]
@@ -508,6 +513,16 @@ impl DashboardState {
     #[cfg(unix)]
     pub(crate) fn write_socket(&self) -> Option<&str> {
         self.inner.write_socket.get().map(String::as_str)
+    }
+
+    /// Record where this host's press key lives. Set once at boot.
+    pub(crate) fn set_press_dir(&self, dir: PathBuf) {
+        let _ = self.inner.press_dir.set(dir);
+    }
+
+    /// Where this host's press key lives, when this server checks tokens.
+    pub(crate) fn press_dir(&self) -> Option<&Path> {
+        self.inner.press_dir.get().map(PathBuf::as_path)
     }
 
     /// Observe the native host clock.

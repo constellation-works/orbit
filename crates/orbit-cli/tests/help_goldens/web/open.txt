@@ -1,0 +1,34 @@
+Enrol a browser to write on this host's operator dashboard
+
+Usage: orbit web open [OPTIONS]
+
+Options:
+      --no-open
+          Print the ticket URL instead of opening a browser
+          
+          The URL enrols the first browser that opens it, within five minutes.
+
+      --host <NAME>
+          Write the URL for a trusted host name instead of this host's loopback
+          
+          The name must be listed in machine.web.trusted_hosts.
+
+      --port <PORT>
+          Loopback port the dashboard listens on
+          
+          [default: 7878]
+
+      --reset
+          Replace this host's press key first
+          
+          Every browser enrolled on this host must enrol again.
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

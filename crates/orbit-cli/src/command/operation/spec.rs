@@ -552,9 +552,16 @@ pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> C
         Commands::Web(WebCommand {
             command: WebSubcommand::Connect(args),
         }) => {
-            orbit_web::connect(args, context.root_override)?;
+            orbit_web::connect(args, context.root_override, context.env)?;
             Ok(CommandOutput::Silent)
         }
+        Commands::Web(WebCommand {
+            command: WebSubcommand::Open(args),
+        }) => Ok(crate::command::web::open_output(orbit_web::open_dashboard(
+            &args,
+            context.root_override,
+            context.env,
+        )?)),
         _ => dispatch_mismatch("Web"),
     }
 }

@@ -1,5 +1,6 @@
 [
   {"argv": ["web"], "golden": "web.txt"},
   {"argv": ["web", "serve"], "golden": "web/serve.txt"},
-  {"argv": ["web", "connect"], "golden": "web/connect.txt"}
+  {"argv": ["web", "connect"], "golden": "web/connect.txt"},
+  {"argv": ["web", "open"], "golden": "web/open.txt"}
 ]

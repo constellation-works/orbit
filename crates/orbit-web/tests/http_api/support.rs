@@ -862,12 +862,19 @@ pub(super) fn serve_fixture() {
     } else {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     }
+    // No shipped build has a switch for the refusing press gate; only this
+    // fixture turns it on.
+    if std::env::var("ORBIT_HTTP_PRESS_GATE").as_deref() == Ok("enforce") {
+        orbit_web::press_test_support::enforce_gate();
+    }
     // `ORBIT_HTTP_HOST` picks the loopback family the child listens on.
     let host = std::env::var("ORBIT_HTTP_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let args = orbit_web::ServeArgs {
         host: host.parse().expect("ORBIT_HTTP_HOST is an IP address"),
         port: std::env::var("ORBIT_HTTP_PORT").unwrap().parse().unwrap(),
-        no_open: true,
+        // `ORBIT_HTTP_OPEN=1` lets the child start its browser launcher,
+        // which the test replaces with a stub on `PATH`.
+        no_open: std::env::var("ORBIT_HTTP_OPEN").as_deref() != Ok("1"),
         global: true,
         workspace: Some("fixture".into()),
         operator: std::env::var("ORBIT_HTTP_OPERATOR").unwrap() == "1",

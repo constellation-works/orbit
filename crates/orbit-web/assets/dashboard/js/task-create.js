@@ -3,7 +3,7 @@
 // The form is a native modal <dialog>: it paints in the top layer, so opening,
 // resizing or dismissing it never changes the board's or dock's layout, and
 // dismissing it never cancels a request already sent.
-import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, trapDialogFocus, onWorkspaceChange, taskHref, withHost } from './common.js';
+import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, pressHeaders, trapDialogFocus, onWorkspaceChange, taskHref, withHost } from './common.js';
 
 const STORAGE = 'orbit.proposed-task.v1';
 const $ = name => document.getElementById(`task-create-${name}`);
@@ -140,7 +140,7 @@ export function initTaskCreate({ getWorkspaces }) {
     try {
       persist({ ...submission, uncertain: true });
       const response = await fetch(submission.path, {
-        method: 'POST', headers: { 'accept': 'application/json', 'content-type': 'application/json' },
+        method: 'POST', headers: { 'accept': 'application/json', 'content-type': 'application/json', ...(await pressHeaders()) },
         body: JSON.stringify(submission.body),
       });
       // Framework rejections (413, 415, …) are plain text, not JSON: read the

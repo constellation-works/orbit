@@ -233,6 +233,7 @@ See [Schedule recurring work](/how-to/recurring-work/).
 | `orbit mcp listen [addr]` | Serve the same surface on a TCP socket, `127.0.0.1:7879` by default. |
 | `orbit web serve` | Serve the [dashboard](/how-to/dashboard/) on `127.0.0.1:7878`. `--operator` grants operator capability for the governed controls. |
 | `orbit web connect <ssh-host>` | Open a remote host's dashboard over an SSH tunnel. |
+| `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's operator dashboard. `--no-open` prints the ticket URL, `--host <name>` writes it for a trusted host, and `--reset` ends every enrolled browser's access. |
 
 ## Advanced
 

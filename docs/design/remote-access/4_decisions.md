@@ -2,7 +2,7 @@
 title: "Remote Access — Decisions"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-11-25
+updated_date: 2026-12-10
 last_validated: 2026-10-13
 status: Accepted
 feature: remote-access
@@ -45,6 +45,16 @@ These choices describe the current implementation.
 
 **Authority rule.** A dashboard's operator authority comes only from `orbit web serve --operator`, never from the server's terminal or `ORBIT_OPERATOR`; `orbit web connect` passes the flag by default and `--no-operator` leaves governed controls refused even though the remote `serve` runs on the `ssh -tt` pty. Host and Origin checks do not authenticate a request: any local process reaching an `--operator` dashboard's loopback port can drive its governed writes, which are audited with provenance `session`, not `interactive-terminal` ([ORB-23047], [The dashboard takes operator authority from its session only](../operations-as-data/4_decisions.md#the-dashboard-takes-operator-authority-from-its-session-only)).
 
+**Press binding.** The [press binding spec](../operator-act/specs/press-binding.md), approved on 2026-12-10 ([ORB-34922]), replaces the last sentence of the authority rule and adds the one Orbit Web credential this entry declined. A write to an `--operator` dashboard is to be accepted only with a press token, which a browser gets by trading a single-use ticket at `POST /api/session`. The bind stays loopback and SSH stays the way in from another machine.
+
+Built so far, in stage 1 ([ORB-34960]):
+
+- **Press key.** 32 random bytes for each host in `~/.orbit/run/press.key`, mode 0600 in a 0700 directory that every worker sandbox hides. A server started with `--operator` writes it once. `orbit web open --reset` replaces it, which ends every token on the host.
+- **Enrolling.** The server opens its browser on a ticket URL, through a private launch file so the ticket is in no process's arguments. `orbit web connect` fetches a ticket from the remote host over SSH. `orbit web open` mints one for any other browser, and `--host <name>` writes its URL for a trusted host.
+- **Gate.** One check beside the origin guard, on every route with an unsafe method except the exchange. It checks each write and refuses none.
+
+The gate starts refusing in stage 3, after the forward socket (stage 2) and the phone and desktop paths can enrol. Until then the authority rule holds as written: a local process can still drive an `--operator` dashboard's writes. Cost: a press key to guard on each host, one command for each browser the server did not open, and a browser that reads no file under a hidden home directory, such as a snap or flatpak build, cannot follow the launch file and is enrolled with `orbit web open --no-open` instead.
+
 ## Admit trusted Tailscale Serve hosts
 
 **Context.** An operator wants the dashboard from a phone on the tailnet, which has no SSH client for `web connect`. Tailscale Serve can front the loopback port, but the Host gate refuses its `<node>.<tailnet>.ts.net` Host.
@@ -53,7 +63,7 @@ These choices describe the current implementation.
 
 **Deviation.** `STD-05@1 §R16` and `§R17` approve only loopback Hosts and loopback `http` Origins. A trusted host is neither. The bind stays loopback (`§R19` holds), so the network reaches the server only through Serve, which strips client copies of the identity header and sets it for tailnet users. That header is the authentication `STD-05@1` asks of a network-reachable service, and R16/R17's intent, a validated Host and a matching Origin on every browser route, applies with the HTTPS origin.
 
-**Consequences.** A listed tailnet login gets whatever the served dashboard grants, including operator capability when it runs with `--operator`. A local process can forge the header, the same trust the loopback path already extends. Funnel and tagged-device requests carry no identity and are refused.
+**Consequences.** A listed tailnet login gets whatever the served dashboard grants, including operator capability when it runs with `--operator`. A local process can forge the header, the same trust the loopback path already extends. Funnel and tagged-device requests carry no identity and are refused. Once the press gate refuses ([Press binding](#web-remains-loopback-only)), a forged header alone no longer writes: the request also needs a press token, and a trusted-host browser enrols with the URL from `orbit web open --host <name>`.
 
 ## Connect attaches before spawning
 
@@ -101,5 +111,7 @@ These choices describe the current implementation.
 ## Task References
 
 - [ORB-23047] — recorded that dashboard operator authority comes from the serve session, not the server terminal or `ORBIT_OPERATOR`.
+- [ORB-34922] — the press binding spec.
+- [ORB-34960] — built stage 1 of the press binding: key, ticket, token, `orbit web open` and a gate that refuses nothing yet.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

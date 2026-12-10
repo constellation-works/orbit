@@ -31,6 +31,7 @@ import {
   isAggregateView,
   onWorkspaceChange,
   postJson,
+  pressHeaders,
   requestJson,
   syncNodes,
 } from './common.js';
@@ -738,6 +739,7 @@ async function releaseConfirmation(base, body, confirmation, visit) {
       headers: {
         accept: "application/json",
         "content-type": "application/json",
+        ...(await pressHeaders()),
       },
       body: JSON.stringify({ ...body, confirmation }),
     });

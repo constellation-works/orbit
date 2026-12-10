@@ -107,6 +107,9 @@ mod plugin_page_action;
 #[path = "http_api/plugins.rs"]
 #[cfg(unix)]
 mod plugins;
+#[path = "http_api/press_binding.rs"]
+#[cfg(unix)]
+mod press_binding;
 #[path = "http_api/projections.rs"]
 mod projections;
 #[path = "http_api/provider_auth.rs"]
