@@ -2637,6 +2637,55 @@ class DocLinkGuardrailTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("guide.md:1: missing heading anchor", result.stderr)
 
+    def write_site(self):
+        self.write("website/src/content/docs/reference/config.md", "# Settable keys\n<h2 id=\"custom\">x</h2>\n")
+        self.write("website/src/content/docs/how-to/index.md", "# How to\n")
+        self.write("website/src/content/docs/index.md", "# Home\n")
+        self.write("website/src/pages/changelog.astro", "---\n---\n")
+        self.write("website/src/pages/tasks/index.astro", "---\n---\n")
+        self.write("website/src/pages/security/[ghsa].astro", "---\n---\n")
+        self.write("website/public/robots.txt", "User-agent: *\n")
+        self.write("website/public/media/tour.mp4", "video\n")
+        self.write("website/public/_redirects", "# moved\n/how-to/old  /reference/config/  301\n"
+                   "/tasks/:id  /tasks/?id=:id  302\n")
+
+    def test_site_links_resolve_pages_routes_and_public_files(self):
+        self.write_site()
+        self.write("website/src/content/docs/how-to/guide.md",
+                   "[page](/reference/config/#settable-keys)\n[html id](/reference/config/#custom)\n"
+                   "[index](/how-to/)\n[home](/)\n[top](/reference/config/#_top)\n"
+                   "[route](/changelog/#v1-0-0)\n[tasks](/tasks/?id=ORB-1)\n"
+                   "[dynamic](/security/GHSA-1/)\n[file](/robots.txt)\n"
+                   "<video src=\"/media/tour.mp4\"></video>\n")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_site_links_report_missing_page_heading_and_redirect(self):
+        self.write_site()
+        self.write("website/src/content/docs/how-to/guide.md",
+                   "[ok](/reference/config/#settable-keys)\n[gone](/how-to/gone/)\n"
+                   "[heading](/reference/config/#missing)\n[moved](/how-to/old/)\n"
+                   "[route](/changelog.astro)\n[file](/media/missing.mp4)\n[dir](/media/)\n")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        guide = "website/src/content/docs/how-to/guide.md"
+        for line, reason in (
+                (2, "missing link target: /how-to/gone/"),
+                (3, "missing heading anchor: /reference/config/#missing"),
+                (4, "link reaches only a redirect to /reference/config/; link the new address: /how-to/old/"),
+                (5, "missing link target: /changelog.astro"),
+                (6, "missing link target: /media/missing.mp4"),
+                (7, "missing link target: /media/")):
+            self.assertIn(f"{guide}:{line}: {reason}", result.stderr)
+        self.assertNotIn(f"{guide}:1:", result.stderr)
+
+    def test_site_links_outside_website_content_are_not_checked(self):
+        self.write_site()
+        self.write("docs/guide.md", "[site](/how-to/gone/)\n[root](/etc/missing)\n")
+        self.write("website/README.md", "[site](/how-to/gone/)\n")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 class WorkflowActionPinGuardrailTests(unittest.TestCase):
     def setUp(self):
