@@ -6165,6 +6165,7 @@ fn merge_in_progress_contracts() {
     isolated("merge_in_progress_contracts", |sandbox| {
         merge_in_progress::merge_in_progress_completion_scenarios(sandbox);
         merge_in_progress::merge_in_progress_refusal_scenarios(sandbox);
+        merge_in_progress::merge_in_progress_batch_scenarios(sandbox);
     });
 }
 

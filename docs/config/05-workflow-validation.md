@@ -294,7 +294,7 @@ Completion found the pull request's branch in merge conflict and no authorized r
 
 ### `delivery_merge_in_progress`
 
-GitHub already has a merge in flight during owner landing. Landing took its allowed read-only status observations and did not see the pinned head merged. The run holds and does not send another merge. Check the pull request on the forge. If it has merged, retry landing so that merged evidence can complete the handoff. Do not send another merge while the forge still reports one in progress. This hold is not handed back to completion.
+GitHub already has a merge in flight during owner landing or a batch pull-request merge. The run took its allowed read-only status observations (one for a batch merge) and did not see the pinned head merged; a batch merge records no merged evidence and its tasks stay in review. The run holds and does not send another merge. Check the pull request on the forge. If it has merged, retry landing so that merged evidence can complete the handoff. Do not send another merge while the forge still reports one in progress. This hold is not handed back to completion.
 
 ### `delivery_merge_quota_unsent`
 
