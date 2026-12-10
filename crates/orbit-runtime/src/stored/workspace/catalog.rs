@@ -87,8 +87,8 @@ pub trait WorkspaceCatalog: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Default `orbit doctor` workspace checks for one opened checkout, the
-    /// local `host_unhealthy` source. `None` means this catalog has no doctor
+    /// The `orbit doctor` workspace checks for one opened checkout that are
+    /// not marked slow, the local `host_unhealthy` source. `None` means this catalog has no doctor
     /// (an in-memory catalog), not that every check passed.
     fn attention_doctor_checks(
         &self,

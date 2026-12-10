@@ -1,0 +1,297 @@
+//! The hops of one `orbit.attention` fan-out: a thread per destination, each
+//! reading the destination's in-scope workspaces one candidate read at a time,
+//! all under one outer deadline.
+//!
+//! Each workspace's answer is reported the moment it lands, so a destination
+//! still reading at the deadline keeps what it already delivered: the caller
+//! gets those items beside the host's `host_unhealthy`, not the host alone.
+
+use orbit_common::{OrbitError, RemoteToolCode};
+use orbit_types::tool::ToolSessionContext;
+use orbit_types::workspace::WorkspaceStatus;
+use serde_json::{Value, json};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use super::attention_aggregate::{ATTENTION_TOOL, in_scope};
+use super::config::Destination;
+use super::host::{confirm_pinned_identity, tool_on_surface, unsupported_arguments};
+use super::probe::{DestinationProbe, DestinationSnapshot};
+
+/// Routing identity of a destination that did not answer, timed out, or
+/// answered under another `machine_id` than its pin.
+pub(super) const UNREACHABLE: &str = "unreachable_destination";
+
+/// Routing identity of a reachable destination whose binary lacks the tool.
+pub(super) const TOOL_MISSING: &str = "tool_not_on_this_host";
+
+/// A destination answered, but refused the read's input (including its scope).
+pub(super) const READ_REFUSED: &str = "attention_read_refused";
+
+/// Progress messages each hop may have in flight before the fan-out takes
+/// them, per destination. A full channel only makes a hop wait for the
+/// fan-out, which keeps receiving until the deadline and then drops it.
+const PROGRESS_PER_HOP: usize = 4;
+
+/// One destination's outcome.
+pub(super) enum HopOutcome {
+    /// The destination answered every candidate read, one body per read.
+    Answered {
+        snapshot: DestinationSnapshot,
+        bodies: Vec<Value>,
+    },
+    /// The destination lists none of the named workspaces.
+    OutOfScope { snapshot: DestinationSnapshot },
+    /// The destination could not be read whole; `cause` is its routing
+    /// identity. `delivered` holds the candidate reads it answered first.
+    Failed {
+        cause: &'static str,
+        message: String,
+        snapshot: Option<DestinationSnapshot>,
+        delivered: Vec<Value>,
+    },
+}
+
+/// What a hop reports, in order: its plan once discovery confirmed the
+/// destination, each candidate read as it lands, then its outcome.
+enum HopProgress {
+    Planned {
+        snapshot: DestinationSnapshot,
+        workspaces: Vec<String>,
+    },
+    Read(Value),
+    Done(HopOutcome),
+}
+
+/// What the fan-out holds for one hop when the deadline comes.
+#[derive(Default)]
+struct HopSlot {
+    planned: Option<(DestinationSnapshot, Vec<String>)>,
+    delivered: Vec<Value>,
+    done: Option<HopOutcome>,
+}
+
+impl HopSlot {
+    /// A hop still reading at the deadline: unreachable for this call, with
+    /// whatever it delivered and the workspaces it did not reach.
+    fn timed_out(self, budget: Duration) -> HopOutcome {
+        let mut message = format!(
+            "did not answer within the {}s attention fan-out budget",
+            budget.as_secs_f64()
+        );
+        let snapshot = self.planned.map(|(snapshot, workspaces)| {
+            if !workspaces.is_empty() {
+                // Reads run in plan order, so the unread ones are the tail.
+                let read = self.delivered.len().min(workspaces.len());
+                message.push_str(&format!(
+                    "; read {read} of {} workspaces, not {}",
+                    workspaces.len(),
+                    workspaces[read..].join(", ")
+                ));
+            }
+            snapshot
+        });
+        HopOutcome::Failed {
+            cause: UNREACHABLE,
+            message,
+            snapshot,
+            delivered: self.delivered,
+        }
+    }
+}
+
+/// Run every hop on its own thread and wait at most `budget` for all of
+/// them. A hop still running at the deadline is unreachable for this call
+/// but keeps the candidate reads it delivered; its thread finishes on its own
+/// transport timeouts and the rest of its answer is dropped, so one slow host
+/// never holds the others.
+pub(super) fn fan_out(
+    probe: Arc<dyn DestinationProbe>,
+    destinations: &[Destination],
+    hop: &Value,
+    selectors: &[String],
+    context: &ToolSessionContext,
+    budget: Duration,
+) -> Vec<HopOutcome> {
+    let deadline = Instant::now() + budget;
+    let (sender, receiver) =
+        mpsc::sync_channel(destinations.len().max(1).saturating_mul(PROGRESS_PER_HOP));
+    for (index, destination) in destinations.iter().enumerate() {
+        let hop_sender = sender.clone();
+        let probe = Arc::clone(&probe);
+        let destination = destination.clone();
+        let hop = hop.clone();
+        let selectors = selectors.to_vec();
+        let context = context.clone();
+        let spawned = std::thread::Builder::new()
+            .name("attention-hop".into())
+            .spawn(move || {
+                // The receiver is gone once the deadline passed; a send then
+                // fails at once instead of waiting.
+                let report = |progress| {
+                    let _ = hop_sender.send((index, progress));
+                };
+                let outcome = read_destination(
+                    probe.as_ref(),
+                    &destination,
+                    hop,
+                    &selectors,
+                    context,
+                    &report,
+                );
+                report(HopProgress::Done(outcome));
+            });
+        if let Err(error) = spawned {
+            let _ = sender.send((
+                index,
+                HopProgress::Done(HopOutcome::Failed {
+                    cause: UNREACHABLE,
+                    message: format!("could not start the read: {error}"),
+                    snapshot: None,
+                    delivered: Vec::new(),
+                }),
+            ));
+        }
+    }
+    drop(sender);
+    let mut slots = (0..destinations.len())
+        .map(|_| HopSlot::default())
+        .collect::<Vec<_>>();
+    let mut pending = destinations.len();
+    while pending > 0 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(remaining) {
+            Ok((
+                index,
+                HopProgress::Planned {
+                    snapshot,
+                    workspaces,
+                },
+            )) => {
+                slots[index].planned = Some((snapshot, workspaces));
+            }
+            Ok((index, HopProgress::Read(body))) => slots[index].delivered.push(body),
+            Ok((index, HopProgress::Done(outcome))) => {
+                if slots[index].done.is_none() {
+                    pending -= 1;
+                }
+                slots[index].done = Some(outcome);
+            }
+            Err(_) => break,
+        }
+    }
+    slots
+        .into_iter()
+        .map(|mut slot| match slot.done.take() {
+            Some(outcome) => outcome,
+            None => slot.timed_out(budget),
+        })
+        .collect()
+}
+
+/// One destination: identity against its pin, the workspaces it lists, the
+/// tool and the `candidate_read` argument on its live surface, then one
+/// candidate read per in-scope workspace, each reported as it lands.
+///
+/// With no workspace named, the scope is every active workspace the
+/// destination lists, the set its own `all` read covers; a destination that
+/// lists none gets one `all` read.
+fn read_destination(
+    probe: &dyn DestinationProbe,
+    destination: &Destination,
+    hop: Value,
+    selectors: &[String],
+    context: ToolSessionContext,
+    report: &dyn Fn(HopProgress),
+) -> HopOutcome {
+    let failed = |cause, error: &dyn std::fmt::Display, snapshot, delivered| HopOutcome::Failed {
+        cause,
+        message: error.to_string(),
+        snapshot,
+        delivered,
+    };
+    let mut session = match probe.open_worker_route(destination, &context) {
+        Ok(session) => session,
+        Err(error) => return failed(UNREACHABLE, &error, None, Vec::new()),
+    };
+    let snapshot = match session.snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(error) => return failed(UNREACHABLE, &error, None, Vec::new()),
+    };
+    if let Err(error) = confirm_pinned_identity(destination, &snapshot) {
+        return failed(UNREACHABLE, &error, None, Vec::new());
+    }
+    let workspaces = snapshot
+        .workspaces
+        .iter()
+        .filter(|workspace| in_scope(selectors, &snapshot.machine_id, workspace))
+        .filter(|workspace| !selectors.is_empty() || workspace.status == WorkspaceStatus::Active)
+        .map(|workspace| workspace.id.clone())
+        .collect::<Vec<_>>();
+    if !selectors.is_empty() && workspaces.is_empty() {
+        return HopOutcome::OutOfScope { snapshot };
+    }
+    match session.advertised_tools() {
+        Ok(tools) if tool_on_surface(&tools, ATTENTION_TOOL) => {}
+        Ok(_) => {
+            return failed(
+                TOOL_MISSING,
+                &format!(
+                    "'{ATTENTION_TOOL}' is not advertised on '{}'",
+                    destination.machine_id
+                ),
+                Some(snapshot),
+                Vec::new(),
+            );
+        }
+        Err(error) => return failed(UNREACHABLE, &error, Some(snapshot), Vec::new()),
+    }
+    // A destination whose schema predates the candidate read gets the public
+    // arguments; completeness then judges its body.
+    let mut hop = hop;
+    if !matches!(
+        unsupported_arguments(session.as_mut(), ATTENTION_TOOL, ["candidate_read"]),
+        Ok(unsupported) if unsupported.is_empty()
+    ) && let Some(object) = hop.as_object_mut()
+    {
+        object.remove("candidate_read");
+    }
+    report(HopProgress::Planned {
+        snapshot: snapshot.clone(),
+        workspaces: workspaces.clone(),
+    });
+    let scopes = if workspaces.is_empty() {
+        vec![("all", json!(true))]
+    } else {
+        workspaces
+            .iter()
+            .map(|id| ("workspace", json!([id])))
+            .collect()
+    };
+    let mut bodies = Vec::new();
+    for (key, scope) in scopes {
+        let mut call = hop.clone();
+        if let Some(object) = call.as_object_mut() {
+            object.insert(key.into(), scope);
+        }
+        match session.call_tool(ATTENTION_TOOL, call, context.clone()) {
+            Ok(body) => {
+                report(HopProgress::Read(body.clone()));
+                bodies.push(body);
+            }
+            Err(error @ OrbitError::ToolNotOnThisHost(_)) => {
+                return failed(TOOL_MISSING, &error, Some(snapshot), bodies);
+            }
+            Err(
+                error @ (OrbitError::InvalidInput(_)
+                | OrbitError::UnknownWorkspaceSelector(_)
+                | OrbitError::RemoteTool {
+                    code: RemoteToolCode::InvalidInput,
+                    ..
+                }),
+            ) => return failed(READ_REFUSED, &error, Some(snapshot), bodies),
+            Err(error) => return failed(UNREACHABLE, &error, Some(snapshot), bodies),
+        }
+    }
+    HopOutcome::Answered { snapshot, bodies }
+}

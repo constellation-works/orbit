@@ -73,10 +73,12 @@ receives `orbit.attention` **without** a workspace selector:
 
 1. Enumerates destinations: the implicit local one plus every host in `~/.orbit/hosts.toml`,
    narrowed by `--host`.
-2. Issues one [candidate read](#candidate-read) per destination, in parallel. The hop carries
-   `all: true` (or the resolved per-host `workspace` list when `--workspace` named workspaces;
-   names and ids are resolved against the live federated workspace list, never guessed) and
-   the item filters. It carries neither `since` nor `limit`. Destinations are stateless and
+2. Reads each destination in parallel, one [candidate read](#candidate-read) per in-scope
+   workspace the destination's snapshot lists, in turn: the active ones when no
+   `--workspace` was named, else the resolved per-host `workspace` list (names and ids are
+   resolved against the live federated workspace list, never guessed). Each read carries
+   that one workspace and the item filters. A destination that lists no workspace gets one
+   read with `all: true`. It carries neither `since` nor `limit`. Destinations are stateless and
    unaware of the outer cursor.
 3. Keeps a destination's items as its candidate set only when the [completeness](#completeness)
    rule says so. Merges those items, attaches `selector` to each item's `workspace` from the
@@ -244,7 +246,11 @@ do not return the other 50. The degraded entry is the record of the cut.
 
 Each destination gets the federated probe budget for connect, handshake and discovery and the
 call budget for the routed read, both bounded by a fixed 20 seconds as an outer deadline for the whole fan-out. A destination still running at the deadline is
-treated as unreachable for this call. One slow host never delays the others past the deadline.
+treated as unreachable for this call, but the workspace reads it finished before the deadline
+are kept and merged like any answer. Its `host_unhealthy` item and `degraded` entry then name
+how many of its workspaces were read and which were not. One slow host never delays the
+others past the deadline. Raising the deadline is not the remedy for a slow destination: its
+candidate read must stay cheap (see [Local host health](#local-host-health)).
 
 ## Unreachable hosts are items
 
@@ -289,9 +295,12 @@ the accepting host's, as `orbit host list` reports skew, is still read. The aggr
 ### Local host health
 
 Each destination reports its own health as part of its candidate read, once per in-scope
-workspace checkout: one `host_unhealthy` item when any default `orbit doctor` workspace check
+workspace checkout: one `host_unhealthy` item when any doctor workspace check the read runs
 fails or warns, with `detail.cause = doctor` and the failing checks in `detail.checks` (errors
-first, at most 32). Those checks include the follower's latest pull drain, so an owner refusing
+first, at most 32). The read runs every default `orbit doctor` workspace check except those the
+doctor marks slow, whose cost grows with the host's history (the search index, task relations,
+routine freshness, store retention, worktree reclaim and task bundles). Those stay with `orbit
+doctor`, so a poll costs the same on a long-lived host as on a new one. Those checks include the follower's latest pull drain, so an owner refusing
 its `orbit.drain.probe` on protocol skew appears here. Severity is `critical` only when the
 answering host owns the workspace and a check errors; a result with warnings alone is `high`, as
 is any non-owner result. `since` is `null` because the doctor records no onset, and the

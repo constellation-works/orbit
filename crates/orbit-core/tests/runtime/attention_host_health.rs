@@ -1,0 +1,242 @@
+//! The attention read's host health runs the doctor's workspace probes
+//! except the slow ones. A probe whose reads grow with the host's history,
+//! such as the store-retention payload scan of every workspace partition,
+//! stays in `orbit doctor`: on a long-lived host it alone outran the
+//! federated fan-out budget.
+
+use orbit_common::{Env, OrbitError};
+use orbit_core::app::doctor::{
+    BrowserKit, Host, OrphanTaskStoreRemoval, TaskStorePartitions, WorkspaceDoctorResult,
+    WorkspaceDoctorStatus, attention_workspace_doctor, doctor_report_probes,
+};
+use orbit_core::app::routine::RoutineStatusReport;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::workspace::catalog::{
+    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+};
+use orbit_exec::browser_kit::KitLayout;
+use orbit_types::identity::CrewEnvVar;
+use orbit_types::tool::{AttentionHealthCheck, McpCapability, ToolSessionContext};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const CONFIG: &str =
+    "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
+
+/// The doctor's host reads, none of which a workspace probe in this fixture
+/// needs to answer for real.
+struct NoHost;
+
+impl Host for NoHost {
+    fn hosts_row(&self, _global_root: &Path, _owner: Option<&str>) -> WorkspaceDoctorResult {
+        WorkspaceDoctorResult {
+            check_name: "hosts".into(),
+            status: WorkspaceDoctorStatus::Skipped,
+            message: "no registered hosts".into(),
+            remediation: None,
+            duration_ms: 0,
+        }
+    }
+
+    fn registered_mcp_clients(
+        &self,
+        _repo_root: &Path,
+        _workspace_id: Option<&str>,
+        _home_dir: Option<&Path>,
+        _env: &Env,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn routine_statuses(&self, _global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
+        Err(OrbitError::Execution("no routines in this fixture".into()))
+    }
+
+    fn crew_source_environment_warnings(
+        &self,
+        _global_root: &Path,
+        _crews: &[(String, Vec<CrewEnvVar>)],
+        _env: &Env,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn browser_kit(&self, _layout: &KitLayout, _env: &Env) -> BrowserKit {
+        unreachable!("no workspace probe reads the browser kit")
+    }
+
+    fn find_in_path(&self, _program: &str, _path: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn task_store_partitions(
+        &self,
+        _global_root: &Path,
+    ) -> Result<Option<TaskStorePartitions>, OrbitError> {
+        Ok(None)
+    }
+
+    fn remove_unclaimed_task_stores(
+        &self,
+        _global_root: &Path,
+    ) -> Result<OrphanTaskStoreRemoval, OrbitError> {
+        unreachable!("a read removes nothing")
+    }
+}
+
+/// One registered workspace whose host health is the attention doctor read,
+/// as the registry catalog serves it.
+struct DoctoredWorkspace {
+    target: FederatedWorkspaceTarget,
+    runtime: OrbitRuntime,
+    doctor_reads: AtomicUsize,
+}
+
+impl WorkspaceCatalog for DoctoredWorkspace {
+    fn attention_doctor_checks(
+        &self,
+        runtime: &orbit_runtime::RuntimeKernel,
+    ) -> Result<Option<Vec<AttentionHealthCheck>>, OrbitError> {
+        self.doctor_reads.fetch_add(1, Ordering::Relaxed);
+        let rows = attention_workspace_doctor(
+            runtime,
+            &Env::from_vars(Vec::<(String, String)>::new()),
+            &NoHost,
+        )?;
+        Ok(Some(
+            rows.into_iter()
+                .filter(|row| {
+                    matches!(
+                        row.status,
+                        WorkspaceDoctorStatus::Error | WorkspaceDoctorStatus::Warning
+                    )
+                })
+                .map(|row| AttentionHealthCheck {
+                    check: row.check_name,
+                    status: "warning".into(),
+                    message: row.message,
+                    remediation: row.remediation,
+                })
+                .collect(),
+        ))
+    }
+
+    fn resolve_scope(
+        &self,
+        _scope: &WorkspaceScope,
+    ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
+        Ok(vec![self.target.clone()])
+    }
+
+    fn open(
+        &self,
+        _target: &FederatedWorkspaceTarget,
+    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+        Ok(orbit_core::runtime::into_kernel(self.runtime.clone()))
+    }
+}
+
+/// Job runs filed under `count` other workspace partitions of the host
+/// store, as a long-lived host accumulates them.
+fn seed_partitions(runtime: &OrbitRuntime, from: usize, count: usize) {
+    let db = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let at = "2026-01-01T00:00:00+00:00";
+    for index in from..from + count {
+        db.execute(
+            "INSERT INTO job_runs(run_id, workspace_id, job_id, attempt, state, scheduled_at,
+                 started_at, finished_at, created_at)
+             VALUES (?1, ?2, 'task_pr_pipeline', 1, 'success', ?3, ?3, ?3, ?3)",
+            rusqlite::params![format!("jrun-old-{index}"), format!("ws_old_{index}"), at],
+        )
+        .unwrap();
+    }
+}
+
+/// Payload scans one store-retention probe makes, the probe `orbit doctor`
+/// runs and the attention read leaves out.
+fn store_retention_scans(runtime: &OrbitRuntime) -> u64 {
+    let probe = doctor_report_probes()
+        .find(|probe| probe.name == "store-retention")
+        .expect("the doctor reports store retention");
+    let before = orbit_core::test_support::retention_payload_scans();
+    let env = Env::from_vars(Vec::<(String, String)>::new());
+    let rows = probe.run(runtime, &env, false, &NoHost);
+    assert_eq!(rows.len(), 1, "{}", rows[0].message);
+    orbit_core::test_support::retention_payload_scans() - before
+}
+
+fn attention_host_health(runtime: &OrbitRuntime) -> (Value, u64) {
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let before = orbit_core::test_support::retention_payload_scans();
+    let response =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            runtime,
+            "orbit.attention",
+            json!({"kind": "host_unhealthy", "all": true}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            session,
+        )
+        .map(|outcome| outcome.value)
+        .unwrap_or_else(|error| panic!("attention call failed: {error}"));
+    (
+        response,
+        orbit_core::test_support::retention_payload_scans() - before,
+    )
+}
+
+#[test]
+fn attention_host_health_scans_no_store_history_however_many_partitions() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let orbit = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+    let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
+    let catalog = Arc::new(DoctoredWorkspace {
+        target: FederatedWorkspaceTarget {
+            workspace_id: home.workspace_id().unwrap(),
+            name: home.workspace_label(),
+            repo_root: root.path().join("repo"),
+        },
+        runtime: home.clone(),
+        doctor_reads: AtomicUsize::new(0),
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog.clone());
+
+    seed_partitions(&runtime, 0, 2);
+    let doctor_few = store_retention_scans(&runtime);
+    let (few, attention_few) = attention_host_health(&runtime);
+    seed_partitions(&runtime, 2, 6);
+    let doctor_many = store_retention_scans(&runtime);
+    let (many, attention_many) = attention_host_health(&runtime);
+
+    assert!(
+        doctor_many >= doctor_few + 6,
+        "the doctor's store-retention scan grows with the partitions: {doctor_few} then \
+         {doctor_many}"
+    );
+    assert_eq!(
+        catalog.doctor_reads.load(Ordering::Relaxed),
+        2,
+        "each attention read ran the doctor's workspace checks once"
+    );
+    for response in [&few, &many] {
+        assert!(
+            response["degraded"].as_array().unwrap().is_empty(),
+            "host health was read: {response}"
+        );
+    }
+    assert_eq!(
+        (attention_few, attention_many),
+        (0, 0),
+        "the attention read's host health makes no store-history scan"
+    );
+}

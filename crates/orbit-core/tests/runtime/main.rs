@@ -57,6 +57,7 @@ mod admission_forecast;
 mod admitted_crew_write_back;
 mod agent_sandbox_mask;
 mod artifact_tools;
+mod attention_host_health;
 mod attention_observation;
 mod attention_provider;
 mod attention_wait;

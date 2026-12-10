@@ -1,4 +1,5 @@
-//! Local `host_unhealthy`: the default `orbit doctor` workspace checks.
+//! Local `host_unhealthy`: the default `orbit doctor` workspace checks, less
+//! the slow ones whose cost grows with the host's history.
 //!
 //! The doctor's workspace checks include the follower's latest pull drain, so
 //! an owner refusing this host's `orbit.drain.probe` on protocol skew is one

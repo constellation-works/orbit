@@ -107,6 +107,12 @@ pub mod test_support {
         crate::repository::job_run::job_run_rows_hydrated()
     }
 
+    /// Retention payload-measuring queries (size sums over a partition or
+    /// the host store, page accounting by object) on this thread.
+    pub fn retention_payload_scans() -> u64 {
+        crate::repository::retention::RETENTION_PAYLOAD_SCANS.with(std::cell::Cell::get)
+    }
+
     /// Arm the next JSONL append targeting `path` to fail right after
     /// `repair_jsonl_tail`, optionally writing `partial_bytes` of the
     /// uncommitted replacement row first.

@@ -192,6 +192,9 @@ pub mod test_support {
     pub use orbit_store::test_support::lightweight_bundle_reads;
     /// Listing-path task-bundle reads on this thread.
     pub use orbit_store::test_support::listing_bundle_reads;
+    /// Retention payload-measuring queries (size sums over a partition or the
+    /// host store, page accounting by object) on this thread.
+    pub use orbit_store::test_support::retention_payload_scans;
     /// Treat every pending landing repair's owner fallback window as passed
     /// on this thread, for tests of the owner drain taking a repair.
     pub use orbit_store::test_support::with_repair_owner_fallback_elapsed;
