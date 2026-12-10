@@ -34,7 +34,7 @@ attempt](#start-a-new-attempt) says how for a task in `review`. Among delivery
 holds, generic `orbit job resume` admits `operator_stopped`,
 `delivery_forge_observation_unavailable`,
 `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-`delivery_base_chase_exhausted`, and a local `review_budget_exhausted` (after
+`base_chase_exhausted`, and a local `review_budget_exhausted` (after
 an operator review reset).
 
 When a held or review PR's red checks come from a base failure the base has
@@ -85,7 +85,7 @@ A task in `review` cannot be shipped again as it is. Checked against the code:
 - For held runs, `orbit job resume` admits `operator_stopped`,
   `delivery_forge_observation_unavailable`,
   `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
-  `delivery_base_chase_exhausted`, and local `review_budget_exhausted` (after an
+  `base_chase_exhausted`, and local `review_budget_exhausted` (after an
   operator review reset).
 
 **Re-ship** a `review` task:
