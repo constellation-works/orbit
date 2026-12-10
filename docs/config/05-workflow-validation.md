@@ -245,7 +245,7 @@ If the candidate still shows network-inconclusive output after those retries and
 
 A fail-closed delivery decision ends the run `held` with a typed diagnostic code.
 
-An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [PR auto-fix repairs](07-crew-recovery.md#pr-auto-fix-repairs)):
+An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held on `delivery_evidence_stale`, `delivery_requirements_unsatisfied`, `delivery_base_checks_pending`, `delivery_completion_budget_expired`, `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` or, once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms zero required status checks on the base branch, `delivery_check_runs_absent` back to its completion step, within a backoff and ceiling (see [held deliveries a fresh read can clear](07-crew-recovery.md#held-deliveries-a-fresh-read-can-clear)):
 
 | Code | Decision |
 | --- | --- |

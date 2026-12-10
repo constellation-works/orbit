@@ -1570,7 +1570,7 @@ final-recovery and task-pilot crews are not subject to it.
 - **Failure holds.** Purpose and complexity-pool activity draws, final recovery included,
   also skip crews under a host provider failure hold for unavailability or capacity.
   That hold alone can withhold the task-pilot routine; see
-  [Routines](07-crew-recovery.md#provider-failure-holds).
+  [When the task-pilot routine waits for a provider](07-crew-recovery.md#when-the-task-pilot-routine-waits-for-a-provider).
 
 #### Limits on pull drains
 
@@ -1669,7 +1669,7 @@ recent failures and 200 recent successes. Each item has these fields:
   For a crew account, it names the variables its `env` passes.
 
 Crew attribution uses the same recorded draws and verifier partitions as the routine's
-[provider failure hold](07-crew-recovery.md#provider-failure-holds). So a successful
+[provider failure hold](07-crew-recovery.md#which-crew-a-pipelines-failure-counts-against). So a successful
 pilot or recovery on another provider cannot clear the card. A failure or success outside
 the 7-day window is not part of the projection.
 
