@@ -2,7 +2,8 @@
 //! same name list as the array, so the two cannot drift (ORB-24585).
 
 use orbit_types::task::{
-    TASK_SHOW_PROJECTION_FIELDS, TASK_SHOW_PROJECTION_FIELDS_CSV, unknown_task_show_field_message,
+    ExternalRef, TASK_SHOW_PROJECTION_FIELDS, TASK_SHOW_PROJECTION_FIELDS_CSV,
+    ordered_external_refs_for_show, unknown_task_show_field_message,
 };
 
 #[test]
@@ -88,7 +89,7 @@ fn pull_request_selectors_name_external_refs_as_their_source() {
         assert_eq!(
             unknown_task_show_field_message(selector),
             format!(
-                "unknown field selector `{selector}`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `{selector}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first)."
+                "unknown field selector `{selector}`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `{selector}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded)."
             ),
             "the `{selector}` refusal must direct callers to the PR reference"
         );
@@ -97,6 +98,56 @@ fn pull_request_selectors_name_external_refs_as_their_source() {
             "`{selector}` must stay outside the projection vocabulary"
         );
     }
+}
+
+#[test]
+fn pull_request_hint_qualifies_number_only_refs() {
+    for selector in ["pr_url", "pr_number", "pr"] {
+        let message = unknown_task_show_field_message(selector);
+        assert!(
+            message.contains("its `id` is the number"),
+            "the `{selector}` hint must say where the PR number lives: {message}"
+        );
+        assert!(
+            message.contains("its `url` is present only when recorded"),
+            "the `{selector}` hint must say when the URL is available: {message}"
+        );
+    }
+}
+
+#[test]
+fn mixed_github_pr_refs_keep_latest_first_and_recorded_url() {
+    let stored = vec![
+        ExternalRef::github_pr_with_url("42", Some("https://github.com/o/r/pull/42"))
+            .expect("older PR ref with URL"),
+        ExternalRef::github_pr("43").expect("latest PR ref without URL"),
+        ExternalRef::try_new("jira".to_string(), "ENG-1".to_string(), None).expect("non-PR ref"),
+    ];
+    let ordered = ordered_external_refs_for_show(&stored);
+    assert_eq!(
+        ordered
+            .iter()
+            .map(|reference| reference.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["43", "42", "ENG-1"],
+        "the latest recorded `github-pr` stays first and non-PR refs follow"
+    );
+    assert_eq!(
+        ordered[0].url, None,
+        "a number-only `github-pr` ref carries no URL"
+    );
+    assert_eq!(
+        ordered[1].url.as_deref(),
+        Some("https://github.com/o/r/pull/42"),
+        "the recorded URL survives the show ordering"
+    );
+    let serialized = serde_json::to_value(&ordered).expect("refs serialize");
+    assert_eq!(serialized[0]["id"], "43");
+    assert!(
+        serialized[0].get("url").is_none(),
+        "a number-only ref serializes without `url`: {serialized}"
+    );
+    assert_eq!(serialized[1]["url"], "https://github.com/o/r/pull/42");
 }
 
 #[test]
