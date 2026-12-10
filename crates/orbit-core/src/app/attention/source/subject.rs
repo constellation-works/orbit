@@ -379,6 +379,89 @@ pub(super) fn derive_subject_kind(
                     state,
                     false,
                 )
+            } else if let Some(held) =
+                crate::app::resident::ShortfallHolds(runtime).assess(task, history)
+            {
+                match held {
+                    Ok(held) => {
+                        let since = held.held_at.unwrap_or(task.updated_at);
+                        let landed = held.landed_commit.is_some();
+                        let settleable = held.partial_only && landed && !held.excluded;
+                        let summary = if settleable {
+                            "Accept the partial shortfall or follow it up"
+                        } else {
+                            "Inspect the unmet criteria hold and approve or return to work"
+                        };
+                        let next = AttentionNext {
+                            summary: summary.into(),
+                            tool: Some("orbit.task.update".into()),
+                            input: Some(json!({
+                                "id": task.id,
+                                "workspace": subject.workspace.id,
+                                "status": "done",
+                            })),
+                            command: format!(
+                                "orbit --workspace '{}' task update {} --approve",
+                                subject.workspace.id, task.id
+                            ),
+                            needs: vec![],
+                            also: vec![subject.show_next()],
+                        };
+                        let criteria_ids: Vec<usize> =
+                            held.criteria.iter().map(|c| c.criterion).collect();
+                        let criteria_state: Vec<(&str, usize)> = held
+                            .criteria
+                            .iter()
+                            .map(|c| (c.status.as_str(), c.criterion))
+                            .collect();
+                        let reason = format!(
+                            "held for review: the implementer of run {} handed off {}",
+                            held.report_run_id, held.summary
+                        );
+                        let detail = json!({
+                            "waiting_on": "unmet_criteria_held",
+                            "run_id": held.report_run_id,
+                            "partial_only": held.partial_only,
+                            "landed": landed,
+                            "excluded": held.excluded,
+                            "criteria": criteria_ids,
+                        });
+                        let state = json!({
+                            "waiting_on": "unmet_criteria_held",
+                            "run_id": held.report_run_id,
+                            "partial_only": held.partial_only,
+                            "landed": landed,
+                            "excluded": held.excluded,
+                            "criteria": criteria_state,
+                        });
+                        (
+                            subject.item(kind, since, &reason, detail, next),
+                            state,
+                            false,
+                        )
+                    }
+                    Err(err) => {
+                        let reason = format!("held for review: {err}");
+                        let detail = json!({
+                            "waiting_on": "unmet_criteria_held",
+                            "partial_only": false,
+                            "landed": false,
+                            "excluded": false,
+                        });
+                        let state = detail.clone();
+                        (
+                            subject.item(
+                                kind,
+                                task.updated_at,
+                                &reason,
+                                detail,
+                                subject.show_next(),
+                            ),
+                            state,
+                            false,
+                        )
+                    }
+                }
             } else {
                 let Some(artifact) =
                     task::get_task_artifact(runtime.stored(), &task.id, REVIEW_GATE_ARTIFACT)?

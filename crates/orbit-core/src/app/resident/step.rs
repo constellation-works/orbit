@@ -562,7 +562,7 @@ pub fn record_resident_cycle_event_for_run(
 /// stamped (`append_system_resident_checkpoint` takes both from one `now`).
 /// Every stored format of that record carries it, and a checkpoint admitted
 /// through the live-cycle write path takes its comment time from the write.
-fn synthesized_cycles(
+pub(super) fn synthesized_cycles(
     task_id: &str,
     comments: &[TaskComment],
 ) -> std::collections::BTreeSet<String> {
@@ -731,6 +731,12 @@ fn resident_brief(
     let warns = super::standing_warn::StandingWarns(rt);
     let standing_warns = warns.brief_entries(&observed, in_scope_notices)?;
     let open_warns = warns.open_entries(task_id, in_scope_notices)?;
+    let shortfall_holds = super::shortfall::ShortfallHolds(rt).brief_entries(
+        task_id,
+        grant,
+        &observed,
+        in_scope_notices,
+    )?;
     let mut brief = json!({
         "task_id": task_id,
         "cycle_count": 1,
@@ -766,6 +772,7 @@ fn resident_brief(
         "notices_omitted": quoted_notices.omitted,
         "standing_warns": standing_warns,
         "open_warns": open_warns,
+        "shortfall_holds": shortfall_holds,
         "recovery_of": grant.recovery_of,
         "recovered_actions": recovered,
     });

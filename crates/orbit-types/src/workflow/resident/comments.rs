@@ -14,6 +14,10 @@ pub const RESIDENT_COMMENT_MAX_BYTES: usize = 64 * 1024;
 /// Maximum cycle-delta notes on newly written checkpoints.
 pub const RESIDENT_CHECKPOINT_NOTES_MAX_CHARS: usize = 600;
 
+/// Action kind recording a cycle's deferral of an eligible partial-criteria
+/// hold (`unmet_criteria_held`) that its `accept_shortfall` right could settle.
+pub const SHORTFALL_DEFERRAL_ACTION_KIND: &str = "shortfall-deferral";
+
 /// The outcome core writes for a heartbeat skip; agents may not submit it.
 const HEARTBEAT_SKIP_OUTCOME: &str = "unchanged";
 
@@ -363,6 +367,7 @@ impl ResidentCheckpoint {
             .as_ref()
             .map(|cycle| format!("resident:{}:{cycle}:", self.mandate));
         let mut keys = BTreeSet::new();
+        let mut deferred_tasks = BTreeSet::new();
         for action in &self.actions {
             let index = action
                 .key
@@ -385,6 +390,22 @@ impl ResidentCheckpoint {
                 &["ok", "refused", "failed", "already_done"],
                 "actions.result",
             )?;
+            if action.kind == SHORTFALL_DEFERRAL_ACTION_KIND {
+                task_id(&action.subject, "actions.subject")?;
+                let reason = action.reference.as_deref().unwrap_or_default();
+                nonempty(reason, "actions.ref")?;
+                if reason.chars().count() > RESIDENT_CHECKPOINT_NOTES_MAX_CHARS {
+                    return Err(invalid(format!(
+                        "`actions.ref` for `{SHORTFALL_DEFERRAL_ACTION_KIND}` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters"
+                    )));
+                }
+                if !deferred_tasks.insert(&action.subject) {
+                    return Err(invalid(format!(
+                        "`{SHORTFALL_DEFERRAL_ACTION_KIND}` must name task `{}` at most once",
+                        action.subject
+                    )));
+                }
+            }
         }
         let mut ids = BTreeSet::new();
         for decision in &self.decisions {

@@ -110,6 +110,7 @@ pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, reside
 pub(crate) use reader::ConsensusReader;
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
 pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
+pub(crate) use shortfall::ShortfallHolds;
 pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};

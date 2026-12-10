@@ -1028,3 +1028,73 @@ fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
             .is_empty()
     );
 }
+
+#[test]
+fn would_wake_qualifies_eligible_partial_shortfall_holds_only_for_accept_shortfall() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::would_wake::would_wake_qualifies_eligible_partial_shortfall_holds_only_for_accept_shortfall",
+    ) {
+        return;
+    }
+    use orbit_types::workflow::{UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT};
+
+    let fx = fixture();
+    let watched = fx.task("Watched baseline");
+    let shortfall_mandate = fx.mandate(&watched);
+    fx.grant(&shortfall_mandate, &["accept_shortfall"]);
+    let merge_mandate = fx.mandate(&watched);
+    fx.grant(&merge_mandate, &["merge"]);
+
+    let now = Utc::now();
+    fx.complete_cycle_at(&shortfall_mandate, "shortfall-cycle-1", now);
+    fx.complete_cycle_at(&merge_mandate, "merge-cycle-1", now);
+
+    // Seed a landed partial-criteria hold, plus an unlanded one (ineligible).
+    let seed_hold = |title: &str, status_kind: &str, landed: bool| -> String {
+        let id = fx.add_task(TaskAddParams {
+            title: title.into(),
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        });
+        let report = json!({
+            "run_id": "jrun-held-1",
+            "criteria": [{"criterion": 1, "status": status_kind, "reason": "Manual QA skipped"}],
+        });
+        fx.append_history(&id, UNMET_CRITERIA_REPORTED_EVENT, report.to_string());
+        fx.append_history(&id, UNMET_CRITERIA_HELD_EVENT, "held for review".into());
+        if landed {
+            let landing = json!({
+                "delivery": {
+                    "merge_commit": "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                    "base_ref": "main"
+                }
+            });
+            fx.append_history(&id, "landing_completed", landing.to_string());
+        }
+        id
+    };
+
+    let eligible = seed_hold("Landed partial hold", "partial", true);
+    let _unlanded = seed_hold("Unlanded partial hold", "partial", false);
+    let _unmet = seed_hold("Landed unmet hold", "unmet", true);
+
+    let tick = now + Duration::minutes(15);
+    evaluate_routine(&fx.automation_runtime(), &routine(), false, tick).unwrap();
+
+    // `accept_shortfall` qualifies only the landed partial hold.
+    let shortfall_shown = resident::show_resident_mandate(&fx.runtime, &shortfall_mandate).unwrap();
+    assert_eq!(
+        shortfall_shown["would_wake"]["count"], 1,
+        "{shortfall_shown}"
+    );
+    let items = shortfall_shown["would_wake"]["recent"][0]["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(items.len(), 1, "{shortfall_shown}");
+    assert_eq!(items[0]["kind"], "review_waiting", "{shortfall_shown}");
+    assert_eq!(items[0]["refs"]["task_id"], eligible, "{shortfall_shown}");
+
+    // `merge` without `accept_shortfall` does not qualify unmet-criteria holds.
+    let merge_shown = resident::show_resident_mandate(&fx.runtime, &merge_mandate).unwrap();
+    assert_eq!(merge_shown["would_wake"]["count"], 0, "{merge_shown}");
+}

@@ -58,7 +58,8 @@ pub(in crate::app::attention) fn finalize_attention_item(
         AttentionKind::Blocked => S::High,
         AttentionKind::ReviewWaiting
             if item.detail["waiting_on"] == "approval"
-                || item.detail["waiting_on"] == "completion_hold" =>
+                || item.detail["waiting_on"] == "completion_hold"
+                || item.detail["waiting_on"] == "unmet_criteria_held" =>
         {
             S::Low
         }

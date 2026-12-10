@@ -48,8 +48,8 @@ pub(crate) use close::TaskPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use close::run_notice_closure_tick;
 pub(crate) use limit::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
-pub(crate) use post::post_resident_control_line;
 pub use post::{NoticePostRawFields, NoticePostRequest, NoticePostResult};
+pub(crate) use post::{ResidentNoticeClient, post_resident_control_line};
 pub(crate) use read::{
     list_notices, notice_linked_task, resident_status_line, resident_status_lines,
 };

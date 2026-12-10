@@ -166,6 +166,46 @@ impl NoticePoster {
     }
 }
 
+/// Resolves mandate-scoped notice posters using a borrowed `OrbitRuntime`.
+pub(super) struct MandateNoticePoster<'a>(pub(super) &'a OrbitRuntime);
+
+impl MandateNoticePoster<'_> {
+    pub(super) fn shortfall_warn_poster(
+        &self,
+        task_id: &str,
+        run_id: &str,
+    ) -> Result<NoticePoster, OrbitError> {
+        self.mandate_poster(task_id, Some(run_id.to_string()), false)
+    }
+
+    fn mandate_poster(
+        &self,
+        task_id: &str,
+        run_id: Option<String>,
+        lasting: bool,
+    ) -> Result<NoticePoster, OrbitError> {
+        let task = task::get_task(self.0.stored(), task_id)?;
+        let resident = if lasting {
+            ResidentNoticePoster {
+                status_line_ttl: Duration::hours(i64::from(
+                    limits::RESIDENT_CONTROL_LINE_EXPIRY_HOURS,
+                )),
+            }
+        } else {
+            resident_notice_poster(self.0, task_id)
+        };
+        Ok(NoticePoster {
+            class: AuthorClass::Agent,
+            crew: task.crew.clone(),
+            model: None,
+            task_id: Some(task.id.to_string()),
+            run_id,
+            machine_id: self.0.automation_machine_identity().map(ToOwned::to_owned),
+            resident: Some(resident),
+        })
+    }
+}
+
 /// The mandate a resident cycle run serves: the single task id the
 /// scheduler put in its input. Only a `resident_cycle_pipeline` run has one.
 pub(crate) fn resident_cycle_mandate_of_run(
@@ -223,23 +263,7 @@ pub(super) fn resident_control_line_poster(
     task_id: &str,
     lasting: bool,
 ) -> Result<NoticePoster, OrbitError> {
-    let task = task::get_task(rt.stored(), task_id)?;
-    let resident = if lasting {
-        ResidentNoticePoster {
-            status_line_ttl: Duration::hours(i64::from(limits::RESIDENT_CONTROL_LINE_EXPIRY_HOURS)),
-        }
-    } else {
-        resident_notice_poster(rt, task_id)
-    };
-    Ok(NoticePoster {
-        class: AuthorClass::Agent,
-        crew: task.crew.clone(),
-        model: None,
-        task_id: Some(task.id.to_string()),
-        run_id: None,
-        machine_id: rt.automation_machine_identity().map(ToOwned::to_owned),
-        resident: Some(resident),
-    })
+    MandateNoticePoster(rt).mandate_poster(task_id, None, lasting)
 }
 
 /// Resolve the poster class of `caller`: operator capability first, then

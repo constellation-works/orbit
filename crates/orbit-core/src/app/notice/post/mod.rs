@@ -7,6 +7,6 @@ mod posting;
 mod request;
 mod transaction;
 
-pub(crate) use posting::post_resident_control_line;
 pub use posting::{NoticePostResult, post_notice};
+pub(crate) use posting::{ResidentNoticeClient, post_resident_control_line};
 pub use request::{NoticePostRawFields, NoticePostRequest};

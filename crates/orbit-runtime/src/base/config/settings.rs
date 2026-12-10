@@ -70,6 +70,7 @@ pub(crate) struct DeliveryRuntimeSettings {
     pub(crate) decision_channel_enabled: bool,
     /// `None` is `off`: a standing-notice routine observes nothing.
     pub(crate) decision_channel_notice_after: Option<u64>,
+    pub(crate) resident_shortfall_deferral_warn_cycles: u32,
     pub(crate) experiments: orbit_config::ExperimentSettings,
 }
 
@@ -213,6 +214,8 @@ pub struct OrbitRuntimeSettings {
     decision_channel_enabled: bool,
     /// `[decision_channel] notice_after` in seconds. `None` is `off`.
     decision_channel_notice_after: Option<u64>,
+    /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
+    resident_shortfall_deferral_warn_cycles: u32,
     /// The fixed lease policy (path leases disabled) [ORB-22808]: whether
     /// path leases are accepted and the per-class guards a request is held to.
     lease_policy: crate::base::config::lease_policy::LeasePolicy,
@@ -288,6 +291,8 @@ impl OrbitRuntimeSettings {
             regression_layers: workflow.regression_layers,
             decision_channel_enabled: delivery.decision_channel_enabled,
             decision_channel_notice_after: delivery.decision_channel_notice_after,
+            resident_shortfall_deferral_warn_cycles: delivery
+                .resident_shortfall_deferral_warn_cycles,
             lease_policy: path_policy.lease_policy,
             experiments: delivery.experiments,
             machine_labels: host.machine_labels,
@@ -333,6 +338,11 @@ impl OrbitRuntimeSettings {
     /// Seconds a warn notice stands before it is observed, or `None` for `off`.
     pub(crate) fn decision_channel_notice_after(&self) -> Option<u64> {
         self.decision_channel_notice_after
+    }
+
+    /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
+    pub fn resident_shortfall_deferral_warn_cycles(&self) -> u32 {
+        self.resident_shortfall_deferral_warn_cycles
     }
 
     pub(crate) fn consensus(&self) -> &orbit_config::ConsensusSettings {

@@ -7,8 +7,8 @@
 use orbit_core::app::task;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
-    SHORTFALL_ACCEPTED_EVENT, ShortfallAcceptedNote, UNMET_CRITERIA_HELD_EVENT,
-    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    SHORTFALL_ACCEPTED_EVENT, SHORTFALL_DEFERRAL_ACTION_KIND, ShortfallAcceptedNote,
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
 };
 
 use super::landing::{
@@ -332,4 +332,327 @@ fn the_grant_recognises_accept_shortfall_and_still_refuses_an_unknown_right() {
         "{error}"
     );
     assert!(error.contains("accept_shortfall"), "{error}");
+}
+
+fn try_checkpoint(
+    fx: &Fixture,
+    brief: &Value,
+    run: &str,
+    actions: Vec<Value>,
+) -> Result<Value, String> {
+    let mandate = brief["task_id"].as_str().unwrap();
+    let record = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": mandate,
+        "cycle": brief["cycle"],
+        "run_id": run,
+        "crew": "sol",
+        "recovery_of": brief["recovery_of"],
+        "wake": brief["wake"],
+        "authority": {
+            "rights": brief["authority"]["rights"],
+            "observe_only": brief["authority"]["observe_only"],
+            "narrowed_by": brief["authority"]["narrowed_by"],
+        },
+        "actions": actions,
+        "decisions": [],
+        "requests": [],
+        "notes": "Deferred partial hold for review.",
+        "next_wake": {"reason": "heartbeat", "not_before": Utc::now() + Duration::hours(2)},
+        "continuity": "rebuilt",
+        "outcome": "progress",
+        "probe": false
+    });
+    resident::append_resident_checkpoint(&fx.runtime, mandate, record, Some("codex".into()), None)
+        .map_err(|error| error.to_string())
+}
+
+fn run_deferral_cycle(
+    fx: &Fixture,
+    mandate: &str,
+    index: i64,
+    extra_actions: Vec<(&str, &str, &str)>,
+) -> Value {
+    fx.update_task(
+        mandate,
+        TaskUpdateParams {
+            comment: Some(format!("Operator wake {index}.")),
+            ..Default::default()
+        },
+    );
+    let run = fx.cycle_run(mandate, &format!("shortfall-defer-{index}"));
+    let brief = fx.begin_cycle(&run, Utc::now() + Duration::hours(3 * index));
+    let prefix = brief["action_key_prefix"].as_str().unwrap().to_string();
+    let actions: Vec<Value> = extra_actions
+        .into_iter()
+        .enumerate()
+        .map(|(position, (kind, subject, reference))| {
+            json!({
+                "key": format!("{prefix}{}", position + 1),
+                "kind": kind,
+                "subject": subject,
+                "result": "ok",
+                "ref": reference,
+            })
+        })
+        .collect();
+    try_checkpoint(fx, &brief, &run, actions).unwrap();
+    fx.finish_cycle(&run);
+    brief
+}
+
+fn task_warns(fx: &Fixture, task: &str) -> Vec<Value> {
+    let listed = call(
+        &fx.runtime,
+        "orbit.notice.list",
+        json!({"linked_task": task, "kind": "warn", "status": "all"}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    listed["notices"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_cycle_holding_accept_shortfall_records_a_deferral_reason_when_leaving_an_eligible_hold() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::accept_shortfall::a_cycle_holding_accept_shortfall_records_a_deferral_reason_when_leaving_an_eligible_hold",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let held = held_task(&fx, &[(1, "partial")], &[], true);
+    let mandate = fx.mandate(&held);
+    fx.grant(&mandate, &["accept_shortfall"]);
+
+    let run = fx.cycle_run(&mandate, "deferral-required");
+    let brief = fx.begin_cycle(&run, Utc::now());
+    let holds = brief["shortfall_holds"].as_array().unwrap();
+    assert_eq!(holds.len(), 1, "{brief}");
+    assert_eq!(holds[0]["task_id"], held);
+    assert_eq!(holds[0]["consecutive_deferrals"], 0);
+    assert_eq!(holds[0]["warn_threshold"], 3);
+    assert_eq!(holds[0]["warn_open"], false);
+
+    // A checkpoint that neither settles the hold nor records a deferral is refused.
+    let err = try_checkpoint(&fx, &brief, &run, vec![])
+        .expect_err("leaving an eligible partial hold without a deferral must be refused");
+    assert!(err.contains("resident_record_invalid"), "{err}");
+    assert!(err.contains(&held), "{err}");
+
+    // An empty deferral reason is also refused.
+    let prefix = brief["action_key_prefix"].as_str().unwrap();
+    let err = try_checkpoint(
+        &fx,
+        &brief,
+        &run,
+        vec![json!({
+            "key": format!("{prefix}1"),
+            "kind": SHORTFALL_DEFERRAL_ACTION_KIND,
+            "subject": held,
+            "result": "ok",
+            "ref": "   ",
+        })],
+    )
+    .expect_err("an empty deferral reason must be refused");
+    assert!(err.contains("actions.ref"), "{err}");
+
+    // Recording a non-empty deferral reason succeeds and is stored in the checkpoint.
+    let reason = "Waiting for follow-up task ORB-999 before accepting criterion 1";
+    let written = try_checkpoint(
+        &fx,
+        &brief,
+        &run,
+        vec![json!({
+            "key": format!("{prefix}1"),
+            "kind": SHORTFALL_DEFERRAL_ACTION_KIND,
+            "subject": held,
+            "result": "ok",
+            "ref": reason,
+        })],
+    )
+    .unwrap();
+    assert_eq!(
+        written["checkpoint"]["actions"][0]["kind"],
+        SHORTFALL_DEFERRAL_ACTION_KIND
+    );
+    assert_eq!(written["checkpoint"]["actions"][0]["subject"], held);
+    assert_eq!(written["checkpoint"]["actions"][0]["ref"], reason);
+    fx.finish_cycle(&run);
+    assert!(task_warns(&fx, &held).is_empty());
+
+    // A mandate without `accept_shortfall` is unchanged: no deferral needed, no warn.
+    let other_mandate = fx.mandate(&held);
+    fx.grant(&other_mandate, &["merge"]);
+    let other_run = fx.cycle_run(&other_mandate, "without-right");
+    let other_brief = fx.begin_cycle(&other_run, Utc::now() + Duration::hours(1));
+    assert_eq!(other_brief["shortfall_holds"], json!([]), "{other_brief}");
+    try_checkpoint(&fx, &other_brief, &other_run, vec![]).unwrap();
+    fx.finish_cycle(&other_run);
+    assert!(task_warns(&fx, &held).is_empty());
+}
+
+#[test]
+fn consecutive_shortfall_deferrals_post_one_warn_at_threshold_without_reposting() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::accept_shortfall::consecutive_shortfall_deferrals_post_one_warn_at_threshold_without_reposting",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let held = held_task(&fx, &[(1, "partial")], &[], true);
+    let mandate = fx.mandate(&held);
+    fx.grant(&mandate, &["accept_shortfall"]);
+    let reason = "Waiting on follow-up confirmation";
+
+    // Cycles 1 and 2: below default threshold (3), no warn posted.
+    let first = run_deferral_cycle(
+        &fx,
+        &mandate,
+        1,
+        vec![(SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason)],
+    );
+    assert_eq!(first["shortfall_holds"][0]["consecutive_deferrals"], 0);
+    assert!(task_warns(&fx, &held).is_empty());
+
+    let second = run_deferral_cycle(
+        &fx,
+        &mandate,
+        2,
+        vec![(SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason)],
+    );
+    assert_eq!(second["shortfall_holds"][0]["consecutive_deferrals"], 1);
+    assert!(task_warns(&fx, &held).is_empty());
+
+    // Cycle 3: reaches default threshold (3) -> exactly one warn posted on the task.
+    let third = run_deferral_cycle(
+        &fx,
+        &mandate,
+        3,
+        vec![(SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason)],
+    );
+    assert_eq!(third["shortfall_holds"][0]["consecutive_deferrals"], 2);
+    let warns_after_3 = task_warns(&fx, &held);
+    assert_eq!(warns_after_3.len(), 1, "{warns_after_3:?}");
+    let warn = &warns_after_3[0];
+    let warn_key = warn["dedupe_key"].as_str().unwrap().to_string();
+    let warn_title = warn["title"].as_str().unwrap().to_string();
+    let first_updated_at = warn["updated_at"].clone();
+    assert_eq!(warn["status"], "open");
+    assert_eq!(warn["linked_task"]["id"], held);
+    assert_eq!(warn["reports"]["count"], 1);
+
+    // Cycles 4 and 5: warn stays open in `open_warns` and is NOT re-posted.
+    let fourth = run_deferral_cycle(
+        &fx,
+        &mandate,
+        4,
+        vec![
+            (SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason),
+            ("warn", &warn_key, &warn_title),
+        ],
+    );
+    assert_eq!(fourth["shortfall_holds"][0]["consecutive_deferrals"], 3);
+    assert_eq!(fourth["shortfall_holds"][0]["warn_open"], true);
+    assert_eq!(fourth["open_warns"].as_array().unwrap().len(), 1);
+    let warns_after_4 = task_warns(&fx, &held);
+    assert_eq!(warns_after_4.len(), 1);
+    assert_eq!(warns_after_4[0]["updated_at"], first_updated_at);
+    assert_eq!(warns_after_4[0]["reports"]["count"], 1);
+
+    let fifth = run_deferral_cycle(
+        &fx,
+        &mandate,
+        5,
+        vec![
+            (SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason),
+            ("warn", &warn_key, &warn_title),
+        ],
+    );
+    assert_eq!(fifth["shortfall_holds"][0]["consecutive_deferrals"], 4);
+    let warns_after_5 = task_warns(&fx, &held);
+    assert_eq!(warns_after_5.len(), 1);
+    assert_eq!(warns_after_5[0]["updated_at"], first_updated_at);
+    assert_eq!(warns_after_5[0]["reports"]["count"], 1);
+
+    // Cycle 6 carries the 3rd restatement of the warn; Cycle 7's `standing_warns`
+    // sees it as `escalate` (ORB-34181 integration).
+    run_deferral_cycle(
+        &fx,
+        &mandate,
+        6,
+        vec![
+            (SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason),
+            ("warn", &warn_key, &warn_title),
+        ],
+    );
+    let seventh = run_deferral_cycle(
+        &fx,
+        &mandate,
+        7,
+        vec![
+            (SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason),
+            ("warn", &warn_key, &warn_title),
+        ],
+    );
+    assert_eq!(seventh["standing_warns"][0]["subject"], warn_key);
+    assert_eq!(
+        seventh["standing_warns"][0]["state"], "escalate",
+        "{seventh}"
+    );
+}
+
+#[test]
+fn configured_shortfall_deferral_threshold_controls_when_warn_is_posted() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::accept_shortfall::configured_shortfall_deferral_threshold_controls_when_warn_is_posted",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    std::fs::write(
+        fx.repo.join(".orbit/config.toml"),
+        format!("{CONFIG}\n[resident]\nshortfall_deferral_warn_cycles = 2\n"),
+    )
+    .unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.jobs = orbit_core::runtime::JobRuns::shared(
+        fx.runtime.sqlite_store().unwrap(),
+        fx.runtime.workspace_id().unwrap(),
+    );
+
+    let held = held_task(&fx, &[(1, "partial")], &[], true);
+    let mandate = fx.mandate(&held);
+    fx.grant(&mandate, &["accept_shortfall"]);
+    let reason = "Deferred under custom threshold";
+
+    let first = run_deferral_cycle(
+        &fx,
+        &mandate,
+        1,
+        vec![(SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason)],
+    );
+    assert_eq!(first["shortfall_holds"][0]["warn_threshold"], 2);
+    assert!(task_warns(&fx, &held).is_empty());
+
+    let second = run_deferral_cycle(
+        &fx,
+        &mandate,
+        2,
+        vec![(SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason)],
+    );
+    assert_eq!(second["shortfall_holds"][0]["consecutive_deferrals"], 1);
+    let warns = task_warns(&fx, &held);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+
+    // Cycle 3 does not re-post.
+    run_deferral_cycle(
+        &fx,
+        &mandate,
+        3,
+        vec![(SHORTFALL_DEFERRAL_ACTION_KIND, &held, reason)],
+    );
+    let warns_after_3 = task_warns(&fx, &held);
+    assert_eq!(warns_after_3.len(), 1);
+    assert_eq!(warns_after_3[0]["reports"]["count"], 1);
 }

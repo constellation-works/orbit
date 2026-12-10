@@ -347,8 +347,11 @@ pub(crate) fn attention_digest(fingerprints: &BTreeSet<String>) -> String {
 /// - `answer_triage`: `orbit.decision.answer` (open `block_triage` decisions,
 ///   which `orbit.attention` folds into `blocked` with `refs.decision_id` and no
 ///   `detail.plugin`, or surfaces as `decision_open` with `detail.gate == "block_triage"`).
+/// - `accept_shortfall`: `orbit.task.update` to `done` with `accept_shortfall`
+///   (`review_waiting` with `waiting_on: "unmet_criteria_held"` when
+///   `partial_only`, `landed` and not `excluded`).
 /// - `promote`, `promote_held`, `plugin_upgrade`, `jobs`, `config`,
-///   `accept_shortfall`, `archive_superseded`: no attention kind today.
+///   `archive_superseded`: no attention kind today.
 pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<AttentionKind> {
     let mut kinds = BTreeSet::new();
     for right in rights {
@@ -371,6 +374,9 @@ pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<A
                 kinds.insert(AttentionKind::ReviewWaiting);
                 kinds.insert(AttentionKind::ReviewDeliveryStalled);
             }
+            ResidentRight::AcceptShortfall => {
+                kinds.insert(AttentionKind::ReviewWaiting);
+            }
             ResidentRight::AnswerTriage => {
                 kinds.insert(AttentionKind::Blocked);
                 kinds.insert(AttentionKind::DecisionOpen);
@@ -381,7 +387,6 @@ pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<A
             | ResidentRight::Jobs
             | ResidentRight::Config
             | ResidentRight::AutoTask
-            | ResidentRight::AcceptShortfall
             | ResidentRight::ArchiveSuperseded => {}
         }
     }
@@ -416,6 +421,12 @@ pub(crate) fn item_qualifies_for_rights(item: &AttentionItem, rights: &[Resident
         AttentionKind::ReviewWaiting => match item.detail.get("waiting_on").and_then(Value::as_str)
         {
             Some("approval") => has(ResidentRight::Merge),
+            Some("unmet_criteria_held") => {
+                has(ResidentRight::AcceptShortfall)
+                    && item.detail.get("partial_only").and_then(Value::as_bool) == Some(true)
+                    && item.detail.get("landed").and_then(Value::as_bool) == Some(true)
+                    && item.detail.get("excluded").and_then(Value::as_bool) == Some(false)
+            }
             Some("delivery_hold") => {
                 has(ResidentRight::Recover)
                     && matches!(

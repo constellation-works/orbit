@@ -231,6 +231,7 @@ enabled = false
 | `resident.seats` | `{}` | Table mapping owned workspace names to accepted crew references (including effort suffixes such as `sol@high`) |
 | `resident.shift_start` | `"07:00"` | Local 24-hour time of day (`HH:MM`) when the first seat in workspace-name order starts; each later seat starts one hour later |
 | `resident.keeper.enabled` | `false` | Whether the owner clock opens standing resident shifts for configured seats; off reads and writes nothing |
+| `resident.shortfall_deferral_warn_cycles` | `3` | **Advanced.** Consecutive cycle deferrals (`1..=100`) of an eligible partial shortfall (`unmet_criteria_held`) under `accept_shortfall` before one warn is posted on the task |
 
 `resident.seats` refuses workspaces this host does not own and crew references Orbit does not accept.
 

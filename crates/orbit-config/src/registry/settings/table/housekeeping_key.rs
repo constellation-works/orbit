@@ -82,6 +82,16 @@ macro_rules! with_housekeeping_keys {
         section: ConfigSection::Housekeeping, order: 99,
         resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
     },
+    resident_shortfall_deferral_warn_cycles: u32 => u32 {
+        key: "resident.shortfall_deferral_warn_cycles", value_type: "integer",
+        description: "Consecutive deferrals of an eligible partial shortfall before one warn.",
+        section: ConfigSection::Housekeeping, order: 100,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers(1, 100, "cycles"),
+        resolve: |raw: Option<u32>| {
+            resolve_bounded_range(raw, 3, "resident.shortfall_deferral_warn_cycles")
+        },
+    },
             ]
     experiments_enabled: bool => bool {
         key: "experiments.enabled", value_type: "bool",

@@ -8,7 +8,7 @@
   - [Landing](#landing)
   - [Jobs, auto-tasks and config](#jobs-auto-tasks-and-config)
 
-Step 3 of the resident cycle. Checking and recovering come first, in [resident-cycle-act.md](resident-cycle-act.md).
+Step 3 of the resident cycle; see [resident-cycle-act.md](resident-cycle-act.md) first.
 
 ## 3. Act within authority
 
@@ -39,31 +39,36 @@ friction between workspaces stays with the operator and the curation pass.
 | `auto_task` | In a covered workspace on this host, add or update auto-task definitions; see the same section |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
-A brief entry addressed to your seat with a `term` is a leader request. Open the relevant records and call `orbit.decision.answer` with its `id`, `answer` (`approve` or `decline`), `term`, and `checked` as an array of `{id, confirmed}` records. In shadow the verdict leaves settlement to the operator. A requester can send a peer decline to the operator with `answer: "appeal"`.
+A brief entry with `term` is a leader request. Open its records and call
+`orbit.decision.answer` with `id`, `answer` (`approve` or `decline`), `term`,
+and `checked` (`[{id, confirmed}]`). In shadow, settlement stays with the
+operator; a requester can escalate a peer decline via `answer: "appeal"`.
 
 To accept a shortfall, pass one `accept_shortfall` entry per held criterion:
 `{"criterion": n, "reason": "…", "follow_up": "<task ID>"}`, or `"follow_up": "none"`
 with a `follow_up_reason`.
 
-Orbit refuses it as `resident_right_refused`, naming
-the condition, unless the task is in `review`, its delivery has landed, every
-held criterion is partial, each is accepted once with a reason, each follow-up
-task exists, the task carries none of `no-auto-approve`, `breaking-change`,
-`security` and `design`, and your grant covers its workspace. An unmet
-criterion stays with the operator. The history records each acceptance with
-your action key.
+Refused as `resident_right_refused` unless in `review`, landed, all held
+criteria partial and accepted once with reasons, follow-up tasks exist, none of
+`no-auto-approve`/`breaking-change`/`security`/`design` set, and grant covers
+workspace. Unmet criteria stay with the operator; history logs each acceptance
+and action key.
+
+When holding `accept_shortfall`, every eligible hold in `brief.shortfall_holds`
+must be accepted or deferred in `checkpoint.actions[]` (`kind:
+"shortfall-deferral"`, `subject` task id, `ref` reason), or checkpointing
+fails as `resident_record_invalid`. Repeated deferrals warn per
+[resident-cycle-checkpoint.md](resident-cycle-checkpoint.md).
 
 To archive superseded work, pass `status: "archived"`, `archive_superseded` as
 a commit on the base branch (7 to 40 hex characters) or a `done` task ID, and
 a one-line reason as `note`.
 
-Orbit refuses it as `resident_right_refused`, naming the condition, unless the
-task is `proposed`, `backlog` or `blocked`, no run or open pull request holds
-it, the evidence checks out, the task has no hold, no human crew and none of
-`no-auto-approve`, `breaking-change`, `security` and `design`, no person
-created it or asked for it, and your grant covers its workspace. The archive
-note records the evidence, the reason and your action key. Rejecting a task
-stays with the operator.
+Refused as `resident_right_refused` unless `proposed`/`backlog`/`blocked`, no
+run or open PR holds it, evidence checks out, no hold/human crew/`no-auto-approve`/
+`breaking-change`/`security`/`design` is set, no person created or requested it,
+and grant covers workspace. Note logs evidence, reason, and action key;
+rejecting stays with the operator.
 
 Held promotion requires a bug, refactor or chore with a current task-pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -125,18 +130,14 @@ Recovery actions outside these granted rights, `orbit.workflow` action `auto` dr
 `capability_denied` even with the right: record that as a cost and leave them
 to the operator or the scheduler.
 
-To refresh a held or review delivery pull request whose head is behind its base
-branch (for example, to pick up a base-branch CI fix), call `orbit.workflow`
-action `refresh` with the mandate's own workspace and `task_id`. Orbit merges
-the base tip into the pull request head as one conflict-free merge commit and
-starts the required checks on the new head, never rebasing or force-pushing and
-never landing the PR.
+To refresh a held or review PR behind its base branch (e.g., for a base CI fix),
+call `orbit.workflow` action `refresh` with the mandate's workspace and
+`task_id`. Orbit merges the base tip as one conflict-free commit and starts
+required checks without rebasing, force-pushing, or landing.
 
-Conflicts answer `task_refresh_refused` naming the
-conflicting paths and leave the head unchanged; a head already at the base tip
-returns `already_up_to_date` as a no-op. A refreshed head needs no new review
-when only conflict-free base refresh merges follow the reviewed head, while
-`land` still requires the required checks to pass on the new head.
+Conflicts answer `task_refresh_refused` naming conflicting paths; an already
+current head returns `already_up_to_date`. Conflict-free base refreshes after
+review need no re-review, while `land` still requires passing checks.
 
 ### Delivery recovery
 
