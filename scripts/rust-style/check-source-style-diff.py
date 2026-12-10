@@ -65,7 +65,7 @@ BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
 WHOLE_TREE_RULES = frozenset({"R12", "R16", "R27"})
 # rust-cli-template at 7539c089; the checker adds STD-12@11 R12 and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "de687f3b3d7f26b59478b53c9d4a06cd00a5b90f0d408287a1ac5dc40d79053d",
+    "scripts/rust-style/check-source-style.py": "46705b56fa06d66a9ba3c52cc1666b0e2890624349a1c9513cd29642544ed6ef",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
