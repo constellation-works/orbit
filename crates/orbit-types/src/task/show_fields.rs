@@ -204,7 +204,7 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
             "{message}. Use `created_at` for the creation time, `updated_at` for the latest change, or `status` for the current lifecycle state."
         ),
         "pr_url" | "pr_number" | "pr" => format!(
-            "{message}. `{name}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first)."
+            "{message}. `{name}` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded)."
         ),
         "url" => format!(
             "{message}. `url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it."

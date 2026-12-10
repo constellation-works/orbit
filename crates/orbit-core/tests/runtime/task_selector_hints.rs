@@ -173,15 +173,15 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
         (
             "pr_url",
-            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "pr_number",
-            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "pr",
-            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "related_to",
@@ -220,15 +220,15 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         ),
         (
             "pr_url",
-            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+            "`pr_url` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "pr_number",
-            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+            "`pr_number` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "pr",
-            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request URL and number (the latest `github-pr` ref is first).",
+            "`pr` is not a projection field; use `pr_status` for the pull-request status and `external_refs` for the pull-request number and recorded URL (the latest `github-pr` ref is first; its `id` is the number and its `url` is present only when recorded).",
         ),
         (
             "blocked_reason",
@@ -263,6 +263,52 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     )
     .expect("external_refs remains an accepted task projection");
     assert!(external_refs["external_refs"].is_array());
+
+    // A numeric `github-pr` ref without a recorded URL still reports its
+    // number; a mixed record keeps the latest PR first and keeps any URL.
+    let mixed_id = orbit_core::app::task::add_task(
+        &runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Mixed PR refs fixture".to_string(),
+            description: "Exercise number-only and with-URL github-pr projection.".to_string(),
+            acceptance_criteria: vec!["Mixed PR refs project in delivery order.".to_string()],
+            complexity: orbit_types::task::TaskComplexity::Low,
+            external_refs: vec![
+                orbit_types::task::ExternalRef::github_pr_with_url(
+                    "42",
+                    Some("https://github.com/o/r/pull/42"),
+                )
+                .expect("older PR ref with URL"),
+                orbit_types::task::ExternalRef::github_pr("43").expect("latest PR ref without URL"),
+            ],
+            ..Default::default()
+        },
+    )
+    .expect("seed mixed PR refs")
+    .id
+    .to_string();
+    let mixed = orbit_core::adapter::tool_execution::run_tool(
+        &runtime,
+        "orbit.task.show",
+        json!({"id": mixed_id, "fields": ["external_refs"], "model": "codex"}),
+    )
+    .expect("read the mixed PR ref projection");
+    assert_eq!(
+        mixed["external_refs"][0]["id"], "43",
+        "the latest recorded `github-pr` stays first: {mixed}"
+    );
+    assert!(
+        mixed["external_refs"][0].get("url").is_none(),
+        "a number-only ref reports its number with no URL: {mixed}"
+    );
+    assert_eq!(
+        mixed["external_refs"][1]["id"], "42",
+        "the earlier PR stays recorded: {mixed}"
+    );
+    assert_eq!(
+        mixed["external_refs"][1]["url"], "https://github.com/o/r/pull/42",
+        "a recorded URL survives the projection: {mixed}"
+    );
 
     let tasks_before = orbit_core::adapter::tool_execution::run_tool(
         &runtime,
