@@ -8,6 +8,8 @@ created_date: 2026-11-27
 
 Find guidance in [Operating model](operating-model.md), [Validation and CI](validation-and-ci.md), [Hosted CI](hosted-ci.md), [CI build caches](ci-build-caches.md), [Processes](processes.md), [QA](qa.md), [Testing](testing.md), [Browser checks](browser-checks.md), and [Toolchain](toolchain.md).
 
+See the [release-readiness examples](examples/release-readiness/README.md) for disabled auto-task and routine definitions and their evidence contract.
+
 ## Run build provenance
 
 New job runs store `build` with the compiled Orbit `version`, full `source_commit`,

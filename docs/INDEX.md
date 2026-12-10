@@ -22,7 +22,7 @@ operational and contributor procedures, feature designs, and incident reviews.
 | --- | --- |
 | [Orbit configuration](./config/README.md) | Which page documents a setting in Orbit's config.toml, where the config files live, how they layer, and how to read or change them. |
 | [Developing Orbit](./DEVELOPMENT.md) | Guide to developing Orbit, with one row per development reference page. |
-| [Orbit docs](./README.md) | Start page for the Orbit docs, with three doors by reader and a map from each subject to its pages. |
+| [Orbit docs](./README.md) | Start page for Orbit docs, with reader doors, a subject map and a separate Why map for maintainers and agents. |
 
 ### Principles
 
@@ -94,6 +94,7 @@ Code map of the current tree: end-to-end data flow, store and federation, surfac
 
 | Pattern | Purpose |
 | --- | --- |
+| [Reusable design patterns](./design-patterns/README.md) | Reusable implementation patterns, listed by the problem they help solve. |
 | [Command Pattern](./design-patterns/command.md) | Command Pattern |
 | [Crate-Boundary Error Translation](./design-patterns/error_translation.md) | Crate-Boundary Error Translation |
 | [Newtype Wrapper](./design-patterns/newtype.md) | Newtype Wrapper |
