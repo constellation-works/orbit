@@ -655,7 +655,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
   body.textContent = "";
   const workspace = selectedWorkspace();
   const readable = Boolean(workspace) && !workspaceSelectionReason();
-  const reason = workspaceReadOnlyReason() || payload.read_only_reason || "";
+  const reason = workspaceReadOnlyReason("auto-task definitions are workspace-scoped") || payload.read_only_reason || "";
   const listed = readable ? (payload.definitions || []) : [];
   const definitions = listed.filter((definition) => !definition.plugin_inactive);
   const inactive = listed.filter((definition) => definition.plugin_inactive);

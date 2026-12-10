@@ -6,7 +6,7 @@
 // in app.js per the extraction contract; the call still fires exactly once at
 // page load). The module exports `initLogTail` and `fitLogPanelToViewport` for
 // the two call sites that remain in app.js (`refreshDashboard` and `setActiveTab`),
-// and `setDockMode` for the router to select the Drain, Fleet, Notices, Residents or Log view.
+// and `setDockMode` for the router to select the Drain, Notices, Residents or Log view.
 
 import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, withHost } from './common.js';
 import { recordRoutedHref, syncDockNavigation } from './router.js';
@@ -1064,9 +1064,10 @@ function connectLogStream() {
         bufferPausedLogEvent(ev);
       }
     } catch (err) {
-      // Do not advance the cursor: a reconnect replays this event instead
-      // of permanently dropping a line the render failed on.
+      // Log and skip a line that failed to render; EventSource's Last-Event-ID
+      // has already moved past it.
       console.error("Failed to render SSE event", err);
+      rememberStreamOffset(e.lastEventId);
       return;
     }
     rememberStreamOffset(e.lastEventId);

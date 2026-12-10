@@ -239,12 +239,19 @@ function pressureModel(pressure, now) {
   const resetsAt = validDate(window?.resets_at);
   const resets = resetsAt ? relativeWhen(window.resets_at, now) : '';
   const verb = resetsAt && resetsAt.getTime() < now ? 'reset' : 'resets';
-  const basis = window
+  const staticParts = window
     ? [`${windowName(window.window || 'weekly', window.scope || '')}${window.scope ? ` · ${window.scope}` : ''}`,
-      Number.isFinite(window.used_percent) ? `${Math.round(window.used_percent)}% used` : '',
-      resets ? `${verb} ${resets}` : ''].filter(Boolean).join(' · ')
+      Number.isFinite(window.used_percent) ? `${Math.round(window.used_percent)}% used` : ''].filter(Boolean)
+    : [];
+  const basis = window
+    ? [...staticParts, resets ? `${verb} ${resets}` : ''].filter(Boolean).join(' · ')
     : 'No live weekly usage, so this reads neutral.';
-  return { value: pressureValue(pressure), basis, basisTitle: resetsAt ? formatDateTime(window.resets_at) : '' };
+  return {
+    value: pressureValue(pressure),
+    basis,
+    basisTitle: resetsAt ? formatDateTime(window.resets_at) : '',
+    memoKey: window ? `${staticParts.join(' · ')}|${window.resets_at || ''}` : 'none',
+  };
 }
 
 function rowModel(item, now) {
@@ -292,6 +299,27 @@ function allModel(models) {
       window: model.chip.window, flag: model.chip.flag, stale: model.chip.stale, pressure: model.chip.pressure,
     })),
   };
+}
+
+function usageSignature(models, everyone) {
+  // Exclude relative wall-clock strings ("observed Nm ago", reset countdowns,
+  // stale age labels) so unchanged polls leave chips and open dialogs alone.
+  return JSON.stringify([
+    models.map(model => ({
+      key: model.key,
+      title: model.title,
+      label: model.label,
+      pillTone: model.pill.tone,
+      pillText: model.chip.stale ? model.pill.text.replace(/(?: · |^stale · )\d+[mhd] old$/, '') : model.pill.text,
+      observedAt: model.observed.title,
+      observedText: model.observed.title ? null : model.observed.text,
+      pressure: model.pressure ? { value: model.pressure.value, key: model.pressure.memoKey } : null,
+      held: model.held,
+      rows: model.rows.map(({ reset: _reset, ...rest }) => rest),
+      chip: model.chip,
+    })),
+    everyone,
+  ]);
 }
 
 // ---- Bar chips ------------------------------------------------------------
@@ -696,8 +724,11 @@ export function renderProviderUsage(payload, host = document.getElementById('pro
   const groups = providerGroups(described, pressures);
   const models = groups.map(group => groupModel(group, now));
   const everyone = allModel(models);
-  const signature = JSON.stringify([models, everyone]);
-  if (ui.host === host && ui.signature === signature) return;
+  const signature = usageSignature(models, everyone);
+  if (ui.host === host && ui.signature === signature) {
+    if (!ui.key) ui.views = new Map([...models, everyone].map(model => [model.key, model]));
+    return;
+  }
 
   const refocus = document.activeElement?.dataset?.usageKey;
   // Changed readings rebuild the open dialog, and with it the focused control.

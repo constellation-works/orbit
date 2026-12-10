@@ -487,6 +487,19 @@ function pullCountCell(count, applies) {
   return el("td", { class: "num", text: String(Number(count ?? 0)) });
 }
 
+function admittedCell(drain, shadow, enforce) {
+  if (!shadow && !enforce) return el("td", { class: "num rf-na", text: "—" });
+  if (shadow && enforce) {
+    return el("td", {
+      class: "num",
+      text: `${Number(drain.admitted ?? 0)} / ${Number(drain.enforce_admitted ?? 0)}`,
+      title: "Shadow / enforce distinct tasks admitted (not summed across modes)",
+    });
+  }
+  const count = shadow ? Number(drain.admitted ?? 0) : Number(drain.enforce_admitted ?? 0);
+  return el("td", { class: "num", text: String(count) });
+}
+
 function decisionRow(drain, showWorkspace, showPull) {
   const shadow = Number(drain.shadow_passes) > 0;
   const enforce = Number(drain.enforce_passes) > 0;
@@ -495,7 +508,7 @@ function decisionRow(drain, showWorkspace, showPull) {
     showWorkspace ? el("td", { text: String(drain.workspace_id || "—") }) : null,
     el("td", { text: drainMode(drain) }),
     el("td", { class: "num", text: String(Number(drain.shadow_passes ?? 0) + Number(drain.enforce_passes ?? 0)) }),
-    el("td", { class: "num", text: String(Number(drain.admitted ?? 0) + Number(drain.enforce_admitted ?? 0)) }),
+    admittedCell(drain, shadow, enforce),
     idsCell(drain.gap_held, enforce),
     idsCell(drain.would_hold, shadow),
     idsCell(drain.would_add, shadow),
@@ -528,6 +541,6 @@ function decisionsPanel(accuracy) {
   return [
     el("p", { class: "fc-meta", text: `${drains.length} drain${drains.length === 1 ? "" : "s"} with forecast passes, newest first` }),
     forecastTable("Admission decisions per drain", head, drains.map((drain) => decisionRow(drain, showWorkspace, showPull))),
-    el("p", { class: "fc-line rf-foot", text: "Enforce passes hold a task whose forecast crosses an admit threshold (Held). Shadow passes admit as before and record what enforce would have held or added. A shadow pull is still sent; Pull would hold counts the ones enforce would have held, and Pull held counts only enforce holds. Hover a count for its task ids; a run opens its recorded admission pass." }),
+    el("p", { class: "fc-line rf-foot", text: "Enforce passes hold a task whose forecast crosses an admit threshold (Held). Shadow passes admit as before and record what enforce would have held or added. On mixed drains, Admitted shows shadow / enforce distinct tasks rather than summing them. A shadow pull is still sent; Pull would hold counts the ones enforce would have held, and Pull held counts only enforce holds. Hover a count for its task ids; a run opens its recorded admission pass." }),
   ];
 }
