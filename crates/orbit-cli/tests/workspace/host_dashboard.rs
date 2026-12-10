@@ -4,7 +4,8 @@
 //!
 //! The dashboard and `orbit host … --json` agree on shared row fields, typed
 //! refusals, and `hosts.toml` bytes. The operator dashboard also advertises a
-//! local Unix socket.
+//! local Unix socket, and takes writes only from a browser enrolled with a
+//! ticket from `orbit web open`.
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde_json::{Value, json};
@@ -19,10 +20,14 @@ use crate::child_guard::ChildGuard;
 use crate::git_repo;
 use crate::host_fleet::{Fleet, host_row};
 
+const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
+
 pub(crate) struct Dashboard {
     _server: ChildGuard,
     client: Client,
     origin: String,
+    /// The press token this client enrolled with on an operator dashboard.
+    press_token: Option<String>,
 }
 
 impl Dashboard {
@@ -55,7 +60,7 @@ impl Dashboard {
             .strip_prefix("Dashboard listening on http://")
             .unwrap_or_else(|| panic!("dashboard announcement: {announcement:?}"))
             .to_string();
-        Self {
+        let mut dashboard = Self {
             _server: server,
             client: Client::builder()
                 .no_proxy()
@@ -63,7 +68,12 @@ impl Dashboard {
                 .build()
                 .expect("HTTP client"),
             origin: format!("http://{authority}"),
+            press_token: None,
+        };
+        if operator {
+            dashboard.press_token = Some(dashboard.enrol(fleet, &authority));
         }
+        dashboard
     }
 
     pub(crate) fn get(&self, path: &str) -> (u16, Value) {
@@ -73,10 +83,44 @@ impl Dashboard {
     /// A mutation from the dashboard's own page: Origin matches the server.
     pub(crate) fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let mut request = self.request(method, path).header("origin", &self.origin);
+        if let Some(token) = &self.press_token {
+            request = request.header(PRESS_TOKEN_HEADER, token);
+        }
         if let Some(body) = body {
             request = request.json(&body);
         }
         reply(request.send().expect("mutation"))
+    }
+
+    /// Enrol this client as the operator's browser: a ticket from
+    /// `orbit web open --no-open`, traded at `POST /api/session`.
+    fn enrol(&self, fleet: &Fleet, authority: &str) -> String {
+        let port = authority.rsplit_once(':').expect("a port").1;
+        let output = fleet
+            .process(
+                &fleet.local.home,
+                &fleet.local_repo,
+                &["web", "open", "--no-open", "--port", port],
+            )
+            .stderr(Stdio::null())
+            .output()
+            .expect("run orbit web open");
+        assert!(output.status.success(), "orbit web open: {output:?}");
+        let url = String::from_utf8(output.stdout).expect("UTF-8 ticket URL");
+        let ticket = url
+            .trim()
+            .split_once("#press-ticket=")
+            .unwrap_or_else(|| panic!("a ticket URL: {url:?}"))
+            .1;
+        let (status, body) = reply(
+            self.request("POST", "/api/session")
+                .header("origin", &self.origin)
+                .json(&json!({ "ticket": ticket }))
+                .send()
+                .expect("trade the ticket"),
+        );
+        assert_eq!(status, 200, "ticket trade: {body}");
+        body["token"].as_str().expect("a press token").to_string()
     }
 
     fn request(&self, method: &str, path: &str) -> RequestBuilder {

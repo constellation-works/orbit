@@ -5,9 +5,14 @@
 //! uses. It never attaches to whatever already listens on the conventional
 //! port: on a shared host that could be another user's process, and a
 //! dashboard started with a different `--root` would show the wrong registry.
+//!
+//! The server runs with `--operator`, which takes a write only from an
+//! enrolled browser. Each time it announces an address, the app asks the same
+//! `orbit` for a ticket (`orbit web open --no-open`) and loads the dashboard
+//! with it, so the window can press with no step from the operator.
 
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +26,16 @@ const LISTENING_PREFIX: &str = "Dashboard listening on ";
 
 /// How long a starting server has to report its address.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long `orbit web open` has to mint a ticket before the window loads
+/// the dashboard without one.
+const TICKET_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A ticket URL is under 200 bytes; anything past this is not one.
+const TICKET_OUTPUT_LIMIT: u64 = 4096;
+
+/// The URL fragment a press ticket travels in.
+const TICKET_FRAGMENT_PREFIX: &str = "press-ticket=";
 
 /// A server that ran this long before stopping restarts without backoff.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
@@ -338,7 +353,7 @@ fn run_server(
         if let Some(url) = address_rx.try_iter().last() {
             ready = true;
             if lock(&sidecar.dashboard).as_ref() != Some(&url) {
-                show_dashboard(shell, sidecar, url);
+                show_dashboard(shell, sidecar, binary, url);
             }
         } else if !ready && started.elapsed() > READY_TIMEOUT {
             stop_server(sidecar);
@@ -391,15 +406,69 @@ fn describe(status: ExitStatus) -> String {
 }
 
 /// Authorize `url` as the dashboard origin, replacing any earlier one, and
-/// load it.
-fn show_dashboard(shell: &dyn Shell, sidecar: &Sidecar, url: Url) {
+/// load it with a press ticket from `binary` when one can be had.
+fn show_dashboard(shell: &dyn Shell, sidecar: &Sidecar, binary: &Path, url: Url) {
     *lock(&sidecar.dashboard) = Some(url.clone());
     set_status(
         shell,
         sidecar,
         status_value("ready", "Opening the dashboard…", None),
     );
-    shell.navigate(url);
+    let target = ticket_url(binary, &url).unwrap_or(url);
+    shell.navigate(target);
+}
+
+/// The dashboard at `url` with a fresh press ticket, minted by
+/// `<binary> web open --no-open` for the port the server announced. Every
+/// launch binds a new port, and the token a ticket trades for is kept per
+/// origin, so each address needs its own ticket. The ticket comes back on a
+/// pipe: it is in no process's arguments and not in the server log.
+///
+/// `None` when no ticket arrives in time, such as from an `orbit` too old to
+/// mint one; the window then loads the plain address, which reads but cannot
+/// write.
+fn ticket_url(binary: &Path, url: &Url) -> Option<Url> {
+    let port = url.port()?;
+    let mut command = Command::new(binary);
+    command
+        .args(["web", "open", "--no-open", "--port", &port.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(home) = std::env::home_dir() {
+        command.current_dir(home);
+    }
+    let mut child = command.spawn().ok()?;
+    let deadline = Instant::now() + TICKET_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL / 5),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut output = String::new();
+    child
+        .stdout
+        .take()?
+        .take(TICKET_OUTPUT_LIMIT)
+        .read_to_string(&mut output)
+        .ok()?;
+    output.lines().rev().find_map(|line| {
+        Url::parse(line.trim()).ok().filter(|ticket| {
+            ticket.origin() == url.origin()
+                && ticket
+                    .fragment()
+                    .is_some_and(|fragment| fragment.starts_with(TICKET_FRAGMENT_PREFIX))
+        })
+    })
 }
 
 fn show_home(shell: &dyn Shell, sidecar: &Sidecar) {

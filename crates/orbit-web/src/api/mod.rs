@@ -56,8 +56,5 @@ pub(super) use route::{request_shutdown, router};
 #[cfg(unix)]
 pub(crate) use write_caller::AuthenticatedForward;
 
-#[cfg(feature = "test-support")]
-pub(crate) use press_gate::enforce as enforce_press_gate;
-
 #[cfg(test)]
 pub(crate) mod tests;

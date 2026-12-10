@@ -1,13 +1,14 @@
-//! The press gate and the ticket exchange.
+//! The press gate, the ticket exchange and "Add a browser".
 //!
-//! On a dashboard started with `--operator`, the gate checks every request
-//! with an unsafe method for a press token. It sits beside the origin guard,
-//! in front of every route but the exchange itself.
+//! On a dashboard started with `--operator`, the gate refuses every request
+//! with an unsafe method that carries no valid press token. It sits beside the
+//! origin guard, in front of every route but the exchange itself. A write that
+//! arrived on the owner-only forward socket (`AuthenticatedForward`) passes
+//! with no token.
 //!
-//! The gate ships observing: it runs the check and refuses nothing, so no
-//! browser loses its buttons before every way to enrol one exists. Only the
-//! `test-support` hook makes it refuse. A write that arrived on the owner-only
-//! forward socket (`AuthenticatedForward`) passes with no token.
+//! An enrolled browser mints a ticket for another one at
+//! `POST /api/session/ticket`, behind the gate: a URL and the code a phone
+//! scans for it.
 
 use axum::body::Body;
 use axum::extract::State;
@@ -17,19 +18,18 @@ use axum::response::{IntoResponse, Json, Response};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::helpers::{blocking, blocking_join};
-use crate::press_binding::{PRESS_TOKEN_HEADER, PressKey};
+use crate::press_binding::{PRESS_TOKEN_HEADER, PressKey, TICKET_LIFETIME_SECS};
 use crate::state::DashboardState;
 
-/// What a refusal tells the operator to run.
-const REMEDY: &str =
-    "Run `orbit web open` on the host that serves this dashboard to enrol this browser.";
+/// What a refusal tells the operator to do.
+const REMEDY: &str = "Enrol this browser: run `orbit web open` on the host that serves this \
+                      dashboard, or use Add a browser under Fleet › Remote access in a browser \
+                      already enrolled.";
 
-/// Whether the gate refuses. Off in every shipped build: nothing but the
-/// `test-support` hook sets it.
-static ENFORCING: AtomicBool = AtomicBool::new(false);
+/// Modules of light margin around a scannable code, as the QR standard asks.
+const QR_QUIET_ZONE: i32 = 4;
 
 /// The body of `POST /api/session`.
 #[derive(Deserialize)]
@@ -58,12 +58,6 @@ impl Unpressed {
     }
 }
 
-/// Make the gate refuse for the rest of this process.
-#[cfg(feature = "test-support")]
-pub(crate) fn enforce() {
-    ENFORCING.store(true, Ordering::Relaxed);
-}
-
 /// Check an unsafe request to an operator dashboard for a press token.
 pub(super) async fn require_press_token(
     State(state): State<DashboardState>,
@@ -82,16 +76,13 @@ pub(super) async fn require_press_token(
     let Some(unpressed) = unpressed(&state, request.headers()).await else {
         return next.run(request).await;
     };
-    if ENFORCING.load(Ordering::Relaxed) {
-        return press_token_required();
-    }
     tracing::debug!(
         method = %request.method(),
         path = request.uri().path(),
         reason = unpressed.as_str(),
-        "press gate would refuse this write; it is not enforcing yet"
+        "press gate refused a write"
     );
-    next.run(request).await
+    press_token_required()
 }
 
 /// `POST /api/session`: trade a ticket for a press token. Behind the origin
@@ -101,15 +92,7 @@ pub(super) async fn trade_ticket(
     Json(trade): Json<TicketTrade>,
 ) -> Response {
     let Some(dir) = state.press_dir().map(PathBuf::from) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "error": "this dashboard takes no press tokens",
-                "code": "press_unavailable",
-                "remedy": "Start the dashboard with `orbit web serve --operator`.",
-            })),
-        )
-            .into_response();
+        return press_unavailable();
     };
     let traded = blocking("press ticket trade", move || {
         let Some(key) = PressKey::load(&dir)? else {
@@ -135,6 +118,109 @@ pub(super) async fn trade_ticket(
             .into_response(),
         Err(response) => *response,
     }
+}
+
+/// `POST /api/session/ticket`: a ticket that enrols another browser, for an
+/// enrolled one to show as a URL and as a code to scan. Behind the press
+/// gate, so only an enrolled browser, or another host's dashboard over the
+/// forward socket, gets one.
+///
+/// The URL names a trusted host: the one the request came through, or else
+/// the first in `machine.web.trusted_hosts`. A host with none gets this
+/// server's loopback address, which opens only on this machine.
+pub(super) async fn mint_ticket(
+    State(state): State<DashboardState>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(dir) = state.press_dir().map(PathBuf::from) else {
+        return press_unavailable();
+    };
+    let requested = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
+        .map(|authority| authority.host().to_ascii_lowercase());
+    let minted = blocking("press ticket mint", move || {
+        let Some((dashboard, trusted_host)) = ticket_origin(&state, requested) else {
+            return Ok(None);
+        };
+        let key = PressKey::load(&dir)?.ok_or_else(|| {
+            orbit_common::OrbitError::PolicyDenied("press key: this host has none".to_string())
+        })?;
+        let url = crate::browser_launch::ticket_url(&dashboard, &key.ticket()?);
+        let code = qr_path(&url)?;
+        Ok(Some((dashboard, trusted_host, url, code)))
+    })
+    .await;
+    match minted {
+        Ok(None) => press_unavailable(),
+        Ok(Some((dashboard, trusted_host, url, (size, path)))) => (
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({
+                "url": url,
+                "dashboard": dashboard,
+                "trusted_host": trusted_host,
+                "expires_in_seconds": TICKET_LIFETIME_SECS,
+                "qr": { "size": size, "path": path },
+            })),
+        )
+            .into_response(),
+        Err(response) => *response,
+    }
+}
+
+/// The origin a minted ticket opens, and the trusted host it names: the
+/// request's own Host when it is trusted, else the first trusted host, else
+/// this server's loopback address with no trusted host.
+fn ticket_origin(
+    state: &DashboardState,
+    requested: Option<String>,
+) -> Option<(String, Option<String>)> {
+    let access = state.remote_access();
+    let trusted = access.trusted_hosts();
+    let named = requested
+        .filter(|name| trusted.admits_host(name))
+        .or_else(|| trusted.hosts().next().map(str::to_owned));
+    match named {
+        Some(name) => Some((format!("https://{name}"), Some(name))),
+        None => access
+            .bound_addr()
+            .map(|bound| (format!("http://{bound}"), None)),
+    }
+}
+
+/// `text` as a QR code: its side in modules, quiet zone included, and an SVG
+/// path that draws each run of dark modules as one rectangle.
+fn qr_path(text: &str) -> Result<(i32, String), orbit_common::OrbitError> {
+    let code =
+        qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|_| {
+            orbit_common::OrbitError::InvalidInput(
+                "the ticket URL is too long for a scannable code".to_string(),
+            )
+        })?;
+    let size = code.size();
+    let mut path = String::new();
+    for y in 0..size {
+        let mut x = 0;
+        while x < size {
+            if !code.get_module(x, y) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < size && code.get_module(x, y) {
+                x += 1;
+            }
+            path.push_str(&format!(
+                "M{} {}h{}v1h-{}z",
+                start + QR_QUIET_ZONE,
+                y + QR_QUIET_ZONE,
+                x - start,
+                x - start
+            ));
+        }
+    }
+    Ok((size + 2 * QR_QUIET_ZONE, path))
 }
 
 /// Why `headers` carry no valid press token, or `None` when they do. The key
@@ -174,12 +260,24 @@ fn is_unsafe(method: &Method) -> bool {
     )
 }
 
+fn press_unavailable() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "error": "this dashboard takes no press tokens",
+            "code": "press_unavailable",
+            "remedy": "Start the dashboard with `orbit web serve --operator`.",
+        })),
+    )
+        .into_response()
+}
+
 fn press_token_required() -> Response {
     (
         StatusCode::FORBIDDEN,
         Json(json!({
-            "error": "this browser is not enrolled to write on this dashboard: run \
-                      `orbit web open` on the host that serves it",
+            "error": "this browser is not enrolled to write here: run `orbit web open` on the \
+                      dashboard's host, or use Add a browser from an enrolled one",
             "code": "press_token_required",
             "remedy": REMEDY,
         })),

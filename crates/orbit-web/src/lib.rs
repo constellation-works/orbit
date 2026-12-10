@@ -45,17 +45,11 @@ mod shutdown;
 mod ssh_tunnel;
 mod state;
 
-/// Hooks the HTTP fixture tests use to exercise the press gate's refusing
-/// mode, which no shipped build can turn on. Only `test-support` builds have
-/// them.
+/// Hooks the HTTP fixture tests use to mint press tickets at a chosen time.
+/// Only `test-support` builds have them.
 #[cfg(feature = "test-support")]
 pub mod press_test_support {
     use orbit_common::{Env, OrbitError};
-
-    /// Make the press gate refuse for the rest of this process.
-    pub fn enforce_gate() {
-        crate::api::enforce_press_gate();
-    }
 
     /// A ticket under this host's press key, stamped `issued` Unix seconds.
     ///

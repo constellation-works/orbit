@@ -13,6 +13,11 @@ dashboard's own host switcher.
   as the working directory. It reads the bound address from each startup line the server prints.
   `--operator` turns on the dashboard's governed controls, as `orbit web connect` does, because an
   app has no terminal to confirm them in.
+- **Enrolling the window.** An `--operator` dashboard accepts a write only from an enrolled
+  browser. For each address the server announces, the app runs `orbit web open --no-open --port
+  <port>`, reads the one-use ticket URL from its output and loads it, so the window can press with
+  no added step. If that fails, the window loads the plain address: it reads, and a write names
+  the remedy.
 - **Finding `orbit`.** Apps started from the Dock or a desktop launcher get a minimal `PATH`. The
   app looks in `ORBIT_BIN` (an explicit path that overrides the search), `$ORBIT_INSTALL_DIR`,
   `~/.orbit/bin`, `PATH`, `~/.cargo/bin`, `~/.local/bin`, npm and nvm global bins,
@@ -131,7 +136,7 @@ Nothing is signed or published. Releases are built separately, as described in
 The server supervisor lives in the `orbit_desktop` library (`src/sidecar.rs`), apart from the
 window, so `tests/sidecar_lifecycle.rs` can drive it without a webview. That test binary acts as
 its own fake `orbit`: it re-executes itself on a new port in the same process, and the test checks
-that the window follows and that quitting stops the server. It also quits while a server has just
+that the window follows, loading the ticket URL for each new address, and that quitting stops the server. It also quits while a server has just
 started and is not yet tracked, and checks that shutdown returns only once that server is gone.
 Held drains check that overlapping shutdown callers both wait for the server to be reaped,
 and that a server that never finishes draining is killed within the shutdown deadline.

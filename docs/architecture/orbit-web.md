@@ -30,7 +30,7 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 
 ## Ownership by module
 
-- `api`: JSON HTTP handlers for the dashboard delegating to shared projections, and the press gate with its ticket exchange (`api::press_gate`); imports `doctor_report`, `host_tunnels`, `log_format`, `parse`, `plugin_page`, `press_binding`, `projections`, `runtime_memo`, `ssh_tunnel`, `state` (including `retain_response_allowance`) and workspace domain/composition crates (never `lease` or `serve`).
+- `api`: JSON HTTP handlers for the dashboard delegating to shared projections, and the press gate with its ticket exchange and the Add a browser ticket and scan code (`api::press_gate`, using `qrcodegen`); imports `browser_launch`, `doctor_report`, `host_tunnels`, `log_format`, `parse`, `plugin_page`, `press_binding`, `projections`, `runtime_memo`, `ssh_tunnel`, `state` (including `retain_response_allowance`) and workspace domain/composition crates (never `lease` or `serve`).
 - `assets`: Embedded dashboard HTML, CSS, JS, and font asset routes with gzip compression; imports `state` and `orbit-common` (never `api` or `serve`).
 - `browser_launch`: Opens a dashboard URL in a browser, a ticket URL through a private launch file so the ticket is in no process's arguments; imports `press_binding` and `orbit-common` (never `api` or `serve`).
 - `connect`: Client-side SSH tunnel convenience behind `orbit web connect`, including the ticket it fetches from the remote host; imports `browser_launch`, `press_binding`, `ssh_tunnel` and `orbit-common` (never `api` or `serve`).

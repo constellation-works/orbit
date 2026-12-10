@@ -22,6 +22,9 @@ const CHILD_TEST: &str = "ORBIT_HTTP_TEST_CHILD";
 
 const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 
+/// The header an enrolled browser sends its press token in.
+pub(super) const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
+
 /// No environment mutation in the parent: managed authority is removed only on the child command.
 /// Asks the server child to open its workspace with path leases enabled.
 const LEASES_ENABLED: &str = "ORBIT_HTTP_LEASES_ENABLED";
@@ -49,6 +52,9 @@ pub(super) struct Server {
     log: tempfile::NamedTempFile,
     client: Client,
     pub(super) origin: String,
+    /// The press token this fixture enrolled with on an operator server, so
+    /// its writes pass the press gate the way an enrolled browser's do.
+    press_token: Option<String>,
 }
 
 impl Server {
@@ -62,6 +68,38 @@ impl Server {
 
     pub(super) fn pid(&self) -> u32 {
         self.process.0.id()
+    }
+
+    /// A request from the fixture's enrolled browser: on an operator server an
+    /// unsafe method carries the press token.
+    pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
+        let request = self.unenrolled_request(method, path);
+        match &self.press_token {
+            Some(token) if !matches!(method, "GET" | "HEAD") => {
+                request.header(PRESS_TOKEN_HEADER, token)
+            }
+            _ => request,
+        }
+    }
+
+    /// A request from a client that holds no press token.
+    pub(super) fn unenrolled_request(&self, method: &str, path: &str) -> RequestBuilder {
+        self.client
+            .request(method.parse().unwrap(), format!("{}{path}", self.origin))
+    }
+
+    pub(super) fn get(&self, path: &str) -> Response {
+        sent("GET", path, self.request("GET", path))
+    }
+
+    pub(super) fn send(&self, method: &str, path: &str, body: Value) -> Response {
+        sent(
+            method,
+            path,
+            self.request(method, path)
+                .header("origin", &self.origin)
+                .json(&body),
+        )
     }
 
     /// SIGTERM the server (graceful shutdown) and wait, bounded, for its exit.
@@ -82,25 +120,6 @@ impl Server {
             );
             thread::sleep(Duration::from_millis(20));
         }
-    }
-
-    pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
-        self.client
-            .request(method.parse().unwrap(), format!("{}{path}", self.origin))
-    }
-
-    pub(super) fn get(&self, path: &str) -> Response {
-        sent("GET", path, self.request("GET", path))
-    }
-
-    pub(super) fn send(&self, method: &str, path: &str, body: Value) -> Response {
-        sent(
-            method,
-            path,
-            self.request(method, path)
-                .header("origin", &self.origin)
-                .json(&body),
-        )
     }
 }
 
@@ -690,6 +709,7 @@ fn spawn_server_from(
         log,
         client,
         origin,
+        press_token: None,
     };
     let started = Instant::now();
     loop {
@@ -719,6 +739,9 @@ fn spawn_server_from(
                 .send()
                 .is_ok_and(|response| response.status().is_success())
         {
+            if operator {
+                server.press_token = Some(enrol(&server, root));
+            }
             return server;
         }
         assert!(
@@ -729,6 +752,30 @@ fn spawn_server_from(
         );
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Enrol the fixture's browser on the operator server `server`, whose home is
+/// `home`: mint a ticket under the host's press key and trade it, as a browser
+/// opening a ticket URL does.
+fn enrol(server: &Server, home: &Path) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let ticket = orbit_web::press_test_support::ticket_issued_at(
+        &orbit_common::Env::from_vars([("HOME", home)]),
+        now,
+    )
+    .expect("an operator server writes its press key before it listens");
+    let traded = json_ok(sent(
+        "POST",
+        "/api/session",
+        server
+            .unenrolled_request("POST", "/api/session")
+            .header("origin", &server.origin)
+            .json(&json!({ "ticket": ticket })),
+    ));
+    traded["token"].as_str().expect("a press token").to_string()
 }
 
 /// Send `request`; a failure, such as the client's hang guard expiring, names
@@ -861,11 +908,6 @@ pub(super) fn serve_fixture() {
         ]);
     } else {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    }
-    // No shipped build has a switch for the refusing press gate; only this
-    // fixture turns it on.
-    if std::env::var("ORBIT_HTTP_PRESS_GATE").as_deref() == Ok("enforce") {
-        orbit_web::press_test_support::enforce_gate();
     }
     // `ORBIT_HTTP_HOST` picks the loopback family the child listens on.
     let host = std::env::var("ORBIT_HTTP_HOST").unwrap_or_else(|_| "127.0.0.1".into());

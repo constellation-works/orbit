@@ -3,8 +3,10 @@
 //! This binary is its own fake `orbit`: run as `web serve …` it serves a
 //! loopback page and, on `GET /handover`, replaces its image the way the real
 //! server does after an update, replaying its arguments (so `--port 0`) in the
-//! same PID and announcing the new address. It has no libtest harness, so the
-//! supervisor's `web serve` arguments reach `main` intact.
+//! same PID and announcing the new address. Run as `web open --no-open
+//! --port <port>` it prints a ticket URL for that port, as `orbit web open`
+//! does. It has no libtest harness, so the supervisor's `web serve` arguments
+//! reach `main` intact.
 //!
 //! A second scenario quits the app while a server has started but is not yet
 //! tracked, holding the supervisor at that point through [`Shell::spawned`].
@@ -73,6 +75,7 @@ mod handover {
             sidecar.allows_navigation(&first),
             format!("the first dashboard {first} is not an allowed origin"),
         )?;
+        enrols(&first)?;
         let pid = fake::pid(&first, "/")?;
 
         fake::pid(&first, "/handover")?;
@@ -93,6 +96,9 @@ mod handover {
             sidecar.allows_navigation(&second),
             format!("the window may not load the new dashboard {second}"),
         )?;
+        // The new address is a new origin with its own storage, so it needs
+        // a ticket of its own.
+        enrols(&second)?;
         ensure(
             !sidecar.allows_navigation(&first),
             format!("the window still allows the old dashboard {first}"),
@@ -105,6 +111,16 @@ mod handover {
             ),
         )?;
         Ok(pid)
+    }
+
+    /// The window was sent to `url` with a ticket for that same address, so
+    /// the dashboard enrols it with no step from the operator.
+    fn enrols(url: &Url) -> Result<(), Box<dyn Error>> {
+        let port = url.port().ok_or("dashboard URL has no port")?;
+        ensure(
+            url.fragment() == Some(&format!("press-ticket={}", fake::ticket(port))),
+            format!("the window loaded {url} without this address's press ticket"),
+        )
     }
 
     /// The window's navigation number `index`, waiting for it.
@@ -490,6 +506,35 @@ mod fake {
         Ok(())
     }
 
+    /// The ticket the fake `orbit web open` mints for `port`.
+    pub(crate) fn ticket(port: u16) -> String {
+        format!("{:064x}", port)
+    }
+
+    /// `web open --no-open --port <port>`: print a ticket URL for that port,
+    /// after a line that is not one, as a login banner would be.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the fake `orbit web open` prints its URL as the real one does"
+    )]
+    pub(crate) fn open(args: &[String]) -> Result<(), Box<dyn Error>> {
+        let port: u16 = args
+            .windows(2)
+            .find(|pair| pair[0] == "--port")
+            .ok_or("web open needs --port")?[1]
+            .parse()?;
+        if !args.iter().any(|arg| arg == "--no-open") {
+            return Err("the app must ask for the URL, not a browser".into());
+        }
+        writeln!(std::io::stdout(), "not a ticket")?;
+        writeln!(
+            std::io::stdout(),
+            "http://127.0.0.1:{port}/#press-ticket={}",
+            ticket(port)
+        )?;
+        Ok(())
+    }
+
     /// The PID the fake dashboard at `url` reports for `path`.
     pub(crate) fn pid(url: &Url, path: &str) -> Result<i32, Box<dyn Error>> {
         let host = url.host_str().ok_or("dashboard URL has no host")?;
@@ -511,6 +556,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.starts_with(&["web".into(), "serve".into()]) {
         return fake::serve();
+    }
+    if args.starts_with(&["web".into(), "open".into()]) {
+        return fake::open(&args);
     }
     handover::follows_a_new_address_in_the_same_process()?;
     starting::quitting_while_a_server_starts_stops_it()?;

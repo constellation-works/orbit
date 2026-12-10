@@ -47,7 +47,12 @@ appended (everything after the `#`).
 
 `--host` writes the URL for a name in `machine.web.trusted_hosts`, and
 `--reset` replaces the host's press key, so every browser must enrol again.
-The dashboard does not yet refuse a write from a browser that is not enrolled.
+
+An `--operator` server refuses a write from a browser that is not enrolled
+(`403 press_token_required`). Reads, and writes forwarded from another host's
+dashboard, need no enrolment. To enrol a phone, choose **Add a browser** under
+**Fleet › Remote access** in an enrolled browser: a one-use URL for the host's
+trusted name, as text and a code to scan. The desktop app enrols its window.
 
 `--bind ::1` writes the URL for a dashboard started with `orbit web serve
 --host ::1`; the default is `127.0.0.1`.
@@ -211,9 +216,9 @@ access. When present, `Sec-Fetch-Site` must be `same-origin` or `none`; CLI/curl
 requests without the header still work. Older browsers omitting both Fetch
 Metadata and `Origin` on GETs miss the extra Fetch Metadata protection.
 
-Anyone reaching the forwarded port can call mutation endpoints with the
-server's authority; keep access within the intended operator
-boundary.
+Anyone reaching the forwarded port can read the dashboard; on an `--operator`
+server a write also needs an enrolled browser. Keep access within the intended
+operator boundary.
 
 ## Dashboard over Tailscale Serve
 
@@ -276,9 +281,9 @@ The login check is only as strong as the listener's reach:
   refuses non-loopback binds, so put no proxy in front that forwards outside
   traffic.
 - A trusted login gets no operator capability of its own, only what
-  `orbit web serve` grants; mutation endpoints use the server's authority.
-  Start with `--operator` only when these logins should change state, and list
-  only logins meant to operate it.
+  `orbit web serve` grants, and a write needs an enrolled browser. Start with
+  `--operator` only when these logins should change state, and list only
+  logins meant to operate it.
 
 ### Restart and verify
 
@@ -296,6 +301,8 @@ the server from starting: add a login, then restart.
    **Remote connections** then lists that device with recent requests.
    **Remote refusals** groups the last 24 hours by reason, such as no Tailscale
    login or an unlisted login.
+4. On an `--operator` server, enrol the device with **Add a browser** and open
+   its URL there within five minutes.
 
 The same status is available from a local shell; loopback requests are not
 counted and need no headers. Use the dashboard's port, 7878 by default:
