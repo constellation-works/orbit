@@ -473,7 +473,7 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             separated = any(between.is_blank() for between in gap)
             same_block = previous[0] == kind and kind in ("use", "mod")
             if same_block and kind == "mod" and all(between.is_blank() for between in gap) and gap:
-                if not starts_test_section(lines, found, kinds, index):
+                if len(gap) != 1 or not starts_test_section(lines, found, kinds, index):
                     report(path, unit_start + 1, "R12", "blank line between `mod x;` declarations")
             if not separated and not same_block:
                 if mode == "impl":

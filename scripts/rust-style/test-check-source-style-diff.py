@@ -143,6 +143,16 @@ FAILING.update({
         3,
         "R12: blank line between `mod x;` declarations",
     ),
+    "src/mod_test_section_two_blank_lines.rs": (
+        "mod zeta;\n\n\n#[cfg(test)]\nmod tests;\n",
+        4,
+        "R12: blank line between `mod x;` declarations",
+    ),
+    "src/mod_test_section_three_blank_lines.rs": (
+        "mod zeta;\n\n\n\n#[cfg(test)]\nmod tests;\n",
+        5,
+        "R12: blank line between `mod x;` declarations",
+    ),
     # A blank line between two test-only modules, or between a test-only module and a module
     # after it, still splits a block: only one trailing test section is outside it.
     "src/mod_loose_attached.rs": (
