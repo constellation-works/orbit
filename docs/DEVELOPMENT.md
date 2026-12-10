@@ -24,4 +24,5 @@ Before handoff, run `make ci-guards`, `cargo fmt --all -- --check` and `rustfmt 
 ## Moved sections
 
 - <a id="safe-mutable-cli-fixtures"></a>Safe Mutable CLI Fixtures is now in [QA](development/qa.md#safe-mutable-cli-fixtures). The anchor stays because the vendored STD-03 exemplars cite it.
+- <a id="tests-that-submit-pipeline-runs"></a>Tests that submit pipeline runs is now in [Testing](development/testing.md#tests-that-submit-pipeline-runs). The anchor stays because the vendored STD-03 exemplars cite it.
 - <a id="tests-that-depend-on-host-process-visibility"></a>Tests that depend on host process visibility is now in [Testing](development/testing.md#tests-that-depend-on-host-process-visibility). The anchor stays because the vendored STD-04 exemplars cite it.
