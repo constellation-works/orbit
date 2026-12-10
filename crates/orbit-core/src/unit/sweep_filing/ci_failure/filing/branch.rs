@@ -6,11 +6,10 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_engine::ci_run_event::is_branch_event;
 use orbit_store::contract::BranchObservationOutcome;
-use orbit_types::task::is_valid_orb_task_id;
+use orbit_types::task::{CiFailureCheck, is_valid_orb_task_id};
 use orbit_types::workflow::{
     CiErrorOperation, CiErrorStage, CiRetryableError, ConventionTemplate, DEFAULT_BRANCH_PREFIX,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::branch_observation::{claimed_entry, retain_owner_receipt};
@@ -18,6 +17,7 @@ use super::super::cluster::FailureCluster;
 use super::super::fields::value_string;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::app::task;
+use crate::app::task::ci_sweep_resolution::{CiCompilerObservation, ci_failure_check};
 use crate::runtime::Stored;
 use crate::unit::sweep_filing::bounded_error;
 use crate::unit::sweep_filing::ci_failure::evidence::{CapturedFailure, DeferredFailure};
@@ -29,14 +29,6 @@ pub(super) struct BranchPartition {
     pub(super) complete: Vec<CapturedFailure>,
     pub(super) branch_observations: Vec<(String, Value)>,
     pub(super) excluded_branch_failures: Vec<Value>,
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
-struct CiCompilerObservation {
-    run_id: String,
-    run_url: String,
-    checkout: String,
-    failure_key: String,
 }
 
 /// An owner lookup that fails is deferred, so `deferred` gains one entry per
@@ -133,15 +125,27 @@ pub(super) fn retain_compiler_observations(
     runtime: &Stored,
     owner: &str,
     cluster: &FailureCluster,
+    known_checks: &[CiFailureCheck],
 ) -> Result<Vec<Value>, OrbitError> {
     let mut deferred = Vec::new();
     for run in &cluster.runs {
         let row = &run.row;
+        let check = ci_failure_check(row);
+        if let Some(check) = &check
+            && known_checks.iter().any(|known| {
+                known.branch == check.branch
+                    && known.workflow == check.workflow
+                    && known.job == check.job
+            })
+        {
+            continue;
+        }
         let observation = CiCompilerObservation {
             run_id: value_string(row, "run_id"),
             run_url: value_string(row, "url"),
             checkout: cluster.tested_commit.clone(),
             failure_key: cluster.failure_key.clone(),
+            check,
         };
         let content = serde_json::to_string(&observation)
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;

@@ -4,7 +4,7 @@
 //! persist these strings, so their values never change.
 
 /// Every task the CI-failure sweep files carries it.
-pub(crate) const CI_FAILURE_TAG: &str = "ci-failure-sweep";
+pub(crate) use crate::app::task::ci_sweep_resolution::CI_FAILURE_TAG;
 
 /// Every task the Dependabot sweep files carries it.
 pub(crate) const DEPENDABOT_TAG: &str = "dependabot-sweep";

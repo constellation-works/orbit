@@ -91,6 +91,16 @@ macro_rules! with_workflow_keys {
         detail: "When every failed job stopped in a matching step, the set gets the infrastructure rerun from its step names alone, even when a log is unreadable. Empty declares none.",
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "workflow.ci_infrastructure_retry.handoff_steps"),
     },
+    workflow_ci_sweep_resolution_runs: u32 => u32 {
+        key: "workflow.ci_sweep_resolution_runs", value_type: "integer",
+        description: "Consecutive passing base runs before admission archives a CI-sweep repair.",
+        section: ConfigSection::Delivery, order: 175,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers(0, 10, "runs"),
+        resolve: |raw: Option<u32>| {
+            resolve_bounded_range(raw, 2, "workflow.ci_sweep_resolution_runs")
+        },
+    },
     workflow_generated_paths: BTreeMap<String, String> => BTreeMap<String, String> {
         key: "workflow.generated_paths", value_type: "table<string,string>",
         description: "Generated files and the command that regenerates each one.",

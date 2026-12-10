@@ -313,6 +313,7 @@ pub(crate) fn build_context_from_roots(
             },
             WorkflowRuntimeSettings {
                 workflow_base_branch,
+                ci_sweep_resolution_runs: runtime_config.snapshot.workflow_ci_sweep_resolution_runs,
                 workflow_required_validation_commands,
                 review_baseline_commands: runtime_config.snapshot.review_baseline_commands.clone(),
                 validation_env,

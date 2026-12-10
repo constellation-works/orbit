@@ -5,6 +5,7 @@ use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
 use crate::app::task;
+use crate::app::task::ci_sweep_resolution::refuse_resolved_repair;
 use crate::runtime::Base;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
@@ -238,6 +239,9 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             .filter(|_| !rt.stored().task().held_by_owner())
             .map(ToOwned::to_owned);
         let mut persist = || -> Result<PipelineCrewAdmission, OrbitError> {
+            if let Some(task_id) = locked_task.as_deref() {
+                refuse_resolved_repair(rt.stored(), task_id)?;
+            }
             // A task an auto-task job step minted starts only while its
             // step still admits it (ORB-20158). A child of a running
             // delivery is already inside that start.
@@ -369,14 +373,12 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 seed_after_insert,
             })
         };
-        let persisted = if let Some(task_id) = locked_task {
+        let persisted = if let Some(task_id) = &locked_task {
             let mut persisted = None;
-            rt.stores()
-                .tasks()
-                .with_task_write_lock(&task_id, &mut || {
-                    persisted = Some(persist()?);
-                    Ok(())
-                })?;
+            rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+                persisted = Some(persist()?);
+                Ok(())
+            })?;
             persisted.ok_or_else(|| {
                 OrbitError::Execution("pipeline admission did not run under its task lock".into())
             })?

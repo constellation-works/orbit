@@ -61,6 +61,7 @@ fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
                 failure_key: format!("key-{title}"),
                 compiler_cause_digest: None,
                 open_compiler_set: None,
+                checks: Vec::new(),
                 signature: Some(signature.into()),
                 excerpt_signature: None,
                 tested_commit: BASE.into(),
@@ -433,7 +434,7 @@ fn a_later_proven_check_on_the_same_base_proves_its_own_cycle() {
 /// repair reads as an ordinary conflict; once the PR leaves review its lock
 /// frees and the repair is admitted normally.
 fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
-    let (_root, runtime, repo) = runtime();
+    let (_root, runtime, repo) = runtime_with_human_crew();
     write_files(&repo, &["Cargo.lock", "src/feature.rs"]);
     let pr = red_pr(&runtime, Proof::HeadFailure);
     let repair = sweep_repair(&runtime, "shared repair", SIGNATURE);
@@ -442,6 +443,8 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
         excluded_entry(&output, &repair.id)["detail"].is_string(),
         "{output}"
     );
+
+    let request = open_requests(&runtime).pop().expect("arbitration request");
 
     append(
         &runtime,
@@ -458,11 +461,24 @@ fn the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees() {
         "a moved head proves no shared failure: {entry}"
     );
 
+    assert_eq!(open_requests(&runtime).len(), 1);
+
     release(&runtime, &pr.id);
     let output = list_backlog_tasks(&runtime, json!({}));
     assert!(
         admitted(&output).contains(&repair.id),
         "the freed lock admits the repair: {output}"
+    );
+    assert!(open_requests(&runtime).is_empty());
+    assert_eq!(
+        task::get_task_decision_requests(&runtime, &request.task_id).unwrap()[0].state,
+        DecisionRequestState::Superseded,
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &request.task_id)
+            .unwrap()
+            .status,
+        TaskStatus::Archived,
     );
 }
 

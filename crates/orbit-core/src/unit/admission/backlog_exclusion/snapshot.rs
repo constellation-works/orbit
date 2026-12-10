@@ -34,6 +34,7 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
 use crate::app::task;
+use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
 use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::Base;
 use crate::runtime::Stored;
@@ -163,6 +164,30 @@ pub(super) fn backlog_snapshot_in_mode(
         &mut task_lookup,
         prepared_rows,
     )?;
+    if matches!(read_mode, BacklogReadMode::Admission { .. }) {
+        if task_lookup.values().any(repair_candidate)
+            && let Some(resolution) = CiSweepResolution::load(runtime.stored())
+                .map_err(|error| PassError::store(action, "load CI sweep base evidence", error))?
+        {
+            for task in task_lookup
+                .values_mut()
+                .filter(|task| repair_candidate(task))
+            {
+                if let Some(archived) = resolution
+                    .archive_if_green(runtime.stored(), task, None)
+                    .map_err(|error| {
+                        PassError::store(action, "archive resolved CI repair", error)
+                    })?
+                {
+                    *task = archived;
+                }
+            }
+        }
+        shared_base_repair::supersede_inactive_decisions(
+            runtime.stored(),
+            task_lookup.values_mut(),
+        );
+    }
     // One status projection per snapshot. It is the registry-global index,
     // not a re-read of `task_lookup`'s statuses (see `BacklogSnapshot`).
     let backlog_tasks = task_lookup

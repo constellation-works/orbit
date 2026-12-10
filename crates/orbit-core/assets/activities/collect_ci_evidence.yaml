@@ -232,6 +232,12 @@ spec:
             type: object
           heads:
             type: array
+          base_job_runs:
+            type: [object, "null"]
+            description: >
+              Recent branch-event runs of each workflow on the observed
+              integration branch, with the tip and explicit passing job URLs
+              used to retire CI repairs during admission.
           latest_runs:
             type: array
           skipped_runs:

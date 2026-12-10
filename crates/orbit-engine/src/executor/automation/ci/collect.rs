@@ -41,7 +41,7 @@ use super::partition::{
     supersede_older_when_cancelled_run_is_actionable, superseded_cancellation_entry,
 };
 use super::pending::{Supersession, hold_for_in_flight_descendants};
-use super::query::{CiQueries, RemoteBranchHeads};
+use super::query::{CiQueries, RemoteBranchHeads, RunViewMemo};
 use super::rate_limit::{ThrottleWatch, rate_limit_record, rate_limited_snapshot};
 use super::refs::{RefKind, ScannedRef, derive_refs, head_json, probe_branches};
 use super::{
@@ -262,6 +262,10 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         }));
     }
 
+    // One view read per run for the whole sweep: investigation and the
+    // base-job observation share it rather than each asking GitHub.
+    let memo = RunViewMemo::new(queries);
+    let queries = &memo;
     let mut retryable_errors: Vec<Value> = Vec::new();
     let repository = match queries.repo_view() {
         Ok(repository) => repository,
@@ -647,9 +651,11 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         "pending_supersession_window_minutes": bounds.pending_supersession_window_minutes,
         "notes": notes,
     });
+    let base_job_runs = super::resolution::observe_base_jobs(queries, &refs, &runs);
     Ok(json!({
         "schema_version": CI_EVIDENCE_SCHEMA_VERSION,
         "collected": true,
+        "base_job_runs": base_job_runs,
         "outcome_hint": if retryable_error_count > 0 {
             OUTCOME_RETRYABLE_ERROR
         } else if current.is_empty()

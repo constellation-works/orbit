@@ -504,6 +504,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "workflow.ci_sweep_resolution_runs": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "workflow.crew_selection": {
       "scope": "built-in",
       "state": "default",
