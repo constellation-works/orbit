@@ -1,9 +1,14 @@
 ---
 title: Dashboard automation
-description: "Use the automation areas of the Orbit dashboard."
-reader: Orbit dashboard users
-question: "How do I use dashboard automation?"
+description: "Manage routines, the scheduler clock, auto-tasks, scripts and plugins, and triage friction reports, in the Orbit dashboard."
+reader: "an operator who runs recurring work and plugins from the Orbit dashboard"
+question: "how do I manage routines, auto-tasks, scripts, friction reports and plugins from the dashboard?"
 ---
+
+Manage routines, the scheduler clock, auto-tasks, jobs and scripts from the
+dashboard's Automation area, then triage friction reports, read closed
+decision requests and enable or disable plugins. It is for an operator who
+has an [operator session](/how-to/dashboard/access/#authorization).
 
 ## Automation
 
@@ -24,21 +29,25 @@ off until the draft differs, and a refused value keeps the draft open with
 the error.
 
 The **Next hour** strip shows each routine due in the next hour, in three
-kinds. A solid mark is an enabled routine's slot that will fire. A dashed mark
-is the slot of an enabled routine with a `when` guard: it fires only if the
-guard is open at that time, and otherwise the scheduler holds or skips it, so
-the strip does not count it as a fire. A paused routine's slot is drawn apart
-and is skipped, not queued. An enabled routine that cannot take effect shows a
-**blocked** pill.
+kinds:
+
+- A solid mark is an enabled routine's slot that will fire.
+- A dashed mark is the slot of an enabled routine with a `when` guard. It
+  fires only if the guard is open at that time, and otherwise the scheduler
+  holds or skips it, so the strip does not count it as a fire.
+- A paused routine's slot is drawn apart and is skipped, not queued.
+
+An enabled routine that cannot take effect shows a **blocked** pill.
 
 A routine with an open circuit breaker contributes at most its next eligible
 trial to the strip: one amber **breaker trial** mark at the next trial time.
 The strip summary counts trials separately from scheduled fires (for example,
-`2 fires from 1 active routine · 1 breaker trial`). While the breaker is open
-the strip hides that routine's repeated cron projection and plots only the
-single trial; an enabled tripped routine's card reports **Next trial**
-instead of **Next fire**. A trial that succeeds closes the breaker and the
-routine fires as scheduled again; see
+`2 fires from 1 active routine · 1 breaker trial`).
+
+While the breaker is open the strip hides that routine's repeated cron
+projection and plots only the single trial. An enabled tripped routine's card
+reports **Next trial** instead of **Next fire**. A trial that succeeds closes
+the breaker and the routine fires as scheduled again; see
 [Recover a tripped routine](/how-to/recurring-work/#recover-a-tripped-routine).
 
 ### Scheduler clock
@@ -95,9 +104,11 @@ capabilities. Review the diff shown, then grant it with
 read on this machine, each shown once. With an Operator grant on the dashboard
 server that is every registered workspace; without one it is the selected
 workspace. Each row shows the report's canonical ID (`FR-0001`) and the
-workspace it was filed in. The list opens on **Active** records (`open` and
-`triaged`); **Show** changes the status filter. Two further filters narrow
-the view and the three counts above it, independently of each other:
+workspace it was filed in.
+
+The list opens on **Active** records (`open` and `triaged`); **Show** changes
+the status filter. Two further filters narrow the view and the three counts
+above it, independently of each other:
 
 - **Filed in** keeps reports whose origin is the chosen workspace.
 - **Applies to** keeps reports tagged `workspace:<name>` for the chosen
@@ -105,7 +116,8 @@ the view and the three counts above it, independently of each other:
 
 Select a row to open the full record and triage it. The detail shows its
 origin and the workspaces it applies to. When a record has both a canonical ID
-and a distinct monthly ID, the detail shows the monthly ID as **Legacy ID**:
+and a distinct monthly ID, the detail shows the monthly ID as **Legacy ID**.
+In the detail:
 
 - **status** sets `open`, `triaged`, or `resolved`, and **tags** replaces
   the record's tags, as `orbit friction update` does. Add or remove a
@@ -113,17 +125,23 @@ and a distinct monthly ID, the detail shows the monthly ID as **Legacy ID**:
   not change.
 - **Resolve** marks the record resolved, as `orbit friction resolve` does.
 
-An update changes the same record whether it is addressed by its canonical or
-its legacy ID. A selected record is `#knowledge/frictions/FR-0001` in the
-address bar. A bookmark made before canonical IDs, such as
-`?workspace=<name>#knowledge/frictions/F2026-12-001`, still opens the report it
-named in that workspace, even if another workspace has its own
-`F2026-12-001`. A bare legacy ID opens the report in the selected workspace; when that
-workspace has none, the detail lists the qualified addresses to use. Your access is the same as in the CLI: a report you cannot
-read behaves as if it did not exist.
-
 Nothing here files a task or moves a record to another workspace. For both,
 see [Report and triage friction](/how-to/friction/).
+
+### Legacy IDs and bookmarks
+
+An update changes the same record whether it is addressed by its canonical or
+its legacy ID. A selected record is `#knowledge/frictions/FR-0001` in the
+address bar.
+
+- A bookmark made before canonical IDs, such as
+  `?workspace=<name>#knowledge/frictions/F2026-12-001`, still opens the report
+  it named in that workspace, even if another workspace has its own
+  `F2026-12-001`.
+- A bare legacy ID opens the report in the selected workspace; when that
+  workspace has none, the detail lists the qualified addresses to use.
+- Your access is the same as in the CLI: a report you cannot read behaves as
+  if it did not exist.
 
 ## Knowledge › Decisions
 
@@ -142,13 +160,14 @@ this view has no answer buttons.
 
 **Plugins** lists the plugins installed on the selected host and how the
 selected workspace uses them. Open **Installed** when a tool or panel is
-missing, or to switch a plugin on or off. For an active plugin, each declared
-local page appears in a tab beside **Installed**; select the tab, or its page
-tile on the Installed card, to open it. The page runs its plugin-authored
-JavaScript in a sandboxed frame when the page is active. Panels remain generic
-views of tool data.
-Installing, upgrading, removing, and editing grants stay on the command line; see
+missing, or to switch a plugin on or off. Installing, upgrading, removing, and
+editing grants stay on the command line; see
 [Install and grant plugins](/how-to/plugins/).
+
+For an active plugin, each declared local page appears in a tab beside
+**Installed**; select the tab, or its page tile on the Installed card, to open
+it. The page runs its plugin-authored JavaScript in a sandboxed frame when the
+page is active. Panels remain generic views of tool data.
 
 | Status | Meaning |
 |---|---|
@@ -164,14 +183,16 @@ Installing, upgrading, removing, and editing grants stay on the command line; se
 | **certified for** `<version>` | `orbit plugin test` passed for that Orbit version on this host. **· behind host** means the certificate is older than this host's Orbit. |
 | A dimmed tool chip | The tool is not active: the plugin is not serving tools, or a grant it needs is missing. See [Diagnose inactive tools](/how-to/plugins/#diagnose-inactive-tools). |
 
-Panels and link tiles appear only while the status is `active`. A declared
-page with an inactive page state still appears in the tab bar and has an
-inactive badge on its Installed card. Opening it shows a diagnostic card
-instead of loading the page. If the plugin is disabled, its Installed card
-shows that status; opening one of its page tiles shows that the page is not
-served and gives the host or workspace step to enable it. An inactive plugin
-or page shows its diagnostic and, when the diagnostic has no command, a
-suggested inspection or reinstall step.
+Panels and link tiles appear only while the status is `active`.
+
+- A declared page with an inactive page state still appears in the tab bar and
+  has an inactive badge on its Installed card. Opening it shows a diagnostic
+  card instead of loading the page.
+- If the plugin is disabled, its Installed card shows that status; opening one
+  of its page tiles shows that the page is not served and gives the host or
+  workspace step to enable it.
+- An inactive plugin or page shows its diagnostic and, when the diagnostic has
+  no command, a suggested inspection or reinstall step.
 
 ### Enable or disable a plugin
 

@@ -1,9 +1,14 @@
 ---
 title: Dashboard analytics
-description: "Use the analytics areas of the Orbit dashboard."
-reader: Orbit dashboard users
-question: "How do I use dashboard analytics?"
+description: "Read delivery trends, cost, forecasts and model rankings in the Orbit dashboard, and run experiments."
+reader: "an operator judging how delivery and its models are performing"
+question: "what do the dashboard's Analytics, Agents and Experiments views show, and how do I read them?"
 ---
+
+The dashboard's Analytics views show how delivery is trending, what it costs,
+how long the backlog will take to drain, and which models do the work best.
+Read this page to pick the view that answers your question and to read its
+figures.
 
 ## Analytics
 
@@ -98,12 +103,13 @@ finishes under).
   approved), or **With new arrivals** (at the recent filing rate).
 - **unknown** in a tile means the figure cannot be computed. It is never
   zero, and the tile's info icon gives the reason.
-- A task that depends on work the drain cannot start, or is blocked with no
-  return history or an unsupported return tail, is excluded from the full
-  totals, and any exclusion withholds them. The note under the totals gives
-  how many tasks the schedulable subset covers and any drain, cost and token
-  figures the forecast has for them, labelled as a subset estimate, not a
-  full total. When the subset has no figures, the note says why instead.
+- A task is excluded from the full totals when it depends on work the drain
+  cannot start, or is blocked with no return history or an unsupported return
+  tail. Any exclusion withholds the full totals.
+- The note under the totals then gives how many tasks the schedulable subset
+  covers and any drain, cost and token figures the forecast has for them,
+  labelled as a subset estimate, not a full total.
+- When the subset has no figures, the note says why instead.
 
 The **Data gaps** tab lists what reduces confidence in the forecast. The
 **Accuracy** tab checks earlier forecasts against what happened: a
@@ -154,7 +160,13 @@ term with its weight.
 | A dash for cost | Missing or unpriced telemetry, not free work. Cost never changes the score. |
 | **Provisional** (Reviewers) | Reviews younger than 30 days can still be charged a regression filed later, so those scores can fall. |
 | **accepts often** (Reviewers) | The reviewer's accept rate is 10 or more points above other reviewers' on the same task tiers. Shown, never scored. |
-| **unjudged** (Reviewers or Pilots) | No score or rank; the row is left out of the fleet average. For Pilots, this means zero assessed tasks and no supported term. Settled warning evidence stays visible; warning terms need 10 settled assessments to score. With that support, warning terms can score without assessed tasks, but the row stays unranked until it meets assessed-task support. |
+| **unjudged** (Reviewers or Pilots) | No score or rank; the row is left out of the fleet average. |
+
+For Pilots, **unjudged** means zero assessed tasks and no supported term.
+Settled warning evidence stays visible; warning terms need 10 settled
+assessments to score. With that support, warning terms can score without
+assessed tasks, but the row stays unranked until it meets assessed-task
+support.
 
 On Implementers, the **execution** control picks which tasks count:
 **Managed** (default, implemented by a delivery run), **Interactive** (worked
