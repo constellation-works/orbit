@@ -397,6 +397,75 @@ fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_ba
 }
 
 #[test]
+fn cancelling_run_ignores_linked_merged_pr_off_target_branch_or_unrelated_to_task() {
+    if !super::dispatch_admission::isolated(
+        "drain_cancel::cancelling_run_ignores_linked_merged_pr_off_target_branch_or_unrelated_to_task",
+    ) {
+        return;
+    }
+    let (_root, runtime) = setup_runtime(false);
+    let forge = Arc::new(CancelPrForge::default());
+    let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
+    let merged_pr =
+        |number: u64, head_branch: String, body: String, base_branch: &str| MergedPullRequest {
+            pull: ForgePullRequest {
+                number,
+                head_branch,
+                body,
+                author: "orbit-bot".into(),
+            },
+            url: format!("https://github.com/owner/repo/pull/{number}"),
+            base_branch: base_branch.into(),
+            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            merge_commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".into(),
+            merged_at: Utc::now(),
+        };
+
+    // The task's own delivery PR merged into a side branch, not the target.
+    let (side_task, side_run) = couple_pending_run(&runtime, "task_pr_pipeline", Some(1040), None);
+    forge.merged.lock().unwrap().insert(
+        1040,
+        merged_pr(
+            1040,
+            format!("orbit/{side_task}-0123abcd"),
+            format!("Delivers {side_task}."),
+            "feature/side-branch",
+        ),
+    );
+
+    // A merged PR on the target branch that does not deliver the task.
+    let (other_task, other_run) =
+        couple_pending_run(&runtime, "task_pr_pipeline", Some(1041), None);
+    forge.merged.lock().unwrap().insert(
+        1041,
+        merged_pr(
+            1041,
+            "orbit/ORB-1-0123abcd".into(),
+            "Delivers ORB-1.".into(),
+            "main",
+        ),
+    );
+
+    for (task_id, run_id) in [(&side_task, &side_run), (&other_task, &other_run)] {
+        orbit_core::app::run::cancel_job_run_with_options_and_policy(
+            &runtime,
+            run_id,
+            "resident",
+            "orbit.pipeline.cancel",
+            None,
+            false,
+            false,
+        )
+        .expect("cancel run with non-delivery merged PR");
+        assert_eq!(
+            task::get_task(runtime.stored(), task_id).unwrap().status,
+            TaskStatus::Backlog,
+            "{task_id} returns to backlog"
+        );
+    }
+}
+
+#[test]
 fn cancelling_run_with_recorded_local_landing_moves_task_to_review() {
     if !super::dispatch_admission::isolated(
         "drain_cancel::cancelling_run_with_recorded_local_landing_moves_task_to_review",

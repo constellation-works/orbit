@@ -75,6 +75,7 @@ use orbit_engine::{
 };
 use orbit_types::task::{
     ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskDecision, TaskHistoryEntry, TaskStatus,
+    names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
     AgentBlocker, BaselineRedHold, HeldFailure, JobRun, JobRunState, LandingMethod,
@@ -150,6 +151,13 @@ impl CancelledTaskLanding {
             } => "local fast-forward landing".to_string(),
         }
     }
+}
+
+/// A pull request linked to a cancelled run's task.
+struct LinkedPr {
+    number: u64,
+    /// The run's own `pr_open` published it, so it is this task's delivery.
+    opened_by_run: bool,
 }
 
 /// Best-effort variant used from run terminalization: a status-write
@@ -308,8 +316,10 @@ fn block_tasks_for_terminal_run(
             if task_coupled_to_run(rt.stored(), &run, task)?.is_some() {
                 let observation =
                     super::delivery::observe_run_delivery_for_task(rt, &run.run_id, task).ok();
+                let target_branch = task::delivery_target_branch(rt.stored(), task);
                 if let Some(landing) = observe_cancelled_task_landing(
                     rt.host(),
+                    &target_branch,
                     &run,
                     run_state.as_ref(),
                     task,
@@ -619,8 +629,14 @@ fn task_coupled_to_run(
     Ok(Some(history))
 }
 
+/// The landed delivery of a cancelled run's task, if any. A pull request
+/// found only through a link counts when it merged into the task's delivery
+/// branch `target_branch` and, unless this run's own `pr_open` published it,
+/// names the task as its delivery, the proof external-merge settlement
+/// requires, so a review task is never one that settlement refuses.
 fn observe_cancelled_task_landing(
     host: &crate::runtime::Host,
+    target_branch: &str,
     run: &JobRun,
     run_state: Option<&PipelineState>,
     task: &Task,
@@ -675,9 +691,25 @@ fn observe_cancelled_task_landing(
         }
     }
 
-    for pr_number in linked_pr_numbers(run, run_state, task) {
+    let branch_template = &host.base().settings().pr_settings().conventions.branch_name;
+    for LinkedPr {
+        number: pr_number,
+        opened_by_run,
+    } in linked_pull_requests(run, run_state, task)
+    {
         match forge.merged_pull_request(repo_root, pr_number) {
             Ok(Some(merged)) => {
+                if merged.base_branch != target_branch
+                    || (!opened_by_run
+                        && !names_task_delivery_pull_request(
+                            branch_template,
+                            &merged.pull.head_branch,
+                            &merged.pull.body,
+                            task.id.as_str(),
+                        ))
+                {
+                    continue;
+                }
                 return Some(CancelledTaskLanding::PullRequest {
                     pr_number: merged.pull.number,
                     url: (!merged.url.trim().is_empty()).then_some(merged.url),
@@ -703,18 +735,29 @@ fn observe_cancelled_task_landing(
     None
 }
 
-fn linked_pr_numbers(run: &JobRun, run_state: Option<&PipelineState>, task: &Task) -> Vec<u64> {
-    let mut numbers = Vec::new();
-    let mut push_unique = |number: u64| {
-        if number > 0 && !numbers.contains(&number) {
-            numbers.push(number);
+fn linked_pull_requests(
+    run: &JobRun,
+    run_state: Option<&PipelineState>,
+    task: &Task,
+) -> Vec<LinkedPr> {
+    let mut linked: Vec<LinkedPr> = Vec::new();
+    let mut push_unique = |number: u64, opened_by_run: bool| {
+        if number == 0 {
+            return;
+        }
+        match linked.iter_mut().find(|pr| pr.number == number) {
+            Some(pr) => pr.opened_by_run |= opened_by_run,
+            None => linked.push(LinkedPr {
+                number,
+                opened_by_run,
+            }),
         }
     };
     for reference in task.external_refs.iter().rev() {
         if reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM
             && let Ok(number) = reference.id.parse::<u64>()
         {
-            push_unique(number);
+            push_unique(number, false);
         }
     }
     if let Some(state) = run_state
@@ -731,10 +774,10 @@ fn linked_pr_numbers(run: &JobRun, run_state: Option<&PipelineState>, task: &Tas
             _ => None,
         };
         if let Some(number) = parsed {
-            push_unique(number);
+            push_unique(number, true);
         }
     }
-    numbers
+    linked
 }
 
 fn cancelled_review_update(
