@@ -301,7 +301,7 @@ Pull request jobs separate candidate code from trusted workflow orchestration in
 | Checkout location | Revision | What runs from it |
 |---|---|---|
 | Primary workspace root | `github.event.pull_request.head.sha` on PRs; `github.sha` on pushes | Candidate builds, tests, and candidate validation scripts (`ci-guardrails.sh`, advisories, compiler cache, CPU timing) |
-| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml`) |
+| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml` and `ci-macos.yml`) |
 | `.orbit/tmp/dependency-producer` (full checkout in Check) | `github.event.pull_request.base.sha \|\| github.sha` | `scripts/ci-await-jobs.py` in Check's `Await the test build and nextest shards` step, hash-verified from the immutable base Git tree in a scrubbed environment |
 | `Change scope` job checkout | `github.sha` directly | `scripts/ci-change-scope.sh` |
 
