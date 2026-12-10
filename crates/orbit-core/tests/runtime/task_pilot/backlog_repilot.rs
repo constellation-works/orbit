@@ -673,6 +673,18 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
     // A held proposed task: the warning item.
     let warned = workspace.task("warned proposal");
     freshness::apply_explicit_pilot_assessment(&workspace, &warned, true);
+    update_as(
+        &workspace,
+        &warned,
+        "context_files",
+        json!(["file:README.md", "file:Cargo.toml"]),
+    );
+    assert!(
+        task::get_task_history(workspace.runtime.stored(), &warned.id)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == "pilot_context_files_edited")
+    );
     // A backlog task whose description changed after its assessment: the
     // stale-assessment hold item.
     let stale = assessed_backlog(&workspace);
@@ -702,7 +714,7 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
         let summary = item["next"]["summary"].as_str().unwrap();
         assert_eq!(
             summary,
-            "Edit the description, acceptance criteria or context_files to re-pilot automatically; a comment does not. Operator route: `task repilot`",
+            "After editing the description, acceptance criteria or context_files, run `task repilot`; automatic re-pilot depends on the routine. A comment alone does not clear the hold.",
             "{item}"
         );
     }
