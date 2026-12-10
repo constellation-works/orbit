@@ -75,7 +75,12 @@ use crate::unit::statistics::SplitMix64;
 /// window (up to `SCORED_WINDOW_FORECASTS` distinct rows before the newest
 /// `SCORED_FORECASTS`), instead of dropping current-model evidence older
 /// than 60 hourly rows [ORB-31383].
-pub(super) const MODEL_VERSION: u32 = 25;
+/// 26: the held-out p50 gate applies a cohort whose correction strictly
+/// improves both signed median log bias and held-out p50 coverage when
+/// median absolute log error rises by at most `P50_ABS_ERROR_TOLERANCE`
+/// (0.06) or mean p50 pinball loss does not worsen, while keeping cohorts
+/// that degrade error without improving calibration withheld [ORB-35104].
+pub(super) const MODEL_VERSION: u32 = 26;
 
 /// The revision of each backlog-forecast-v2 factor this model applies;
 /// `None` for one not yet modelled.

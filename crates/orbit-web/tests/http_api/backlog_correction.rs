@@ -17,8 +17,8 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::{Value, json};
 
 use super::backlog_forecast::{
-    ENDPOINT, backlog_task, completed, completed_work, drain_hours, forecast_tick,
-    initial_work_forecast_baseline, prediction, retimestamp_invocation,
+    ENDPOINT, backlog_task, completed, completed_work, completed_work_tokens, drain_hours,
+    forecast_tick, initial_work_forecast_baseline, prediction, retimestamp_invocation,
 };
 use super::support::{Fixture, isolated, json_ok};
 
@@ -256,11 +256,11 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                     .map(|id| stored_task(id, "medium", 100.0, false))
                     .collect(),
             );
-            record(&fixture, now - Duration::days(12), 25, eligible);
+            record(&fixture, now - Duration::days(12), 26, eligible);
             record(
                 &fixture,
                 now - Duration::days(9),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task(id, "medium", 100.0, true))
@@ -271,7 +271,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
             let response = initial_work_forecast_baseline(json_ok(
                 server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
             ));
-            assert_eq!(response["model_version"], 25);
+            assert_eq!(response["model_version"], 26);
             assert_eq!(response["inputs"]["history_deliveries"], 5, "{response}");
             assert_eq!(
                 response["assumptions"]["residual_correction"],
@@ -350,7 +350,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 older["task_level"]["hours"]["n"].as_u64().unwrap() >= 8,
                 "version 14 must still be scored on its own measure: {older}"
             );
-            let current = version(25);
+            let current = version(26);
             assert_eq!(
                 current["task_level"]["hours"]["n"], 10,
                 "each done task counts once, and a forecast made after done is not in the population: {current}"
@@ -412,7 +412,7 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 record(
                     &fixture,
                     now - Duration::days(days_ago),
-                    25,
+                    26,
                     training.clone(),
                 );
             }
@@ -510,7 +510,7 @@ fn correction_applies_p50_shift_to_the_full_script_total() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task_spread(id, "medium"))
@@ -677,9 +677,9 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
                 };
             // Oldest first: the first not-started forecast, a later
             // not-started one, then one taken after work started.
-            record(&fixture, now - Duration::days(14), 25, row(1.0, false));
-            record(&fixture, now - Duration::days(13), 25, row(100.0, false));
-            record(&fixture, now - Duration::days(12), 25, row(0.01, true));
+            record(&fixture, now - Duration::days(14), 26, row(1.0, false));
+            record(&fixture, now - Duration::days(13), 26, row(100.0, false));
+            record(&fixture, now - Duration::days(12), 26, row(0.01, true));
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -731,7 +731,7 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|row| row["model_version"] == 25)
+                .find(|row| row["model_version"] == 26)
                 .unwrap();
             assert_eq!(
                 current["task_population"],
@@ -776,7 +776,7 @@ fn heavy_tailed_work_hours_corrects_the_median_without_losing_p90_coverage() {
                 &[],
                 &[],
             );
-            record(&fixture, now - Duration::days(12), 25, rows);
+            record(&fixture, now - Duration::days(12), 26, rows);
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -851,7 +851,7 @@ fn cohort_withheld_when_holdout_p90_falls_below_base() {
             record(
                 &fixture,
                 now - Duration::days(80),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task_state(id, "medium", 2.0, 20.0, false))
@@ -937,7 +937,7 @@ fn audit_scale_task_tokens_p50_is_not_clamped_to_ten_times_base() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task_audit(id, "medium"))
@@ -1010,7 +1010,7 @@ fn cohort_withheld_when_holdout_p50_error_worsens() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task_state(id, "medium", 1.0, 100.0, false))
@@ -1044,10 +1044,18 @@ fn cohort_withheld_when_holdout_p50_error_worsens() {
                     (corrected_error - 1.386).abs() < 0.01,
                     "{metric} corrected p50 error {corrected_error}: {holdout}"
                 );
+                assert_eq!(holdout["base_under_p50"], 0.5, "{holdout}");
+                assert_eq!(holdout["corrected_under_p50"], 0.5, "{holdout}");
                 assert_eq!(
                     holdout["base_p50_median_abs_log_error"],
                     holdout["base_median_abs_log_p50_error"],
                     "{holdout}"
+                );
+                let base_pinball = holdout["base_p50_pinball_loss"].as_f64().unwrap();
+                let corrected_pinball = holdout["corrected_p50_pinball_loss"].as_f64().unwrap();
+                assert!(
+                    corrected_pinball > base_pinball,
+                    "{metric} corrected pinball loss {corrected_pinball} must exceed base {base_pinball}: {holdout}"
                 );
             }
             let p50 = prediction(&response, &pending)["work_hours"]["p50"]
@@ -1056,6 +1064,94 @@ fn cohort_withheld_when_holdout_p50_error_worsens() {
             assert!(
                 (0.5..1.5).contains(&p50),
                 "a p50-withheld cohort leaves the draw uncorrected, got {p50}"
+            );
+            drop(server);
+
+            // Second case: an unbiased cohort (50% under p50, zero signed median
+            // log error) with recency drift whose age-weighted shift degrades
+            // coverage, signed bias, median absolute error and pinball loss must
+            // stay withheld and report the decisive holdout figures.
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            for _ in 0..5 {
+                completed_work_tokens(
+                    &fixture,
+                    now - Duration::days(1),
+                    TaskComplexity::Medium,
+                    1,
+                    1_000,
+                );
+            }
+            let drift_rows: Vec<Value> = [
+                (60, 607),
+                (60, 670),
+                (60, 741),
+                (60, 819),
+                (60, 905),
+                (1, 1_105),
+                (1, 1_221),
+                (1, 1_350),
+                (1, 1_492),
+                (1, 1_649),
+            ]
+            .into_iter()
+            .map(|(age_days, tokens)| {
+                let done_at = now - Duration::days(age_days);
+                let id =
+                    completed_work_tokens(&fixture, done_at, TaskComplexity::Medium, 1, tokens);
+                retimestamp_invocation(&fixture, &id, done_at - Duration::hours(1));
+                stored_task_tokens(&id, "medium", 1_000.0, 2_000.0)
+            })
+            .collect();
+            let pending = super::backlog_forecast::backlog_task(
+                &fixture,
+                "Open unbiased medium",
+                &["file:drift.rs"],
+                &[],
+                &[],
+            );
+            record(&fixture, now - Duration::days(65), 26, drift_rows);
+
+            let server = fixture.server(false);
+            let response = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
+            ));
+            let term = cohort(&response["inputs"]["correction"], "medium", "tokens");
+            assert_eq!(term["n"], 10, "{term}");
+            assert_eq!(term["applied"], false, "{term}");
+            assert_eq!(term["withheld"], "p50_holdout", "{term}");
+            let holdout = &term["holdout"];
+            assert_eq!(holdout["base_under_p50"], 0.5, "{holdout}");
+            assert!(
+                (holdout["corrected_under_p50"].as_f64().unwrap() - 0.5).abs() > 0.1,
+                "coverage must degrade from 0.5: {holdout}"
+            );
+            assert!(
+                holdout["corrected_median_log_p50_error"]
+                    .as_f64()
+                    .unwrap()
+                    .abs()
+                    > holdout["base_median_log_p50_error"].as_f64().unwrap().abs(),
+                "signed bias must worsen: {holdout}"
+            );
+            assert!(
+                holdout["corrected_median_abs_log_p50_error"]
+                    .as_f64()
+                    .unwrap()
+                    > holdout["base_median_abs_log_p50_error"].as_f64().unwrap(),
+                "median abs error must worsen: {holdout}"
+            );
+            assert!(
+                holdout["corrected_p50_pinball_loss"].as_f64().unwrap()
+                    > holdout["base_p50_pinball_loss"].as_f64().unwrap(),
+                "pinball loss must worsen: {holdout}"
+            );
+            let tokens_p50 = prediction(&response, &pending)["tokens"]["p50"]
+                .as_f64()
+                .unwrap();
+            assert!(
+                (950.0..=1_050.0).contains(&tokens_p50),
+                "a p50-withheld token cohort leaves the draw uncorrected, got {tokens_p50}"
             );
         },
     );
@@ -1092,7 +1188,7 @@ fn equal_weight_upper_rank_is_the_finite_sample_rank() {
             record(
                 &fixture,
                 now - Duration::days(20),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task(id, "medium", 20.0, true))
@@ -1180,7 +1276,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task_all_metrics(id, "medium", 1.0, 50.0, false))
@@ -1189,7 +1285,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
             record(
                 &fixture,
                 now - Duration::days(11),
-                25,
+                26,
                 medium
                     .iter()
                     .map(|id| stored_task_all_metrics(id, "medium", 100.0, 5000.0, true))
@@ -1199,7 +1295,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
                 record(
                     &fixture,
                     now - Duration::hours(hours_ago),
-                    25,
+                    26,
                     vec![stored_task_state(&pending, "medium", 1.0, 1.0, false)],
                 );
             }
@@ -1208,7 +1304,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
             let response = initial_work_forecast_baseline(json_ok(
                 server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
             ));
-            assert_eq!(response["model_version"], 25);
+            assert_eq!(response["model_version"], 26);
 
             let task_level = &response["calibration"]["task_level"];
             for metric in ["hours", "tokens", "usd"] {
@@ -1265,12 +1361,12 @@ fn scored_window_load_is_bounded_by_first_not_started_and_row_cap() {
                 record(
                     &fixture,
                     now - Duration::days(4) - Duration::hours(hour),
-                    25,
+                    26,
                     vec![stored_task_state(&done_task, "medium", 1.0, 1.0, false)],
                 );
             }
             for hour in (1..=60).rev() {
-                record(&fixture, now - Duration::hours(hour), 25, Vec::new());
+                record(&fixture, now - Duration::hours(hour), 26, Vec::new());
             }
 
             let server = fixture.server(false);
@@ -1329,12 +1425,12 @@ fn scored_window_load_is_bounded_by_first_not_started_and_row_cap() {
                 record(
                     &fixture,
                     now - Duration::hours(320 - index as i64),
-                    25,
+                    26,
                     tasks,
                 );
             }
             for hour in (1..=60).rev() {
-                record(&fixture, now - Duration::hours(hour), 25, Vec::new());
+                record(&fixture, now - Duration::hours(hour), 26, Vec::new());
             }
 
             let server = fixture.server(false);
@@ -1350,6 +1446,129 @@ fn scored_window_load_is_bounded_by_first_not_started_and_row_cap() {
             assert_eq!(
                 response["calibration"]["task_level"]["hours"]["n"], 10,
                 "the newest 240 window rows keep newest_window (10) and drop oldest (10) beyond cap"
+            );
+        },
+    );
+}
+
+fn stored_task_tokens(id: &str, complexity: &str, p50: f64, p90: f64) -> Value {
+    let tokens = json!({"p50": p50, "p90": p90});
+    let ones = json!({"p50": 1.0, "p90": 2.0});
+    json!({
+        "id": id,
+        "complexity": complexity,
+        "in_progress": false,
+        "forecast": {
+            "work_hours": ones,
+            "tokens": tokens,
+            "usd": ones,
+            "base": {
+                "work_hours": ones,
+                "tokens": tokens,
+                "usd": ones,
+            },
+        },
+    })
+}
+
+/// Twenty medium tasks whose base token p50 (1,000, p90 2,200) systematically
+/// under-predicts: held-out `under_p50` is 35% and signed median log error is
+/// +0.400. Leave-one-out correction restores `under_p50` to 50%, removes the
+/// signed bias, and raises `under_p90` from 80% to 95%, while median absolute
+/// log p50 error rises from 0.450 to 0.500 (+0.050 <= 0.06). The cohort must
+/// be applied rather than withheld by `p50_holdout`, and an open task whose
+/// base tokens sit far from the cohort center (5,000 vs 1,000) must shift by
+/// the fitted median shift without stretching by its distance from that center.
+#[test]
+fn biased_token_cohort_applies_when_p50_coverage_and_bias_improve_within_tolerance() {
+    isolated(
+        "backlog_correction::biased_token_cohort_applies_when_p50_coverage_and_bias_improve_within_tolerance",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            // Open task draws from five 5,000-token deliveries, 5x the 1,000-token
+            // cohort center, to verify the ORB-25278 no-stretch invariant.
+            for _ in 0..5 {
+                completed_work_tokens(
+                    &fixture,
+                    now - Duration::days(1),
+                    TaskComplexity::Medium,
+                    1,
+                    5_000,
+                );
+            }
+            let done_at = now - Duration::days(10);
+            let observed = done_at - Duration::hours(1);
+            let rows: Vec<Value> = [
+                577, 638, 705, 779, 819, 861, 905, 1_377, 1_419, 1_477, 1_507, 1_568, 1_649, 1_699,
+                1_822, 2_117, 2_411, 2_858, 3_158, 3_490,
+            ]
+            .into_iter()
+            .map(|tokens| {
+                let id =
+                    completed_work_tokens(&fixture, done_at, TaskComplexity::Medium, 1, tokens);
+                retimestamp_invocation(&fixture, &id, observed);
+                stored_task_tokens(&id, "medium", 1_000.0, 2_200.0)
+            })
+            .collect();
+            let pending = super::backlog_forecast::backlog_task(
+                &fixture,
+                "Open high-token medium",
+                &["file:tokens.rs"],
+                &[],
+                &[],
+            );
+            record(&fixture, now - Duration::days(12), 26, rows);
+
+            let server = fixture.server(false);
+            let response = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
+            ));
+            let correction = &response["inputs"]["correction"];
+            assert_eq!(correction["p50_abs_error_tolerance"], 0.06, "{correction}");
+            let term = cohort(correction, "medium", "tokens");
+            assert_eq!(term["n"], 20, "{term}");
+            assert_eq!(term["applied"], true, "{term}");
+            assert!(term["withheld"].is_null(), "{term}");
+            assert_eq!(term["spread"], 0.0, "{term}");
+
+            let holdout = &term["holdout"];
+            assert_eq!(holdout["n"], 20, "{holdout}");
+            assert_eq!(holdout["base_under_p50"], 0.35, "{holdout}");
+            assert_eq!(holdout["corrected_under_p50"], 0.5, "{holdout}");
+            assert_eq!(holdout["base_under_p90"], 0.8, "{holdout}");
+            assert_eq!(holdout["corrected_under_p90"], 0.95, "{holdout}");
+            let base_signed = holdout["base_median_log_p50_error"].as_f64().unwrap();
+            let corrected_signed = holdout["corrected_median_log_p50_error"].as_f64().unwrap();
+            assert!((base_signed - 0.4).abs() < 0.02, "{holdout}");
+            assert!(corrected_signed.abs() < 0.05, "{holdout}");
+            let base_abs = holdout["base_median_abs_log_p50_error"].as_f64().unwrap();
+            let corrected_abs = holdout["corrected_median_abs_log_p50_error"]
+                .as_f64()
+                .unwrap();
+            assert!(
+                corrected_abs > base_abs && corrected_abs - base_abs <= 0.06,
+                "fixture must exercise the positive abs-error delta <= 0.06: {holdout}"
+            );
+            assert!(
+                holdout["corrected_p50_pinball_loss"].as_f64().unwrap()
+                    < holdout["base_p50_pinball_loss"].as_f64().unwrap(),
+                "pinball loss should improve alongside coverage and bias: {holdout}"
+            );
+
+            let row = prediction(&response, &pending);
+            let base = row["base"]["tokens"]["p50"].as_f64().unwrap();
+            let corrected = row["tokens"]["p50"].as_f64().unwrap();
+            let center = term["center"].as_f64().unwrap();
+            assert!(
+                base > 4.0 * center,
+                "open task base {base} must sit far from cohort center {center}: {row}"
+            );
+            let shift = term["p50_log_adjust"].as_f64().unwrap();
+            let expected = base * shift.exp();
+            assert!(
+                (corrected - expected).abs() <= expected * 0.05,
+                "open task must shift by exp({shift}) ({expected}) without center stretch, got {corrected}: {row}"
             );
         },
     );

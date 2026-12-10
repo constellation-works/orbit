@@ -617,7 +617,7 @@ fn subsecond_and_immediate_returns_stay_drawable() {
                 block_that_returned(&fixture, delay);
                 let id = backlog_task(&fixture, "Waiting", &["file:wait.rs"], &[], &[]);
                 let forecast = forecast(&fixture);
-                assert_eq!(forecast["model_version"], 25);
+                assert_eq!(forecast["model_version"], 26);
                 assert_eq!(
                     forecast["inputs"]["outcomes"]["episodes"],
                     json!({"blocked": 1, "delivered": 1})
@@ -705,7 +705,7 @@ fn forecast_queued_against(
     dated_task(&fixture, status, steps);
     let id = backlog_task(&fixture, label, &["file:queued.rs"], &[], &[]);
     let forecast = forecast(&fixture);
-    assert_eq!(forecast["model_version"], 25, "{label}");
+    assert_eq!(forecast["model_version"], 26, "{label}");
     assert_eq!(forecast["inputs"]["history_deliveries"], 5, "{label}");
     assert_eq!(forecast["forecast"]["tasks"], 1, "{label}");
     assert_eq!(
@@ -1041,7 +1041,7 @@ fn stored_task_forecasts_count_failed_attempts_and_score_like_measures() {
             let stored = backlog_forecasts(fixture.runtime.stored(), 1)
                 .unwrap()
                 .remove(0);
-            assert_eq!(stored.model_version, 25);
+            assert_eq!(stored.model_version, 26);
             let tasks: Value = serde_json::from_str(&stored.tasks_json).unwrap();
             let task = &tasks[0]["forecast"];
             assert_eq!(tasks[0]["id"], queued.as_str());
@@ -1527,7 +1527,7 @@ fn blocked_task_past_thin_return_cell_falls_back_to_wider_supported_basis() {
             backlog_task(&fixture, "Ready work", &["file:ready.rs"], &[], &[]);
 
             let body = forecast(&fixture);
-            assert_eq!(body["model_version"], 25);
+            assert_eq!(body["model_version"], 26);
             assert_eq!(body["coverage"]["return_tail_unsupported"], 0, "{body}");
             let row = prediction(&body, &blocked);
             assert!(row["unforecastable"].is_null(), "{row}");
@@ -1609,7 +1609,7 @@ fn blocked_task_past_every_return_observation_is_unforecastable_with_subset() {
             let free = backlog_task(&fixture, "Free work", &["file:free.rs"], &[], &[]);
 
             let body = forecast(&fixture);
-            assert_eq!(body["model_version"], 25);
+            assert_eq!(body["model_version"], 26);
             let coverage = &body["coverage"];
             assert_eq!(coverage["return_tail_unsupported"], 1, "{coverage}");
             assert_eq!(coverage["dependency_unforecastable"], 1, "{coverage}");

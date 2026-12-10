@@ -27,8 +27,9 @@
 //! A cohort that meets the minimum is checked out of sample before it is
 //! applied: each kept task's base quantiles are corrected by the cohort fitted
 //! without it, and when that leave-one-out p90 coverage is below both the
-//! base coverage and the 90% target, or its held-out p50 error is worse than
-//! the base's, the cohort is withheld. The fitted median shift applies to
+//! base coverage and the 90% target, or its held-out p50 degrades signed bias
+//! or worsens median absolute error beyond the bias-and-coverage-improving
+//! tolerance/pinball check, the cohort is withheld. The fitted median shift applies to
 //! every task's own p50. Draws above that p50 can retain more of their
 //! tail when the fitted p90 shift is larger. This uses the task's own
 //! uncorrected quantiles, independent of its size relative to other tasks.
@@ -70,6 +71,15 @@ const METRICS: [&str; 3] = ["work_hours", "tokens", "usd"];
 /// Coverage the p90 is meant to reach; a holdout below it and below the
 /// base withholds the cohort.
 const P90_TARGET: f64 = 0.9;
+
+/// Coverage the p50 is meant to reach; moving closer to this target alongside
+/// reduced signed bias qualifies a cohort for the small absolute-error
+/// tolerance or pinball-loss check.
+const P50_TARGET: f64 = 0.5;
+
+/// Allowed increase in held-out median absolute log p50 error when the
+/// correction strictly improves both signed median log bias and p50 coverage.
+const P50_ABS_ERROR_TOLERANCE: f64 = 0.06;
 
 /// Relative slack when comparing an actual with a quantile, so a corrected
 /// quantile that reproduces the actual through `ln`/`exp` still counts.
@@ -113,6 +123,8 @@ struct Holdout {
     corrected_median_log_p50_error: Option<f64>,
     base_median_abs_log_p50_error: Option<f64>,
     corrected_median_abs_log_p50_error: Option<f64>,
+    base_p50_pinball_loss: Option<f64>,
+    corrected_p50_pinball_loss: Option<f64>,
 }
 
 impl Holdout {
@@ -128,9 +140,13 @@ impl Holdout {
         }
     }
 
-    /// The held-out corrected p50 is farther from the actual than the base
-    /// p50, by either the absolute median log error or the median absolute
-    /// log error.
+    /// The held-out corrected p50 degrades p50 accuracy or bias.
+    ///
+    /// A cohort whose signed median log error moves farther from zero is always
+    /// withheld. When median absolute log error rises, the cohort is withheld
+    /// unless both signed bias and held-out p50 coverage improve and either the
+    /// rise stays within [`P50_ABS_ERROR_TOLERANCE`] or mean p50 pinball loss
+    /// does not worsen.
     fn worsens_p50(self) -> bool {
         let signed_worse = match (
             self.corrected_median_log_p50_error,
@@ -139,14 +155,45 @@ impl Holdout {
             (Some(corrected), Some(base)) => corrected.abs() > base.abs() + HIT_TOLERANCE,
             _ => false,
         };
-        let absolute_worse = match (
+        if signed_worse {
+            return true;
+        }
+        let (Some(corrected_abs), Some(base_abs)) = (
             self.corrected_median_abs_log_p50_error,
             self.base_median_abs_log_p50_error,
+        ) else {
+            return false;
+        };
+        if corrected_abs <= base_abs + HIT_TOLERANCE {
+            return false;
+        }
+        let signed_improved = match (
+            self.corrected_median_log_p50_error,
+            self.base_median_log_p50_error,
         ) {
-            (Some(corrected), Some(base)) => corrected > base + HIT_TOLERANCE,
+            (Some(corrected), Some(base)) => corrected.abs() + HIT_TOLERANCE < base.abs(),
             _ => false,
         };
-        signed_worse || absolute_worse
+        let coverage_improved = match (
+            self.share(self.corrected_under_p50_hits),
+            self.share(self.base_under_p50_hits),
+        ) {
+            (Some(corrected), Some(base)) => {
+                (corrected - P50_TARGET).abs() + HIT_TOLERANCE < (base - P50_TARGET).abs()
+            }
+            _ => false,
+        };
+        if !(signed_improved && coverage_improved) {
+            return true;
+        }
+        let within_abs_tolerance =
+            corrected_abs <= base_abs + P50_ABS_ERROR_TOLERANCE + HIT_TOLERANCE;
+        let pinball_not_worse = match (self.corrected_p50_pinball_loss, self.base_p50_pinball_loss)
+        {
+            (Some(corrected), Some(base)) => corrected <= base + HIT_TOLERANCE,
+            _ => false,
+        };
+        !(within_abs_tolerance || pinball_not_worse)
     }
 
     fn to_json(self) -> Value {
@@ -165,6 +212,8 @@ impl Holdout {
             "corrected_median_abs_log_p50_error": self.corrected_median_abs_log_p50_error.map(round3),
             "base_p50_median_abs_log_error": self.base_median_abs_log_p50_error.map(round3),
             "corrected_p50_median_abs_log_error": self.corrected_median_abs_log_p50_error.map(round3),
+            "base_p50_pinball_loss": self.base_p50_pinball_loss.map(round3),
+            "corrected_p50_pinball_loss": self.corrected_p50_pinball_loss.map(round3),
         })
     }
 }
@@ -277,6 +326,7 @@ impl Correction {
             "max_abs_log_adjust": round3(MAX_LOG_ADJUST),
             "population": scoring::TASK_POPULATION,
             "p90_holdout_target": P90_TARGET,
+            "p50_abs_error_tolerance": P50_ABS_ERROR_TOLERANCE,
             "cohorts": cohorts,
         })
     }
@@ -534,8 +584,7 @@ pub(super) fn apply_script_correction(correction: &ScriptCorrection, script: &mu
 /// Fit one cohort. `samples` holds one residual per distinct task, so `n`
 /// is that count and the cohort applies only at [`MIN_COHORT_N`] tasks,
 /// and only when its leave-one-out check neither drops p90 coverage below
-/// both the base and [`P90_TARGET`] nor makes the held-out p50 error worse
-/// than the base's.
+/// both the base and [`P90_TARGET`] nor fails [`Holdout::worsens_p50`].
 fn fit_term(samples: &[Sample]) -> Term {
     let refs: Vec<&Sample> = samples.iter().collect();
     let mut term = estimate_term(&refs);
@@ -571,6 +620,8 @@ fn leave_one_out_holdout(samples: &[Sample]) -> Option<Holdout> {
         corrected_median_log_p50_error: None,
         base_median_abs_log_p50_error: None,
         corrected_median_abs_log_p50_error: None,
+        base_p50_pinball_loss: None,
+        corrected_p50_pinball_loss: None,
     };
     let mut base_log_errors = Vec::new();
     let mut corrected_log_errors = Vec::new();
@@ -618,7 +669,23 @@ fn leave_one_out_holdout(samples: &[Sample]) -> Option<Holdout> {
             .map(|error| error.abs())
             .collect::<Vec<_>>(),
     );
+    holdout.base_p50_pinball_loss = mean_p50_pinball_loss(&base_log_errors);
+    holdout.corrected_p50_pinball_loss = mean_p50_pinball_loss(&corrected_log_errors);
     Some(holdout)
+}
+
+/// Unweighted mean log-scale quantile (pinball) loss at p50,
+/// `0.5 * |ln(actual / p50)|`, over finite errors.
+fn mean_p50_pinball_loss(values: &[f64]) -> Option<f64> {
+    let mut sum = 0.0;
+    let mut count = 0u64;
+    for &value in values {
+        if value.is_finite() {
+            sum += 0.5 * value.abs();
+            count += 1;
+        }
+    }
+    (count > 0).then(|| sum / count as f64)
 }
 
 /// Unweighted median of a non-empty set of finite values.
