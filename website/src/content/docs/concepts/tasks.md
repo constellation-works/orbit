@@ -145,8 +145,10 @@ orbit task show "$TASK_ID" --fields dependencies,resolved_dependencies
 
 On `orbit task update`, `--dependencies` replaces the whole list, and an
 empty string clears it. Orbit refuses a self-dependency and a cycle.
-Dependencies resolve inside the workspace: an ID from another workspace
-counts as missing.
+Dependencies resolve across workspaces registered on this machine. A
+prerequisite in another registered workspace satisfies the dependency when
+it reaches `done`. An ID missing from the registered workspaces here cannot
+satisfy it; if its host prefix is unregistered, Orbit cannot verify it.
 
 ### When a task starts
 
