@@ -239,6 +239,11 @@ fn handoff_evidence(
 /// `push` step's recorded head. Read from the run's checkpoint, not a step
 /// input, so a run that skipped `push` (a checked no-diff exemption) renders
 /// no reference to it. `None` for any other review or a run with no record.
+///
+/// `None` too once completion recorded `re_review_required`: a completion
+/// re-review reviews the head completion rebased or repaired, not the
+/// initially pushed one, so ownership and `reviewer_fixed` follow that
+/// round's reviewed candidate and its own repair commits.
 fn published_head(runtime: &Stored, context: &GateContext) -> Result<Option<String>, OrbitError> {
     if !context
         .admission
@@ -252,6 +257,17 @@ fn published_head(runtime: &Stored, context: &GateContext) -> Result<Option<Stri
         .jobs()
         .read_run_state(&context.run_id)?
         .and_then(|state| {
+            let re_reviewing = ["complete_pr", "complete_reviewed_pr"].iter().any(|step| {
+                state
+                    .pipeline
+                    .get(*step)
+                    .and_then(|output| output.get("re_review_required"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            });
+            if re_reviewing {
+                return None;
+            }
             state
                 .pipeline
                 .get("push")?
