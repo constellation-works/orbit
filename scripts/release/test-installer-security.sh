@@ -80,6 +80,9 @@ if [ -n "${ORBIT_TEST_CLOCK_STARTED:-}" ] && [ "${1:-}" = clock ] && [ "${2:-}" 
   done
 fi
 printf '%s\n' "orbit test 0.0.0"
+if [ "${ORBIT_TEST_BUILD_LINE:-0}" = 1 ]; then
+  printf '%s\n' "0123456789abcdef (checkout)"
+fi
 BIN
   chmod 755 "$dir/orbit"
 }
@@ -501,6 +504,15 @@ if [[ "$TARGET" == *-unknown-linux-gnu ]]; then
   if [ "$(cat "$TMP_ROOT/mirror-listing")" != "$expected_listing" ]; then
     echo "FAIL: shell installer did not mirror the bundled Bubblewrap for Linux onboarding" >&2
     cat "$TMP_ROOT/mirror-listing" >&2
+    exit 1
+  fi
+  # A binary whose --version adds a build-identity line still names the
+  # mirror directory from the first line only.
+  ORBIT_TEST_BUILD_LINE=1 ORBIT_TEST_MIRROR_LISTING="$TMP_ROOT/mirror-listing-build" \
+    run_shell_install "$bwrap_release" "$TMP_ROOT/install-bwrap-build" "$TMP_ROOT/marker-bwrap-build" > "$TMP_ROOT/bwrap-build.log" 2>&1
+  if [ "$(cat "$TMP_ROOT/mirror-listing-build")" != "$expected_listing" ]; then
+    echo "FAIL: shell installer mis-named the mirror directory for a two-line --version" >&2
+    cat "$TMP_ROOT/mirror-listing-build" >&2
     exit 1
   fi
   if ORBIT_TEST_FAIL_HOST_PREP=1 run_shell_install "$good_release" "$TMP_ROOT/install-prep-failure" "$TMP_ROOT/marker-prep-failure" > "$TMP_ROOT/prep-failure.log" 2>&1; then

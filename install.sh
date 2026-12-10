@@ -371,7 +371,10 @@ case "$TARGET" in
     # the manifest signature and digest itself before installing anything.
     if [ -n "${ORBIT_INSTALL_BASE_URL:-}" ] && [ -z "${ORBIT_UPDATE_RELEASE_DIR:-}" ]; then
       BWRAP_ASSET="$(resolve_bwrap_asset)"
-      INSTALLED_VERSION="$("${INSTALL_DIR}/${BINARY_NAME}" --version | awk '{ print $NF }')"
+      # Only the first line is `orbit <version>`; later lines carry build
+      # identity. Read every line to the end so the binary never meets a
+      # closed pipe.
+      INSTALLED_VERSION="$("${INSTALL_DIR}/${BINARY_NAME}" --version | awk 'NR == 1 { print $NF }')"
       MIRROR_DIR="${TMP_DIR}/release-mirror/v${INSTALLED_VERSION#v}"
       mkdir -p "$MIRROR_DIR"
       cp "$CHECKSUM_PATH" "$SIGNATURE_PATH" "$MIRROR_DIR/"
