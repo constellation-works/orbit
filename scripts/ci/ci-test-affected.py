@@ -110,6 +110,7 @@ FILE_READERS = (
     (Path("docs/design/auto-tasks/1_overview.md"), ("orbit-core",)),
     (Path("docs/config/01-environment.md"), ("orbit-cli",)),
     (Path("website/src/content/docs/reference/resident-mandates.md"), ("orbit-core",)),
+    (Path("docs/README.md"), ("orbit-core",)),
     (Path("crates/orbit-core/assets/skills"), ("orbit-types",)),
     # The scripted-QA recipe regression extracts and runs this recipe.
     (Path("docs/development/qa.md"), ("orbit-cli",)),

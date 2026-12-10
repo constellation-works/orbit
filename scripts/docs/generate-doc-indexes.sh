@@ -215,7 +215,7 @@ render_guide_rows() {
   done < <(find "$directory" -maxdepth 1 -type f -name '*.md' ! -path "$docs_dir/INDEX.md" ! -name "${excluded:-.}" | sort)
 }
 
-# The root of docs/ holds the index, the config guide and the development map; every other page
+# The root of docs/ holds the index, the start page, the config guide and the development map; every other page
 # belongs in a folder that answers one question. See docs/design/doc-layout/2_design.md.
 check_docs_root() {
   local file
@@ -227,13 +227,13 @@ check_docs_root() {
   while IFS= read -r file; do
     name="$(basename "$file")"
     ok=0
-    for allowed in INDEX.md CONFIG.md DEVELOPMENT.md; do
+    for allowed in INDEX.md README.md CONFIG.md DEVELOPMENT.md; do
       if [[ "$name" == "$allowed" ]]; then
         ok=1
       fi
     done
     if [[ "$ok" -eq 0 ]]; then
-      echo "error: docs/$name sits at the docs root; the root holds only INDEX.md, CONFIG.md and DEVELOPMENT.md, so move it into a folder" >&2
+      echo "error: docs/$name sits at the docs root; the root holds only INDEX.md, README.md, CONFIG.md and DEVELOPMENT.md, so move it into a folder" >&2
       failed=1
     fi
   done < <(find "$docs_dir" -maxdepth 1 -type f -name '*.md' | sort)
