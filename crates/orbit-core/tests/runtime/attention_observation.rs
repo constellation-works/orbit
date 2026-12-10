@@ -282,6 +282,60 @@ fn attention_does_not_recover_a_pending_task_commit() {
     assert!(task::inspect_execution_claims(runtime.stored()).is_ok());
 }
 
+fn pilot_warning_distinguishes_operator_held_proposals() {
+    let (_root, runtime) = attention_runtime();
+    let mut ids = Vec::new();
+    for tags in [
+        vec!["no-auto-approve".to_string()],
+        vec!["no-drain".to_string()],
+        vec![],
+    ] {
+        let proposal = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Proposed warning".into(),
+                status: Some(TaskStatus::Proposed),
+                tags,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        task::update_task_as_human(
+            &runtime,
+            &proposal.id,
+            TaskUpdateParams {
+                comment: Some(format!(
+                    "operation_id={}\n{}",
+                    "a".repeat(64),
+                    json!({"assessment": {"contract_conflicts": [{
+                        "criterion": 1, "evidence": "Conflicting requirement"
+                    }]}}),
+                )),
+                ..Default::default()
+            },
+            "task-pilot".into(),
+        )
+        .unwrap();
+        ids.push(proposal.id);
+    }
+    let response = call(
+        &runtime,
+        json!({"kind": "pilot_warning"}),
+        &session(McpCapability::Operator),
+    );
+    let items = response["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{response}");
+    for (index, id) in ids.iter().enumerate() {
+        let item = items
+            .iter()
+            .find(|item| item["refs"]["task_id"] == *id)
+            .unwrap();
+        assert_eq!(item["kind"], "pilot_warning");
+        assert_eq!(item["detail"]["held"], index < 2);
+        assert_eq!(item["severity"], if index < 2 { "low" } else { "high" });
+    }
+}
+
 fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tracing_subscriber::layer::Context;
@@ -1513,6 +1567,7 @@ crate::scenario_table!(
     attention_observation,
     attention_does_not_recover_a_pending_task_commit,
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
+    pilot_warning_distinguishes_operator_held_proposals,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
     run_stuck_respects_declared_windows_and_progress,
