@@ -119,6 +119,30 @@ impl Subject<'_> {
     pub(super) fn show_next(&self) -> AttentionNext {
         self.tool_next("orbit.task.show", "Inspect the task")
     }
+
+    fn approve_next(&self, summary: &str) -> AttentionNext {
+        AttentionNext {
+            summary: summary.into(),
+            tool: Some("orbit.task.update".into()),
+            input: Some(json!({
+                "id": self.task.id,
+                "workspace": self.workspace.id,
+                "status": "done",
+            })),
+            command: format!(
+                "orbit --workspace '{}' task update {} --approve",
+                self.workspace.id, self.task.id
+            ),
+            needs: vec![],
+            also: vec![self.show_next()],
+        }
+    }
+}
+
+struct KindDerivation {
+    item: AttentionItem,
+    state: Value,
+    high: bool,
 }
 
 fn hold_description(hold: &PilotAdmissionHold) -> (&'static str, Option<String>) {
@@ -171,385 +195,431 @@ pub(super) fn derive_subject_kind(
     request: Option<&DecisionRequest>,
     tasks: &[Task],
 ) -> Result<Option<AttentionItem>, OrbitError> {
-    let task = subject.task;
-    let runtime = subject.runtime;
-    let (item, state, high) = match kind {
-        AttentionKind::PilotWarning => {
-            let Some(mut held) = crate::app::task::pilot::observe_held_pilot_warnings(
-                runtime.stored(),
-                task,
-                comments,
-            )?
-            else {
-                return Ok(None);
-            };
-            held.findings
-                .sort_by(|a, b| (&a.kind, &a.text).cmp(&(&b.kind, &b.text)));
-            let since = comments
-                .iter()
-                .rev()
-                .find(|comment| {
-                    comment
-                        .receipt()
-                        .is_some_and(|receipt| receipt.operation_id == held.operation_id)
-                })
-                .map_or(task.updated_at, |comment| comment.at);
-            let mut next = subject.family_tool_next(
-                "orbit.task.recover",
-                "repilot",
-                "task repilot",
-                pilot::PILOT_HOLD_CLEARANCE_SUMMARY,
-                &[],
-                "",
-            );
-            next.also.push(subject.show_next());
-            // Keep the display bounded without truncating fingerprint material.
-            let findings = held.findings.iter().take(32).map(|finding| json!({"kind": finding.kind, "text": item::attention_reason(&finding.text)})).collect::<Vec<_>>();
-            let operator_held = pilot::auto_approval_opted_out(&task.tags)
-                || task.hold.is_some()
-                || runtime.host().is_human_crew(task.crew.as_deref());
-            let item = subject.item(
-                kind,
-                since,
-                &held.findings[0].text,
-                json!({
-                    "findings": findings,
-                    "findings_truncated": held.findings.len() > findings.len(),
-                    "held": operator_held,
-                }),
-                next,
-            );
-            let state = json!({
-                "operation_id": held.operation_id,
-                "findings": held.findings,
-                "held": operator_held,
-            });
-            let high = held
-                .findings
-                .iter()
-                .any(|finding| finding.kind == "contract_conflicts");
-            (item, state, high)
-        }
-        AttentionKind::PilotHold => {
-            if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
-                return Ok(None);
-            }
-            let Some(hold) = crate::app::task::pilot::pilot_admission_hold_in(
-                runtime.host(),
-                task,
-                comments,
-                &|| Ok(history.to_vec()),
-            )?
-            else {
-                return Ok(None);
-            };
-            let (classification, reason) = hold_description(&hold);
-            let receipt = comments
-                .iter()
-                .rev()
-                .find(|comment| comment.by == "task-pilot" && comment.receipt().is_some());
-            let operation_id = receipt.and_then(|comment| {
-                comment
-                    .receipt()
-                    .map(|receipt| receipt.operation_id.to_string())
-            });
-            let entry = history.iter().rev().find(|entry| {
-                operation_id.as_deref().is_some_and(|operation| {
-                    entry.operation_id.as_deref() == Some(operation)
-                        || entry
-                            .note
-                            .as_deref()
-                            .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                            .is_some_and(|note| note["operation_id"].as_str() == Some(operation))
-                })
-            });
-            let since = entry
-                .map(|entry| entry.at)
-                .or_else(|| receipt.map(|comment| comment.at))
-                .or_else(|| request.map(|request| request.raised_at))
-                .unwrap_or(task.updated_at);
-            let assessment_reason = receipt
-                .and_then(|comment| comment.receipt())
-                .and_then(|receipt| serde_json::from_str::<Value>(receipt.body).ok())
-                .and_then(|audit| {
-                    audit["assessment"]["assessment_rationale"]
-                        .as_str()
-                        .map(str::to_owned)
-                });
-            let source = reason
-                .or(assessment_reason)
-                .or_else(|| entry.and_then(|entry| entry.note.clone()))
-                .or_else(|| receipt.map(|comment| comment.message.clone()))
-                .unwrap_or_else(|| task.title.clone());
-            let mut next = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
-                subject.family_tool_next(
-                    "orbit.task.recover",
-                    "repilot",
-                    "task repilot",
-                    pilot::PILOT_HOLD_CLEARANCE_SUMMARY,
-                    &[],
-                    "",
-                )
-            } else {
-                subject.show_next()
-            };
-            next.summary = pilot::PILOT_HOLD_CLEARANCE_SUMMARY.into();
-            let state = json!({"hold": classification, "operation_id": operation_id.or_else(|| entry.and_then(|entry| entry.operation_id.clone())), "decision_id": null});
-            (
-                subject.item(kind, since, &source, json!({"hold": classification}), next),
-                state,
-                tasks
-                    .iter()
-                    .any(|dependent| dependent.dependencies().contains(&task.id)),
-            )
-        }
-        AttentionKind::Blocked => {
-            if task.status != TaskStatus::Blocked {
-                return Ok(None);
-            }
-            let artifacts = task::get_task_artifact_manifest(runtime.stored(), &task.id)?;
-            let TriageCandidacy::Qualifies(episode) = crate::app::task::triage_candidacy(
-                task,
-                history,
-                comments,
-                &artifacts,
-                subject.now,
-            ) else {
-                return Ok(None);
-            };
-            let mut next = subject.family_tool_next(
-                "orbit.task.recover",
-                "requeue",
-                "task requeue",
-                "Requeue after resolving the block",
-                &["reason"],
-                " --reason '<reason>'",
-            );
-            next.also.push(subject.show_next());
-            // Put the leaf error before run metadata so the bounded reason
-            // shows what the operator needs to resolve.
-            let prerequisite = orbit_store::contract::ClaimFailedNote::parse(&episode.block_note)
-                .filter(|note| {
-                    note.failure_class.is_some_and(
-                        orbit_types::workflow::ClaimFailureClass::requires_operator_decision,
-                    )
-                });
-            let source = prerequisite
-                .as_ref()
-                .map(|note| note.reason.as_str())
-                .or(episode.escalation.as_deref())
-                .unwrap_or(&episode.block_note);
-            let mut item = subject.item(
-                kind,
-                episode.blocked_at,
-                source,
-                json!({"basis": episode.basis}),
-                next,
-            );
-            if let Some(run) = &episode.run_id {
-                item.refs["run_id"] = json!(run);
-            }
-            let escalation_at = comments
-                .iter()
-                .rev()
-                .find(|comment| Some(&comment.message) == episode.escalation.as_ref())
-                .map(|comment| comment.at);
-            (
-                item,
-                json!({"blocked_at": episode.blocked_at, "basis": episode.basis, "escalation_at": escalation_at, "decision_id": null}),
-                true,
-            )
-        }
-        AttentionKind::ReviewWaiting => {
-            if task.status != TaskStatus::Review {
-                return Ok(None);
-            }
-            if let Some(hold) =
-                crate::app::run::current_review_hold(runtime.stored(), task, history)?
-            {
-                let state = json!({
-                    "waiting_on": hold.kind.as_str(),
-                    "run_id": hold.run_id,
-                    "code": hold.code,
-                    "rule": hold.rule,
-                    "matched": hold.matched,
-                });
-                (
-                    item::review_hold_attention_item(subject, kind, &hold),
-                    state,
-                    false,
-                )
-            } else if let Some(held) =
-                crate::app::resident::ShortfallHolds(runtime).assess(task, history)
-            {
-                match held {
-                    Ok(held) => {
-                        let since = held.held_at.unwrap_or(task.updated_at);
-                        let landed = held.landed_commit.is_some();
-                        let settleable = held.partial_only && landed && !held.excluded;
-                        let summary = if settleable {
-                            "Accept the partial shortfall or follow it up"
-                        } else {
-                            "Inspect the unmet criteria hold and approve or return to work"
-                        };
-                        let next = AttentionNext {
-                            summary: summary.into(),
-                            tool: Some("orbit.task.update".into()),
-                            input: Some(json!({
-                                "id": task.id,
-                                "workspace": subject.workspace.id,
-                                "status": "done",
-                            })),
-                            command: format!(
-                                "orbit --workspace '{}' task update {} --approve",
-                                subject.workspace.id, task.id
-                            ),
-                            needs: vec![],
-                            also: vec![subject.show_next()],
-                        };
-                        let criteria_ids: Vec<usize> =
-                            held.criteria.iter().map(|c| c.criterion).collect();
-                        let criteria_state: Vec<(&str, usize)> = held
-                            .criteria
-                            .iter()
-                            .map(|c| (c.status.as_str(), c.criterion))
-                            .collect();
-                        let reason = format!(
-                            "held for review: the implementer of run {} handed off {}",
-                            held.report_run_id, held.summary
-                        );
-                        let detail = json!({
-                            "waiting_on": "unmet_criteria_held",
-                            "run_id": held.report_run_id,
-                            "partial_only": held.partial_only,
-                            "landed": landed,
-                            "excluded": held.excluded,
-                            "criteria": criteria_ids,
-                        });
-                        let state = json!({
-                            "waiting_on": "unmet_criteria_held",
-                            "run_id": held.report_run_id,
-                            "partial_only": held.partial_only,
-                            "landed": landed,
-                            "excluded": held.excluded,
-                            "criteria": criteria_state,
-                        });
-                        (
-                            subject.item(kind, since, &reason, detail, next),
-                            state,
-                            false,
-                        )
-                    }
-                    Err(err) => {
-                        let reason = format!("held for review: {err}");
-                        let detail = json!({
-                            "waiting_on": "unmet_criteria_held",
-                            "partial_only": false,
-                            "landed": false,
-                            "excluded": false,
-                        });
-                        let state = detail.clone();
-                        (
-                            subject.item(
-                                kind,
-                                task.updated_at,
-                                &reason,
-                                detail,
-                                subject.show_next(),
-                            ),
-                            state,
-                            false,
-                        )
-                    }
-                }
-            } else {
-                let Some(artifact) =
-                    task::get_task_artifact(runtime.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
-                else {
-                    // No certificate yet: the review has not settled (not run, still
-                    // running, or in owner landing). A status or approval request alone
-                    // cannot prove settlement, so this is not waiting and not a read failure.
-                    return Ok(None);
-                };
-                let certificate: ReviewCertificate = serde_json::from_slice(&artifact.content)
-                    .map_err(|error| {
-                        OrbitError::Execution(format!("decode review certificate: {error}"))
-                    })?;
-                let Some(ledger) = runtime.sqlite_store()?.read().and_then(|snapshot| {
-                    snapshot
-                        .review()
-                        .ledger(&runtime.workspace_id()?, &certificate.lineage_key)
-                })?
-                else {
-                    return Err(OrbitError::Execution(
-                        "review certificate has no lineage ledger; settlement cannot be verified"
-                            .into(),
-                    ));
-                };
-                if ledger.attempts.iter().any(|attempt| {
-                    matches!(attempt.state, ReviewAttemptState::Open)
-                        || attempt.reviewer_running.is_some()
-                }) {
-                    return Ok(None);
-                }
-                let Some(latest) = ledger.latest_attempt() else {
-                    return Ok(None);
-                };
-                if latest.attempt_id != certificate.attempt_id
-                    || !matches!(latest.state, ReviewAttemptState::Settled { .. })
-                {
-                    return Ok(None);
-                }
-                let waiting_on = if !certificate.verdict.passed()
-                    && ledger.remaining_at(subject.now).seconds == 0
-                {
-                    "review_budget"
-                } else if certificate.verdict.passed() {
-                    "approval"
-                } else {
-                    return Ok(None);
-                };
-                let next = if waiting_on == "approval" {
-                    AttentionNext {
-                        summary: "Approve the settled review".into(),
-                        tool: Some("orbit.task.update".into()),
-                        input: Some(json!({
-                            "id": task.id,
-                            "workspace": subject.workspace.id,
-                            "status": "done",
-                        })),
-                        command: format!(
-                            "orbit --workspace '{}' task update {} --approve",
-                            subject.workspace.id, task.id
-                        ),
-                        needs: vec![],
-                        also: vec![subject.show_next()],
-                    }
-                } else {
-                    AttentionNext {
-                        summary: "Reset the exhausted review budget".into(),
-                        tool: Some("orbit.task.recover".into()),
-                        input: Some(
-                            json!({"action": "review_reset", "id": task.id, "workspace": subject.workspace.id}),
-                        ),
-                        command: format!(
-                            "orbit --workspace '{}' task review-reset {} --lineage '<lineage>' --reason '<reason>'",
-                            subject.workspace.id, task.id
-                        ),
-                        needs: vec!["lineage_key".into(), "reason".into()],
-                        also: vec![subject.show_next()],
-                    }
-                };
-                let reason = certificate
-                    .escalation
-                    .as_deref()
-                    .unwrap_or_else(|| certificate.verdict.as_str());
-                (subject.item(kind, certificate.issued_at, reason, json!({"waiting_on": waiting_on, "lineage": certificate.lineage_key, "review_id": certificate.attempt_id}), next), json!({"waiting_on": waiting_on, "review_id": certificate.attempt_id}), false)
-            }
-        }
+    let derived = match kind {
+        AttentionKind::PilotWarning => derive_pilot_warning(subject, comments)?,
+        AttentionKind::PilotHold => derive_pilot_hold(subject, comments, history, request, tasks)?,
+        AttentionKind::Blocked => derive_blocked(subject, comments, history)?,
+        AttentionKind::ReviewWaiting => derive_review_waiting(subject, history)?,
         _ => return Ok(None),
     };
+    let Some(derived) = derived else {
+        return Ok(None);
+    };
     Ok(Some(item::finalize_attention_item(
-        item, state, request, subject, high,
+        derived.item,
+        derived.state,
+        request,
+        subject,
+        derived.high,
     )))
+}
+
+fn derive_pilot_warning(
+    subject: &Subject<'_>,
+    comments: &[TaskComment],
+) -> Result<Option<KindDerivation>, OrbitError> {
+    let task = subject.task;
+    let runtime = subject.runtime;
+    let Some(mut held) =
+        crate::app::task::pilot::observe_held_pilot_warnings(runtime.stored(), task, comments)?
+    else {
+        return Ok(None);
+    };
+    held.findings
+        .sort_by(|a, b| (&a.kind, &a.text).cmp(&(&b.kind, &b.text)));
+    let since = comments
+        .iter()
+        .rev()
+        .find(|comment| {
+            comment
+                .receipt()
+                .is_some_and(|receipt| receipt.operation_id == held.operation_id)
+        })
+        .map_or(task.updated_at, |comment| comment.at);
+    let mut next = subject.family_tool_next(
+        "orbit.task.recover",
+        "repilot",
+        "task repilot",
+        pilot::PILOT_HOLD_CLEARANCE_SUMMARY,
+        &[],
+        "",
+    );
+    next.also.push(subject.show_next());
+    // Keep the display bounded without truncating fingerprint material.
+    let findings = held
+        .findings
+        .iter()
+        .take(32)
+        .map(|finding| json!({"kind": finding.kind, "text": item::attention_reason(&finding.text)}))
+        .collect::<Vec<_>>();
+    let operator_held = pilot::auto_approval_opted_out(&task.tags)
+        || task.hold.is_some()
+        || runtime.host().is_human_crew(task.crew.as_deref());
+    let item = subject.item(
+        AttentionKind::PilotWarning,
+        since,
+        &held.findings[0].text,
+        json!({
+            "findings": findings,
+            "findings_truncated": held.findings.len() > findings.len(),
+            "held": operator_held,
+        }),
+        next,
+    );
+    let state = json!({
+        "operation_id": held.operation_id,
+        "findings": held.findings,
+        "held": operator_held,
+    });
+    let high = held
+        .findings
+        .iter()
+        .any(|finding| finding.kind == "contract_conflicts");
+    Ok(Some(KindDerivation { item, state, high }))
+}
+
+fn derive_pilot_hold(
+    subject: &Subject<'_>,
+    comments: &[TaskComment],
+    history: &[TaskHistoryEntry],
+    request: Option<&DecisionRequest>,
+    tasks: &[Task],
+) -> Result<Option<KindDerivation>, OrbitError> {
+    let task = subject.task;
+    let runtime = subject.runtime;
+    if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+        return Ok(None);
+    }
+    let Some(hold) =
+        crate::app::task::pilot::pilot_admission_hold_in(runtime.host(), task, comments, &|| {
+            Ok(history.to_vec())
+        })?
+    else {
+        return Ok(None);
+    };
+    let (classification, reason) = hold_description(&hold);
+    let receipt = comments
+        .iter()
+        .rev()
+        .find(|comment| comment.by == "task-pilot" && comment.receipt().is_some());
+    let operation_id = receipt.and_then(|comment| {
+        comment
+            .receipt()
+            .map(|receipt| receipt.operation_id.to_string())
+    });
+    let entry = history.iter().rev().find(|entry| {
+        operation_id.as_deref().is_some_and(|operation| {
+            entry.operation_id.as_deref() == Some(operation)
+                || entry
+                    .note
+                    .as_deref()
+                    .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                    .is_some_and(|note| note["operation_id"].as_str() == Some(operation))
+        })
+    });
+    let since = entry
+        .map(|entry| entry.at)
+        .or_else(|| receipt.map(|comment| comment.at))
+        .or_else(|| request.map(|request| request.raised_at))
+        .unwrap_or(task.updated_at);
+    let assessment_reason = receipt
+        .and_then(|comment| comment.receipt())
+        .and_then(|receipt| serde_json::from_str::<Value>(receipt.body).ok())
+        .and_then(|audit| {
+            audit["assessment"]["assessment_rationale"]
+                .as_str()
+                .map(str::to_owned)
+        });
+    let source = reason
+        .or(assessment_reason)
+        .or_else(|| entry.and_then(|entry| entry.note.clone()))
+        .or_else(|| receipt.map(|comment| comment.message.clone()))
+        .unwrap_or_else(|| task.title.clone());
+    let mut next = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
+        subject.family_tool_next(
+            "orbit.task.recover",
+            "repilot",
+            "task repilot",
+            pilot::PILOT_HOLD_CLEARANCE_SUMMARY,
+            &[],
+            "",
+        )
+    } else {
+        subject.show_next()
+    };
+    next.summary = pilot::PILOT_HOLD_CLEARANCE_SUMMARY.into();
+    let state = json!({
+        "hold": classification,
+        "operation_id": operation_id.or_else(|| entry.and_then(|entry| entry.operation_id.clone())),
+        "decision_id": null,
+    });
+    Ok(Some(KindDerivation {
+        item: subject.item(
+            AttentionKind::PilotHold,
+            since,
+            &source,
+            json!({"hold": classification}),
+            next,
+        ),
+        state,
+        high: tasks
+            .iter()
+            .any(|dependent| dependent.dependencies().contains(&task.id)),
+    }))
+}
+
+fn derive_blocked(
+    subject: &Subject<'_>,
+    comments: &[TaskComment],
+    history: &[TaskHistoryEntry],
+) -> Result<Option<KindDerivation>, OrbitError> {
+    let task = subject.task;
+    if task.status != TaskStatus::Blocked {
+        return Ok(None);
+    }
+    let artifacts = task::get_task_artifact_manifest(subject.runtime.stored(), &task.id)?;
+    let TriageCandidacy::Qualifies(episode) =
+        crate::app::task::triage_candidacy(task, history, comments, &artifacts, subject.now)
+    else {
+        return Ok(None);
+    };
+    let mut next = subject.family_tool_next(
+        "orbit.task.recover",
+        "requeue",
+        "task requeue",
+        "Requeue after resolving the block",
+        &["reason"],
+        " --reason '<reason>'",
+    );
+    next.also.push(subject.show_next());
+    // Put the leaf error before run metadata so the bounded reason
+    // shows what the operator needs to resolve.
+    let prerequisite =
+        orbit_store::contract::ClaimFailedNote::parse(&episode.block_note).filter(|note| {
+            note.failure_class
+                .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision)
+        });
+    let source = prerequisite
+        .as_ref()
+        .map(|note| note.reason.as_str())
+        .or(episode.escalation.as_deref())
+        .unwrap_or(&episode.block_note);
+    let mut item = subject.item(
+        AttentionKind::Blocked,
+        episode.blocked_at,
+        source,
+        json!({"basis": episode.basis}),
+        next,
+    );
+    if let Some(run) = &episode.run_id {
+        item.refs["run_id"] = json!(run);
+    }
+    let escalation_at = comments
+        .iter()
+        .rev()
+        .find(|comment| Some(&comment.message) == episode.escalation.as_ref())
+        .map(|comment| comment.at);
+    Ok(Some(KindDerivation {
+        item,
+        state: json!({
+            "blocked_at": episode.blocked_at,
+            "basis": episode.basis,
+            "escalation_at": escalation_at,
+            "decision_id": null,
+        }),
+        high: true,
+    }))
+}
+
+fn derive_review_waiting(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+) -> Result<Option<KindDerivation>, OrbitError> {
+    if subject.task.status != TaskStatus::Review {
+        return Ok(None);
+    }
+    if let Some(derived) = derive_review_hold(subject, history)? {
+        return Ok(Some(derived));
+    }
+    if let Some(derived) = derive_shortfall_hold(subject, history) {
+        return Ok(Some(derived));
+    }
+    derive_settled_review_certificate(subject)
+}
+
+fn derive_review_hold(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+) -> Result<Option<KindDerivation>, OrbitError> {
+    let Some(hold) =
+        crate::app::run::current_review_hold(subject.runtime.stored(), subject.task, history)?
+    else {
+        return Ok(None);
+    };
+    let state = json!({
+        "waiting_on": hold.kind.as_str(),
+        "run_id": hold.run_id,
+        "code": hold.code,
+        "rule": hold.rule,
+        "matched": hold.matched,
+    });
+    Ok(Some(KindDerivation {
+        item: item::review_hold_attention_item(subject, AttentionKind::ReviewWaiting, &hold),
+        state,
+        high: false,
+    }))
+}
+
+fn derive_shortfall_hold(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+) -> Option<KindDerivation> {
+    let task = subject.task;
+    let held = crate::app::resident::ShortfallHolds(subject.runtime).assess(task, history)?;
+    let kind = AttentionKind::ReviewWaiting;
+    match held {
+        Ok(held) => {
+            let since = held.held_at.unwrap_or(task.updated_at);
+            let landed = held.landed_commit.is_some();
+            let settleable = held.partial_only && landed && !held.excluded;
+            let summary = if settleable {
+                "Accept the partial shortfall or follow it up"
+            } else {
+                "Inspect the unmet criteria hold and approve or return to work"
+            };
+            let next = subject.approve_next(summary);
+            let criteria_ids: Vec<usize> = held.criteria.iter().map(|c| c.criterion).collect();
+            let criteria_state: Vec<(&str, usize)> = held
+                .criteria
+                .iter()
+                .map(|c| (c.status.as_str(), c.criterion))
+                .collect();
+            let reason = format!(
+                "held for review: the implementer of run {} handed off {}",
+                held.report_run_id, held.summary
+            );
+            let detail = json!({
+                "waiting_on": "unmet_criteria_held",
+                "run_id": held.report_run_id,
+                "partial_only": held.partial_only,
+                "landed": landed,
+                "excluded": held.excluded,
+                "criteria": criteria_ids,
+            });
+            let state = json!({
+                "waiting_on": "unmet_criteria_held",
+                "run_id": held.report_run_id,
+                "partial_only": held.partial_only,
+                "landed": landed,
+                "excluded": held.excluded,
+                "criteria": criteria_state,
+            });
+            Some(KindDerivation {
+                item: subject.item(kind, since, &reason, detail, next),
+                state,
+                high: false,
+            })
+        }
+        Err(err) => {
+            let reason = format!("held for review: {err}");
+            let detail = json!({
+                "waiting_on": "unmet_criteria_held",
+                "partial_only": false,
+                "landed": false,
+                "excluded": false,
+            });
+            let state = detail.clone();
+            Some(KindDerivation {
+                item: subject.item(kind, task.updated_at, &reason, detail, subject.show_next()),
+                state,
+                high: false,
+            })
+        }
+    }
+}
+
+fn derive_settled_review_certificate(
+    subject: &Subject<'_>,
+) -> Result<Option<KindDerivation>, OrbitError> {
+    let task = subject.task;
+    let runtime = subject.runtime;
+    let Some(artifact) = task::get_task_artifact(runtime.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
+    else {
+        // No certificate yet: the review has not settled (not run, still
+        // running, or in owner landing). A status or approval request alone
+        // cannot prove settlement, so this is not waiting and not a read failure.
+        return Ok(None);
+    };
+    let certificate: ReviewCertificate = serde_json::from_slice(&artifact.content)
+        .map_err(|error| OrbitError::Execution(format!("decode review certificate: {error}")))?;
+    let Some(ledger) = runtime.sqlite_store()?.read().and_then(|snapshot| {
+        snapshot
+            .review()
+            .ledger(&runtime.workspace_id()?, &certificate.lineage_key)
+    })?
+    else {
+        return Err(OrbitError::Execution(
+            "review certificate has no lineage ledger; settlement cannot be verified".into(),
+        ));
+    };
+    if ledger.attempts.iter().any(|attempt| {
+        matches!(attempt.state, ReviewAttemptState::Open) || attempt.reviewer_running.is_some()
+    }) {
+        return Ok(None);
+    }
+    let Some(latest) = ledger.latest_attempt() else {
+        return Ok(None);
+    };
+    if latest.attempt_id != certificate.attempt_id
+        || !matches!(latest.state, ReviewAttemptState::Settled { .. })
+    {
+        return Ok(None);
+    }
+    let waiting_on =
+        if !certificate.verdict.passed() && ledger.remaining_at(subject.now).seconds == 0 {
+            "review_budget"
+        } else if certificate.verdict.passed() {
+            "approval"
+        } else {
+            return Ok(None);
+        };
+    let next = if waiting_on == "approval" {
+        subject.approve_next("Approve the settled review")
+    } else {
+        AttentionNext {
+            summary: "Reset the exhausted review budget".into(),
+            tool: Some("orbit.task.recover".into()),
+            input: Some(
+                json!({"action": "review_reset", "id": task.id, "workspace": subject.workspace.id}),
+            ),
+            command: format!(
+                "orbit --workspace '{}' task review-reset {} --lineage '<lineage>' --reason '<reason>'",
+                subject.workspace.id, task.id
+            ),
+            needs: vec!["lineage_key".into(), "reason".into()],
+            also: vec![subject.show_next()],
+        }
+    };
+    let reason = certificate
+        .escalation
+        .as_deref()
+        .unwrap_or_else(|| certificate.verdict.as_str());
+    Ok(Some(KindDerivation {
+        item: subject.item(
+            AttentionKind::ReviewWaiting,
+            certificate.issued_at,
+            reason,
+            json!({
+                "waiting_on": waiting_on,
+                "lineage": certificate.lineage_key,
+                "review_id": certificate.attempt_id,
+            }),
+            next,
+        ),
+        state: json!({
+            "waiting_on": waiting_on,
+            "review_id": certificate.attempt_id,
+        }),
+        high: false,
+    }))
 }
