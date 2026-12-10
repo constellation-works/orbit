@@ -133,7 +133,7 @@ CLI behavior, state layout, or recovery semantics change.
 | [Onboard an Executor](./runbooks/RB-08-executor-onboarding.md) | Add and validate a CLI-agent or deterministic local-shell executor without changing existing users' routing or state. |
 | [Evaluate a forecast cohort](./runbooks/RB-09-forecast-accuracy.md) | Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy. |
 | [Check Orbit Health](./runbooks/RB-10-health-checks.md) | Check Orbit workspace, database, dashboard, log-sink, job-run, and routine-clock health. |
-| [Linux sandbox onboarding and diagnostics](./runbooks/RB-11-linux-sandbox.md) | Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status. |
+| [Set Up and Diagnose the Linux Sandbox](./runbooks/RB-11-linux-sandbox.md) | Check Linux Bubblewrap sandbox readiness, prepare a host, fix probe failures, verify enforcement natively, or disable worker sandboxing safely. |
 | [Inspect and Retain Logs](./runbooks/RB-12-logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
 | [Operate the Review Gate](./runbooks/RB-16-review-gate.md) | Find out why the review gate blocked, held or requeued a task, decide how to move it on, and look up how the gate reaches each outcome. |
 | [Back Up and Restore Orbit State](./runbooks/RB-17-state-and-backup.md) | Back up and restore Orbit state without losing committed changes, and look up where each piece of state lives and how it is kept. |
