@@ -23,6 +23,7 @@ crate::scenario_table!(
     owed_evidence,
     land_merges_a_task_whose_only_partial_is_owed_to_required_checks,
     land_still_refuses_a_partial_with_no_evidence_kind_before_merging,
+    landing_refuses_an_open_pr_when_a_sibling_criterion_is_not_owed_to_the_landing,
     auto_landing_merges_and_settles_a_partial_owed_to_required_checks,
     an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks,
     a_verified_merge_records_its_criterion_beside_a_manual_one_once,
@@ -103,6 +104,63 @@ fn land_still_refuses_a_partial_with_no_evidence_kind_before_merging() {
         assert!(forge.merges().is_empty(), "{owed_to:?}: nothing merges");
         fx.assert_status(&task, TaskStatus::Review, "refused land stays in review");
         assert!(met_entries(&fx, &task).is_empty(), "{owed_to:?}");
+    }
+}
+
+/// A sibling `partial` owed to the merge or the required checks must not
+/// admit an open pull request while another criterion is unmet or owed to
+/// nothing the landing observes: both landing routes refuse, merge nothing
+/// and record nothing.
+fn landing_refuses_an_open_pr_when_a_sibling_criterion_is_not_owed_to_the_landing() {
+    let siblings = [
+        (
+            "manual partial",
+            json!({"status": "partial", "reason": "manual QA"}),
+        ),
+        (
+            "base_ci partial",
+            json!({"status": "partial", "reason": "after CI", "owed_to": "base_ci"}),
+        ),
+        ("unmet", json!({"status": "unmet", "reason": "not done"})),
+    ];
+    for owed_to in ["merged", "required_checks"] {
+        for (kind, sibling) in &siblings {
+            for auto_land in [false, true] {
+                let case = format!("{owed_to} + {kind}, auto={auto_land}");
+                let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+                if auto_land {
+                    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+                    auto_landing::observe_passed(&fx, &task);
+                } else {
+                    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+                }
+                let mut second = sibling.clone();
+                second["criterion"] = json!(2);
+                fx.report_unmet_criteria(
+                    &task,
+                    &json!({"run_id": "jrun-impl", "criteria": [
+                        {"criterion": 1, "status": "partial", "reason": "owed", "owed_to": owed_to},
+                        second,
+                    ]})
+                    .to_string(),
+                );
+                if auto_land {
+                    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+                    assert!(landed.is_empty(), "{case}: {landed:?}");
+                } else {
+                    let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                        .expect_err("a sibling that nothing proves refuses")
+                        .to_string();
+                    assert!(
+                        error.contains("task_landing_refused") && error.contains("criterion 2"),
+                        "{case}: {error}"
+                    );
+                }
+                assert!(forge.merges().is_empty(), "{case}: nothing merges");
+                fx.assert_status(&task, TaskStatus::Review, &case);
+                assert!(met_entries(&fx, &task).is_empty(), "{case}");
+            }
+        }
     }
 }
 

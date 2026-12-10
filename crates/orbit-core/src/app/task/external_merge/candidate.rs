@@ -141,6 +141,19 @@ struct BlockedRecoveryContext {
 /// `None` means not read yet, the inner `None` means the read failed.
 pub(super) type SettlementClaimsCache = Option<Option<Vec<ClaimInspection>>>;
 
+/// Whether a settlement candidate is selected before or after its pull
+/// request merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettlementStage {
+    /// The pull request is still open and a landing step would merge it, so
+    /// any criterion the anticipated evidence leaves open refuses it.
+    PreMerge,
+    /// The pull request is merged, or the write verifies the merge before it
+    /// records anything, so a hold that leaves a merge-proven criterion
+    /// unrecorded still admits the candidate.
+    PostMerge,
+}
+
 /// The branch the task's own delivery targets: the base its linked run
 /// was submitted against, else the workspace base branch.
 pub(crate) fn delivery_target_branch(rt: &Stored, task: &Task) -> String {
@@ -179,9 +192,10 @@ pub(super) fn settlement_candidate(
     task: Task,
     carried: &BTreeSet<String>,
     pre_merge: &[ObservedEvidence],
+    stage: SettlementStage,
 ) -> Result<Candidate, String> {
     let mut cache = None;
-    settlement_candidate_with_claims(rt, task, carried, pre_merge, &mut cache)
+    settlement_candidate_with_claims(rt, task, carried, pre_merge, stage, &mut cache)
 }
 
 /// The required-checks evidence a landing step checks before it asks the
@@ -417,14 +431,18 @@ fn refresh_handoff_with_claims(
 /// Every settlement verifies the merge before it writes, so a `partial`
 /// criterion owed to the merge does not refuse the candidate, nor does one
 /// owed to `pre_merge` evidence, nor does a hold that leaves one of them
-/// unrecorded. The write rechecks against the evidence it
-/// actually observed. A stopped or revoked handoff anticipates nothing: its
-/// claim settlement records no criterion met.
+/// unrecorded, when `stage` is [`SettlementStage::PostMerge`]. A
+/// [`SettlementStage::PreMerge`] selection refuses every hold, so a landing
+/// never merges an open pull request that leaves any criterion open. The
+/// write rechecks against the evidence it actually observed. A stopped or
+/// revoked handoff anticipates nothing: its claim settlement records no
+/// criterion met.
 pub(super) fn settlement_candidate_with_claims(
     rt: &OrbitRuntime,
     task: Task,
     carried: &BTreeSet<String>,
     pre_merge: &[ObservedEvidence],
+    stage: SettlementStage,
     claims_cache: &mut SettlementClaimsCache,
 ) -> Result<Candidate, String> {
     if !SETTLEABLE_STATUSES.contains(&task.status) {
@@ -476,8 +494,12 @@ pub(super) fn settlement_candidate_with_claims(
     if let Some(owed) = hold {
         // A held task still settles far enough to record the criteria the
         // verified merge proves, so it stays a candidate when one is unrecorded.
-        // The write verifies the merge before it records anything.
-        if revoked.is_some() || proven_while_held(rt.stored(), &task.id, &anticipated).is_none() {
+        // The write verifies the merge before it records anything. A landing
+        // has not merged yet, so it keeps every hold.
+        if stage == SettlementStage::PreMerge
+            || revoked.is_some()
+            || proven_while_held(rt.stored(), &task.id, &anticipated).is_none()
+        {
             return Err(owed);
         }
     }

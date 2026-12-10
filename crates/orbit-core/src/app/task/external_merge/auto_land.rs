@@ -224,6 +224,7 @@ fn auto_land_one(
         task.clone(),
         carried,
         &[super::candidate::landing_checks_required()],
+        super::candidate::SettlementStage::PreMerge,
     ) else {
         return Ok(None);
     };
