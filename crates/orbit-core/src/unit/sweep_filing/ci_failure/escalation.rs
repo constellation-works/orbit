@@ -106,10 +106,13 @@ where
             acceptance_criteria: vec![
                 format!(
                     "The failing command in `{workflow}` on `{branch}` is identified from the \
-                     linked run log and repaired, or a diagnosed CI-failure task owns it"
+                     linked run log and repaired here, or a diagnosed CI-failure task owns it and \
+                     this task closes as covered by it"
                 ),
-                "The exact command or narrowest faithful local equivalent that failed is reproduced \
-                 and then passes locally."
+                "When the failing command is repaired here, the exact command or narrowest \
+                 faithful local equivalent that failed is reproduced and then passes locally; when \
+                 no local equivalent exists (a hosted-only failure or missing logs), the execution \
+                 summary names the linked run and the evidence the repair rests on."
                     .to_string(),
             ],
             tags: vec![

@@ -444,6 +444,7 @@ fn missing_failed_jobs_are_held_then_escalated_or_filed_when_available() {
             .iter()
             .any(|tag| tag == "ci-evidence-incomplete")
     );
+    assert_escalation_admits_both_outcomes(&tasks[0]);
 
     let mut recovered = Workspace::new();
     let log = [
@@ -569,6 +570,30 @@ pub(crate) fn open_sweep_tasks(runtime: &OrbitRuntime) -> Vec<orbit_types::task:
         .filter(|task| task.tags.iter().any(|tag| tag == "ci-failure-sweep"))
         .filter(|task| task.status == orbit_types::task::TaskStatus::Proposed)
         .collect()
+}
+
+/// An escalated task's generated criteria must admit the diagnosed-owner
+/// outcome, which closes the escalation as covered without a local
+/// reproduction, and require reproduction only for a repair made here.
+/// ORB-34701 shipped an unconditional reproduction criterion that no test
+/// read, so this matches two phrases of the generated text on purpose (see
+/// ORB-34886).
+fn assert_escalation_admits_both_outcomes(task: &orbit_types::task::Task) {
+    let criteria = &task.acceptance_criteria;
+    assert!(
+        criteria
+            .iter()
+            .any(|criterion| criterion.contains("diagnosed CI-failure task owns it")),
+        "the diagnosed-owner outcome must close the escalation: {criteria:?}"
+    );
+    let reproducing: Vec<&String> = criteria
+        .iter()
+        .filter(|criterion| criterion.contains("reproduc"))
+        .collect();
+    assert!(
+        reproducing.len() == 1 && reproducing[0].contains("repaired here"),
+        "only a repair made here may require reproducing the failing command: {criteria:?}"
+    );
 }
 
 #[test]
@@ -732,6 +757,7 @@ fn ci_agent_main_red_for_three_sweeps_always_has_an_open_task() {
     assert_eq!(tasks.len(), 1, "{output:#}");
     let task = &tasks[0];
     assert_eq!(task.id, output["evidence_incomplete"][0]["task_id"]);
+    assert_escalation_admits_both_outcomes(task);
     assert!(
         task.description
             .contains("https://github.com/acme/orbit/actions/runs/8003"),
