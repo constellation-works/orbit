@@ -334,7 +334,8 @@ else
   fi
   exit 1
 fi
-binary_version="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^orbit[[:space:]]*//' "$VERSION_OUT")"
+# `orbit --version` prints `orbit <version>` first; later lines (the build commit) are not the version.
+binary_version="$(sed -n -e '1{s/^[[:space:]]*//;s/[[:space:]]*$//;s/^orbit[[:space:]]*//;p;q;}' "$VERSION_OUT")"
 if [[ -z "$binary_version" ]]; then
   echo "FAIL: orbit --version produced no output" >&2
   cat "$TMPDIR_ROOT/version.err" >&2

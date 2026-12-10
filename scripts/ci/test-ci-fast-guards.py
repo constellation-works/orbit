@@ -5998,7 +5998,9 @@ class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):
             f"CAPTURED = {str(captured_rpc)!r}\n"
             "args = sys.argv[1:]\n"
             "if args == ['--version']:\n"
-            "    print(f'orbit {VERSION}')\n"
+            "    print(f\"orbit {os.environ.get('SMOKE_FAKE_VERSION', VERSION)}\")\n"
+            "    if os.environ.get('SMOKE_FAKE_BUILD_LINE'):\n"
+            "        print(os.environ['SMOKE_FAKE_BUILD_LINE'])\n"
             "    raise SystemExit(0)\n"
             "if args[:1] == ['init']:\n"
             "    os.makedirs(os.path.join(os.environ['HOME'], '.orbit'), exist_ok=True)\n"
@@ -6046,6 +6048,28 @@ class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):
         self.assertNotIn("smoke diagnostics:", success_res.stdout)
         success_leftovers = list((fixture / ".orbit/tmp").glob("npm-smoke.*"))
         self.assertEqual(success_leftovers, [], f"TMPDIR_ROOT leaked after success: {success_leftovers}")
+
+        # The shipped `--version` adds the build commit on a second line.
+        for build_line in ("abc1234def56", "unknown source commit"):
+            two_line = subprocess.run(
+                ["/bin/bash", str(fixture / "scripts/release/smoke-npm-install.sh"),
+                 "--local-binary-check", str(fake_orbit)],
+                cwd=fixture, env=dict(success_env, SMOKE_FAKE_BUILD_LINE=build_line),
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(two_line.returncode, 0, two_line.stdout + two_line.stderr)
+            self.assertIn("PASS: local candidate functional smoke", two_line.stdout)
+
+        mismatch = subprocess.run(
+            ["/bin/bash", str(fixture / "scripts/release/smoke-npm-install.sh"),
+             "--local-binary-check", str(fake_orbit)],
+            cwd=fixture,
+            env=dict(success_env, SMOKE_FAKE_VERSION="0.0.1", SMOKE_FAKE_BUILD_LINE="abc1234def56"),
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(mismatch.returncode, 1, mismatch.stdout + mismatch.stderr)
+        self.assertIn("does not match tag version", mismatch.stderr)
+        self.assertNotIn("PASS:", mismatch.stdout)
 
         res = subprocess.run(
             ["/bin/bash", str(fixture / "scripts/release/smoke-npm-install.sh"),
