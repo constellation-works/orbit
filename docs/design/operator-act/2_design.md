@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: operator-act
 doc_role: design
 type: design
@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Draft, not approved ([ORB-34865]). Nothing is built. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10: "approve the designs. let's have capt create the tasks and execute them" ([ORB-34865]). Nothing is built. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
