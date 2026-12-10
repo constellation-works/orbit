@@ -206,7 +206,7 @@ On an `--operator` server, a write from a browser that is not enrolled is refuse
 | New workspace missing after `orbit workspace init` | Reload the page. The server reloads `workspaces.json` when it changes and keeps the last good list on errors. |
 | **connecting…** stays in the status line after startup | The first API request probably failed. Reload the page, or probe `/healthz` to tell a dead process from a slow workspace. |
 
-For uptime monitoring, use the detailed probe. It checks each workspace's store and log sink, returning `200` when every check passes and `503` when any fails:
+For uptime monitoring, use the detailed probe. It checks each open workspace's store and the host's log sink once, returning `200` when every check passes and `503` when any fails:
 
 ```bash
 curl -s 'http://127.0.0.1:7878/healthz?detailed=true'
