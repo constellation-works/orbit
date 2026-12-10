@@ -3,7 +3,7 @@ id: RB-46-binary-swap-handover
 type: runbook
 summary: Hand running agent steps, MCP servers, dashboards and drains over to a replaced `orbit` binary, and check admission with `orbit update --contract` and `--preflight`.
 reader: "an operator replacing the installed `orbit` while agent steps, MCP servers, dashboards or drains are running"
-question: "which running processes does a binary swap wait for, hand over or refuse, and what do I stop first?"
+question: "which running processes can wait or hand over during a binary swap, and which must I stop?"
 tags: [operations, upgrades, migrations]
 paths: ["crates/orbit-cmd/src/update/**", "crates/orbit-core/src/app/update/**", "crates/orbit-common/src/fs/generation/**"]
 related_features: [orbit-core]
@@ -13,17 +13,34 @@ last_validated: 2026-11-14
 
 # Hand Over Running Processes During a Binary Swap
 
-This part covers what happens to running agent steps and long-lived Orbit processes when the installed `orbit` is replaced, and how to probe admission before an update. It is part of [Upgrade Orbit Safely](./RB-20-upgrades.md); the ordinary procedure, with the backup and verification steps, stays there.
+Before replacing Orbit, let short commands finish, keep eligible MCP stdio sessions connected, and stop the processes the update refuses. Start here if Orbit clients are still running or a step reports `[upgrade_pending]`.
+
+```sh
+orbit update --preflight --json
+```
+
+**On this page**
+
+- [In-flight agent steps during a binary swap](#in-flight-agent-steps-during-a-binary-swap)
+- [See when a replaced process hands over](#see-when-a-replaced-process-hands-over)
+- [Check admission before installing](#check-admission-before-installing)
+- [Check which update paths hand over](#check-which-update-paths-hand-over)
+- [Resolve root and lock refusals](#resolve-root-and-lock-refusals)
+- [Diagnose a stopped clock or worker](#diagnose-a-stopped-clock-or-worker)
+- [Roll out beside executable-generation-v1 processes](#roll-out-beside-executable-generation-v1-processes)
+
+The probe tests **admission**, Orbit's check that live processes allow the update to proceed.
+If it reports a live MCP stdio server and you have the replacement, [probe with that binary](#probe-with-the-replacement-binary) before closing the client.
+For other named holders, see [what to stop](#decide-which-process-must-stop).
+For backups, installation and verification, follow [Upgrade Orbit Safely](./RB-20-upgrades.md).
 
 ## In-flight agent steps during a binary swap
 
-A pipeline worker yields only at a step boundary, so an agent step that is running
-when `~/.orbit/bin/orbit` is replaced keeps going. The agent's own `orbit` commands
-resolve to the installed path and so to the **new** binary. A command inside an
-Orbit-managed activity never records a pending switch or waits behind one, because
-the worker it runs under can yield only when the step ends. Whenever an upgrade
-holds admission (a newer generation it would switch to, a pending switch, an update
-or takeover), the command is refused at once with a typed refusal:
+To avoid stopping a step, let long steps finish first or install when no [drain](./RB-37-follower-drain.md) is live. A drain coordinates a batch of task runs.
+
+A pipeline worker can yield only between steps. When `~/.orbit/bin/orbit` is replaced, the running step continues. The agent's own commands resolve the installed path and use the new binary.
+
+A **generation switch** changes the executable compatibility record that governs access to Orbit state. A command in an Orbit-managed activity can neither start nor wait for that switch. An upgrade holds admission when the command would switch to a newer generation, a switch is pending, or an updater or takeover holds the lock. The command receives a typed refusal immediately:
 
 ```text
 upgrade admission refused: [upgrade_pending] a generation switch is pending: …; …
@@ -31,292 +48,275 @@ This command runs inside an Orbit-managed activity, which never starts or waits 
 generation switch. Stop the step and report blocker kind `upgrade_pending` …
 ```
 
-The step then ends on `upgrade_pending`, not as a task blocker. That happens when the
-agent reports a blocker whose kind names an upgrade refusal (`upgrade_pending`,
-`upgrade_admission_refused`, `orbit.generation_switch_pending` and the like; any agent
-step, reviewers included), or when step recovery declares one. It is not retried, and
-neither step recovery nor final recovery runs. The run settles like a step-boundary
-interrupt:
+The step ends with `upgrade_pending` if the agent reports an upgrade blocker or step recovery identifies one. This applies to reviewers too. Blocker kinds include `upgrade_pending`, `upgrade_admission_refused` and `orbit.generation_switch_pending`.
 
-- **Claimed leaf:** the claim is released as `failure=transient` with the candidate
-  on the release. A claimed PR leaf that already published its head reuses it: an
-  unchanged published head needs no extra ref and the release names it as
-  published. A tip past that head, or an unpublished tip, is pushed to a durable
-  ref first (`refs/orbit/candidates/<task-id>/<run-id>`). An ordinary
-  `upgrade_pending` refusal carries neither `provider_limit` nor `owner_busy`, so
-  the owner counts the claim against its separate **claim-release budget** (2
-  budgeted claimed releases within 24 hours). Owner runs do not spend this
-  budget. The same refusal also counts in the shared upgrade-readmission episode
-  below, which has no time window and also includes owner runs:
-  - *Within both limits* (fewer than 2 prior budgeted releases in 24 hours and
-    this is not the episode's third refusal): the claim
-    ends in phase `revoked` (`last_event` `upgrade_pending_requeued`), the task
-    returns to the owner's `backlog`, any committed candidate is kept
-    (`claim_candidate_kept`), and its next claim resumes the candidate under the
-    placement rule below. As with any transient release, the leaf's crew sits
-    out the rest of that drain's window.
-  - *Claim-release budget exhausted without readmission exhaustion* (the 3rd
-    budgeted release within 24 hours): the owner does **not** return the task to
-    `backlog`; instead it fails the claim and moves the task to `blocked`, so no
-    next claim can start until an operator returns it to `backlog` (any committed
-    candidate is still kept in `claim_candidate_kept`). Identify this blocked state
-    on the owner (`orbit task show <task-id>` or `orbit.task.show`, and
-    `orbit run settlements --json`):
-    - task `status` `blocked` with a `claim_release_budget_exhausted` history
-      event whose `note` starts `release budget exhausted (2 in 24h): …`;
-    - a system comment starting `Blocked: follower drains released this claim …
-      times within 24h for failures that were not the candidate's, and it failed
-      again.` listing every counted release's timestamp, failure class and reason;
-      and
-    - on the settlement/claim record, `phase` `failed` and `last_event`
-      `claim_release_budget_exhausted` (`release.budget_exhausted: true` in the
-      stored claim inspection). If this same release is also the episode's
-      third refusal, the readmission breaker takes precedence: task history and
-      claim `last_event` use `upgrade_readmission_exhausted`, while
-      `release.budget_exhausted: true` records the claim-budget cutoff.
-- **Owner `task_pr_pipeline` run:** the failure handoff commits what the agent left and
-  pushes it to its durable ref, `refs/orbit/candidates/<task-id>/<run-id>`, on `origin`.
-  It opens no PR. The run ends `held` (`upgrade_pending`), not `failed`, and its
-  `task_gate_pipeline` and `task_auto_pipeline` parents pass their success guards. An owner
-  run spends no claim release budget: run finalization returns the task to the backlog
-  (`upgrade_pending_requeued`), and the next run resumes the candidate once the upgrade
-  settles, within the readmission budget below.
+Orbit treats this as a step-boundary interruption. It skips task-blocker handling, retry, step recovery and final recovery for that outcome.
 
-**Upgrade readmission budget.** The owner bounds automatic readmission after upgrade
-refusals per task, whichever host ran the attempt. Owner runs and claimed releases
-both count, keyed by run or claim, so a replayed finalization or duplicate settlement
-counts once. An episode starts at the task's last move to `review` or `done` or at an
-operator reset. A requeue, a passing probe, waiting or time does not end it, and
-alternating refusal kinds, hosts or builds all count toward the same limit.
+### See what happens to the run and its changes
 
-- The first two refusals in an episode return the task to the backlog
-  (`upgrade_pending_requeued`, whose note reads `automatic attempt <n> of 3`).
-- While an upgrade is still waiting to switch the store generation, live Orbit
-  processes still refuse the upgraded binary, or that compatibility cannot be
-  observed (a waiting upgrade's record that is unreadable, an installed `orbit` that
-  does not report its compatibility), admission defers the task: `orbit run readiness --json` reports
-  `reason: "upgrade_pending"`, and a follower's pull is not given it.
-- The third refusal blocks the task with its candidate kept
-  (`upgrade_readmission_exhausted`), so no fourth worker starts. Its note names the
-  attempts, the candidate, the blocker, the last progress and the next action, and
-  `orbit attention` reports it once as a `blocked` item. When that same claimed
-  release also spends the 2-in-24h release budget, the task is still blocked once
-  under that event and the release records the budget cutoff
-  (`budget_exhausted: true`). Those releases do not fill the next claim-release
-  window after the operator reset. A stricter hold on another release — a failure
-  class that blocks or needs an operator, or a placement conflict — still applies.
+A **candidate** here is the run's Git work for the task. A **claimed leaf** is a run a follower executes for the owner, the host that controls the task queue. See [distributed drain claims](./RB-38-claim-recovery.md).
 
-To continue, confirm the upgrade has settled (`orbit doctor`), then run
-`orbit task requeue <task-id> --reason '<why>'`. The requeue rechecks the same
-compatibility. While an upgrade is pending, live processes still refuse the upgraded
-binary, or that cannot be observed, it is refused and nothing is written. Otherwise it
-records an `upgrade_readmission_reset` history entry naming you, the earlier
-attempts and your reason, and starts a new episode. A resident cycle cannot requeue
-such a task. Any other way out of `blocked` leaves the episode spent, so the next
-refusal blocks the task again at once. A claimed release can also exhaust the
-separate 2-in-24h claim-release budget above. An operator returns that task to
-`backlog` after its cutoff; this does not write `upgrade_readmission_reset` or
-reset an exhausted readmission episode.
+**Claimed leaf.** Orbit releases the claim with `failure=transient` and carries the candidate on the release. If a PR leaf already published an unchanged head, the release names it as published and creates no extra ref. Orbit attempts to push an unpublished tip or a tip past that head to `refs/orbit/candidates/<task-id>/<run-id>` first.
 
-**Which host resumes a refused candidate.** The push can be refused. The hold still
-succeeds, and the candidate then exists only on the host that held it. The history
-entry that records it depends on who held the candidate:
+An ordinary `upgrade_pending` release carries neither `provider_limit` nor `owner_busy`. It counts toward the owner's claim-release budget of two budgeted releases within 24 hours. It also counts toward the task's upgrade readmission budget, which covers owner runs too and has no time window.
 
-- **Owner run:** the task's `candidate_held` entry, plus the `## Orbit upgrade`
-  comment. Only an owner `task_pr_pipeline` run writes them.
-- **Claimed leaf:** the owner's task history carries a `claim_candidate_kept` entry,
-  written when the claim's release settles, and no `candidate_held` entry or
-  `## Orbit upgrade` comment. Its note tells the cases apart:
-  `durable at <ref>` (pushed); neither `durable at` nor `only on` (the leaf's own
-  published head, reused without a new ref; it names the pull request); or
-  `only on <machine> (pushing it failed: <diagnostic>)` (carry rejected, kept on
-  that host).
+| What the claim spends | Claim and task outcome |
+| --- | --- |
+| Both budgets have room | Claim `revoked`, `last_event` `upgrade_pending_requeued`. Task returns to the owner's `backlog`. |
+| Third budgeted claim release within 24 hours | Claim `failed`, task `blocked`, `last_event` `claim_release_budget_exhausted`. |
+| Third upgrade refusal of the readmission episode | Claim `failed`, task `blocked`, `last_event` `upgrade_readmission_exhausted`. If both budgets run out, `release.budget_exhausted: true` also records the claim cutoff. |
 
-  A claimed PR leaf that the upgrade stopped before its normal commit step (the
-  pipeline commits before it prepares or synchronizes the branch) gives one of three
-  outcomes. The `claim_candidate_carry` failure-hook output on the leaf run tells them
-  apart; the owner's task history does not, because only the first writes an entry:
-  - *Preservable edits* (uncommitted changes in the leaf's worktree): the failure hook
-    commits them as one partial commit titled `Partial implementation candidate
-    [<task-id>]`, with an `Orbit-Partial-Candidate-Run` trailer, and reports `carry:
-    durable` (or `failed` when pushing it was rejected) with `partial: true`. The commit
-    moves no branch, index or file. The entry names that commit's head. Its note reads
-    `durable at` or `only on` as above (the placement), then `stopped at <step>`.
-  - *Refused edits* (a protected or non-regular path, or unmerged changes): the hook
-    stops before writing anything, so the edits are not preserved. It reports `carry:
-    failed` with a `reason` and no branch or head. Three refusals apply, and the
-    `reason` names which one stopped it. Unmerged edits give `task worktree '<path>' has
-    unresolved merge conflicts` and that check runs before the path checks. An untracked
-    protected path (`??` in `git status`) is refused first, whatever its file type, while
-    the candidate paths are listed: the reason contains `task delivery refused protected
-    untracked paths: [...]`. Staging that path removes it from that listing, so the next
-    refusal applies instead. Other protected or non-regular paths (staged or modified, or
-    irregular) give `partial candidate refused protected or non-regular paths: [...]`.
-    All three refusals report no branch or head and write no `claim_candidate_kept`
-    entry. The reason also reaches the owner in the claim's release failure.
-  - *No edits*: the hook makes no commit and reports `carry: none` with the reason
-    `the leaf left no uncommitted candidate`, and no branch or head.
+When both budgets have room, the next claim resumes a committed candidate if [placement allows it](#find-the-host-that-can-resume-the-candidate). The leaf's crew, its executor configuration, sits out the rest of the drain window as it does after any transient release. A claim-budget-only block keeps the task out of the queue until an operator returns it to `backlog`. Both outcomes keep committed candidates in `claim_candidate_kept`.
 
-  Refused and empty snapshots leave the owner no head to keep. The hook names neither
-  branch nor SHA, and no synchronized or prepared head exists yet, so the release
-  writes no `claim_candidate_kept` entry for either. Their absence is not a missing
-  record: read the carry `carry`/`reason` instead. A kept entry from a pre-commit stop
-  therefore always names a `Partial implementation candidate` head. A head that is
-  not one belongs to a leaf that stopped after its commit step, which is outside this
-  case. A claimed-local leaf (`task_claimed_local_pipeline`) runs no pre-commit hook and
-  keeps a candidate only from its own commit, so an upgrade that stops it before that
-  commit records no entry.
+To identify a claim-budget-only block on the owner:
 
-Placement:
+1. Show the task. Replace `<task-id>` with the blocked task's ID. Agents can use `orbit.task.show`.
 
-- A durable candidate resumes on any host once the upgrade settles. An owner hold's
-  `candidate_held` entry carries its `durable_ref`; a claimed leaf's note names it
-  after `durable at`.
-- A host-local candidate resumes only on the holding host, and only while that
-  host's repository still has the commit. A run or claim on any other host starts
-  the task afresh. An owner hold's note reads `host-local: <diagnostic>`, and its
-  `machine_id` names the holding machine when the host has an identity. A claimed
-  leaf's note reads `only on <machine>`. Pushing the commit to `origin` by hand does
-  not make it resumable elsewhere, because placement reads the recorded durable ref.
+   ```sh
+   orbit task show <task-id>
+   ```
 
-An owner `task_pr_pipeline` run ends `held` (`upgrade_pending`) and spends no
-claim-release budget: its first two qualifying upgrade refusals return the task to
-`backlog` under `upgrade_pending_requeued`, and its third blocks it under
-`upgrade_readmission_exhausted`. A claimed refusal follows those same
-readmission events and may also spend the separate 2-in-24h claim-release
-budget. A claim-release-budget-only block uses `claim_release_budget_exhausted`;
-when both limits are exhausted on the same release, the readmission event owns
-the task hold and the claim records the budget cutoff. To avoid stopping a step
-at all, let long steps finish before installing, or install while no drain is
-live.
+   Look for `blocked` and the history event `claim_release_budget_exhausted`. Its note starts `release budget exhausted (2 in 24h): …`.
 
-Ordinary startups whose identities the recorded envelope already admits join under
-**shared** admission, so any number of
-concurrent commands, workers and clients start side by side. Only a join that must
-change the authority (reseed it, widen the envelope, take over, or wait for a switch)
-and `orbit update` take admission exclusively. An exclusive waiter publishes a locked
-record under `.generation-admission-waiters/` before waiting. New shared admissions
-yield while that waiter is live, so existing admissions drain and an envelope-widening
-startup progresses even while more compatible startups arrive. Dropping the waiter
-(success or timeout) withdraws its record; a crash releases its lock, so an abandoned
-record cannot block admission. Observing waiters requires only read permission; a
-participant unable to publish a record retains lock-only admission.
-A process that finds admission held by
-an upgrade is refused within about a second rather than queued: `an upgrade is pending
-(a generation switch is pending: ...)` for a switch, or `an upgrade is in progress` for
-an update or takeover. One held only by other startups waits up to
-`ORBIT_UPGRADE_QUIESCE_SECS`, then is refused with `admission stayed contended by other
-starting Orbit processes ..., with no upgrade pending`, which is safe to retry.
+   The system comment starts `Blocked: follower drains released this claim … times within 24h for failures that were not the candidate's, and it failed again.` It lists each counted release's timestamp, failure class and reason.
 
-## Handing a long-lived process over to a replaced executable
+2. Check the settlement, the owner's record of how the claim ended.
 
-`orbit mcp serve`, the dashboard, and drain coordinators notice when the installed
-executable they were started from is replaced (write beside it, rename over it — the
-way `install.sh`, Homebrew and `orbit update` install). At an idle boundary they ask
-the installed binary for its `update --contract` and, when it speaks
-`compatibility-generation-v2` and the resume capability they need, re-exec it in place:
+   ```sh
+   orbit run settlements --json
+   ```
 
-- `orbit mcp serve` hands over once no request is in flight. The pid, stdio pipes and
-  MCP session survive — the client does not re-initialize — because the new image
-  receives the initialize parameters and any unread input (`mcp-stdio-v1`).
-  Lifecycle checks also run while the server waits for the client's first
-  initialize request. An idle, not-yet-initialized session can refresh during an
-  already-current recovery without client traffic; the client initializes normally
-  when it is ready.
-  A request that arrives while the server stops reading is answered first, and the
-  session is then handed over rather than closed.
-  Only requests accepted by the MCP transport count as in flight; malformed or
-  dropped messages cannot prevent handover when their errors omit the request id.
-  A buffered partial line larger than 32 KiB defers handover: the current image
-  keeps reading and serving the client, then retries at a later idle boundary.
-- The dashboard drains, then execs the new image on the same address without
-  reopening a browser.
-- A drain coordinator (`drain-adopt-v1`) execs between admission passes and **adopts**
-  its own run: same run id, owner pid and window, resuming from its checkpoints.
-  Running leaves stay on the image they started with and finish normally.
+   Look for `phase` `failed` and `last_event` `claim_release_budget_exhausted`. The stored claim inspection also shows `release.budget_exhausted: true`.
 
-The new image joins the authority like any newcomer, so an incompatible replacement
-triggers the quiesce wait above instead. A candidate that cannot take over (older
-contract, missing capability) is logged once, and the process keeps running the
-replaced image until it exits; it is not probed again until the installation changes.
-A candidate that does not answer within the probe bound (the first exec of a new
-executable can be held while the OS assesses it) is not remembered as a refusal: the
-process asks again at the next idle boundary. The `mcp listen` TCP listener and one-shot commands
-are not handed over; they finish on the image they started with.
+**Owner `task_pr_pipeline` run.** The failure handoff commits what the agent left and attempts to push `refs/orbit/candidates/<task-id>/<run-id>` to `origin`. It opens no PR. The run ends `held` with `upgrade_pending`, and its `task_gate_pipeline` and `task_auto_pipeline` parent success guards pass.
 
-## `--contract` and `--preflight`
+Owner runs spend only the readmission budget. Within that budget, finalization returns the task to `backlog` with `upgrade_pending_requeued`. The next run resumes the candidate after the upgrade settles.
 
-`orbit update --contract --json` reports protocol support without opening state:
+### Check whether Orbit can start the task again
 
-```json
-{"schema_version":1,"contract":"executable-generation-v1","contracts":["executable-generation-v1","compatibility-generation-v2"],"admission_contract":"compatibility-generation-v2","compatibility":{"store_schema":{"version":53,"writer_floor":38,"reader_floor":38},"task_registry":{"version":1,"writer_floor":0,"reader_floor":0},"workspace_layout":{"version":3,"writer_floor":3,"reader_floor":3},"features":{"automation":5,"local_pull":1,"review":4},"feature_floors":{"automation":{"version":4,"name":"release_stale_source_failures"},"local_pull":{"version":1,"name":"pending_requests_and_unique_leaves"},"review":{"version":4,"name":"reconciliation_landed_delivery_binding"}}},"resume":["mcp-stdio-v1","drain-adopt-v1"]}
+The **upgrade readmission episode** starts at the task's last move to `review` or `done`, or at an operator reset. The owner counts qualifying refusals by run or claim, so a replayed finalization or duplicate settlement counts once. Different refusal kinds, hosts and builds all count together. Requeues, passing probes and time leave the episode open.
+
+| What the owner sees | What it does |
+| --- | --- |
+| First or second refusal | Returns the task to `backlog` under `upgrade_pending_requeued`, subject to other holds. The note reads `automatic attempt <n> of 3`. |
+| Upgrade still pending, live processes incompatible, or compatibility unknown | Defers admission. A follower pulling work cannot get the task. |
+| Third refusal | Blocks the task with its candidate kept under `upgrade_readmission_exhausted`. A fourth worker cannot start. The history note names the attempts, candidate, blocker, last progress and next action. |
+
+An unreadable waiting-upgrade record or an installed binary that cannot report its compatibility leaves compatibility unknown. Check for `reason: "upgrade_pending"` in:
+
+```sh
+orbit run readiness --json
 ```
 
-`contract` stays `executable-generation-v1` because every v2 binary still honours it
-(see [Rollout beside executable-generation-v1 processes](#rollout-beside-executable-generation-v1-processes));
-`admission_contract` is the protocol it admits by. The supported updater requires
-this response from a candidate before installation; a missing or incompatible
-protocol refuses, including a downgrade to an unprotected build.
+For the third refusal, `orbit attention` reports the task once as a `blocked` item. If that claimed release also hits the 2-in-24h cutoff, the readmission event owns the block and the release records `budget_exhausted: true`. Those releases stay out of the next claim-release window after the reset. A stricter hold on another release, such as a blocking failure class, an operator requirement or a placement conflict, still applies.
 
-`orbit update --preflight --json` is the wrapper-facing admission probe. It
-opens no runtime, migrates no store, downloads nothing, and changes no binary
-or managed resource. It uses OS locks under every generation authority the
-invocation can be refused by, in the order the update takes them:
+### Requeue a task blocked by upgrade readmission
 
-1. The invocation's own resolution — `--root`, then `ORBIT_ROOT`, otherwise the
-   host-global root (normally `~/.orbit/`; managed children retain their
-   supplied registry root). This is the authority this process would pin as a
-   client, and it is reported as `global_root`.
-2. The host-global root as well, whenever a `--root` / `ORBIT_ROOT` override
-   named something else. A root override does not move what `orbit update`
-   replaces: the executable is the running one (`~/.orbit/bin/orbit` for a
-   managed install), and every client started *without* an override — including
-   persistent `orbit mcp serve` processes — joins the host-global root.
-3. The initialized workspace that convergence would use, when that directory
-   is a different authority. An initialized `--root` / `ORBIT_ROOT` selects it. An
-   override that is not yet an initialized workspace is still probed as a
-   generation root: `--preflight` does not require `orbit workspace init` on
-   that path, and it includes a workspace discovered from the working directory
-   when one exists. `orbit update` without `--preflight` still refuses that
-   uninitialized explicit root before it converges. Spellings of the same
-   directory are one authority.
+1. Confirm the upgrade has settled.
 
-Every distinct authority is listed in `admission_roots`, and a refusal names
-the authority it came from. Exit 0 returns:
+   ```sh
+   orbit doctor
+   ```
 
-```json
-{"schema_version":1,"admitted":true,"reservation":false,"contract":"executable-generation-v1","admission_contract":"compatibility-generation-v2","compatibility":{…},"quiesce_timeout_secs":120,"global_root":"/srv/project","admission_roots":["/srv/project","/home/operator/.orbit"]}
+2. As the operator, requeue the task. Replace `<task-id>` with its ID and `<why>` with the reason for restarting it. Use this requeue to reset the episode. Other ways out of `blocked` leave the budget spent, and the next refusal blocks the task again.
+
+   ```sh
+   orbit task requeue <task-id> --reason '<why>'
+   ```
+
+3. Look for `upgrade_readmission_reset` in task history. It names you, the earlier attempts and your reason. This starts a new episode.
+
+The requeue checks compatibility again. A pending upgrade, incompatible live processes or inability to verify compatibility makes it refuse without writing anything. A resident cycle, an unattended operator routine, cannot requeue a task blocked this way.
+
+For a claim-release-budget-only cutoff, an operator returns the task to `backlog`. That action records no `upgrade_readmission_reset` and leaves any exhausted readmission episode spent.
+
+### Find the host that can resume the candidate
+
+A push refusal still leaves the run held. It keeps the candidate only on the host that held it. Check the record for the kind of run:
+
+| Run | Where to look |
+| --- | --- |
+| Owner `task_pr_pipeline` | The task's `candidate_held` event and `## Orbit upgrade` comment. Only this run writes them. |
+| Claimed leaf | The owner's `claim_candidate_kept` event, written when the release settles. |
+
+For a claimed leaf, use the `claim_candidate_kept` note to identify the outcome:
+
+| Note | What Orbit kept |
+| --- | --- |
+| `durable at <ref>` | A Git ref pushed to `origin`. |
+| A pull request, with neither `durable at` nor `only on` | The leaf's published head, reused without another ref. |
+| `only on <machine> (pushing it failed: <diagnostic>)` | A commit on the holding host. |
+
+A durable candidate resumes on any host after the upgrade settles. The owner run's `candidate_held` event carries the `durable_ref`. For a claimed leaf, read the ref after `durable at`.
+
+A host-local candidate resumes only on the holding host, while its repository still has the commit. A run or claim on another host starts the task afresh. The owner run's note reads `host-local: <diagnostic>`, and its `machine_id` identifies the holding host when available. The claimed leaf's note reads `only on <machine>`.
+
+Placement relies on the recorded durable ref. A manual push of a host-local commit to `origin` leaves it resumable only on the holding host.
+
+### Find edits from a claimed PR leaf stopped before commit
+
+The pipeline commits before it prepares or synchronizes the branch. Check the leaf run's `claim_candidate_carry` failure-hook output if it stopped before that commit.
+
+| Worktree outcome | Hook output |
+| --- | --- |
+| Preservable uncommitted edits | `carry: durable`, or `carry: failed` on push refusal, with `partial: true` and the partial commit's head. |
+| Protected or non-regular path, or unmerged changes | `carry: failed` with a `reason` and no branch or head. |
+| No edits | `carry: none` with `the leaf left no uncommitted candidate` and no branch or head. |
+
+For preservable edits, the hook makes one commit titled `Partial implementation candidate [<task-id>]` with an `Orbit-Partial-Candidate-Run` trailer. It leaves the branch, index and files in place. The owner keeps its head in `claim_candidate_kept`. The note records `durable at` or `only on`, followed by `stopped at <step>`.
+
+For refused edits, the hook stops before it writes anything. Check its `reason` in this order:
+
+| Check | Refusal |
+| --- | --- |
+| Unmerged edits | `task worktree '<path>' has unresolved merge conflicts`, before any path check. |
+| Untracked protected path | `task delivery refused protected untracked paths: [...]` while listing candidate paths. Any file type marked `??` in `git status` can trigger it. Staging that path takes it out of this listing, where the next check still applies. |
+| Other protected or non-regular paths | `partial candidate refused protected or non-regular paths: [...]` for remaining protected or irregular paths, including staged or modified paths. |
+
+The release failure passes the refusal reason to the owner. Refused and empty snapshots have no prepared or synchronized head and write no `claim_candidate_kept`. Read `carry` and `reason` for those cases.
+
+A kept entry from a pre-commit stop always names a `Partial implementation candidate` head. Other kept heads come from leaves that reached the commit step. A claimed-local leaf (`task_claimed_local_pipeline`) runs no pre-commit hook and keeps a candidate only from its own commit.
+
+### Tell upgrade contention from ordinary startup contention
+
+The **authority** is the root whose locks coordinate access to shared Orbit state. Its compatibility record lists the identities already admitted. Startups that fit this record hold admission shared and can run concurrently.
+
+A join that reseeds or widens the compatibility record, takes over or waits for a switch takes admission exclusively, as does `orbit update`. The waiter publishes a locked record in `.generation-admission-waiters/`. New shared admissions yield until the existing ones drain, so an envelope-widening startup can progress under traffic.
+
+A successful or timed-out waiter withdraws its record, and a crash releases its lock. Read permission is enough to detect a live waiter. A participant that cannot publish a record relies on the admission lock alone.
+
+| Message | What happened |
+| --- | --- |
+| `an upgrade is pending (a generation switch is pending: ...)` | A switch is pending. An unrelated join is refused within about a second. |
+| `an upgrade is in progress` | An update or takeover holds the generation exclusively. A new join is refused within about a second. |
+| `admission stayed contended by other starting Orbit processes ..., with no upgrade pending` | Other startups held admission for `ORBIT_UPGRADE_QUIESCE_SECS`. Retry the command. |
+
+<a id="handing-a-long-lived-process-over-to-a-replaced-executable"></a>
+
+## See when a replaced process hands over
+
+`orbit mcp serve`, the dashboard and drain coordinators detect when an installer renames a new binary over the one they started from. This is how `install.sh`, Homebrew and `orbit update` install. At an idle boundary they ask the installed binary for its `update --contract`.
+
+If the replacement speaks `compatibility-generation-v2` and offers the required resume capability, the process replaces its running image in place. The dashboard needs only the v2 contract. The new image joins the authority like any other startup. An incompatible replacement follows the normal quiesce wait, when processes stop at safe points so the newer build can migrate state.
+
+| Process | When it hands over | What survives |
+| --- | --- | --- |
+| `orbit mcp serve` | When no request is in flight. | The PID, stdio pipes and MCP session. `mcp-stdio-v1` carries initialization parameters and unread input so the client can keep using the session. |
+| Dashboard | After draining requests. | The same address. The browser can stay open. |
+| Drain coordinator | Between admission passes. | `drain-adopt-v1` adopts the same run ID, owner PID and window from checkpoints. Running leaves finish on the images they started with. |
+
+A completed probe that refuses the candidate, for an older contract or missing capability, is logged once. The old image continues until exit or another change to the installation. When a probe times out, the process tries again at the next idle boundary. The first exec of an executable may take longer while the OS assesses it.
+
+The `mcp listen` TCP listener and one-shot commands stay on their starting image until they finish.
+
+### Check why an MCP session has not moved
+
+Lifecycle checks run even while the stdio server waits for the client's first initialize request. An idle, uninitialized session can refresh during an already-current update. The client can initialize normally when ready.
+
+An accepted request that arrives as the server stops reading gets an answer before handover. Malformed or dropped transport messages whose errors omit the request ID never count as in flight.
+
+A buffered partial line over 32 KiB defers handover. The old image keeps reading and serving the client, then tries again at an idle boundary.
+
+<a id="--contract-and---preflight"></a>
+
+## Check admission before installing
+
+Use the contract to see what a binary supports and preflight to see what the live processes allow.
+
+### Read the binary's contract
+
+```sh
+orbit update --contract --json
 ```
 
-Exit 1 with `upgrade admission refused` on stderr means stop before installation;
-`--json` emits the CLI's normal JSON error envelope on stderr. This is an observation,
-**not a reservation**.
+This reports protocol support without opening state. The `compatibility` object describes the binary's state versions and the earliest versions that can still read or write them. See [version ledgers](./RB-48-version-ledgers-and-migrations.md). Example:
 
-Both the probe and `orbit update` take each authority's admission exclusively, so no
-Orbit process joins behind them, and then treat each live participant by its role:
+```json
+{
+  "schema_version": 1,
+  "contract": "executable-generation-v1",
+  "contracts": ["executable-generation-v1", "compatibility-generation-v2"],
+  "admission_contract": "compatibility-generation-v2",
+  "compatibility": {
+    "store_schema": {"version": 111, "writer_floor": 111, "reader_floor": 108},
+    "task_registry": {"version": 3, "writer_floor": 0, "reader_floor": 0},
+    "workspace_layout": {"version": 12, "writer_floor": 12, "reader_floor": 12},
+    "features": {"automation": 5, "local_pull": 1, "review": 4},
+    "feature_floors": {
+      "automation": {"version": 4, "name": "release_stale_source_failures"},
+      "local_pull": {"version": 1, "name": "pending_requests_and_unique_leaves"},
+      "review": {"version": 4, "name": "reconciliation_landed_delivery_binding"}
+    }
+  },
+  "resume": ["mcp-stdio-v1", "drain-adopt-v1"]
+}
+```
 
-- A **one-shot command** or **clock tick** finishes on its own. Admission waits for it,
-  polling, up to `ORBIT_UPGRADE_QUIESCE_SECS` (default 120, at most one day); past that
-  it refuses with `still running after waiting <N>s for them to finish` and names it.
-  While admission waits, a new Orbit process queues behind it, and refuses as an
-  upgrade in progress once the update holds the generation.
-- A **long-lived** process — `mcp serve`, `mcp listen`, the dashboard, a drain or pipeline
-  worker — refuses at once unless it is eligible for the update's handover or in-place
-  refresh path. A compatible `mcp serve` can hand over to a candidate that replaces the
-  executable (below). When the target is already installed, a participant already running
-  that executable's digest and compatibility identity can refresh in place if it supports
-  the resume contract; the report lists it in `same_generation` (see the table below).
-- A holder that **never registered** (an `executable-generation-v1` binary, or a
-  sandboxed child that cannot write the root) refuses at once: it cannot be named by
-  role or asked to hand over. A registered process keeps its record, renamed to
-  `<record>.releasing` and still locked, until it has released `.generation.lock`, so
-  admission waits for one that is exiting instead of mistaking it for an unregistered
-  holder.
+Every v2 binary still reports `contract: executable-generation-v1` for older updaters. `admission_contract` is the protocol the binary uses for admission. The supported updater requires the candidate's contract before installation and refuses missing or incompatible protocols, including a downgrade to an unprotected build.
 
-Each refusal names every blocker by pid, role and start time with the remedy for its
-role — let a command finish; let a tick finish or `orbit clock pause`; close the MCP
-client of a server that cannot hand over or refresh in place; stop and restart `mcp listen`
-or the dashboard; let a run finish or cancel it — for example:
+### Read the preflight result
+
+```sh
+orbit update --preflight --json
+```
+
+Preflight is an observation for wrappers. It reserves nothing, opens no runtime, migrates no store, downloads nothing and changes no binary or managed resource. It takes the same OS locks, in the same authority order, as the update:
+
+| Order | Authority | How it is selected |
+| --- | --- | --- |
+| 1 | The invocation's root, shown as `global_root` | `--root`, then `ORBIT_ROOT`, then the host-global root, normally `~/.orbit/`. Managed children retain their supplied registry root for global state. |
+| 2 | The host-global root, when distinct | Clients started without an override, including persistent `orbit mcp serve` processes, join this root. |
+| 3 | The initialized workspace whose state the update would bring up to date, when distinct | An initialized `--root` or `ORBIT_ROOT` selects it. Otherwise preflight includes an initialized workspace discovered from the working directory, when one exists. |
+
+For a regular `orbit update`, a root override leaves the executable target at the running executable, normally `~/.orbit/bin/orbit` for a managed install. The local-candidate command uses its explicit installation target.
+
+Preflight also checks an override as an authority before it becomes a workspace. `--preflight` works on that path before `orbit workspace init`. `orbit update` without `--preflight` refuses an uninitialized explicit root before it brings workspace state up to date. Different spellings of the same directory count once.
+
+Exit 0 lists distinct roots in `admission_roots`. Example, with the binary's `compatibility` object abbreviated:
+
+```json
+{
+  "schema_version": 1,
+  "admitted": true,
+  "reservation": false,
+  "contract": "executable-generation-v1",
+  "admission_contract": "compatibility-generation-v2",
+  "compatibility": {},
+  "quiesce_timeout_secs": 120,
+  "global_root": "/srv/project",
+  "admission_roots": ["/srv/project", "/home/operator/.orbit"],
+  "candidate": null,
+  "handover": []
+}
+```
+
+**Stop before installation** if preflight exits 1 with `upgrade admission refused`. The refusal names the authority. With `--json`, the CLI writes its normal JSON error envelope to stderr. Leave the installation and stores alone until you have cleared the refusal.
+
+### Decide which process must stop
+
+The probe and `orbit update` take exclusive admission on each authority. No other Orbit process can join that authority while they hold admission.
+
+| Holder | Admission decision |
+| --- | --- |
+| One-shot command or clock tick | Polls for it to finish, up to `ORBIT_UPGRADE_QUIESCE_SECS` (default 120 seconds, maximum one day). After that the refusal says `still running after waiting <N>s for them to finish`. |
+| Long-lived `mcp serve`, `mcp listen`, dashboard, drain or pipeline worker | Refuses immediately unless the holder qualifies for handover or in-place refresh. |
+| Unregistered holder, such as a v1 build or a sandboxed child unable to write to the root | Refuses after a short lock check. Admission cannot name its role or ask it to hand over. |
+
+While admission waits for short-lived commands, another Orbit process queues behind it. Once the update holds the generation exclusively, the new process can be refused with `an upgrade is in progress`.
+
+A registered process that is exiting renames its locked entry to `<record>.releasing` until it releases `.generation.lock`. Admission waits for it instead of treating it as an unregistered holder.
+
+A refusal gives the PID, role, start time and remedy for each listed holder:
+
+| Role on the refusal | What to do |
+| --- | --- |
+| One-shot command | Let it finish. |
+| Clock tick | Let it finish or run `orbit clock pause`. |
+| MCP stdio server that cannot hand over or refresh | Close its MCP client. |
+| `mcp listen` or dashboard | Stop it and restart it after the update. |
+| Drain or pipeline worker | Let the run finish or cancel it. |
+
+Example refusal for a handover-capable server when there is no replacement candidate:
 
 ```text
 upgrade admission refused: Orbit clients or commands are still running: pid 3772 (mcp serve,
@@ -327,164 +327,141 @@ one; and any processes that did not register (…); leave the installation and s
 unchanged. …
 ```
 
-The quoted no-candidate clause applies when a handover-capable `mcp serve` is refused
-without a handover candidate. A bare `orbit update --preflight` without `--candidate` is
-one such path: it does not request refresh, and no executable is renamed. An update whose
-target is already installed takes a different path: it refreshes a holder already running
-the installed digest and compatibility identity when that holder supports the resume
-contract; incompatible or nonresumable holders are refused. The installing updates above
-admit a compatible server and hand it over to the replacement candidate.
+A bare `orbit update --preflight` without `--candidate` does not request a refresh or rename an executable. An update whose target is already installed can refresh a holder that runs the installed digest and compatibility identity and registers the resume contract. It lists those holders in `same_generation` and refuses other long-lived holders.
 
-**Candidate-aware preflight.** `orbit update --preflight --candidate <path>` observes the
-admission an update that renames `<path>` over the executable would take. It first asks the
-candidate for its `update --contract` (refusing a candidate that does not report
-`compatibility-generation-v2`). A stdio `orbit mcp serve` whose stdin can be polled
-registers that it hands over with `mcp-stdio-v1`; when the candidate reports that
-capability, the server is admitted beside and listed in `handover`, the processes that
-re-exec into the candidate once it is renamed into place:
+### Probe with the replacement binary
 
-```json
-{"schema_version":1,"admitted":true,"reservation":false,"candidate":"/srv/build/orbit","handover":[{"pid":3772,"role":"mcp_serve","started_at":"2026-10-07T06:14:52Z","resume":"mcp-stdio-v1"}],…}
+Replace `<path>` with the executable the installer will rename over the installed binary.
+
+```sh
+orbit update --preflight --candidate <path>
 ```
 
-Without `--candidate`, `handover` is empty and such a server refuses like any other
-long-lived process. A server whose stdin cannot be polled (a regular file,
-`/dev/null`), a `--mode remote` proxy, and a build that predates this registration do
-not hand over and still refuse, as do `mcp listen`, the dashboard and drains. Like the
-plain probe, this is an observation that reserves nothing and installs nothing.
+Preflight asks the candidate for its `update --contract` and refuses it if it cannot report `compatibility-generation-v2`. An `orbit mcp serve` with pollable stdin registers `mcp-stdio-v1`. If the candidate reports that capability, admission lists the server in `handover`, ready to replace its running image when the candidate is installed. Example excerpt:
 
-### Which update paths hand over
+```json
+{
+  "schema_version": 1,
+  "admitted": true,
+  "reservation": false,
+  "candidate": "/srv/build/orbit",
+  "handover": [
+    {"pid": 3772, "role": "mcp_serve", "started_at": "2026-10-07T06:14:52Z", "resume": "mcp-stdio-v1"}
+  ]
+}
+```
+
+Without `--candidate`, `handover` is empty and such a server blocks the probe. A server on a regular file or `/dev/null`, a `--mode remote` proxy, or a build that predates registration cannot take this handover path. The probe also refuses live `mcp listen`, dashboard and drain holders.
+
+This probe reserves nothing and installs nothing.
+
+<a id="which-update-paths-hand-over"></a>
+
+## Check which update paths hand over
 
 | Path | Live handover-capable `mcp serve` |
-|------|-----------------------------------|
-| `orbit update`, `orbit update --version <v>` installing a different release | Admitted and handed over |
-| `orbit update --local-candidate … --install-target …` installing different bytes | Admitted and handed over |
-| Either of the above when the target is already installed (the convergence re-run) | Handed over in place when it already runs the installed executable digest and identity and has a resume capability (listed in `same_generation`); otherwise refused: nothing is renamed |
-| `orbit update --preflight` | Refused: nothing is renamed |
-| `orbit update --preflight --candidate <path>` | Named in `handover`; observation only |
-| A raw copy or rename by another installer | Hands over, but without admission, backup, pin or convergence |
+| --- | --- |
+| `orbit update`, `orbit update --version <v>` installing a different release | Admitted, then handed over. |
+| `orbit update --local-candidate … --install-target …` installing different bytes | Admitted, then handed over. |
+| Either command re-run with its target already installed | In-place handover if the holder runs the installed digest and identity and has a resume capability. Listed in `same_generation`. Otherwise refused. |
+| `orbit update --preflight` | Refused. This probe renames nothing. |
+| `orbit update --preflight --candidate <path>` | Named in `handover`. This probe only observes. |
+| Raw copy or rename by another installer that replaces the running image | Hands over without updater admission, backup, pinning or bringing state up to date. |
 
-The two installing paths stage and verify the candidate first, then take admission
-with what its `update --contract` reports in `resume`. They list each process admitted
-that way in the report's `handover` array (and a `handover:` line in the text report),
-rename the candidate over the executable, and keep admission exclusive while those
-processes reach an idle point and re-exec into it. Only once each has released the
-replaced generation do they pin the candidate's generation (with its reported identity,
-so compatible builds may join once it releases) and release admission. The resumed
-processes join that pinned generation; the session, pid and stdio pipes survive. While
-the update waits, new Orbit processes queue behind it rather than refuse.
+Both installing paths stage and verify the candidate before taking admission with its `update --contract` resume capabilities. They report the admitted processes in `handover` in JSON or on a `handover:` line in text.
 
-The wait is bounded by `ORBIT_UPGRADE_QUIESCE_SECS`. A session that is still answering a
-request hands over once it is idle; a request that itself waits on a new Orbit command
-cannot finish until the bound expires. If a process has not handed over by then, the
-executable is already replaced, so the update exits `4` with `outcome: needs_recovery`:
-`did not hand over to it within <N>s`, nothing pinned or converged. Close the named MCP
-clients and re-run the same update to converge. `--check` only checks release
-availability and is not an admission probe.
+After renaming the candidate over the executable, the update keeps admission exclusive while those processes finish requests and re-exec into it. Once each releases the old generation, the update pins the candidate's generation with the reported identity. Pinning records the generation for later joins.
 
-Admission also requires each authority's `.generation.lock` to be *writable*, and
-`orbit update` checks that before anything is replaced. An
-authority that can never record a takeover — a `~/.orbit` on a read-only mount, or one
-whose record another user owns — refuses `orbit update --root <scratch>` up front with
-`the record cannot be written from here`, rather than replacing the binary and
-returning `needs_recovery`.
+During this handover wait, new Orbit processes queue. Once admission opens, the resumed processes join the pinned generation with the same session, PID and stdio pipes. Compatible builds can join after the updater releases admission.
 
-Isolated `HOME=` relocates `~/.orbit` itself, which is what in-process MCP roundtrip
-fixtures use, and it moves the host-global authority with it. A root override protects
-*state*, not host-binary replacement: a read-only unpinned `~/.orbit` (the agent-executor
-/ Cowork sandbox) cannot block `orbit --root <scratch> init`, because that invocation
-joins only its own resolved root. `orbit update` and `--preflight` admit against the
-host-global root too, and an environment with no resolvable home has no host-global
-authority to observe, so `orbit update` refuses there rather than replacing blind.
+### Recover an update that timed out after replacing the binary
 
-A participant that can only read the admission files — a read-only mount, or a
-sandboxed child denied writes under its authority root — still joins a compatible
-generation, and a read-only command joins even when it cannot record itself in the
-envelope. It can never record a takeover: a switch it would need is refused with `the
-record cannot be written from here`, leaving the record intact. On macOS, a managed
-child with `ORBIT_REGISTRY_ROOT` joins its parent's host authority and keeps global
-stores on that registry even if it sets `ORBIT_ROOT` to select shared workspace data.
+The handover wait is bounded by `ORBIT_UPGRADE_QUIESCE_SECS`. A session hands over after it answers its in-flight requests. A request waiting for a new Orbit command to join cannot finish during the wait.
 
-Admission grants no permission: workspace selection, operator/agent capability,
-remote caller and managed-run checks all still run. On Linux the executable digest
-comes from `/proc/self/exe`, including a deleted running inode; on macOS the native
-Mach-O image UUID must match the loaded image before the opened descriptor is hashed.
-Hashing a whole binary dominates a short command, so the digest is remembered in
-`.generation-image-digest.json` (a disposable cache, safe to delete) keyed by the
-image's device, inode, size, mtime and ctime. Any rewrite or replacement changes the
-key and is re-hashed; an image modified within the last two seconds is never
-recorded, so a same-tick rewrite cannot alias an earlier entry. A read-only
-participant reads the cache but never writes it, so a read-only join leaves the
-root byte-identical. A writer whose join creates the root records its digest once
-that join is admitted, so commands after the first `workspace init` reuse it.
-OS locks release on exit, crash, or exec. An MCP stdio server explicitly releases its
-generation guard before handing over: its registration stays visible as releasing
-until the generation lock is free, regardless of the OS descriptor close order.
-Never unlink `.generation.lock`, `.generation-admission.lock`,
-`.generation-compat.json`, `.generation-pending.json`, `.generation-participants/`
-or live records under `.generation-admission-waiters/`
-to force admission. Keep them in the authoritative root and out of lock-file garbage
-collection. A participant record left by a process that exited without cleanup is
-unlocked, and the next admission collects it.
+If a server outlasts the bound, the update exits `4` with `outcome: needs_recovery` and `did not hand over to it within <N>s`. This means the executable is already replaced and the update stopped before pinning the candidate or bringing workspace state up to date.
 
-A new writing `orbit clock tick` held back behind another live generation — a v1
-generation is still pinned, or a switch is pending — logs one dated hold summary and
-runs again once admitted. A tick refused outright, because a breaking migration
-cannot run beside the live processes (the quiesce wait expired, or the tick is the
-older binary), stops scheduled routines and worktree GC on that host until those
-processes exit. Every such tick says so on stderr (`clock tick refused by upgrade
-admission (N tick(s) in a row since …)`), followed by the refusal, and `orbit doctor`'s
-`clock-unit` row reports an error naming the run of refused ticks and the latest
-refusal until a tick runs again. A claimed worker that exits without a
-recorded cancellation has a failure state that depends on which path finalizes
-it. When the supervisor finalizes a running worker's
-non-signal crash exit, the run is `failed` without `worker_terminated`. When
-stale-owner reconciliation finalizes the dead worker first, it records
-`interrupted` with `worker_terminated`. Both states count as failures. A
-recorded terminating signal from `systemd` — a service restart or host
-shutdown — is `held` with `operator_stopped` and is outside the failure query
-when that exit evidence is available before finalization. If reconciliation
-finalizes first, it keeps the interruption even if the supervisor later
-records the `systemd` sender. Unknown senders, signals from other commands,
-and memory or task-limit breaches remain failures.
+1. Close the named MCP clients.
+2. Re-run the same update to finish bringing state up to date. See [Resolve an Upgrade Refusal or an Interrupted Update](./RB-45-upgrade-refusal-and-recovery.md).
 
-Workers also write bounded, redacted lifecycle receipts to their existing
-`.worker.log`: entry time, process and parent start identities, entry scope,
-and application return or unwind (including a returned error). The supervisor
-writes its reaped status there before attempting the exit audit. Reconciliation
-reads bounded head and tail windows of that log and appends matching receipts
-and captured signal-sender evidence under `worker provenance:`. This keeps
-diagnostics available when the submitting process has exited or the audit write
-failed. Log evidence is diagnostic only; it does not change settlement state,
-failure accounting, or the finish-time rule. An application return is not a
-process exit. With neither a reap nor a caught signal, an abrupt kill or host
-loss still has no observed exit status; the entry receipt identifies the worker
-and its parent without inventing a cause.
+`--check` checks release availability only. Use preflight for admission.
 
-## Rollout beside executable-generation-v1 processes
+## Resolve root and lock refusals
 
-Processes from builds that predate this contract admit by executable digest alone,
-and never write `.generation-compat.json`. The two protocols share
-`.generation.lock`, so during a rollout:
+Each authority's `.generation.lock` must be writable. `orbit update` checks before replacing anything. A read-only mount for `~/.orbit` or a generation record owned by another user makes `orbit update --root <scratch>` refuse up front with `the record cannot be written from here`. The binary stays in place.
 
-- While a v1 process holds the authority, a v2 **writer** with a different digest is
-  refused at once (`another executable generation is still running (this command
-  writes; …)`), exactly as v1 would
-  refuse it — v1 processes do not yield, so waiting would only delay the refusal.
-  A v2 **read-only** command joins a v1 generation when its store schema equals the
-  store's, as v1 read-only joins did.
-- A v2 process that takes an idle authority records both the digest (for v1) and its
-  identity. A v1 process with another digest is then refused by the digest check, as
-  before; a v1 process that takes an idle authority rewrites the digest, which
-  invalidates the v2 envelope, and later v2 newcomers fall back to the v1 rules until
-  the authority is idle again.
-- `orbit update` keeps speaking v1 to the updater: the candidate must report
-  `contract: executable-generation-v1`, and its `compatibility` is recorded only when
-  it also reports `admission_contract: compatibility-generation-v2`.
+An isolated `HOME=` relocates `~/.orbit` and the host-global authority with it. The in-process MCP roundtrip fixtures use that isolation.
 
-**Bootstrap limitation:** processes from before generation admission existed at all
-do not participate. Before the first protected upgrade, quiesce every such backend
-(including unmanaged or pinned executables), install, and reconnect using the same
-configured authority. Restarting a desktop window is not evidence that its backend
-exited. Admission is not a downgrade waiver: normal schema and layout compatibility
-checks stay in force.
+A root override isolates state. For example, an unpinned read-only `~/.orbit` in an agent-executor or Cowork sandbox cannot block `orbit --root <scratch> init`, which joins only its resolved root. `orbit update` and `--preflight` also check the host-global root. Without a resolvable home, `orbit update` refuses because it cannot observe that authority.
+
+A process with read-only access to the admission files can join a compatible generation. A read-only command can join even if it cannot record itself in the compatibility record. A takeover that needs a write refuses with `the record cannot be written from here` and leaves the record intact.
+
+On macOS, a managed child with `ORBIT_REGISTRY_ROOT` joins the parent's host authority and keeps its global stores there, even if `ORBIT_ROOT` points to shared workspace data. Workspace selection, operator and agent capability, remote caller and managed-run checks still apply after admission.
+
+### Identify the binary Orbit is admitting
+
+On Linux, Orbit hashes `/proc/self/exe`, including when the running inode has been deleted. On macOS, the native Mach-O image UUID must match the loaded image before Orbit hashes the open descriptor.
+
+Hashing the whole binary dominates short commands. Orbit caches the digest in `.generation-image-digest.json`, a disposable file that is safe to delete. Its key contains device, inode, size, mtime and ctime. A rewrite or replacement changes the key and triggers a rehash.
+
+Orbit never caches an image modified in the last two seconds, so a rewrite in the same timestamp tick cannot reuse a stale entry. A read-only participant reads the cache without writing it and leaves the root byte-identical. A writer that creates the root records its digest after admission, so commands after the first `workspace init` can reuse it.
+
+### Keep admission locks in place
+
+**Never unlink** `.generation.lock`, `.generation-admission.lock`, `.generation-compat.json`, `.generation-pending.json`, `.generation-participants/` or live records under `.generation-admission-waiters/` to force admission. Keep them in the authority root and exclude them from lock-file garbage collection.
+
+OS locks release on exit, crash or exec. An MCP stdio server explicitly releases its generation guard before handover. Its registration remains visible as releasing until the generation lock is free, regardless of descriptor close order. The next admission collects unlocked participant records left behind by an exited process.
+
+## Diagnose a stopped clock or worker
+
+### Check whether the clock can run
+
+A writing `orbit clock tick` waits for the next scheduled attempt when a pinned v1 generation or a pending switch holds it back. Once admitted again, it logs one dated hold summary.
+
+An outright refusal stops scheduled routines and worktree garbage collection on that host until the incompatible processes exit or yield. This happens when a breaking migration's quiesce wait expires or when the tick uses an older incompatible binary.
+
+Each refused tick writes `clock tick refused by upgrade admission (N tick(s) in a row since …)` and its reason to stderr. In `orbit doctor`, the `clock-unit` row reports the run of refused ticks and the latest reason until a tick runs again.
+
+### Check how a claimed worker's exit was recorded
+
+For a claimed worker that exited without recorded cancellation, check which path finalized it. The supervisor observes the worker exit. Stale-owner reconciliation checks for a worker that died before its run was settled.
+
+| Evidence at finalization | Run state | Counts as failure? |
+| --- | --- | --- |
+| Supervisor finalizes a running worker's non-signal crash | `failed`, without `worker_terminated` | Yes |
+| Stale-owner reconciliation finalizes the dead worker first without a host-manager signal | `interrupted` with `worker_terminated` | Yes |
+| A terminating signal from `systemd`, such as a restart or shutdown, is available at finalization | `held` with `operator_stopped` | Outside the failure query |
+
+If reconciliation finalized first, a later supervisor record of the `systemd` sender leaves the interruption in place. Unknown senders, signals from other commands and memory or task-limit breaches still count as failures. See [Diagnose and cancel stuck or orphaned runs](./RB-25-orphaned-and-stuck-runs.md).
+
+### Read worker provenance
+
+The worker writes bounded, redacted lifecycle receipts to its `.worker.log`. These record entry time, process and parent start identities, entry scope, and whether the application returned or unwound, including returned errors. The supervisor writes the reaped process status there before it attempts the exit audit.
+
+Reconciliation reads bounded head and tail windows of the log. It appends matching receipts and any captured signal-sender evidence under `worker provenance:`. This evidence remains available if the submitting process exited or the audit write failed. It leaves settlement, failure accounting and the finish-time rule unchanged.
+
+An application return records only that the application returned. An abrupt kill or host loss without a reap or caught signal leaves the exit status unknown. The entry receipt can still identify the worker and parent.
+
+<a id="rollout-beside-executable-generation-v1-processes"></a>
+
+## Roll out beside executable-generation-v1 processes
+
+V1 builds admit by executable digest alone and never write `.generation-compat.json`. V1 and v2 share `.generation.lock`.
+
+| Situation | Admission result |
+| --- | --- |
+| A v1 holder meets a v2 writer with a different digest | Refuses immediately with `another executable generation is still running (this command writes; …)`. V1 holders never yield. |
+| A v1 holder meets a v2 read-only command | Admits it when its store schema matches the store, as in v1. |
+| V2 takes an idle authority | Records the digest for v1 readers of the lock and its compatibility identity. A v1 process with a different digest is refused by the digest check. |
+| V1 takes an idle authority | Rewrites the digest, invalidating the v2 compatibility record. V2 newcomers follow v1 rules until the authority is idle again. |
+
+`orbit update` expects `contract: executable-generation-v1` from the candidate. It records `compatibility` only if the candidate also reports `admission_contract: compatibility-generation-v2`.
+
+### Make the first protected upgrade
+
+Processes older than generation admission do not participate. Restarting a desktop window alone gives no evidence that its backend exited.
+
+1. Quiesce every old backend, including unmanaged or pinned executables, before installing.
+2. Install using the [upgrade procedure](./RB-20-upgrades.md).
+3. Reconnect to the same configured authority.
+
+Apply the normal schema and layout compatibility checks to any downgrade. See [Run an Older Binary Against a Newer Workspace](./RB-49-older-binary-newer-workspace.md).
