@@ -1,68 +1,44 @@
 ---
 type: context
-summary: "How to run fixtures and manual reproductions that change Orbit state in isolation."
+summary: "How to run manual QA from a managed lane, script dashboard captures safely, and isolate mutable test fixtures."
 created_date: 2026-11-27
+reader: "a contributor about to check a change by hand or write a state-mutating test"
+question: "how do I check Orbit by hand, script dashboard captures, and isolate mutable test fixtures?"
 ---
 
-## Safe Mutable CLI Fixtures
+# Checking Orbit by hand and in mutable fixtures
 
-Fixtures and manual reproductions that mutate Orbit task, run, workspace or registry state run isolated from the process that launches them; authorized operator work keeps normal routing. Hand-run QA from a managed lane follows the recipe in [Manual QA from a managed lane](#manual-qa-from-a-managed-lane). Spawn the CLI as a child with absolute disposable paths, clearing inherited authority before setting `HOME` and `USERPROFILE`:
+Run every manual check, `web serve` capture, and state-mutating test in a disposable workspace with inherited Orbit and Git authority cleared, so candidate code never opens or migrates live state.
 
-```rust
-use std::path::Path;
+**On this page**
 
-use assert_cmd::Command;
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
+- [Run manual QA from a managed lane](#run-manual-qa-from-a-managed-lane)
+- [Script dashboard screenshots safely](#script-dashboard-screenshots-safely)
+- [Write safe mutable fixtures in tests](#write-safe-mutable-fixtures-in-tests)
 
-fn fixture_orbit(work: &Path, home: &Path) -> Command {
-    let mut command = cargo_bin_cmd!("orbit");
-    test_env::clear_inherited_authority(|name| {
-        command.env_remove(name);
-    });
-    command
-        .current_dir(work)
-        .env("HOME", home)
-        .env("USERPROFILE", home);
-    command
-}
-```
+<a id="manual-qa-from-a-managed-lane"></a>
 
-`clear_inherited_authority` removes the managed-run routing, identity and grant variables, including `ORBIT_WORKER_CONTEXT_REQUIRED`. [`tool_list.rs`](../../crates/orbit-cli/tests/tool/tool_list.rs) uses this pattern; [`isolated_cli_fixture.rs`](../../crates/orbit-cli/tests/support/isolated_cli_fixture.rs) is a shared disposable home, registry and workspace. Orbit core's libtest fixtures use `application::tests::run_isolated_test`, which re-executes one exact test this way and verifies it passed in the child. CLI MCP and output bodies that write databases or change process authority use [`isolated_test::run_in_child`](../../crates/orbit-cli/tests/support/isolated_test.rs) before any setup; it verifies exactly one passed test and supplies a private home under the checkout's `.orbit/tmp/`, outside Bubblewrap's `/tmp` overlay. It includes ignored entry points only when their parent has already been selected by the caller.
+## Run manual QA from a managed lane
 
-Runtime integration permutations use `scenario_table!` in the existing runtime binary. Each named row keeps its setup and assertions; the shared [table fixture](../../crates/orbit-core/tests/runtime/scenarios.rs) re-executes one isolated table with inherited authority cleared, gives each sequential row a fresh HOME/cwd, restores its environment, and verifies one passed child. Families that install process-wide worker substitutions retain a separate child per row. Keep self-reexecuting entry points as standalone tests, since their exact libtest names are part of their fixture protocol. Table failures report the original row identity, and sandbox deferrals still reach the gate output. Each row and child prints its elapsed time, and a fixture may copy setup from a per-process template under the [fixture template rules](../design-patterns/test_strategy.md#quality-and-the-400-second-budget).
+A managed lane is an Orbit worker shell or [job run](operating-model.md#tasks-and-delivery) that exports Orbit routing and authority. Never run a candidate build against your real home or the live checkout; give every manual run a disposable home, its own Git repository, and an explicit `--root`.
 
-Shared mutable runtime fixture constructors refuse to run in the libtest parent. `scenarios::require_isolated_mutable_fixture` panics unless the process is already a re-executed child. `dispatch_admission::isolated` ([`dispatch_admission.rs`](../../crates/orbit-core/tests/runtime/dispatch_admission.rs)) sets `ORBIT_TEST_DISPATCH_ADMISSION_CHILD`. `scenario_table!` sets `ORBIT_TEST_TASK_FIXTURE_CHILD` and `ORBIT_RUNTIME_SCENARIO_ROW`; a row re-executed with only `ORBIT_RUNTIME_SCENARIO_ROW` still counts. The panic names this rule and tells the author to call `dispatch_admission::isolated` or place the case in a `scenario_table!` row. Covered constructors include `resident_cycle::fixture`, `recovery_fixture` (`fixture`, `fixture_with_config`, `fixture_with_forge`), `resident_authority::runtime_at`, the decision, script, tag-instruction, external-merge, attention, audit-commit, sandbox-off and review-gate fixture builders, `human_crew_work`'s fixture, and the dispatch-admission runtime builders (`runtime`, `configured_runtime`, `gap_fit::build`, `submission_notices::throttled_runtime`). A custom child that calls one of them sets `ORBIT_TEST_TASK_FIXTURE_CHILD` or `ORBIT_TEST_DISPATCH_ADMISSION_CHILD` on that child. New mutable setup goes through a covered constructor, or calls `require_isolated_mutable_fixture` before `OrbitRuntime::from_roots`.
+### Why a managed lane needs its own root
 
-Runtime fixtures create write-heavy temporary roots with `bulk_write_temp_dir()`. Runtime tables use the host build budget's resolved test-thread count, without a binary-wide serialization group. Record both wall and summed time under matched host build-budget settings when measuring the binary. The owner-read retry fixture uses the feature-gated `with_owner_read_retry_wait` hook to exercise the same retries in milliseconds; production keeps its one- and three-second waits. Outcome fixtures may opt into `with_pipeline_poll_wait` while retaining real elapsed time, deadlines and child/process transitions. Immutable proc fixtures use `with_host_load_sampling_wait` only when sampling cannot gain tick data by waiting; raw reads, CPU unknowns and reservation behavior remain real, and native `/proc` keeps the production interval. These callbacks have independent thread-local scopes and restore the previous callback on return or unwind. Changing-proc, polling-cadence and deadline controls keep system waits.
+A managed lane exports `ORBIT_REGISTRY_ROOT`, `ORBIT_WORKSPACE`, `ORBIT_ROOT`, `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_TASK_ID`, and dozens more variables. Overriding `HOME` alone or unsetting a few of them still lets a dev binary open the live global registry.
 
-Before adding tasks or starting runs, make the checkout a Git repository (`git_repo::init(&work)`), run `workspace init`, then check routing read-only: `workspace show --format json` must report `registered: true`, and `checkout.repo_root` and `checkout.orbit_dir` must equal the canonicalized fixture paths (the child reports physical paths). This catches a fixture routed to an ambient workspace before it mutates anything.
+Run from a worktree with the real home, a candidate build opens the host's primary workspace `.orbit` and global store. Opening them applies pending layout and schema migrations. Even a read-only command or `web serve` triggers those migrations.
 
-For committed Git fixtures, use `git_repo::SeededRepo::new(&work).build()` from `tests/support/git_repo.rs`. The builder pins `main` and commits a README by default; use `branch`, `readme`, `empty_commit`, `no_commit` and `identity` for specialized seeds. `host_default_branch` explicitly preserves plain `git init` semantics where any host default is acceptable. Use `git_repo::run` for checked Git commands and trimmed stdout; both initialization and commands scrub inherited repository authority.
+Once live state advances, the installed binary is refused on that host. Orbit refuses a breaking migration from a build that is not the installed `orbit` ([upgrades runbook](../runbooks/RB-45-upgrade-refusal-and-recovery.md#a-build-that-is-not-the-installed-orbit)). That guard is a backstop for hosts with an installed binary, not isolation.
 
-For task-list, search and rendering setup, use `tests/support/task_workspace.rs`. Its shared `TestWorkspace` verifies routing and `seed_tasks` writes a batch through the public runtime in one isolated child, including statuses and tags, without starting an `orbit` process for each record. Use the CLI explicitly when creation or tag parsing is itself the behavior under test. Threshold tests should pass a small explicit `--limit`; the default-limit and bare-array JSON case keeps its 60-record batch.
+Workspace selection also depends on the working directory, not only on `HOME`. Without an explicit `--root`, [`resolve.rs`](../../crates/orbit-runtime/src/base/path/resolve.rs) can select the main checkout's `.orbit/` from a linked worktree or walk up to an ancestor workspace.
 
-Detached-worker tests use `tests/support/workflow_gate.rs` to hold a step at a socket rendezvous through the existing `local_shell` action. Wait for readiness, assert the CLI's wait or detach behavior, then release the waiter and observe the terminal run. Socket and action deadlines only bound failures; successful execution does not wait for a sleep to expire. Release the waiter after interrupting its owning worker as well.
+Changing `HOME` does not stop linked-worktree discovery. A home under a managed checkout's `.orbit/tmp/` therefore does not isolate commands run inside it.
 
-- **Every fixture checkout gets its own Git repository,** negative controls included. Root discovery walks past a plain directory or empty `.git`, so with `TMPDIR` inside another checkout (including a managed `.orbit/tmp`) the fixture resolves the enclosing Orbit root and `workspace init` refuses, or fails on a managed run's read-only `.orbit`. A tmpfs `TMPDIR` avoids this only when it is outside the checkout; it does not relax the fixture's own-root requirement. Never answer that refusal with `--force`. Ordinary lookup and the plugin's SessionStart hook still accept an `.orbit` at any ancestor, so a control that needs "no workspace above" must check that precondition and report a skip.
-- **`export HOME=/tmp/...` is not isolation.** A managed child can inherit `ORBIT_MANAGED_RUN_CONTEXT` and `ORBIT_REGISTRY_ROOT`/`ORBIT_WORKSPACE`, which carry durable authority and override home discovery. Never run bare mutable CLI commands in a managed worker ([regression test](../../crates/orbit-cli/tests/workspace/ambient_authority_isolation.rs)).
-- **A private home does not make the workspace private.** The working directory still discovers a workspace by walking up, so a fresh `HOME` run from an uninitialized directory inside a real checkout opens that checkout's `.orbit` under an empty generation authority. A probe like this advanced a live workspace's layout while that workspace's own clients were running. Composition now refuses a pending layout migration under an authority that does not protect the workspace ([upgrades runbook](../runbooks/RB-45-upgrade-refusal-and-recovery.md#the-authority-that-protects-a-workspace)), but other reads and writes still reach the discovered workspace. Give every fixture its own initialized repository under its temp root, as `McpWorkspace::init` does. Before running a candidate, resolve and assert every authority, workspace, store and cwd path: each must be under the fixture's temp root, and none may be the real home's `.orbit`. To reproduce a two-authority case, use two fixtures, as [`upgrade.rs`](../../crates/orbit-cli/tests/mcp/mcp_roundtrip/upgrade.rs) does in `a_foreign_authority_cannot_migrate_a_discovered_workspace_under_live_clients`. Never aim a candidate at a live checkout, and never delete admission files or layout markers to undo a mistake.
-- **Build every fixture Git command, reads included, with `git_repo::command()`** (`crates/orbit-cli/tests/support/git_repo.rs`), which scrubs authority first; set another initial branch with a scrubbed `symbolic-ref` before the first commit. Inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, index or object-directory variables can amend the parent repository or force-push to its origin.
-  The shared-helper containment regression (`cargo test -p orbit-cli --test workspace git_fixture_isolation::git_fixtures_preserve_inherited_authority_decoy`) re-executes one small fixture body with these locators aimed at a disposable sentinel. It exercises repository setup, commits/refs, status, ignore rules, push and linked worktrees through the shared helper, then checks the decoy HEAD, refs, config, index, worktrees, sentinel bytes and remote refs. Table rows cover all locators together and `GIT_COMMON_DIR` alone; process-wide scrubbing does not replace the command builder. Each CLI suite runs its ordinary boundary fixtures once, without another per-binary containment wrapper.
-- **In core, engine, store, exec and web tests, use the crate's `tests/support/git.rs::command()` builder** for every fixture Git command, including reads and expected failures. The unit-test crate and integration binaries include that same private source as `git_test_support`; it uses `orbit_common::test_env::clear_inherited_authority` before callers set deliberate environment or arguments. Core also provides a bounded `run` helper for text-output setup, preserving config isolation without production argv admission. Calls that exercise a production Git API as the subject still use that API. Keep specialized stdin, output, branch, identity, hooks/template and transport controls at the caller. A disposable child's initial scrub does not replace scrubbing each Git command, and deliberate hostile `GIT_*` inputs belong after the builder's scrub.
-- **Engine fixtures that publish Git branches** create repositories from scratch, verify the root before writing, and set `GIT_ALLOW_PROTOCOL=file` plus a file-only protocol policy in the child's disposable `HOME/.gitconfig` (the engine's VCS adapter clears Git variables but keeps `HOME`). [`git_fixture.rs`](../../crates/orbit-engine/tests/engine/git_fixture.rs) refuses any effective push URL, after rewrites, that is not an absolute local path; fetch failures use local upload-pack programs. Keep this policy when a test replaces its global Git config.
-- **Change process-wide state only in a re-executed child,** never through a guard in the parallel libtest parent. Pass tool stub directories through `Command::env("PATH", ...)` when re-executing the test, as the engine VCS fixtures do; a scoped environment lock does not protect sibling readers. This covers forge-outage Git wrappers on `PATH` (a sibling could resolve the wrapper after its directory is dropped), tracing's callsite-interest cache in the log-capture fixture, and the Bubblewrap environment and credential-mask fixtures, whose launcher reads `HOME` and `CARGO_HOME`: they run with a cleared environment and a private `HOME` outside `/tmp`, and receive fixture variables through the child command.
-- **Workflow-dispatch fixtures wait for every detached worker** to reach a terminal state in the fixture's run history before dropping the temporary home; a successful submission proves only admission. Capture all submitted IDs before assertions, including control-workspace runs, and use a cleanup guard that releases rendezvous waiters and settles workers on assertion unwinds. Wait for the owning processes to exit too, since terminal history can precede their final cleanup. The replica routine fixture exercises this with a held owner while the replica finishes. Check that the expected runs are recorded and that a disposable parent registry exposed through the managed environment gains none, as the output-goldens task-pilot fixture does.
+An explicit `--root` takes precedence over both discovery paths and selects the registry root too. The `qa` wrapper below clears the environment (`env -i`), sets a disposable `HOME`, passes `--root`, and runs from independent Git repositories under `.orbit/tmp/`.
 
-`cargo test -p orbit-cli --test tool plugin_secrets::secret_sinks::seeded_secrets_stay_out` seeds fake provider, SCM, cloud and database credentials before redactor initialization, drives task writes and provider output through the CLI, and reports each leak by sink: task bundles, audit rows and blobs, run logs, attached diagnostics, dashboard log views and the provider's environment. Raw task attachments keep their byte-preserving contract. Its executor runs with `sandbox: off`.
+### Set up and run an isolated QA session
 
-### Manual QA from a managed lane
-
-A managed lane exports Orbit routing and authority: `ORBIT_REGISTRY_ROOT`, `ORBIT_WORKSPACE`, `ORBIT_ROOT`, `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_TASK_ID` and about two dozen more. Unsetting a few of them, or overriding only `HOME`, still lets a dev binary resolve the live global registry. Run from a run worktree with the real home, a candidate build also opens the host's primary workspace `.orbit` and global store, and opening them applies the candidate's pending layout and schema migrations: a read-only command or `web serve` is enough. Once they advance, the installed binary is refused on that host. Orbit refuses a breaking migration from a build that is not the installed orbit ([upgrades runbook](../runbooks/RB-45-upgrade-refusal-and-recovery.md#a-build-that-is-not-the-installed-orbit)), but that guard is a backstop for hosts with an installed binary, not isolation. Run every candidate command, reads and `web serve` included, against a disposable home and its own workspace: clear the whole environment and point `HOME` at a disposable directory.
-
-Workspace selection depends on the working directory, not only on `HOME`. Without an explicit root, `crates/orbit-runtime/src/base/path/resolve.rs` can select the main checkout's `.orbit/` from a linked worktree or discover an ancestor workspace by walking up. Changing `HOME` does not stop linked-worktree discovery. A home under a managed checkout's `.orbit/tmp/` therefore does not isolate a command run inside it: even a read-only command can open the primary checkout's live state. An explicit `--root` takes precedence over both discovery paths and selects the registry root too. The wrapper below supplies it to every candidate command, and every command runs from an independent disposable directory that is its own Git repository under the run's `.orbit/tmp/`. `HOME` also remains disposable for any home-relative files.
-
-Run the steps below as one shell session, from the managed checkout:
+Run the commands below as one shell session from the managed checkout. Keep the order of `qa init` and `qa workspace init` intact.
 
 ```bash
 CHECKOUT="$(git rev-parse --show-toplevel)"
@@ -106,34 +82,84 @@ qa web serve --port 0 --no-open
 cd "$CHECKOUT"
 ```
 
-With this explicit-root recipe, `global_root`, `shared_root` and `local_root` must all print `$QA_REPO/.orbit`; the real `~/.orbit` must never appear. `host list` must succeed rather than report a missing `[machine]` identity. If any check fails or prints another path, stop before running another command. The workspace must report `$QA_REPO` as its checkout. The scratch registry's workspace list must contain only `manual-qa`, with its checkout under `$QA_REPO`; no live workspace identity may appear. Do not add `--confirm` until those checks match. Preview a destructive command first, then confirm it with the same `qa …` wrapper. Stderr warnings such as "no actor identity resolved" are expected in a cleared environment.
+### Verify routing before changing state
 
-`orbit init` mints the machine identity in the scratch root's global `config.toml` (`$QA_REPO/.orbit` under `--root`); `workspace init` does not. The `qa init` step passes `--non-interactive` with an explicit `--machine-name` and `--task-prefix`, so it never prompts. It runs from `QA_CWD`, not `QA_REPO`: do not run any other Orbit command in `QA_REPO` before `workspace init`. The first such command writes a `.orbit/config.yaml` with a generated workspace identity, and `workspace init` then refuses with an identity conflict. `QA_BASE`, `QA_HOME`, `QA_REPO` and `QA_CWD` all stay under the run's `.orbit/tmp/`, the only scratch location the implement activity allows (never `/tmp`), and outside Bubblewrap's `/tmp` overlay, as the fixtures' homes are. `mktemp` takes that explicit path, so an inherited `TMPDIR` cannot redirect it. Every candidate command uses the cleared environment and explicit root in `qa`. `--root` is resolved before every discovery step, so `qa` commands resolve `$QA_REPO/.orbit` from any working directory. The `QA_REPO` and `QA_CWD` Git repositories also stop the linked-worktree and uninitialized ancestor walks. The initialized-only lookup (`RequireInitialized` in [`resolve.rs`](../../crates/orbit-runtime/src/base/path/resolve.rs)) walks past a Git boundary, so a command run without `--root` from these directories could reach the checkout's `.orbit/`. The recipe runs none.
+Confirm every routing check below before running previews, writes, or `--confirm`. If any check fails or prints another path, stop at once.
 
-Cleanup: once the QA is finished and the server has exited, an operator shell deletes `QA_BASE` with `rm -rf -- "${QA_BASE:?}"`, which removes `QA_REPO` and `QA_CWD` with it. A managed lane must not run `rm -rf`: its cleanup rule forbids raw removal. `QA_BASE` is ignored scratch under the run's `.orbit/tmp/`, which the lane clears with the worktree, so the lane needs no further step.
+| Check command | Expected output |
+|---|---|
+| `qa config show --scope global --format json \| jq -r '.global_root'` | `$QA_REPO/.orbit`, never `~/.orbit` |
+| `qa config show --format json \| jq -r '.global_root, .shared_root, .local_root'` | All three print `$QA_REPO/.orbit` |
+| `qa workspace show --format json \| jq -r '.checkout.repo_root, .checkout.orbit_dir'` | Checkout is `$QA_REPO` |
+| `qa workspace list --format json` | Only `manual-qa` under `$QA_REPO`; no live workspace identity |
+| `qa host list --format json` | Succeeds without missing `[machine]` identity |
 
-#### Scripted dashboard QA: spawn, capture and teardown
+Preview any destructive command first, then confirm it with the same `qa …` wrapper. Stderr warnings such as `"no actor identity resolved"` are expected in a cleared environment.
 
-A script that starts `web serve` for screenshots, instead of a person pressing Ctrl-C, must own the exact child from the spawn onward. The incident this guards against (F2026-11-362): a harness spawned a detached server, awaited readiness before entering its `try/finally`, closed the browser before stopping the server and sent a fallback KILL without waiting for the exit. Two isolated listeners survived with PPID 1. The recipe below keeps the isolation above (`qa`'s cleared environment and explicit `--root`, run from `QA_REPO`) and changes only who owns the process:
+### Why the setup uses `QA_CWD`, `--root` and `.orbit/tmp`
 
-- **Arm teardown before the spawn.** The `EXIT` trap is installed first, so a readiness timeout, a browser failure, `set -e` or SIGINT/SIGTERM all reach it.
-- **Record the PID and its start-time token as the next statements, with signals deferred across that interval.** The server is spawned with `exec` in a backgrounded subshell, so `$!` is the server itself, not a wrapper. SIGINT/SIGTERM arriving between the spawn and the token capture is recorded, not acted on, until the `(pid, token)` pair exists; the start then fails at once and teardown runs. Teardown signals only a PID whose token still matches (`/proc/<pid>/stat` field 22, or `ps -o lstart=` where `/proc` is absent), never a name pattern, process group or port owner. While the token is still empty the recorded PID is this script's own unreaped child, so it cannot have been reused and `kill -0` alone identifies it; teardown may also recover that PID from `$!` when the assignment itself was interrupted, but only once the start has armed that recovery and only when `$!` is not the caller's own earlier background job: a `( )` subshell inherits the caller's last background PID in `$!`, and with an empty token existence alone would accept it, so a cancellation before the spawn would SIGTERM a job the script never started.
-- **Stop the server on every path, after the browser attempt.** The browser's close is attempted whenever it was started, its failure is recorded without skipping the server stop, and the first nonzero status is the run's status.
-- **Wait for the exit.** SIGTERM, a bounded wait for the exit, then SIGKILL (sent only to the verified PID) and a second bounded wait. A server that survives SIGKILL fails the run loudly and keeps `SERVER_PID` set for a retry; nothing blocks on an unbounded `wait`.
-- **Never delete artifacts.** Teardown touches only the process. Screenshots under `QA_BASE` stay for `orbit.task.artifact` action `put`; the managed-lane rule above still forbids raw removal.
+- **`orbit init` mints the machine identity:** It writes `[machine]` to the scratch global `config.toml` (`$QA_REPO/.orbit` under `--root`). `workspace init` does not mint one. Passing `--non-interactive`, `--machine-name`, and `--task-prefix` prevents prompts.
+- **Run `qa init` from `QA_CWD`:** Do not run any Orbit command in `QA_REPO` before `workspace init`. Any earlier command writes `.orbit/config.yaml` with a generated workspace identity, causing `workspace init` to refuse with an identity conflict.
+- **Keep scratch under `.orbit/tmp/`:** `QA_BASE`, `QA_HOME`, `QA_REPO`, and `QA_CWD` live under `.orbit/tmp/`, the only scratch directory an implement activity allows (never `/tmp`). This also stays outside Bubblewrap's `/tmp` overlay.
+- **Pass an explicit path to `mktemp`:** Giving `mktemp -d` the full `.orbit/tmp/...` template keeps an inherited `TMPDIR` from redirecting scratch files elsewhere.
+- **Boundary rules on `--root`:** `--root` resolves before discovery, so `qa` uses `$QA_REPO/.orbit` from any directory. `QA_REPO` and `QA_CWD` Git repos stop linked-worktree and uninitialized walks. `RequireInitialized` in [`resolve.rs`](../../crates/orbit-runtime/src/base/path/resolve.rs) still walks past a Git boundary, so un-wrapped commands could reach the checkout's `.orbit/`.
 
-For a static Jobs screenshot, use the prepared Playwright kit and wait for the rendered panel instead of page or network quiescence. The capture deadline is 20 seconds from Chromium launch, including page creation and evidence writing. Browser cleanup has a separate five-second bound; the Node process exits after that bound even if Playwright retains open handles, allowing server teardown to start. Navigate with `waitUntil: "domcontentloaded"`, observe the real `/api/events/stream` response, then wait for `#runs-body` to show its settled content: a `#runs-body .runs-row` when runs are in flight, or a `#runs-body .empty-state` on an idle workspace, where `#runs-count` reads "nothing in flight". Then wait for `#runs-count` to leave its placeholders (`-`, `—`) and its loading value (`…`). That pair means the Jobs › History request rendered (its default Running filter lists the runs in flight, or reports none); the `EventSource` remains open. `browser.close()` runs in `finally`, then `qa_serve_stop` sends TERM, waits at most five seconds, escalates to KILL, reaps the exact server child and confirms its port closed. A screenshot from a static fixture that stubs `/api/events/stream` proves only the rendered state; keep event delivery, reconnect and resync checks on the real stream.
+### Clean up after manual QA
 
-Two dashboard states decide what a scripted capture shows, and the `browser_shoot` capture below sets neither. Set the theme and check the workspace before the first navigation.
+Wait for `web serve` to exit before cleaning up. An operator shell deletes `QA_BASE` with `rm -rf -- "${QA_BASE:?}"`, which removes `QA_REPO` and `QA_CWD` too.
 
-- **Theme.** `localStorage` key `orbit.dashboard.theme` holds the saved choice: `dark`, `light` or `system`. An absent or unknown value means `dark`. Only `system` follows `prefers-color-scheme`, so Playwright's `colorScheme` changes the theme only when the saved choice is `system`; with `dark` or `light` saved, it has no effect. Set the key in an init script, which runs before the page's own scripts on every navigation:
+A managed lane must not run `rm -rf`, because its cleanup rules forbid raw removal. `QA_BASE` sits in ignored `.orbit/tmp/`, which the lane clears with the worktree.
+
+## Script dashboard screenshots safely
+
+A script that starts `web serve` for screenshots instead of pressing Ctrl-C must own the exact child process from spawn to exit.
+
+### Own the server process from spawn to exit
+
+Incident F2026-11-362 happened when a harness spawned a detached server, awaited readiness outside `try/finally`, closed the browser before stopping the server, and sent `SIGKILL` without waiting. Two isolated listeners survived with PPID 1.
+
+The scripted recipe keeps `qa`'s cleared environment and explicit `--root`, run from `QA_REPO`, and follows five ownership rules:
+
+| Rule | How the recipe enforces it |
+|---|---|
+| Arm teardown first | Install the `EXIT` trap before spawn so timeouts, browser errors, `set -e`, `SIGINT`, and `SIGTERM` run teardown |
+| Capture `(pid, token)` atomically | Spawn with `exec` so `$!` is the server; defer `INT`/`TERM` until `(pid, token)` exists; verify `/proc/<pid>/stat` field 22 or `ps -o lstart=`; guard `$!` recovery against the caller's inherited `$!` in `( )` |
+| Stop server after browser | Run `browser.close()` in `finally`, record any failure, then run `qa_serve_stop`, keeping the first nonzero status |
+| Wait for exit | Send `SIGTERM`, poll, escalate to `SIGKILL` on the verified PID, poll again, and fail loudly keeping `SERVER_PID` if it survives |
+| Never delete artifacts | Teardown touches only the process; screenshots stay under `QA_BASE` for `orbit.task.artifact` action `put` |
+
+While `SERVER_TOKEN` is still empty, the recorded PID is the script's own unreaped child, so `kill -0` alone identifies it. Never match processes by name pattern, process group, or port owner, and never block on an unbounded `wait`.
+
+### Wait for the Jobs panel to settle
+
+Use the prepared Playwright kit ([browser checks](browser-checks.md#browser-checks-on-a-prepared-host)) and wait for rendered panel content rather than page or network quiescence.
+
+The capture deadline is 20 seconds from Chromium launch, including page creation and evidence writing. Browser cleanup has a separate five-second bound; Node exits after that bound even if Playwright holds open handles, letting server teardown start.
+
+1. Navigate with `waitUntil: "domcontentloaded"` and observe a `200` response from `/api/events/stream`.
+2. Wait for `#runs-body` to show `#runs-body .runs-row` (runs in flight) or `#runs-body .empty-state` (idle workspace, where `#runs-count` reads `"nothing in flight"`).
+3. Wait for `#runs-count` to leave its placeholders (`-`, `—`) and loading value (`…`).
+
+That sequence proves the Jobs › History request rendered under its default Running filter while the `EventSource` stays open. `browser.close()` runs in `finally`, then `qa_serve_stop` sends `SIGTERM`, waits up to five seconds, escalates to `SIGKILL`, reaps the child, and checks the port closed.
+
+A screenshot from a static fixture that stubs `/api/events/stream` proves only the rendered state. Keep event delivery, reconnect, and resync checks on the real stream.
+
+### Set theme and check workspace status
+
+`browser_shoot` sets neither theme nor workspace status. Configure the theme and verify the workspace before the first navigation.
+
+- **Theme:** `localStorage` key `orbit.dashboard.theme` holds `dark`, `light`, or `system`; absent or unknown means `dark`. Only `system` follows `prefers-color-scheme`, so Playwright's `colorScheme` has no effect when `dark` or `light` is saved.
 
 ```js
 // Right after browser.newPage(...): use 'dark', 'light' or 'system'.
 await page.addInitScript(() => localStorage.setItem('orbit.dashboard.theme', 'light'));
 ```
 
-- **Workspace status.** The All workspaces task filter selects only `/api/workspaces` rows whose `status` is `active`; the server reports any other row as `invalid`, and the filter lists it as unavailable. A selected workspace whose row is not `active` renders read-only: Auto-drain shows `Read-only` and its controls report that the workspace is inactive. Check the capture's workspace row is `active` before reading a workspace-scoped pane.
+- **Workspace status:** The All workspaces task filter selects only `/api/workspaces` rows whose `status` is `active`; the server reports other rows as `invalid` and the filter lists them as unavailable. An inactive selected workspace renders read-only: Auto-drain shows `Read-only` and its controls report the workspace inactive. Verify the row is `active` before reading a workspace-scoped pane.
+
+#### Scripted dashboard QA: spawn, capture and teardown
+
+Define these helpers once after `qa workspace init`, then run the capture as `bash script.sh` or inside a `( )` subshell.
 
 ```bash
 # Define once, after `qa workspace init`. Run the capture below as `bash script.sh` or in a ( ) subshell.
@@ -313,6 +339,181 @@ qa_serve_stop || { st=$?; [ "$rc" -ne 0 ] || rc=$st; }
 exit "$rc"
 ```
 
-Calling `qa_serve_stop` explicitly before `exit` reports its failure in the run's status; the trap is the backstop for every earlier exit and is a no-op once the explicit call has cleared `SERVER_PID`. If the script itself is SIGKILLed no trap can run, so check for an orphan afterwards (below).
+Calling `qa_serve_stop` before `exit` reports teardown failures in the run status. The `EXIT` trap backs up every earlier exit and becomes a no-op once `SERVER_PID` is cleared. If the script itself receives `SIGKILL`, no trap runs, so check for an orphan afterwards.
 
-Verify teardown with probes on the exact child, with no `ps`, `pgrep`, `lsof` or `ss` pattern and nothing global, so they work inside the supported sandbox: record `pid=$SERVER_PID port=$QA_PORT` before stopping, then after it `kill -0 "$pid"` must fail (the child is reaped, not a zombie) and `qa_listening "$port"` must fail (a loopback connect, refused once the listener is closed). To rehearse a failure path, point `SERVE_CMD` at a stub: `(sh -c 'exec sleep 300')` never announces and exercises the readiness timeout; `(sh -c 'trap "" TERM; echo "Dashboard listening on http://127.0.0.1:1"; exec sleep 300')` ignores SIGTERM and exercises the fallback KILL with `QA_TERM_GRACE=5`; a bad flag such as `--port notaport` exits early. A rehearsal on Linux in a disposable workspace (success, browser-init failure, browser-close failure, readiness timeout, early exit and a SIGTERM-ignoring child, plus SIGTERM to the script mid-readiness) left each child gone and each listener closed, with captured files intact. The `dashboard_qa_recipe_reaps_child_when_interrupted_at_identity_boundaries` regression in `crates/orbit-cli/tests/process/web_serve_shutdown.rs` drives the extracted recipe deterministically. A Bash `DEBUG` hook (with `set -T`) sends SIGTERM just before the spawn, just before the PID assignment and just before the token assignment. The normal-path stub owns its listener: it binds an ephemeral loopback port, announces that port and keeps it open, so an unrelated local service on any fixed port cannot change the "still listening" teardown probe; the capture stub connects to the announced port, which proves the listener was open, and the run must still exit 0 once teardown has reaped the child. For the two post-spawn signals the stub blocks on a FIFO before publishing its PID, and the hook records `$!`, so the Linux subreaper parent can still prove that exact child was reaped. The same parent classifies an intentionally unreaped child — the recipe subshell SIGKILLed after a descendant exists, or the runner's timeout taken once that unpublished child is recorded — then terminates and reaps the owned process group, including a descendant that ignores SIGTERM. The recipe runs in a `( )` subshell with a caller background job started first. A `wrapper_stall` case stops the outer wrapper (`SIGSTOP`) right after it starts that job, so only the runner's own timeout ends it; the sweep must reap the wrapper and the caller's job so output collection reaches EOF. The parent asserts the harness result, that the caller's job is untouched on the paths that return to it, and that the capture directory survives.
+### Verify teardown and rehearse failure paths
+
+Verify teardown with exact-child probes that work inside the supported sandbox without `ps`, `pgrep`, `lsof`, or `ss`:
+
+1. Record `pid=$SERVER_PID` and `port=$QA_PORT` before stopping.
+2. After stopping, verify `kill -0 "$pid"` fails so no zombie remains.
+3. Verify `qa_listening "$port"` fails so the loopback listener is closed.
+
+To rehearse a failure path, swap `SERVE_CMD` or pass a bad flag:
+
+| Failure path | Rehearsal stub |
+|---|---|
+| Readiness timeout | `(sh -c 'exec sleep 300')` never announces |
+| `SIGKILL` escalation | `(sh -c 'trap "" TERM; echo "Dashboard listening on http://127.0.0.1:1"; exec sleep 300')` with `QA_TERM_GRACE=5` |
+| Early exit | Pass `--port notaport` |
+
+A Linux rehearsal in a disposable workspace covered success, browser-init failure, browser-close failure, readiness timeout, early exit, a `SIGTERM`-ignoring child, and `SIGTERM` mid-readiness. Every child exited and every listener closed, with captured files intact.
+
+The `dashboard_qa_recipe_reaps_child_when_interrupted_at_identity_boundaries` regression in [`web_serve_shutdown.rs`](../../crates/orbit-cli/tests/process/web_serve_shutdown.rs) drives the extracted recipe deterministically. A Bash `DEBUG` hook with `set -T` sends `SIGTERM` before the spawn, before `SERVER_PID`, and before `SERVER_TOKEN`.
+
+Its normal-path stub binds an ephemeral loopback port, announces it, and stays open until exit, so unrelated local services cannot affect the teardown probe. The capture stub connects to that port and must exit `0` after teardown reaps the child.
+
+For the two post-spawn signals, the stub blocks on a FIFO before publishing its PID while the hook records `$!`. A Linux subreaper parent proves that exact child was reaped.
+
+The parent also tests intentionally unreaped children: a `SIGKILL`ed recipe subshell after a descendant exists, or a runner timeout after the unpublished child is recorded. It then terminates and reaps the owned process group, including a `SIGTERM`-ignoring descendant.
+
+The recipe runs in a `( )` subshell after the caller starts a background job. A `wrapper_stall` case sends `SIGSTOP` to the outer wrapper right after that job starts; the runner timeout reaps the wrapper and caller job so output reaches EOF. The parent asserts that normal paths leave the caller job untouched and the capture directory survives.
+
+<a id="safe-mutable-cli-fixtures"></a>
+
+## Write safe mutable fixtures in tests
+
+Fixtures and manual reproductions that mutate task, run, workspace, or registry state run isolated from the launching process; authorized operator work keeps normal routing. Hand-run QA from a managed lane uses [Run manual QA from a managed lane](#manual-qa-from-a-managed-lane).
+
+### Isolate every CLI and runtime test child
+
+Spawn the CLI as a child with absolute disposable paths, clearing inherited authority before setting `HOME` and `USERPROFILE`:
+
+```rust
+use std::path::Path;
+
+use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+
+fn fixture_orbit(work: &Path, home: &Path) -> Command {
+    let mut command = cargo_bin_cmd!("orbit");
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .current_dir(work)
+        .env("HOME", home)
+        .env("USERPROFILE", home);
+    command
+}
+```
+
+`clear_inherited_authority` removes managed-run routing, identity, and grant variables, including `ORBIT_WORKER_CONTEXT_REQUIRED`. Pick the shared helper that matches your test layer:
+
+| Test layer | Helper | What it isolates |
+|---|---|---|
+| CLI command tests | `fixture_orbit` in [`tool_list.rs`](../../crates/orbit-cli/tests/tool/tool_list.rs) | Clears inherited authority and sets disposable `HOME` and `USERPROFILE` |
+| Shared CLI family suite | [`isolated_cli_fixture.rs`](../../crates/orbit-cli/tests/support/isolated_cli_fixture.rs) | Supplies a disposable home, registry, and workspace |
+| CLI DB or authority tests | [`isolated_test::run_in_child`](../../crates/orbit-cli/tests/support/isolated_test.rs) | Re-executes one test with a private home under `.orbit/tmp/` outside Bubblewrap's `/tmp` overlay; keeps ignored entry points only when parent-selected |
+| `orbit-core` libtest fixtures | [`runtime::run_isolated_test`](../../crates/orbit-core/src/runtime/tests/isolation.rs) | Re-executes one exact test in a child with cleared authority and verifies it passed |
+
+### Use `scenario_table!` and covered runtime constructors
+
+Runtime integration permutations use `scenario_table!` in [`scenarios.rs`](../../crates/orbit-core/tests/runtime/scenarios.rs). It re-executes one isolated table with cleared authority, gives each sequential row a fresh `HOME`/cwd, restores its environment, and verifies one passed child.
+
+- Families that install process-wide worker substitutions keep a separate child per row.
+- Keep self-reexecuting entry points as standalone tests, because their exact libtest names are part of the protocol.
+- Table failures report the original row identity, and sandbox deferrals still reach gate output.
+- Each row and child prints its elapsed time. A fixture may copy setup from a per-process template under the [fixture template rules](../design-patterns/test_strategy.md#quality-and-the-400-second-budget).
+
+Shared mutable runtime fixture constructors panic in the libtest parent via `scenarios::require_isolated_mutable_fixture` unless already in a re-executed child. The panic names this rule and directs authors to `dispatch_admission::isolated` or a `scenario_table!` row.
+
+- `dispatch_admission::isolated` ([`dispatch_admission.rs`](../../crates/orbit-core/tests/runtime/dispatch_admission.rs)) sets `ORBIT_TEST_DISPATCH_ADMISSION_CHILD`.
+- `scenario_table!` sets `ORBIT_TEST_TASK_FIXTURE_CHILD` and `ORBIT_RUNTIME_SCENARIO_ROW`; a row re-executed with `ORBIT_RUNTIME_SCENARIO_ROW` alone still counts.
+- Custom children calling a covered constructor set `ORBIT_TEST_TASK_FIXTURE_CHILD` or `ORBIT_TEST_DISPATCH_ADMISSION_CHILD`.
+- Covered constructors: `resident_cycle::fixture`, `recovery_fixture` (`fixture`, `fixture_with_config`, `fixture_with_forge`), `resident_authority::runtime_at`, `human_crew_work`'s fixture, decision, script, tag-instruction, external-merge, attention, audit-commit, sandbox-off, and review-gate builders, and `dispatch_admission` (`runtime`, `configured_runtime`, `gap_fit::build`, `submission_notices::throttled_runtime`).
+- New mutable setup goes through a covered constructor, or calls `require_isolated_mutable_fixture` before `OrbitRuntime::from_roots`.
+
+### Temp roots, build budgets, and test-wait hooks
+
+Create write-heavy temporary roots with `bulk_write_temp_dir()`. Runtime tables use the host build budget's resolved test-thread count, without a binary-wide serialization group.
+
+Record both wall and summed time under matched host build-budget settings when measuring the binary. Thread-local test-wait hooks restore the previous callback on return or unwind; changing-proc, polling-cadence, and deadline controls keep real system waits.
+
+| Hook | Purpose and production behavior |
+|---|---|
+| `with_owner_read_retry_wait` | Feature-gated hook in owner-read retry fixtures that runs retries in milliseconds; production keeps 1s and 3s waits |
+| `with_pipeline_poll_wait` | Used by outcome fixtures while retaining real elapsed time, deadlines, and child/process transitions |
+| `with_host_load_sampling_wait` | Used by immutable proc fixtures only when waiting cannot gain tick data; raw reads, CPU unknowns, and reservations stay real, and native `/proc` keeps the production interval |
+
+### Git checkouts, task batches, and detached workers
+
+Initialize every CLI fixture checkout as its own Git repository before adding tasks or starting runs:
+
+1. Run `git_repo::init(&work)` and `workspace init`.
+2. Run `workspace show --format json` read-only and assert `registered: true`.
+3. Assert `checkout.repo_root` and `checkout.orbit_dir` equal the canonicalized physical fixture paths.
+
+This catches a fixture routed to an ambient workspace before it mutates anything. Use the shared helpers for Git seeding, task batches, and worker rendezvous:
+
+- **Committed Git fixtures:** Use `git_repo::SeededRepo::new(&work).build()` from [`git_repo.rs`](../../crates/orbit-cli/tests/support/git_repo.rs). It pins `main` and commits a README by default, with `branch`, `readme`, `empty_commit`, `no_commit`, `identity`, and `host_default_branch` options. `git_repo::run` scrubs inherited authority, checks Git commands, and trims stdout.
+- **Task lists, search, and rendering:** Use `TestWorkspace` and `seed_tasks` in [`task_workspace.rs`](../../crates/orbit-cli/tests/support/task_workspace.rs). It checks routing and writes batches (with statuses and tags) in one isolated child without spawning `orbit` per record. Use the CLI when creation or tag parsing is under test. Pass a small `--limit` for threshold tests; the default-limit and bare-array JSON test keeps its 60-record batch.
+- **Detached workers:** Use [`workflow_gate.rs`](../../crates/orbit-cli/tests/support/workflow_gate.rs) to hold a step at a socket rendezvous via `local_shell`. Wait for readiness, assert wait or detach behavior, release the waiter, and observe the terminal run. Release the waiter after interrupting its worker too; socket and action deadlines bound failures only.
+
+### Containment rules for every mutable fixture
+
+Every state-mutating fixture follows eight containment rules so parallel tests and managed lanes never collide with live checkouts or sibling tests.
+
+#### Give every fixture checkout its own Git repository
+
+Negative controls need their own Git repository too. Root discovery walks past a plain directory or empty `.git`, so a `TMPDIR` inside another checkout (including `.orbit/tmp`) resolves the enclosing Orbit root.
+
+`workspace init` then refuses, or fails on a managed run's read-only `.orbit`. A tmpfs `TMPDIR` outside the checkout avoids this without relaxing the own-repo rule. Never answer that refusal with `--force`.
+
+Ordinary lookup and the plugin's `SessionStart` hook still walk up to any ancestor `.orbit`. A negative control that expects "no workspace above" must verify that precondition and skip if an ancestor exists.
+
+#### Never rely on `export HOME=/tmp/...` alone
+
+A managed child can inherit `ORBIT_MANAGED_RUN_CONTEXT`, `ORBIT_REGISTRY_ROOT`, and `ORBIT_WORKSPACE`, which carry durable authority and override `HOME` discovery. Never run bare mutable CLI commands in a managed worker ([`ambient_authority_isolation.rs`](../../crates/orbit-cli/tests/workspace/ambient_authority_isolation.rs)).
+
+#### A private home does not make the workspace private
+
+The working directory still discovers a workspace by walking up, so a fresh `HOME` run from an uninitialized directory inside a real checkout opens that checkout's `.orbit` under an empty generation authority. A probe like this once advanced a live workspace's layout under live clients.
+
+Composition now refuses a pending layout migration under an authority that does not protect the workspace ([upgrades runbook](../runbooks/RB-45-upgrade-refusal-and-recovery.md#the-authority-that-protects-a-workspace)), but other reads and writes still reach the discovered workspace.
+
+Give every fixture its own initialized repository under its temp root, as `McpWorkspace::init` does. Before running a candidate, assert every authority, workspace, store, and cwd path sits under that temp root and never the real home's `.orbit`.
+
+To test two authorities, use two fixtures like `a_foreign_authority_cannot_migrate_a_discovered_workspace_under_live_clients` in [`upgrade.rs`](../../crates/orbit-cli/tests/mcp/mcp_roundtrip/upgrade.rs). Never aim a candidate at a live checkout, and never delete admission files or layout markers to undo a mistake.
+
+#### Build every CLI fixture Git command with `git_repo::command()`
+
+Use `git_repo::command()` ([`git_repo.rs`](../../crates/orbit-cli/tests/support/git_repo.rs)) for every CLI fixture Git command, reads included, and set another initial branch via a scrubbed `symbolic-ref` before the first commit. Inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, index, or object-directory variables can amend the parent repo or force-push to its origin.
+
+The containment regression (`cargo test -p orbit-cli --test workspace git_fixture_isolation::git_fixtures_preserve_inherited_authority_decoy`) re-executes one fixture with those locators aimed at a decoy sentinel. It exercises setup, commits, refs, status, ignore rules, push, and linked worktrees, then checks the decoy's HEAD, refs, config, index, worktrees, sentinel bytes, and remote refs.
+
+Table rows cover all locators together and `GIT_COMMON_DIR` alone; process-wide scrubbing does not replace the command builder. Each CLI suite runs its ordinary boundary fixtures once without another per-binary wrapper.
+
+#### Use `git_test_support::command()` in core, engine, store, exec and web
+
+Core, engine, exec, and web tests use `tests/support/git.rs::command()`, and store tests use [`tests/store/support/git.rs`](../../crates/orbit-store/tests/store/support/git.rs), exposed as `git_test_support` for every fixture Git command, reads and expected failures included. It calls `orbit_common::test_env::clear_inherited_authority` before deliberate caller settings.
+
+- `orbit-core` also provides a bounded `run` helper for text-output setup, preserving config isolation without production argv admission.
+- Calls that exercise a production Git API as the subject still use that API.
+- Keep specialized stdin, output, branch, identity, hooks/template, and transport controls at the caller.
+- Initial child scrubbing does not replace per-command scrubbing; add deliberate hostile `GIT_*` inputs only after the builder's scrub.
+
+#### Restrict engine Git-publishing fixtures to local `file://` remotes
+
+Engine fixtures that publish Git branches create repositories from scratch, verify the root before writing, and set `GIT_ALLOW_PROTOCOL=file` plus a file-only protocol policy in the child's disposable `HOME/.gitconfig` (the engine's VCS adapter clears `GIT_*` variables while keeping `HOME`).
+
+[`git_fixture.rs`](../../crates/orbit-engine/tests/engine/git_fixture.rs) refuses any effective push URL after rewrites that is not an absolute local path, and fetch failures use local upload-pack programs. Keep that policy when replacing global Git config.
+
+#### Change process-wide state only in a re-executed child
+
+Never mutate process-wide state through a guard in the parallel libtest parent, because a scoped lock does not protect sibling readers. Re-execute the test child and pass tool stub directories via `Command::env("PATH", ...)` as the engine VCS fixtures do.
+
+This applies to forge-outage Git wrappers on `PATH`, tracing's callsite-interest cache in the log-capture fixture, and the Bubblewrap environment and credential-mask fixtures. Those launcher fixtures clear the environment, set a private `HOME` outside `/tmp`, and pass fixture variables on the child command.
+
+#### Wait for detached workflow-dispatch workers to exit
+
+Workflow-dispatch fixtures must wait for every detached worker to reach terminal run history and exit before dropping the temporary home, since submission proves only admission and terminal history can precede final cleanup.
+
+Capture all submitted IDs before asserting, including control-workspace runs, and arm a cleanup guard that releases rendezvous waiters and settles workers on unwinds. Verify expected runs are recorded and any disposable parent registry gains none (as the replica routine and output-goldens task-pilot fixtures do).
+
+### Check secret redaction across sinks
+
+`cargo test -p orbit-cli --test tool plugin_secrets::secret_sinks::seeded_secrets_stay_out` (matching `seeded_secrets_stay_out_of_persistence_logs_and_children` in [`secret_sinks.rs`](../../crates/orbit-cli/tests/support/secret_sinks.rs)) seeds fake provider, SCM, cloud, and database credentials before redactor initialization.
+
+It drives task writes and provider output through the CLI under `sandbox: off`, then checks each sink for leaks: task bundles, audit rows and blobs, run logs, attached diagnostics, dashboard log views, and the provider environment. Raw task attachments keep their byte-preserving contract.
