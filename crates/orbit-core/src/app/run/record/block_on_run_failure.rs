@@ -28,7 +28,8 @@
 //! draws another crew or defers (see `provider_hold`).
 //!
 //! A run whose agent an Orbit upgrade refused mid-step (`[upgrade_pending]`)
-//! did not judge the work either. Its failure handoff kept the candidate, so
+//! did not judge the work either. Its failure handoff kept the candidate and
+//! an owner-local run ends `held` (`upgrade_pending`), so
 //! its tasks go back to the backlog (`upgrade_pending_requeued`), and the
 //! next run resumes that candidate once the upgrade settles. [ORB-32026] The
 //! owner bounds that loop per task: the third such refusal with no progress
@@ -214,7 +215,8 @@ fn block_tasks_for_terminal_run(
     };
     // [ORB-15202] A run held on a red base or an awaited decision couples
     // out exactly as the failure it records, as does a local provider
-    // capacity, usage-limit, unavailability or refusal hold. Any other hold
+    // capacity, usage-limit, unavailability or refusal hold, or a local
+    // upgrade-admission refusal (`upgrade_pending`). Any other hold
     // names its own resumption and leaves its tasks alone.
     // [ORB-23967] A run held on owner sign-off is not a failed run: its
     // task is blocked under the held note, which the backstop does not own.
@@ -263,14 +265,15 @@ fn block_tasks_for_terminal_run(
             }
             hold
         });
-    // [ORB-14266] Nor does a run its provider failed; its tasks wait in
-    // the backlog for another crew instead.
-    let provider_failure = (state == JobRunState::Failed && hold.is_none())
-        .then(|| ProviderFailureClass::of(error_code.as_deref(), error_message.as_deref()))
-        .flatten();
     // Nor does a run whose agent an Orbit upgrade refused mid-step.
     let upgrade_pending = state == JobRunState::Failed
+        && hold.is_none()
         && is_upgrade_pending(error_code.as_deref(), error_message.as_deref());
+    // [ORB-14266] Nor does a run its provider failed; its tasks wait in
+    // the backlog for another crew instead.
+    let provider_failure = (state == JobRunState::Failed && hold.is_none() && !upgrade_pending)
+        .then(|| ProviderFailureClass::of(error_code.as_deref(), error_message.as_deref()))
+        .flatten();
     // Nor does a resumed published delivery whose deferred footprint
     // stayed held past its wait: no editor started, so its task returns
     // to the backlog and a later admission retries once locks clear.

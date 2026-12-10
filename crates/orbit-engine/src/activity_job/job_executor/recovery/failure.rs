@@ -10,6 +10,7 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
     step: &JobV2Step,
     ctx: &ExecCtx<'_>,
     original_err: &DispatchError,
+    failure_code: Option<&orbit_types::workflow::StepFailureCode>,
 ) {
     let Some(failure) = &ctx.failure_activity else {
         return;
@@ -26,7 +27,12 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
         return;
     }
     let pipeline = ctx.pipeline_value();
-    let error_code = original_err.failure_code();
+    let error_code = match original_err.failure_code() {
+        "pipeline_step_failed" => failure_code
+            .map(orbit_types::workflow::StepFailureCode::as_str)
+            .unwrap_or("pipeline_step_failed"),
+        classified => classified,
+    };
     let input = serde_json::json!({
         "failed_step_id": step.id,
         "activity_name": step_activity_name(step),

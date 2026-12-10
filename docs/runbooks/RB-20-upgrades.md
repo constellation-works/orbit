@@ -420,9 +420,11 @@ interrupt:
       `release.budget_exhausted: true` records the claim-budget cutoff.
 - **Owner `task_pr_pipeline` run:** the failure handoff commits what the agent left and
   pushes it to its durable ref, `refs/orbit/candidates/<task-id>/<run-id>`, on `origin`.
-  It opens no PR. An owner run spends no claim release budget: run finalization
-  returns the task to the backlog (`upgrade_pending_requeued`), and the next run
-  resumes the candidate once the upgrade settles, within the readmission budget below.
+  It opens no PR. The run ends `held` (`upgrade_pending`), not `failed`, and its
+  `task_gate_pipeline` and `task_auto_pipeline` parents pass their success guards. An owner
+  run spends no claim release budget: run finalization returns the task to the backlog
+  (`upgrade_pending_requeued`), and the next run resumes the candidate once the upgrade
+  settles, within the readmission budget below.
 
 **Upgrade readmission budget.** The owner bounds automatic readmission after upgrade
 refusals per task, whichever host ran the attempt. Owner runs and claimed releases
@@ -521,9 +523,9 @@ Placement:
   leaf's note reads `only on <machine>`. Pushing the commit to `origin` by hand does
   not make it resumable elsewhere, because placement reads the recorded durable ref.
 
-An owner `task_pr_pipeline` run spends no claim-release budget: its first two
-qualifying upgrade refusals return the task to `backlog` under
-`upgrade_pending_requeued`, and its third blocks it under
+An owner `task_pr_pipeline` run ends `held` (`upgrade_pending`) and spends no
+claim-release budget: its first two qualifying upgrade refusals return the task to
+`backlog` under `upgrade_pending_requeued`, and its third blocks it under
 `upgrade_readmission_exhausted`. A claimed refusal follows those same
 readmission events and may also spend the separate 2-in-24h claim-release
 budget. A claim-release-budget-only block uses `claim_release_budget_exhausted`;

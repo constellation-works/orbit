@@ -16,14 +16,18 @@
 //! claim goes back to its owner, and the leaf holds on the provider and the
 //! reset it reported ([`HeldFailure::of_claimed_leaf`]).
 //! Owner-local runs also hold on capacity, usage limits, an unusable
-//! provider (an expired login, say), and provider refusals: admission can
-//! choose another crew while the task keeps its provider failure hold, so
-//! the held attempt is not counted as a failed run.
+//! provider (an expired login, say), provider refusals, and Orbit upgrade
+//! refusals (`upgrade_pending`): admission can choose another crew or wait
+//! for the upgrade while the task keeps its hold, so the held attempt is
+//! not counted as a failed run.
 
 use serde::{Deserialize, Serialize};
 
 use super::DeliveryRefusal;
-use super::agent_blocker::{TASK_BLOCKED_BY_AGENT_ERROR_CODE, is_task_blocked_by_agent};
+use super::agent_blocker::{
+    TASK_BLOCKED_BY_AGENT_ERROR_CODE, UPGRADE_PENDING_ERROR_CODE, is_task_blocked_by_agent,
+    is_upgrade_pending,
+};
 use super::baseline::{BASELINE_RED_ERROR_CODE, is_baseline_red_failure};
 use super::failure_classification_text;
 use super::provider_hold::{ProviderFailureClass, ProviderLimitFailure, failed_provider};
@@ -98,6 +102,11 @@ pub enum HeldFailure {
     ProviderUnavailable,
     /// An owner-local provider refused the request; the task waits for another provider.
     ProviderRefusal,
+    /// An owner-local run's agent step was refused by Orbit's upgrade
+    /// admission (`upgrade_pending`). The candidate is kept and the task
+    /// returns to the backlog (or blocks on the episode's third refusal)
+    /// without counting the run as a failure.
+    UpgradePending,
     /// An implementer declared a blocker; the task awaits an operator.
     AgentBlocker,
     /// Recorded owner approval is still missing
@@ -150,20 +159,20 @@ impl HeldFailure {
         is_footprint_unavailable(error_code, message).then_some(Self::FootprintUnavailable)
     }
 
-    /// [`Self::of`] for an owner-local run, where capacity, usage limits and
-    /// an unusable provider or refusal return the task to admission under its provider
-    /// failure hold.
+    /// [`Self::of`] for an owner-local run, where upgrade refusals, capacity,
+    /// usage limits and an unusable provider or refusal return the task to
+    /// admission under its hold.
     #[must_use]
     pub fn of_local(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
-        Self::of(error_code, message).or_else(|| {
-            match ProviderFailureClass::of(error_code, message) {
+        Self::of(error_code, message)
+            .or_else(|| is_upgrade_pending(error_code, message).then_some(Self::UpgradePending))
+            .or_else(|| match ProviderFailureClass::of(error_code, message) {
                 Some(ProviderFailureClass::Capacity) => Some(Self::ProviderCapacity),
                 Some(ProviderFailureClass::Limit) => Some(Self::ProviderLimit),
                 Some(ProviderFailureClass::Unavailable) => Some(Self::ProviderUnavailable),
                 Some(ProviderFailureClass::Refusal) => Some(Self::ProviderRefusal),
                 _ => None,
-            }
-        })
+            })
     }
 
     /// [`Self::of`] for a claimed leaf, which can also hold on a disjoint
@@ -190,6 +199,7 @@ impl HeldFailure {
             Self::ProviderCapacity => PROVIDER_CAPACITY_ERROR_CODE,
             Self::ProviderUnavailable => PROVIDER_UNAVAILABLE_ERROR_CODE,
             Self::ProviderRefusal => PROVIDER_REFUSAL_ERROR_CODE,
+            Self::UpgradePending => UPGRADE_PENDING_ERROR_CODE,
             Self::DeliveryRefused(refusal) => refusal.error_code(),
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
             Self::GitObjectLinkEscape => GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,

@@ -394,7 +394,7 @@ pub fn execute_job_with_resume(
                     });
                 }
                 if verdict.runs_failure_activity() {
-                    attempt_failure_activity(step, &ctx, &error);
+                    attempt_failure_activity(step, &ctx, &error, failure_code.as_ref());
                 }
                 match unsuccessful {
                     Some(message) => {
