@@ -41,6 +41,9 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const INCIDENT_PAGE = 50;
 const INCIDENT_PAGE_MAX = 200;
+// Signatures listed before the rest sit behind a control, so the pane stays
+// about two screens tall however many failures the window holds.
+const SIGNATURE_LIST_MAX = 12;
 const RELATED_MAX = 5;
 // How each cause basis reads after "Grouped by", so a wrong merge can be
 // traced to the evidence that made it.
@@ -56,6 +59,7 @@ let windowOverride = null;
 let searchQuery = "";
 let groupMode = "cause";
 let selectedKey = null;
+let signaturesExpanded = false;
 let runsOpen = false;
 let evidenceOpen = false;
 let lastPayload = null;
@@ -541,6 +545,7 @@ export function renderIncidentWindowHeader(visible) {
 
 function selectWindow(value) {
   if (value === getIncidentWindow()) return;
+  signaturesExpanded = false;
   if (DASHBOARD_WINDOWS.includes(value)) {
     windowOverride = null;
     if (value !== getWindow()) {
@@ -612,6 +617,7 @@ function selectClass(key) {
   if (incidentClass === key) return;
   incidentClass = key;
   selectedKey = null;
+  signaturesExpanded = false;
   rerender();
   if (hasCtx(lastCtx, "refreshDiagnostics")) lastCtx.refreshDiagnostics();
 }
@@ -720,6 +726,20 @@ function causeHeadNode(cause, axis, now) {
   return node;
 }
 
+// The signatures the list shows, in the order it draws them: by cause the
+// causes' members in turn, else newest last-seen first. Past the cap the rest
+// wait behind the footer control; the selected one is always listed.
+function listedGroups(groups, visible) {
+  if (signaturesExpanded || visible.length <= SIGNATURE_LIST_MAX) return visible;
+  const shown = new Set(visible.map(group => group.key));
+  const ordered = groupMode === "cause"
+    ? groupCauses(groups).flatMap(cause => cause.groups.filter(group => shown.has(group.key)))
+    : visible;
+  const listed = new Set(ordered.slice(0, SIGNATURE_LIST_MAX).map(group => group.key));
+  if (selectedKey) listed.add(selectedKey);
+  return visible.filter(group => listed.has(group.key));
+}
+
 function listRows(groups, visible, axis, now, cap) {
   if (groupMode !== "cause") return visible.map(group => rowNode(group, axis, now, cap, { flat: true }));
   const shown = new Set(visible.map(group => group.key));
@@ -814,10 +834,36 @@ function emptyNode(text, { clear = false, status = false } = {}) {
   return node;
 }
 
-function footerNodes(payload, cap, ctx) {
-  if (!cap.capped) return [];
+// The control that reveals the signatures past the cap, or folds them again.
+function signatureToggleNode(total, listed) {
+  const hidden = total - listed;
+  if (total <= SIGNATURE_LIST_MAX || (hidden <= 0 && !signaturesExpanded)) return null;
+  const text = signaturesExpanded
+    ? `Show first ${SIGNATURE_LIST_MAX} signatures`
+    : `Show ${hidden} more ${hidden === 1 ? "signature" : "signatures"}`;
+  const button = el("button", {
+    class: "incident-link-button incident-show-more",
+    type: "button",
+    text,
+    "aria-expanded": signaturesExpanded ? "true" : "false",
+  });
+  button.addEventListener("click", () => {
+    signaturesExpanded = !signaturesExpanded;
+    rerender();
+    // The footer row is rebuilt on each render, so hand focus to the new button.
+    if (layout) {
+      const next = layout.footer.querySelector(".incident-show-more");
+      if (next && typeof next.focus === "function") next.focus({ preventScroll: true });
+    }
+  });
+  return button;
+}
+
+function footerNodes(payload, cap, ctx, toggle) {
+  const nodes = toggle ? [toggle] : [];
+  if (!cap.capped) return nodes;
   const label = INCIDENT_CLASS_TITLES[incidentClass].toLowerCase();
-  const nodes = [el("span", { text: `Rows roll up the newest ${number(cap.shown)} of ${number(cap.matching)} ${label}. Sorted by last seen.` })];
+  nodes.push(el("span", { text: `Rows roll up the newest ${number(cap.shown)} of ${number(cap.matching)} ${label}. Sorted by last seen.` }));
   const current = asCount(payload.limit) || INCIDENT_PAGE;
   const next = Math.min(current + INCIDENT_PAGE, INCIDENT_PAGE_MAX);
   if (next > current && hasCtx(ctx, "loadMoreIncidents")) {
@@ -1208,13 +1254,17 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
   syncNodes(view.axisHead, [axisHead]);
 
   let rows;
+  let listed = visible;
   if (pending) rows = [emptyNode(`Loading ${label.toLowerCase()} ${windowPhrase(window)}…`, { status: true })];
   else if (groups.length === 0) rows = [emptyNode(`No ${label.toLowerCase()} ${windowPhrase(window)}.`)];
   else if (visible.length === 0) rows = [emptyNode("No incident matches these filters.", { clear: true })];
-  else rows = listRows(groups, visible, axis, now, cap);
+  else {
+    listed = listedGroups(groups, visible);
+    rows = listRows(groups, listed, axis, now, cap);
+  }
   syncNodes(view.rows, rows);
   replaceMarks(view.rows, groups, axis, now);
-  const footer = el("div", { class: "incident-footer-row" }, pending ? [] : footerNodes(payload, cap, ctx));
+  const footer = el("div", { class: "incident-footer-row" }, pending ? [] : footerNodes(payload, cap, ctx, signatureToggleNode(visible.length, listed.length)));
   footer.dataset.key = "incident-footer";
   footer.dataset.hash = JSON.stringify([footer.textContent, pending]);
   syncNodes(view.footer, [footer]);
