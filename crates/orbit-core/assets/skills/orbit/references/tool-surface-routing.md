@@ -131,10 +131,10 @@ orbit tool run orbit.task.show --input '{"id":"<task-id>"}'
 orbit tool run orbit.task.update --input '{"id":"<task-id>","comment":"<progress>"}'
 ```
 
-The ID-routed tools are `orbit.task.show`, `update`, `reject`, `delete`,
-`artifact.get`, `artifact.put`, `review_reset`, `reconcile_review` and
-`requeue` (each under `orbit.task.`). Routing applies only where that tool is advertised and
-authorized.
+The ID-routed tools are `orbit.task.show`, `update`, `repilot`, `reject`,
+`delete`, `artifact.get`, `artifact.put`, `review_reset`, `reconcile_review`,
+`requeue` and `resume_delivery` (each under `orbit.task.`). Routing applies
+only where that tool is advertised and authorized.
 
 `orbit.task.add`, `list`, `eligible`, `lint`, `pull` and `locks*`
 keep workspace selection; search, friction and workflow-run tools do not route
@@ -159,8 +159,8 @@ orbit tool run orbit.task.list --host <name> --workspace <workspace-name-or-ws_i
 that host's live workspace list, matches the name or `ws_*` ID, and copies
 its selector; never build a selector by concatenation. The flag is accepted
 on `orbit tool run` and, with `--workspace`, on `orbit task show`, `update`,
-`artifact put|get`, `review-reset` and `reconcile-review` subcommands. Put it
-after the task subcommand.
+`artifact put|get`, `review-reset`, `reconcile-review`, `repilot` and
+`requeue` subcommands. Put it after the task subcommand.
 
 Agents keep writes on registered tools for
 attribution. Remote creation also uses `orbit tool run orbit.task.add` with

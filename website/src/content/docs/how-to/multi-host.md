@@ -85,10 +85,11 @@ orbit task show BOX-123
 
 A task command that names one ID goes to the host that owns its prefix. This
 machine's prefix runs locally and a registered remote prefix goes over SSH.
-The rule covers `show`, `update`, `artifact get` and `put`, `review-reset`
-and `reconcile-review`, and the same tools through `orbit tool run`.
-[Federated MCP](/how-to/mcp-integration/#register-the-federated-mux) routes
-ID-only calls the same way.
+The rule covers `show`, `update`, `artifact get` and `put`, `review-reset`,
+`reconcile-review`, `repilot` and `requeue`, and the same operations through
+`orbit tool run`. Over `orbit tool run` and
+[Federated MCP](/how-to/mcp-integration/#register-the-federated-mux),
+`reject`, `delete` and `resume_delivery` route the same way.
 
 If the owning host is unreachable, the call fails with `owner_unreachable`.
 It never falls back to a local mirror. To read a mirror, knowing it may be
@@ -107,8 +108,9 @@ orbit task show BOX-123 --host owner --workspace project
 ```
 
 `project` is a workspace name or `ws_*` ID on that host. Pass `--host` after
-the subcommand. The prefix-routed task commands, `orbit tool run` and
-`orbit run auto --pull` accept it.
+the subcommand. The prefix-routed task commands (`show`, `update`,
+`artifact get` and `put`, `review-reset`, `reconcile-review`, `repilot` and
+`requeue`), `orbit tool run` and `orbit run auto --pull` accept it.
 
 Host-local commands such as `orbit workspace`, `orbit config`, `orbit doctor`,
 `orbit task list` and `orbit task add` do not. Run those on the remote over
