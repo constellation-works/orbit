@@ -359,4 +359,4 @@ experiment's status, mode and per-arm progress toward `min_sample`. Open one
 for its readout: the verdict with its reasons, one card per arm, each
 metric's difference from control, and the event timeline. An operator session
 can also create, edit, start and conclude experiments there. See
-[Use the dashboard](/how-to/dashboard/#experiments).
+[Use the dashboard](/how-to/dashboard/analytics/#experiments).

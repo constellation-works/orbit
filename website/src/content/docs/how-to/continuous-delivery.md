@@ -84,7 +84,7 @@ such a task anyway with `orbit task repilot "$TASK_ID" --force`.
 
 The pilot holds a task whose criteria the implementing agent cannot satisfy.
 Read the finding in the pilot run (`orbit run show "$PILOT_RUN_ID"`) or in the
-task details under the dashboard's [Tasks view](/how-to/dashboard/#tasks).
+task details under the dashboard's [Tasks view](/how-to/dashboard/tasks/#tasks).
 
 | Finding | Cause | Fix |
 |---|---|---|
@@ -94,10 +94,10 @@ task details under the dashboard's [Tasks view](/how-to/dashboard/#tasks).
 After you add the evidence, rewrite the criterion or fix the task's
 `context_files`, the next pilot pass reassesses the task on its own; a comment
 does not. An operator can also run `orbit task repilot "$TASK_ID"`. To clear the hold from the dashboard, see
-[Clear a pilot admission hold](/how-to/dashboard/#clear-a-pilot-admission-hold).
+[Clear a pilot admission hold](/how-to/dashboard/tasks/#clear-a-pilot-admission-hold).
 An operator can skip an ordinary pilot-admission hold with the `no-pilot`
 tag; a current host-operational hold stays. See
-[Skip pilot in Readiness](/how-to/dashboard/#skip-pilot-in-readiness).
+[Skip pilot in Readiness](/how-to/dashboard/tasks/#skip-pilot-in-readiness).
 
 ## 2. Authorize the backlog
 
@@ -168,7 +168,7 @@ whose `context_files` overlap cannot run at once;
 | Reason | Meaning | What to do |
 |---|---|---|
 | `surface_reserved` | A critical or high-priority task ahead in the queue is waiting on file locks this task overlaps. | Nothing. It starts once that task starts. |
-| `awaiting_footprint`, `awaiting_exclusive_slot` | The task has no `context_files`, so it holds no lock. With an enabled pilot, the drain waits for the pilot to fill them in, then runs the task alone. | File such tasks as `proposed` so the pilot prepares them first, have an operator [waive readiness](/how-to/dashboard/#waive-readiness), or disable the preparation routine to let the drain run it beside other work. |
+| `awaiting_footprint`, `awaiting_exclusive_slot` | The task has no `context_files`, so it holds no lock. With an enabled pilot, the drain waits for the pilot to fill them in, then runs the task alone. | File such tasks as `proposed` so the pilot prepares them first, have an operator [waive readiness](/how-to/dashboard/tasks/#waive-readiness), or disable the preparation routine to let the drain run it beside other work. |
 | `perf_lane_busy` | The task is tagged `performance` or `perf-review`, so it measures with the host-wide perf lane, and another such task is running or already admitted on this host. The detail names that task. A pull onto this host waits the same way, including while an owner-local wave has admitted one that is not yet in progress. A perf task on another host does not hold this host's lane. | Nothing. It starts once that task leaves `in-progress` and no owner-local wave still holds the lane. |
 | `pilot_assessment_stale` | The description or criteria changed after the last assessment. | [Wait for the automatic pilot or repilot the task](#if-you-edit-a-piloted-task). |
 | `pilot_duplicate`, `pilot_already_landed` | The latest pilot assessment found duplicate or already-landed work. | Read the finding in the task comments, then repilot or [record a decision](#override-a-pilot-admission-hold). |
@@ -207,7 +207,7 @@ decisions release nothing, and all other admission checks still apply.
 
 - **Dashboard:** on **Drain → Start**, set **Window length** (1 to 24 hours)
   and **Parallel tasks**, choose the options below, then click **Start …
-  window** and confirm. See [Auto-drain](/how-to/dashboard/#auto-drain).
+  window** and confirm. See [Auto-drain](/how-to/dashboard/runs/#auto-drain).
 - **Agent:** ask for a window and say how long, how many tasks at once, and
   whether to complete them.
 - **CLI:**

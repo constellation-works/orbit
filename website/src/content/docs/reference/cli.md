@@ -192,7 +192,7 @@ See [Investigate failures from the terminal](/how-to/diagnostics/).
 
 ## Analytics
 
-The [dashboard](/how-to/dashboard/) shows the same rankings.
+The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 
 | Command | Purpose |
 |---|---|

@@ -118,7 +118,7 @@ SSH, or use the task tools through the federated MCP server.
 
 A registered host appears in the dashboard's **Host** picker. Select it to
 see its tasks, runs and logs without opening a second dashboard. See
-[Switch hosts](/how-to/dashboard/#switch-hosts).
+[Switch hosts](/how-to/dashboard/fleet/#switch-hosts).
 
 ## Pull work from another host
 
@@ -145,7 +145,7 @@ orbit host remove build-box
 
 This machine is always listed and cannot be removed. Rename it with
 `orbit config set --global machine.name <value>`. You can also manage hosts
-in the dashboard's [Observe › Fleet](/how-to/dashboard/#fleet) page.
+in the dashboard's [Observe › Fleet](/how-to/dashboard/fleet/#fleet) page.
 
 ## Troubleshoot by error code
 

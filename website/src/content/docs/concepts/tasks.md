@@ -383,7 +383,7 @@ optional `path`) or `get` (`id`, `path`), under the same rules. Text comes
 back in `content`, anything else as base64 in `content_base64`.
 
 The dashboard previews and downloads artifacts on the task's **Artifacts**
-tab. See [Use the Dashboard](/how-to/dashboard/#tasks).
+tab. See [Use the Dashboard](/how-to/dashboard/tasks/#tasks).
 
 ## Review layers
 

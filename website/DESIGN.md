@@ -206,7 +206,7 @@ Mechanics:
 - Frontmatter needs `title` and `description`; the description is one plain sentence.
 - Content headings start at `h2`. A heading's text is its anchor, so renaming a heading
   breaks links to it: check §2's list and search the site before you rename.
-- Links are site-relative with a trailing slash (`/how-to/dashboard/#tasks`).
+- Links are site-relative with a trailing slash (`/how-to/dashboard/tasks/#tasks`).
 - Code fences always name a language. Asides (`:::note`, `:::tip`, `:::caution`) are for
   something the reader would be hurt by missing: at most one or two a page.
 - Pages are Markdown, written by hand. Three route groups under `src/pages/` are the

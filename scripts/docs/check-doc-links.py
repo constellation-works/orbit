@@ -40,7 +40,7 @@ LINK = re.compile(
     r"(?P<plain>(?:[^\s()\\]|\\.|\([^()]*\))+))"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
 )
-# Site-relative destinations (`/how-to/dashboard/#tasks`) in the website's pages.
+# Site-relative destinations (`/how-to/dashboard/tasks/#tasks`) in the website's pages.
 SITE_CONTENT = "website/src/content/docs/"
 SITE_PAGES = "website/src/pages/"
 SITE_PUBLIC = "website/public/"
