@@ -26,15 +26,15 @@ An open decision may be folded into its hold, block or review.
 | --- | --- |
 | `pilot_warning` | A task-pilot assessment raised a warning that needs review. |
 | `pilot_hold` | Task-pilot admission is holding a task. |
-| `blocked` | A task is in `blocked` status. |
+| `blocked` | An untriaged automation block waiting on operator triage; excludes human-set or already-triaged blocks. |
 | `decision_open` | A decision request is waiting on a human answer. |
-| `review_waiting` | A task is waiting in `review`. |
+| `review_waiting` | A `review` task waiting on an operator: human approval of a settled review, an exhausted review budget, or a delivery/completion hold. |
 | `review_delivery_stalled` | A review task's PR stopped landing, or its current head conflicts or fails a required check for 30 minutes without a delivery run or repair. |
 | `run_failed` | A recent job run failed. |
 | `run_stuck` | A job run has stalled without progress. |
 | `claim_stale` | A distributed execution claim has gone stale. |
 | `delivery_stale_base` | Deliveries are held because the local base is stale or diverged. |
-| `ci_red` | Required CI checks are failing on a tracked branch. |
+| `ci_red` | A CI workflow on the workspace's base branch failed or timed out. |
 | `friction_untriaged` | A friction record is still open and untriaged. |
 | `notice_open` | An active fleet notice is open. |
 | `resident_stalled` | A resident mandate missed its checkpoint window or stalled. |
