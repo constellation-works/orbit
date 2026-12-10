@@ -595,11 +595,23 @@ export function forecastDrainScope(source) {
   return { compact, groups: drainScopeGroups(held) };
 }
 
+// The generated guidance `no_drain_exclusion` appends after the operator's
+// hold reason and release condition. Its `<id>` is the only placeholder the
+// server generates.
+const GENERATED_SHIP_COMMAND = "run it explicitly with `orbit run ship <id>`, claim it interactively, or remove the tag to make it eligible again";
+const OWN_TASK_ID = "its task ID";
+
 // A hold's reason as one generic sentence: the row's own task ID is listed
-// beside it, so a command's `<id>` placeholder reads "and its task ID" rather
-// than appearing unfilled. Backticks stay as code-span markers for the caller.
+// beside it, so the generated command's `<id>` placeholder reads "and its task
+// ID" rather than appearing unfilled. Only that trailing guidance is
+// rewritten; an operator-written reason or release condition, which may hold a
+// literal `<id>`, passes through unchanged, so distinct conditions stay
+// distinct. Backticks stay as code-span markers for the caller.
 function genericHoldReason(text) {
-  return String(text).replace(/`([^`]*?)\s*<id>`/g, "`$1` and its task ID").replace(/<id>/g, "its task ID");
+  const detail = String(text);
+  if (!detail.endsWith(GENERATED_SHIP_COMMAND)) return detail;
+  const head = detail.slice(0, detail.length - GENERATED_SHIP_COMMAND.length);
+  return `${head}${GENERATED_SHIP_COMMAND.replace("`orbit run ship <id>`", `\`orbit run ship\` and ${OWN_TASK_ID}`)}`;
 }
 
 // Held rows grouped by kind and reason, in first-seen order: each reason once,
