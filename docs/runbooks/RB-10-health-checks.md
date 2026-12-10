@@ -504,7 +504,7 @@ Intermediate symlinks are never followed: missing targets no-op, while existing 
 
 ## Probe dashboard health
 
-The loopback-only dashboard (`orbit web serve`, default `127.0.0.1:7878`) exposes cheap liveness and per-workspace readiness endpoints:
+The loopback-only dashboard (`orbit web serve`, default `127.0.0.1:7878`) exposes a cheap liveness endpoint and a readiness endpoint whose checks cover each open workspace and the host:
 
 ```sh
 curl -s localhost:7878/healthz                       # -> "ok"; cheap liveness, always 200
@@ -524,7 +524,12 @@ Example detailed response:
 }
 ```
 
-Each detailed check has a two-second timeout and runs for every open workspace. `sqlite_writable` runs `BEGIN IMMEDIATE; ROLLBACK` without mutating data; point uptime monitoring at `/healthz?detailed=true`.
+Each detailed check has a two-second timeout. The checks have two scopes:
+
+- **Per workspace:** `sqlite_writable` runs once for each open workspace, tagged with that workspace's name. It runs `BEGIN IMMEDIATE; ROLLBACK` without mutating data. With no open workspace, the response has no `sqlite_writable` rows and `workspaces_open` is `0`.
+- **Host-wide:** `log_sink` runs once per response, with no `workspace` field, even when no workspace is open. It checks the one shared JSONL log sink, so its row describes the host, not any one workspace, and it never repeats per workspace.
+
+Point uptime monitoring at `/healthz?detailed=true`.
 
 ## Check the host clock
 
