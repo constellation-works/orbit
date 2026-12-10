@@ -29,7 +29,7 @@ Measured on `agent-main`, 2026-12-10.
 | Pages written for a user | About 41: 16 config pages and 25 runbooks |
 | Guides for a newcomer | 43 pages, on the website, not under `docs/` |
 | Links from `docs/INDEX.md` to the website | 0 |
-| Pages over 400 lines, outside standards | 77. Six open with a contents list |
+| Pages over 400 lines, outside standards | 82. Six open with a contents list |
 | Longest pages | 3,152, 2,991, 2,871 and 2,397 lines |
 
 The suspicion is right, with one addition. Guides and records are mixed, and the records
@@ -130,7 +130,7 @@ reference a reader can skip.
 Order, each step useful alone:
 
 1. The start page with the subject map. One page, and the largest gain.
-2. The script in warn mode. Generate the contents list for all 77 long pages; that needs no
+2. The script in warn mode. Generate the contents list for all 82 long pages; that needs no
    rewriting.
 3. Rewrite the 16 config pages, then the 13 runbooks over 400 lines. Split the longest
    runbooks by failure.
