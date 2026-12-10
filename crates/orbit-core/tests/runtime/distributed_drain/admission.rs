@@ -2687,9 +2687,10 @@ fn a_pull_drain_on_a_host_that_fails_the_git_scan_claims_nothing() {
 }
 
 /// A reboot inside the hold horizon requests nothing and records why. One
-/// strictly later requests a claim. Equality with the horizon holds, so the
-/// near side is scheduled exactly `hold_minutes` out and the far side one
-/// minute past that, measured at the pass.
+/// strictly later requests a claim. The near side is scheduled `hold_minutes`
+/// out when installed, so the pass (a moment later) sees it strictly inside
+/// the horizon; the far side is one minute past that. Equality with the
+/// horizon is pinned at a fixed clock by the `holds_admission` unit test.
 fn a_shutdown_inside_the_hold_horizon_refuses_pull_claims_and_one_beyond_it_requests_one() {
     let (mut pair, drain) = drain_pair(Pair::new(1), Pair::start_drain);
     let schedule = |minutes: i64| orbit_core::runtime::host_signal::ScheduledShutdown {

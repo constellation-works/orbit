@@ -65,7 +65,7 @@ fn a_follower_handoff_records_its_pull_request_once() {
 
 /// Model an older owner's isolated task bundle, before handoff acceptance
 /// recorded PR refs. Keep unrelated references for the repair to preserve.
-fn retain_legacy_missing_pr_ref(owner: &OrbitRuntime, task: &str) {
+pub(super) fn retain_legacy_missing_pr_ref(owner: &OrbitRuntime, task: &str) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     let registry = TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap();
     let path = registry

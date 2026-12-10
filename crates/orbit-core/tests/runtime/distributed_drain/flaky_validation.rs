@@ -92,16 +92,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
         known_red: vec![],
         light_delivery: Vec::new(),
     };
-    // The local validator records this signature first. Accepted remote evidence
-    // must reuse it, including a retried acceptance after a lost reply.
-    let local_task = backlog_task(owner, &pair.owner_repo, "src/local.rs", None);
-    ReviewGate::record_flaky_validation(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &local_task,
-        &flaky,
-    )
-    .unwrap();
-    for _ in 0..2 {
+    let accept = || {
         orbit_core::app::review::accept_task_handoff(
             owner,
             &context,
@@ -110,7 +101,44 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
             observation.clone(),
         )
         .unwrap();
-    }
+    };
+    let store = FrictionStore::open(
+        owner.sqlite_store().unwrap(),
+        owner.workspace_id().unwrap(),
+        orbit_core::runtime::data_root(owner.base()).join("frictions"),
+    )
+    .unwrap();
+    let frictions = || store.list(&FrictionListFilter::default()).unwrap();
+    assert!(
+        frictions().is_empty(),
+        "nothing is recorded before acceptance"
+    );
+    // Acceptance alone records the accepted claim's flaky friction against
+    // the delivered task, so a dropped record fails here.
+    accept();
+    let recorded = frictions();
+    assert_eq!(recorded.len(), 1, "acceptance records one friction");
+    let accepted = &recorded[0];
+    assert_eq!(
+        accepted.record.during_task.as_deref(),
+        Some(delivered.task_id.as_str())
+    );
+    // The local validator then records the same signature for its own task,
+    // and a retried acceptance after a lost reply records it again: both
+    // reuse the accepted friction.
+    let local_task = backlog_task(owner, &pair.owner_repo, "src/local.rs", None);
+    ReviewGate::record_flaky_validation(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &local_task,
+        &flaky,
+    )
+    .unwrap();
+    accept();
+    assert_eq!(
+        frictions().len(),
+        1,
+        "accepted claim, local validation and acceptance retry share one flaky signature"
+    );
     let history = task::get_task_history(owner.stored(), &delivered.task_id).unwrap();
     assert!(
         history
@@ -118,16 +146,5 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
             .any(|entry| entry.event == FLAKY_VALIDATION_EVENT
                 && entry.decision == Some(TaskDecision::FlakyValidation(flaky.clone()))
                 && entry.note == Some(flaky.text()))
-    );
-    let store = FrictionStore::open(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
-        orbit_core::runtime::data_root(owner.base()).join("frictions"),
-    )
-    .unwrap();
-    assert_eq!(
-        store.list(&FrictionListFilter::default()).unwrap().len(),
-        1,
-        "local validation, accepted claim and acceptance retry share one flaky signature"
     );
 }

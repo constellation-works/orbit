@@ -577,7 +577,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
         orbit_core::app::run::read_run_state(pair.follower.stored(), &drain).unwrap(),
         state_before
     );
-    assert!(worker.running(), "the leaf is never signalled");
+    assert!(worker.os_alive(), "the leaf is never signalled");
     assert_eq!(pair.run_state(&running), JobRunState::Running);
     assert_eq!(pair.run_state(&queued), JobRunState::Pending);
     for leaf in [&running, &queued] {
@@ -741,7 +741,7 @@ fn a_forced_drain_cancel_leaves_another_live_drains_leaves_alone() {
     assert_eq!(pair.owner_status(&pair.claimed_task(&mine)), "backlog");
 
     assert!(
-        their_worker.running(),
+        their_worker.os_alive(),
         "another drain's leaf is not signalled"
     );
     assert_eq!(pair.run_state(&theirs), JobRunState::Running);
