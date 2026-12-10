@@ -492,7 +492,7 @@ The repair shares the routine sweep lock with sweeps and other pin cleanups; if 
 
 It lists owned pins and inventories this owner's consumers plus pending or running task-pilot runs. In-flight, retrying and live-run pins stay, while pins named only by accepted assessments are reclaimed. Other owned pins are compare-and-deleted only at their listed commit (repointed refs survive and are reported), and any inventory failure deletes nothing.
 
-Legacy shared pins, foreign namespaces, delivery batch pins (`refs/orbit/automation/<consumer digest>/<batch>/…`) and non-64-hex refs are retained and reported. Refused ownership over owned pins or undeleted pins produce a `warning` row.
+Legacy shared pins, foreign namespaces, delivery batch pins (`refs/orbit/automation/<consumer digest>/<batch>/…`) and any other ref are never deleted. The report counts legacy shared attempt pins (top-level `refs/orbit/automation/<attempt id>`) and other owners' pin namespaces, one per owner record, and names the top-level refs in the legacy or this owner's namespace that begin with a lowercase hex digit but are not 64-hex attempt ids. Delivery batch pins, refs nested below a top-level name, and top-level refs beginning with any other character, such as `g`, are retained but neither counted nor named. Refused ownership over owned pins or undeleted pins produce a `warning` row.
 
 ### Remove retired graph state
 
