@@ -18,7 +18,9 @@ Before handing off a diff, run `make ci-guards`, `cargo fmt --all -- --check` an
 | [CI build caches](development/ci-build-caches.md) | How hosted CI caches Rust dependencies and workspace outputs, which changes rebuild them, the cache seeders and their measurements |
 | [Processes](development/processes.md) | Filesystem writes, child processes, and owner and provider cancellation |
 | [QA](development/qa.md) | Isolated fixtures that change Orbit state, manual QA from a managed lane, scripted dashboard QA |
-| [Testing](development/testing.md) | Test process environment, loaded hosts, process visibility, fixture cleanup, authorization coverage, coverage, dashboard HTTP fixtures |
+| [Testing](development/testing.md) | Which tests may be added, loaded hosts, scoped clocks, process fixture cleanup, process visibility, macOS temp paths, test process environment, authorization coverage, dashboard HTTP fixtures, coverage |
+| [Deferred sandbox validation](development/deferred-sandbox-validation.md) | Handing off an affected-test gate that deferred sandbox tests, and how Orbit checks and replays it |
+| [Dashboard refresh reads](development/dashboard-refresh-reads.md) | What the dashboard's waiting-count and chrome refreshes read, and how to measure a change |
 | [Browser checks](development/browser-checks.md) | Browser checks on a prepared host, website changelog validation, the MCP Apps prototype, the desktop app |
 | [Toolchain](development/toolchain.md) | Workspace-local toolchains, MSRV, Windows, cargo-deny, vendored dashboard JavaScript, leaf step diagnostics |
 

@@ -161,7 +161,7 @@ test-compiler-cache-namespaces: not applicable inside the Orbit agent sandbox, w
 
 The parenthesis holds Bubblewrap's own refusal.
 
-**That line is not a validation gap either**, and it is not a deferral to hand off. `make ci-fast` is a required command. So the owner's `candidate_validate`, or the claim host's `claim_validate` for a claimed leaf, runs it again outside any agent sandbox before delivery. There Bubblewrap creates the namespaces and this regression runs in full ([deferred sandbox validation](../development/testing.md#test-process-environment)).
+**That line is not a validation gap either**, and it is not a deferral to hand off. `make ci-fast` is a required command. So the owner's `candidate_validate`, or the claim host's `claim_validate` for a claimed leaf, runs it again outside any agent sandbox before delivery. There Bubblewrap creates the namespaces and this regression runs in full ([deferred sandbox validation](../development/deferred-sandbox-validation.md#how-orbit-replays-the-gate)).
 
 The script identifies the lane by `ORBIT_SCRATCH_DIR`. Orbit's CLI runner sets it to an existing directory for every agent it dispatches into a worktree, and nothing else in Orbit sets it.
 
