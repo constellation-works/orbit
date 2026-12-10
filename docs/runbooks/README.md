@@ -41,7 +41,7 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 ## Build and test Orbit
 
 - [Bound concurrent repository builds](./RB-02-build-budget.md): run Cargo builds inside the host-wide admission and job budget.
-- [Share Rust dependency compilation across worktrees](./RB-05-compiler-cache.md): manage the opt-in host compiler cache.
+- [Share Rust dependency compilation across worktrees](./RB-05-compiler-cache.md): set up, check, tune or remove the opt-in host compiler cache, and compare two revisions with it off.
 - [Run local Rust CodeQL](./RB-04-codeql-local.md): run CodeQL once per delivery for code-scanning and security changes.
 - [Measure a perf task with the paired timing protocol](./RB-13-perf-timing-protocol.md): produce hard-timing evidence and attach it for review.
 - [Soak-test dashboard memory](./RB-21-web-memory-soak.md): measure `orbit web serve` memory under dashboard polling on a large store.
