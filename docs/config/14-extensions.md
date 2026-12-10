@@ -272,7 +272,7 @@ The JSON includes `schema_version`. An unknown experiment or metric is refused.
 
 ### Metrics, intervals, and checks
 
-- Each metric reports per-arm `n`, mean and median with seeded bootstrap 95% intervals (Wilson intervals for rates).
+- Mean metrics report per-arm `n`, `mean` and `median`, each with a seeded bootstrap 95% interval. Rate metrics report per-arm `n`, the rate in `mean` with a Wilson 95% interval plus `successes`, and no `median` or `median_interval`. Ratio (per-line) metrics report per-arm `n`, the ratio of summed numerators over summed reviewable lines in `mean` with a paired-task bootstrap 95% interval, and no `median` or `median_interval`.
 - Differences from control are reported overall (post-stratified by complexity) and per complexity.
 - Sample-ratio chi-square runs over each *segment*'s weights (a period between reweights or arm retirements); `p < 0.001` warns and withholds the verdict.
 - A `drift` warning fires when an arm saw more than one overlay digest.
