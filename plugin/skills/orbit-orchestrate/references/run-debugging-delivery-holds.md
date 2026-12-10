@@ -30,10 +30,12 @@ Run-show gives the code in the `run` object's `error_code`, detail in
 ### Codes and next steps
 
 Resolve the named refusal before a new delivery attempt; [Start a new
-attempt](#start-a-new-attempt) says how for a task in `review`. Only
-`delivery_forge_observation_unavailable` (task still in review) and a local
-`review_budget_exhausted` (after an operator review reset) enable a generic
-`orbit job resume`.
+attempt](#start-a-new-attempt) says how for a task in `review`. Among delivery
+holds, generic `orbit job resume` admits `operator_stopped`,
+`delivery_forge_observation_unavailable`,
+`delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
+`delivery_base_chase_exhausted`, and a local `review_budget_exhausted` (after
+an operator review reset).
 
 When a held or review PR's red checks come from a base failure the base has
 since fixed, an operator can refresh its head onto the base tip instead of
@@ -80,7 +82,11 @@ A task in `review` cannot be shipped again as it is. Checked against the code:
   `--complete` sets the completion policy, not admission, so it refuses a
   `review` task too.
 - `orbit task requeue` refuses a task not `blocked`, naming the move below.
-- `orbit job resume` is for the two codes above only.
+- For held runs, `orbit job resume` admits `operator_stopped`,
+  `delivery_forge_observation_unavailable`,
+  `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
+  `delivery_base_chase_exhausted`, and local `review_budget_exhausted` (after an
+  operator review reset).
 
 **Re-ship** a `review` task:
 
