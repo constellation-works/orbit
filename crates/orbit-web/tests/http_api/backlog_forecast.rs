@@ -1235,6 +1235,7 @@ fn arrivals_past_the_generation_bound_report_the_cut_and_withhold_totals() {
                 "usd",
                 "effective_parallelism",
                 "critical_path_hours",
+                "critical_path_without_filing_hours",
             ] {
                 assert_eq!(forecast[metric], unknown, "{metric}");
             }

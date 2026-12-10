@@ -87,6 +87,10 @@ struct Outcome {
     tokens: Vec<Option<f64>>,
     usd: Vec<Option<f64>>,
     critical_path: Vec<Option<f64>>,
+    /// The critical path without regression follow-up filing hours.
+    critical_path_unfiled: Vec<Option<f64>>,
+    /// Summed task-hours follow-ups waited to be filed.
+    detection_waits: Vec<Option<f64>>,
     parallelism: Vec<Option<f64>>,
     /// Per [`ForecastWait::ALL`] reason: summed task wait hours.
     waits: [Vec<Option<f64>>; schedule::WAITS],
@@ -129,6 +133,8 @@ impl Outcome {
             tokens: Vec::new(),
             usd: Vec::new(),
             critical_path: Vec::new(),
+            critical_path_unfiled: Vec::new(),
+            detection_waits: Vec::new(),
             parallelism: Vec::new(),
             waits: Default::default(),
             return_waits: Vec::new(),
@@ -175,6 +181,8 @@ impl Outcome {
         self.tokens.push(totals.tokens);
         self.usd.push(totals.usd);
         self.critical_path.push(run.critical_path);
+        self.critical_path_unfiled.push(run.critical_path_unfiled);
+        self.detection_waits.push(run.detection_wait);
         self.parallelism.push(run.parallelism);
         for (slot, values) in self.waits.iter_mut().enumerate() {
             values.push(run.waits.map(|waits| waits[slot]));
@@ -291,6 +299,10 @@ impl Outcome {
             "return".into(),
             model::forecast_quantiles(&mut self.return_waits),
         );
+        waits.insert(
+            "regression_detection".into(),
+            model::forecast_quantiles(&mut self.detection_waits),
+        );
         let available = self.available;
         let mean = |count: u64| {
             (available > 0).then(|| (count as f64 / available as f64 * 100.0).round() / 100.0)
@@ -388,6 +400,8 @@ impl Outcome {
             })),
             "effective_parallelism": model::forecast_quantiles(&mut self.parallelism),
             "critical_path_hours": model::forecast_quantiles(&mut self.critical_path),
+            "critical_path_without_filing_hours":
+                model::forecast_quantiles(&mut self.critical_path_unfiled),
             "wait_hours": waits,
             "completion_probability": whole(self.complete),
             "drain_probability": whole(self.drained),

@@ -80,6 +80,7 @@ const WAITS = [
   ["footprint", "Unknown footprint", "An editing task without context files runs alone, or waits for the tree to be free."],
   ["capacity", "Capacity", "Ready and unblocked, but every slot is taken."],
   ["return", "Returns", "Blocked, or blocked by an attempt, and waiting for a sampled return to the queue."],
+  ["regression_detection", "Regression detection", "A regression follow-up fix waiting to be filed after the task it repairs finished, as long as past regressions took to be found. It is not queued work, and one long lag can set the whole time to drain."],
 ];
 // The schedule table lists this many tasks in dispatch order.
 const SCHEDULE_ROWS = 50;
@@ -648,13 +649,15 @@ function adjustedTiles(scenario) {
   // Parallelism is averaged over the drain: with no drain estimate it measures nothing.
   const parallelism = quantilePair(source.time_to_drain_hours) ? formatForecastRange(source.effective_parallelism, fmtParallelism) : null;
   const criticalPath = formatForecastRange(source.critical_path_hours, formatForecastHours);
+  const unfiledPath = formatForecastRange(source.critical_path_without_filing_hours, formatForecastHours);
   return [
     totalTile("Time to drain", tileValue(source.time_to_drain_hours, formatForecastHours, "Unknown"), [
       forecastDrainReason(scenario, source.time_to_drain_hours),
       scenario.key === "proposed" ? drainDelta(source.time_to_drain_hours, view.payload.forecast?.time_to_drain_hours) : null,
       drainOdds(source),
       parallelism ? `Effective parallelism ${parallelism} of ${inputs.concurrency ?? "?"} slots, averaged over the drain.` : null,
-      criticalPath ? `Critical path ${criticalPath}: the longest dependency chain.` : null,
+      criticalPath ? `Critical path ${criticalPath}: the longest chain of work, return waits and regression follow-up filing, ignoring contention.` : null,
+      criticalPath && unfiledPath ? `Without follow-up filing ${unfiledPath}: the rest is regression detection lag, the wait for follow-up fixes to be filed after the task they repair finishes.` : null,
       arrivalsApprovedLine(scenario),
     ], "fc-kpi"),
     totalTile("Cost", tileValue(source.usd, formatForecastUsd, "Unknown"), [metricReason(scenario, source.usd, "usd"), costedLine(scenario)], "fc-kpi"),
@@ -912,12 +915,12 @@ function tasksCard(scenario) {
 function waitsSection(scenario) {
   const waits = scenario.source?.wait_hours;
   if (!waits || !scenario.source?.tasks) return null;
-  const items = WAITS.map(([key, label, hint]) => el("div", { class: "fc-wait" }, [
+  const items = WAITS.filter(([key]) => waits[key] !== undefined).map(([key, label, hint]) => el("div", { class: "fc-wait" }, [
     el("dt", {}, [label, pinnedInfoHint(hint)]),
     el("dd", { class: "fc-wait-value", text: formatForecastQuantileRange(waits[key], formatForecastHours) }),
   ]));
   return forecastMoreSection("waits", "Wait breakdown", "task-hours, p50 – p90", [
-    el("p", { class: "mx-blurb", text: "Summed over every waiting task, so hours add up across tasks and exceed the time to drain. A task counts under the first gate it fails." }),
+    el("p", { class: "mx-blurb", text: "Summed over every waiting task, so hours add up across tasks and exceed the time to drain. A task counts under the first gate it fails; regression detection is the filing lag of each follow-up fix, not a gate." }),
     el("dl", { class: "fc-waits" }, items),
   ]);
 }
