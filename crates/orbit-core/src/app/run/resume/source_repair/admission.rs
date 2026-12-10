@@ -555,16 +555,12 @@ pub(crate) fn submit_delivery_recovery(
     rt.require_workspace_claim("orbit.task.resume_delivery", None)?;
     rt.ensure_coordination_task_write_permitted()?;
     let mut response = None;
+    // A refusal of a blocked task whose stopped run never published, or whose
+    // failure handoff published an adoptable `[BLOCKED]` PR, names the requeue
+    // route. Naming it asks git and the forge, so an observation refusal is
+    // parked here and named only after the task write lock is released.
+    let mut observation_refusal = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        // A refusal of a blocked task whose stopped run never published, or
-        // whose failure handoff published an adoptable `[BLOCKED]` PR, names
-        // the requeue route; the refusal and its admission are unchanged.
-        let refused = RefusedRecovery {
-            rt,
-            task_id,
-            source_id,
-        };
-        let name_requeue_route = |error: OrbitError| refused.name_requeue_route(error);
         let (key, actor, provenance, binding) = match authority {
             DeliveryRecoveryAuthority::Resident { action_key, actor } => {
                 if let Some(resumed) =
@@ -575,8 +571,13 @@ pub(crate) fn submit_delivery_recovery(
                 }
                 check_resident_delivery_recovery(rt, task_id, action_key)?;
                 let (source, task, binding) =
-                    observe_source_repair(rt, source_id, task_id, false, false, false)
-                        .map_err(&name_requeue_route)?;
+                    match observe_source_repair(rt, source_id, task_id, false, false, false) {
+                        Ok(observed) => observed,
+                        Err(refusal) => {
+                            observation_refusal = Some(refusal);
+                            return Ok(());
+                        }
+                    };
                 if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
                     return Err(refuse(
                         "resident recovery requires a failed or held delivery run",
@@ -611,9 +612,13 @@ pub(crate) fn submit_delivery_recovery(
                                 "operator delivery recovery requires a blocked task or a task in review",
                             ));
                         }
-                        observe_source_repair(rt, source_id, task_id, false, false, false)
-                            .map_err(&name_requeue_route)?
-                            .2
+                        match observe_source_repair(rt, source_id, task_id, false, false, false) {
+                            Ok((_, _, binding)) => binding,
+                            Err(refusal) => {
+                                observation_refusal = Some(refusal);
+                                return Ok(());
+                            }
+                        }
                     }
                 };
                 (key, actor, provenance, binding)
@@ -637,6 +642,14 @@ pub(crate) fn submit_delivery_recovery(
         )?);
         Ok(())
     })?;
+    if let Some(refusal) = observation_refusal {
+        let refused = RefusedRecovery {
+            rt,
+            task_id,
+            source_id,
+        };
+        return Err(refused.name_requeue_route(refusal));
+    }
     response.ok_or_else(|| refuse("admission lock did not execute"))
 }
 
