@@ -3,9 +3,10 @@
 
 Usage: fix-super-super.py [--dry-run] [PATH...]
 
-Run from the repository root. Each PATH is a `.rs` file or a directory of them; with none,
-every tracked or new, not ignored, `.rs` file is rewritten. A file's module path is always
-resolved from the whole tree, so naming a few files changes only those.
+Each PATH is a `.rs` file or a directory of them, absolute or relative to the directory the command
+runs in, and inside the repository; one that is outside it, or neither, exits 2 before any file is
+rewritten. With none, every tracked or new, not ignored, `.rs` file is rewritten. A file's module
+path is always resolved from the whole tree, so naming a few files changes only those.
 
 The module path of a file comes from the crate's `mod` tree: each crate root (a `lib.rs`,
 `main.rs`, `build.rs`, `src/bin/*`, `tests/*`, `benches/*` or `examples/*` target, or a path a
@@ -231,18 +232,35 @@ def resolve_tree(roots, sources):
     return modules, parses
 
 
-def selected(operands, sources):
+def repo_path(operand, start):
+    """The repo-relative path an operand names, or None when it lies outside the repository.
+
+    A relative operand is read from `start`, the directory the command ran in. Both sides go
+    through symlinks (macOS's /var is one), so a directory matches however it is spelled.
+    """
+    absolute = os.path.realpath(os.path.join(start, operand))
+    root = os.path.realpath(ROOT)
+    if os.path.commonpath([absolute, root]) != root:
+        return None
+    return os.path.relpath(absolute, root)
+
+
+def selected(operands, sources, start):
     if not operands:
         return list(sources)
     chosen = []
     for operand in operands:
-        operand = os.path.normpath(operand)
-        if os.path.isdir(operand):
-            chosen += [path for path in sources if path.startswith(operand + "/")]
-        elif os.path.isfile(operand):
-            chosen.append(operand)
+        relative = repo_path(operand, start)
+        if relative is None:
+            print(f"fix-super-super: outside the repository: {operand}", file=sys.stderr)
+            sys.exit(2)
+        if os.path.isdir(relative):
+            prefix = "" if relative == os.curdir else relative + "/"
+            chosen += [path for path in sources if path.startswith(prefix)]
+        elif relative in sources:
+            chosen.append(relative)
         else:
-            print(f"fix-super-super: not a file or directory: {operand}", file=sys.stderr)
+            print(f"fix-super-super: not a Rust source or directory: {operand}", file=sys.stderr)
             sys.exit(2)
     return sorted(set(chosen))
 
@@ -251,11 +269,12 @@ def main():
     arguments = sys.argv[1:]
     dry_run = "--dry-run" in arguments
     operands = [argument for argument in arguments if argument != "--dry-run"]
+    start = os.getcwd()
     os.chdir(ROOT)
     sources = tracked_sources()
     modules, parses = resolve_tree(crate_roots(sources), sources)
     changed = rewritten = left = 0
-    for path in selected(operands, sources):
+    for path in selected(operands, sources, start):
         parsed, text = parses.get(path) or parse(path)
         if parsed is None:
             continue
