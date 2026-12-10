@@ -155,7 +155,6 @@ impl Commands {
                     dispatch_host,
                 )
             }
-            Commands::BrowserKit(command) => browser_kit_operation(command),
             Commands::Migrate(command) => {
                 let mut operation = CommandOperation::new(
                     if command.applies() {
