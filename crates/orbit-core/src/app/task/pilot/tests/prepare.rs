@@ -363,3 +363,105 @@ fn pilot_checks_named_family_actions_against_partial_grants() {
         );
     }
 }
+
+/// ORB-35163 AC1 names `orbit.pipeline.invoke` as what a runtime test drives,
+/// not what the implementer runs, so it must not hold the allowlist check. The
+/// implementer instructions in the table still do.
+#[test]
+fn test_subject_criteria_do_not_hold_the_allowlist_check() {
+    let workspace = workspace(None);
+    let activities = workspace.runtime.global_root().join("resources/activities");
+    std::fs::create_dir_all(&activities).expect("activity dir");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/activities/agent_implement.yaml"),
+        activities.join("agent_implement.yaml"),
+    )
+    .expect("seed agent_implement");
+    for (criterion, warning) in [
+        (
+            "A runtime test drives a brokered resident cycle holding jobs that calls orbit.pipeline.invoke for store_gc_pipeline with explicit input: {}",
+            false,
+        ),
+        (
+            r#"A unit test calls orbit.auto_task with action "add" to verify the result."#,
+            false,
+        ),
+        (
+            "An integration test invokes orbit.auto_task to verify the result.",
+            false,
+        ),
+        (
+            "Tests run orbit.auto_task with an invalid action to verify the result.",
+            false,
+        ),
+        (
+            "After the unit test passes, run orbit.pipeline.invoke to verify the result.",
+            true,
+        ),
+        (
+            "A unit test passes and run orbit.auto_task to verify the result.",
+            true,
+        ),
+        ("Run orbit.pipeline.invoke to verify the result.", true),
+        (
+            "`orbit.pipeline.invoke` must be invoked to verify the result.",
+            true,
+        ),
+        ("A test runs orbit.auto_task and checks the result.", false),
+        (
+            "The regression tests call orbit.auto_task with a stale revision.",
+            false,
+        ),
+        (
+            "Tests pass and run orbit.auto_task to verify the result.",
+            true,
+        ),
+        (
+            "Test by calling orbit.auto_task to verify the result.",
+            true,
+        ),
+        (
+            "Run tests and invoke orbit.auto_task to verify the result.",
+            true,
+        ),
+        (
+            "The agent runs the test and calls orbit.auto_task to verify the result.",
+            true,
+        ),
+        (
+            "Run the unit test, then call orbit.auto_task to verify the result.",
+            true,
+        ),
+    ] {
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
+                title: "test subject".to_string(),
+                description: "Check a test-subject criterion".to_string(),
+                acceptance_criteria: vec![criterion.to_string()],
+                plan: "Check the result".to_string(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .expect("add task");
+        let path = workspace.repo.canonicalize().expect("canonicalize repo");
+        let prepared = run(
+            &workspace,
+            "prepare_task_pilot",
+            json!({"workspace_path": path, "task_ids": [task.id], "base_branch": "main"}),
+        );
+        let warnings = prepared["tasks"][0]["validation_tool_warnings"]
+            .as_array()
+            .expect("validation findings");
+        assert_eq!(
+            warnings
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|item| item.contains("allowlist does not grant")),
+            warning,
+            "{criterion}: {warnings:?}"
+        );
+    }
+}

@@ -58,6 +58,28 @@ const INVOKED_VERBS: &[&str] = &[
     "run", "running", "called", "calling", "invoked", "invoking", "executed", "used",
 ];
 
+/// Nouns that make a clause's subject an automated test: `A unit test …`,
+/// `The regression tests …`.
+const TEST_NOUNS: &[&str] = &["test", "tests"];
+
+/// Words that open a subject noun phrase. A determiner also ends a run of
+/// modifiers, so `the agent runs the test` has no test subject.
+const SUBJECT_DETERMINERS: &[&str] = &["a", "an", "the", "any", "each", "every", "this"];
+
+/// Words that cannot sit inside a test-subject noun phrase, so `a task to
+/// test …` or `a report of the test …` is not read as one.
+const SUBJECT_BREAKERS: &[&str] = &[
+    "to", "of", "for", "that", "which", "who", "with", "in", "on", "at", "by", "from", "and", "or",
+    "is", "are", "be",
+];
+
+/// Conjunctions that may open a new clause: `A unit test passes and run …`.
+const COORDINATORS: &[&str] = &["and", "then", "but", "or"];
+
+/// Base-form invocation verbs. After a coordinator they give an imperative to
+/// the implementer rather than continue the test's own predicate.
+const IMPERATIVE_CUES: &[&str] = &["run", "call", "invoke", "execute", "use"];
+
 #[derive(Clone, Copy)]
 enum Quoting {
     None,
@@ -249,9 +271,12 @@ fn is_tool_name_char(character: char) -> bool {
 /// Only a cue in the few words around the mention counts — before it an
 /// invocation verb or route preposition, after it a passive invocation —
 /// so a subject mention such as "An `orbit.workflow` action auto call …"
-/// or "… name mode resize on `orbit.workflow` …" stays silent. When no
-/// cue is present the distinction cannot be drawn, and silence is
-/// preferred over inventing a requirement (see `tools_named_in`).
+/// or "… name mode resize on `orbit.workflow` …" stays silent. A clause
+/// whose subject is an automated test (`A runtime test calls …`, `Tests
+/// run …`) describes what the test code calls, so its cues do not count;
+/// an imperative after a coordinator (`… and run …`) opens a new clause for
+/// the implementer. When no cue is present the distinction cannot be drawn,
+/// and silence is preferred over inventing a requirement (see `tools_named_in`).
 pub(crate) fn sentence_requires_tool_invocation(sentence: &str, tool: &str) -> bool {
     let lowered = sentence.to_ascii_lowercase();
     lowered.match_indices(tool).any(|(index, _)| {
@@ -266,12 +291,16 @@ pub(crate) fn sentence_requires_tool_invocation(sentence: &str, tool: &str) -> b
             .rsplit([';', ','])
             .next()
             .unwrap_or_default();
-        let before_words: Vec<&str> = clause.split_whitespace().map(normalize_cue_word).collect();
-        if before_words
-            .iter()
-            .rev()
-            .take(4)
-            .any(|word| INVOCATION_CUES.contains(word))
+        let clause_words: Vec<&str> = clause.split_whitespace().map(normalize_cue_word).collect();
+        let before_words = imperative_clause(&clause_words);
+        // A test subject's own predicate describes the test code's calls, so a
+        // cue there asks the implementer for nothing.
+        if !starts_with_test_subject(before_words)
+            && before_words
+                .iter()
+                .rev()
+                .take(4)
+                .any(|word| INVOCATION_CUES.contains(word))
         {
             return true;
         }
@@ -307,4 +336,47 @@ fn normalize_cue_word(word: &str) -> &str {
     word.trim_matches(|character: char| {
         !character.is_ascii_alphanumeric() && !matches!(character, '/' | '_' | '-')
     })
+}
+
+/// The words from a clause's last coordinator that opens an imperative
+/// (`and run`, `then call`). Those words start a new implementer clause, so
+/// a test subject before the coordinator does not govern them.
+fn imperative_clause<'a>(words: &'a [&'a str]) -> &'a [&'a str] {
+    words
+        .windows(2)
+        .rposition(|pair| COORDINATORS.contains(&pair[0]) && IMPERATIVE_CUES.contains(&pair[1]))
+        .map_or(words, |position| &words[position + 1..])
+}
+
+/// Whether a clause's grammatical subject is an automated test: `Tests …`,
+/// or a determiner, up to three plain modifiers, then `test` or `tests`
+/// (`A runtime test …`). A bare singular `Test` is the imperative verb, as in
+/// `Test by calling …`, so only the plural counts without a determiner.
+fn starts_with_test_subject(words: &[&str]) -> bool {
+    match words.split_first() {
+        Some((first, _)) if *first == "tests" => true,
+        Some((first, rest)) if SUBJECT_DETERMINERS.contains(first) => {
+            for word in rest.iter().take(4) {
+                if TEST_NOUNS.contains(word) {
+                    return true;
+                }
+                if !is_plain_modifier(word) {
+                    return false;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// A word that may modify a subject noun: alphanumeric with hyphens, and
+/// neither a determiner nor a word that ends a noun phrase.
+fn is_plain_modifier(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        && !SUBJECT_DETERMINERS.contains(&word)
+        && !SUBJECT_BREAKERS.contains(&word)
 }
