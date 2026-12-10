@@ -424,7 +424,11 @@ Ownership is always resolved through the task registry. A catalog checkout suppl
 
 #### Rebind, restore or delete a partition
 
-- **Unowned populated partition:** every `orbit` subcommand recreates an empty `index.sqlite` when missing, making other checkouts look abandoned. Rebind once per owning checkout:
+- **Unowned populated partition:** bare `orbit doctor` is observational: it
+  reports a missing task registry without creating it. A writable Orbit
+  command can create an empty `index.sqlite`, making other checkouts look
+  abandoned. Follow the [lost task-registry recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry),
+  then rebind once per owning checkout:
 
   ```sh
   cd <the checkout that owns the bundles>
