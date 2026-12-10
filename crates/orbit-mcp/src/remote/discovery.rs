@@ -1,7 +1,8 @@
 //! MCP machine-local discovery definitions and execution.
 
 use orbit_common::protocol::tool_input::{
-    TOOL_INPUT_IDENTITY_KEYS, optional_csv_or_string_list_alias, reject_unknown_tool_fields,
+    TOOL_INPUT_IDENTITY_KEYS, optional_csv_or_string_list_alias,
+    reject_unknown_tool_fields_with_schema,
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_registry::workspace_registry::WorkspaceListRow;
@@ -125,7 +126,7 @@ pub fn workspace_list_include_param() -> ToolParam {
 pub fn workspace_list_includes_crews(input: &Value) -> Result<bool, OrbitError> {
     let mut allowed = vec!["include"];
     allowed.extend(TOOL_INPUT_IDENTITY_KEYS.iter().copied());
-    reject_unknown_tool_fields(input, &allowed)?;
+    reject_unknown_tool_fields_with_schema(input, &allowed, &["include"])?;
     let include = optional_csv_or_string_list_alias(input, &["include"])?.unwrap_or_default();
     let mut crews = false;
     for value in include {
