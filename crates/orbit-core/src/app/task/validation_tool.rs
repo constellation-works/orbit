@@ -88,6 +88,29 @@ pub(crate) fn positive_criterion_sentences(task: &Task) -> Vec<(usize, String, V
     positive_criteria_sentences(&task.acceptance_criteria)
 }
 
+/// Pair each positive, masked sentence with the corresponding original text.
+/// Count characters rather than bytes because masking replaces quoted Unicode
+/// characters with single-byte spaces.
+pub(crate) fn positive_sentences_with_raw(task: &Task) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    for (index, criterion, positive) in positive_criterion_sentences(task) {
+        let raw = &task.acceptance_criteria[index - 1];
+        let mut offset = 0;
+        for sentence in positive {
+            if let Some(relative) = criterion[offset..].find(&sentence) {
+                let start = offset + relative;
+                let end = start + sentence.len();
+                let start_chars = criterion[..start].chars().count();
+                let length = sentence.chars().count();
+                let original = raw.chars().skip(start_chars).take(length).collect();
+                result.push((sentence, original));
+                offset = end;
+            }
+        }
+    }
+    result
+}
+
 /// The unquoted text of each 1-based criterion string alongside its positive
 /// sentences, preserving fenced quoting across criteria split into lines.
 pub(crate) fn positive_criteria_sentences(

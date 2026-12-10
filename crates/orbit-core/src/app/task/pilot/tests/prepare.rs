@@ -285,3 +285,81 @@ fn unliftable_required_tool_is_a_blocking_pilot_finding() {
         held.warnings
     );
 }
+
+#[test]
+fn pilot_checks_named_family_actions_against_partial_grants() {
+    let workspace = workspace(None);
+    let activities = workspace.runtime.global_root().join("resources/activities");
+    std::fs::create_dir_all(&activities).expect("activity dir");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/activities/agent_implement.yaml"),
+        activities.join("agent_implement.yaml"),
+    )
+    .expect("seed agent_implement");
+    for (criterion, warning) in [
+        (
+            r#"Run orbit tool run orbit.auto_task --input '{"action":"list"}' to verify the result."#,
+            false,
+        ),
+        (
+            r#"Run orbit.auto_task with action "list" to verify the result."#,
+            false,
+        ),
+        (
+            "Run orbit.auto_task with action `list` to verify the result.",
+            false,
+        ),
+        (
+            r#"Run orbit.auto_task with action "add" to verify the result."#,
+            true,
+        ),
+        (
+            r#"Run orbit.auto_task --input '{"action":"update"}' to verify the result."#,
+            true,
+        ),
+        ("Run orbit.auto_task to verify the result.", true),
+        (
+            r#"Run orbit.auto_task with action "unknown" to verify the result."#,
+            true,
+        ),
+        (
+            r#"Run orbit.auto_task to verify the result. Describe action "list" separately."#,
+            true,
+        ),
+        (
+            r#"Run orbit.auto_task with action "list" and action "add" to verify the result."#,
+            true,
+        ),
+    ] {
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
+                title: "family action".to_string(),
+                description: "Check a family action".to_string(),
+                acceptance_criteria: vec![criterion.to_string()],
+                plan: "Check the result".to_string(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .expect("add task");
+        let path = workspace.repo.canonicalize().expect("canonicalize repo");
+        let prepared = run(
+            &workspace,
+            "prepare_task_pilot",
+            json!({"workspace_path": path, "task_ids": [task.id], "base_branch": "main"}),
+        );
+        let warnings = prepared["tasks"][0]["validation_tool_warnings"]
+            .as_array()
+            .expect("validation findings");
+        assert_eq!(
+            warnings
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|item| item.contains("allowlist does not grant")),
+            warning,
+            "{criterion}: {warnings:?}"
+        );
+    }
+}
