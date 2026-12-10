@@ -13,7 +13,7 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{
     ConventionTemplate, MetByPipelineRecord, ObservedEvidence, PostHandoffEvidence,
-    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
+    UnmetCriteriaReport,
 };
 use serde_json::Value;
 use std::cell::OnceCell;
@@ -220,26 +220,21 @@ pub(super) fn merged_evidence(landing: &MergedPullRequest) -> ObservedEvidence {
 
 /// The criteria `observed` meets in `task_id`'s current unmet-criteria
 /// report, to record beside its settlement. `None` when it meets none, when
-/// the newest met-by-pipeline record already holds the same evidence (a
-/// repeated settlement records it once), or when the history or report is
-/// unreadable (which holds the settlement anyway).
+/// every met criterion is already covered by an automation-written
+/// met-by-pipeline entry for the current report (a repeated settlement records
+/// each criterion once), or when the history or report is unreadable (which
+/// holds the settlement anyway).
 pub(super) fn settlement_met(
     stored: &Stored,
     task_id: &str,
     observed: &[ObservedEvidence],
 ) -> Option<MetByPipelineRecord> {
     let history = task::get_task_history(stored, task_id).ok()?;
-    let met = UnmetCriteriaReport::current(&history)
+    UnmetCriteriaReport::current_unmet(&history)
         .ok()
         .flatten()?
         .settle_with(observed)
-        .met?;
-    let already_recorded = history
-        .iter()
-        .rev()
-        .find(|entry| entry.event == UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
-        .is_some_and(|entry| entry.note.as_deref() == Some(met.note().as_str()));
-    (!already_recorded).then_some(met)
+        .met
 }
 
 /// The pre-merge evidence Orbit recorded for the merges it made of
@@ -1037,7 +1032,7 @@ fn unmet_criteria_hold(
     blocked_recovery: Option<&BlockedRecoveryContext>,
     observed: &[ObservedEvidence],
 ) -> Option<String> {
-    let current = UnmetCriteriaReport::current(history)
+    let current = UnmetCriteriaReport::current_unmet(history)
         .map(|report| report.and_then(|report| report.settle_with(observed).remaining));
     match current {
         Ok(None) => None,

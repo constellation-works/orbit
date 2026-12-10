@@ -294,7 +294,7 @@ pub(super) fn write_external_merge_settlement_as(
                     append_history: vec![
                         TaskHistoryEntry::new(
                             chrono::Utc::now(),
-                            &history_actor,
+                            SYSTEM_ACTOR_LABEL,
                             UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
                         )
                         .with_note(Some(proven.note())),
@@ -312,7 +312,7 @@ pub(super) fn write_external_merge_settlement_as(
             .map(|met| {
                 TaskHistoryEntry::new(
                     chrono::Utc::now(),
-                    &history_actor,
+                    SYSTEM_ACTOR_LABEL,
                     UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
                 )
                 .with_note(Some(met.note()))
