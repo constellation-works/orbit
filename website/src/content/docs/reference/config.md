@@ -263,7 +263,7 @@ An ignored key whose window has closed counts as an unknown setting.
 
 `~/.orbit/hosts.toml` lists the remote Orbit installations this machine
 reaches over SSH. Manage it with `orbit host add`, `rename` and `remove`, or
-the dashboard's [Observe › Fleet](/how-to/dashboard/#fleet) page. For setup and
+the dashboard's [Observe › Fleet](/how-to/dashboard/fleet/#fleet) page. For setup and
 prefix routing, see [Run Orbit across hosts](/how-to/multi-host/).
 
 `orbit host add` reads the remote's identity and writes an entry like this
@@ -645,9 +645,9 @@ crew and plugin keys described above. **Advanced** keys are hidden from
 | `machine.worker_tasks_max` | **Advanced.** integer · **Default:** `4096`<br>Global only. Worker scope `TasksMax=` (processes plus threads). The macOS watchdog counts processes only. |
 | `machine.mcp.toolsets` | array&lt;string&gt; · **Default:** `[]`<br>Global only. MCP toolsets `orbit mcp serve` and `orbit mcp listen` advertise beside the role or the default surface. A server's `--toolset` replaces this list. See [MCP toolsets](/how-to/mcp-integration/#toolsets). |
 | `machine.mcp.role` | string · **Default:** unset<br>Global only. MCP role `orbit mcp serve` and `orbit mcp listen` serve: `operator`, `manager`, `resident`, `agent` or `reader`. Unset serves the default surface. A server's `--role` replaces it. See [MCP roles](/how-to/mcp-integration/#roles). |
-| `machine.web.trusted_hosts` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Global only. DNS names, besides loopback, that `orbit web serve` admits as `Host`, such as a Tailscale Serve name. No scheme or port. A request through one needs a listed `Tailscale-User-Login`. See [Open it over Tailscale Serve](/how-to/dashboard/#open-it-over-tailscale-serve). |
+| `machine.web.trusted_hosts` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Global only. DNS names, besides loopback, that `orbit web serve` admits as `Host`, such as a Tailscale Serve name. No scheme or port. A request through one needs a listed `Tailscale-User-Login`. See [Open it over Tailscale Serve](/how-to/dashboard/access/#open-it-over-tailscale-serve). |
 | `machine.web.trusted_logins` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Global only. Tailscale login names admitted through a trusted host. Required when `machine.web.trusted_hosts` is set; `orbit web serve` refuses to start without it. |
-| `machine.web.public_url` | string · **Default:** Unset<br>Global only. HTTP or HTTPS origin readers can use to open this machine's dashboard links, with no path, query, or fragment. Set an address reachable from the reader, such as a Tailscale Serve origin or the loopback address of a local dashboard or tunnel. See [Set the public dashboard address](/how-to/dashboard/#set-the-public-dashboard-address). |
+| `machine.web.public_url` | string · **Default:** Unset<br>Global only. HTTP or HTTPS origin readers can use to open this machine's dashboard links, with no path, query, or fragment. Set an address reachable from the reader, such as a Tailscale Serve origin or the loopback address of a local dashboard or tunnel. See [Set the public dashboard address](/how-to/dashboard/access/#set-the-public-dashboard-address). |
 | `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** `0`<br>Global only, Linux only. Worker scope `CPUQuota=` as a percentage of one core (`400` is four cores). `0` or unset sets no limit. |
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Global only. Forecast admission: `off`; `shadow` records what it would admit and admits as `off`; `enforce` admits the candidates whose profile fits under the forecast. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Global only. Maximum forecast CPU utilization as a percentage of host cores (1–100). Distinct from the throttle's `cpu_high_percent`. |

@@ -214,7 +214,15 @@ export default defineConfig({
               label: 'Interfaces',
               collapsed: true,
               items: [
-                { slug: 'how-to/dashboard', label: 'Dashboard' },
+                { label: 'Dashboard', collapsed: true, items: [
+                  { slug: 'how-to/dashboard', label: 'Overview' },
+                  { slug: 'how-to/dashboard/access', label: 'Access' },
+                  { slug: 'how-to/dashboard/tasks', label: 'Tasks' },
+                  { slug: 'how-to/dashboard/runs', label: 'Runs' },
+                  { slug: 'how-to/dashboard/analytics', label: 'Analytics' },
+                  { slug: 'how-to/dashboard/automation', label: 'Automation' },
+                  { slug: 'how-to/dashboard/fleet', label: 'Fleet' },
+                ] },
                 { slug: 'how-to/claude-code', label: 'Claude Code mod' },
                 { slug: 'how-to/desktop', label: 'Desktop app' },
                 { slug: 'how-to/mcp-apps', label: 'MCP Apps control center' },

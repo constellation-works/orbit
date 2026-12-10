@@ -9,7 +9,7 @@ When a run fails or a tool call is denied, work through four sources in
 order: `orbit doctor`, the run's captured output, the host log, and the audit
 log. Keep the scope small: one host, one workspace, one run, a short time
 window. To resume, replay or cancel a run, see
-[Runs and errors](/how-to/dashboard/#runs-and-errors).
+[Runs and errors](/how-to/dashboard/runs/#runs-and-errors).
 
 ## Establish the scope and check health
 

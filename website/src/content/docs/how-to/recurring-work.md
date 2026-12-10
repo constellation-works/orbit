@@ -12,7 +12,7 @@ behind them, see [Routines and auto-tasks](/concepts/scheduling/).
 :::tip[Let your agent set it up]
 Ask your agent to **install the Orbit clock and turn on worktree GC**, or to
 **file a dependency audit every Monday**; the `orbit-setup` skill does both.
-After that, the dashboard's [Automation view](/how-to/dashboard/) toggles
+After that, the dashboard's [Automation view](/how-to/dashboard/automation/#automation) toggles
 routines and auto-tasks and controls the clock.
 :::
 
@@ -382,7 +382,7 @@ orbit task list --tag auto-task:dependency-freshness
 ```
 
 Open the assessment task's artifacts and execution summary in the
-[dashboard](/how-to/dashboard/). The assessment checks existing work before it
+[dashboard](/how-to/dashboard/tasks/#tasks). The assessment checks existing work before it
 files, and a run with no findings still succeeds. Review and approve the
 proposed follow-ups yourself; enabling a sweep does not approve them.
 
@@ -447,7 +447,7 @@ orbit task list --tag auto-task:regression-label-audit
 ```
 
 Open the pass task's artifacts and execution summary in the
-[dashboard](/how-to/dashboard/). Each pass attaches
+[dashboard](/how-to/dashboard/tasks/#tasks). Each pass attaches
 `regression-label-audit.json` with the sampled links, the second labels, the
 recorded labels and agreement per field. It also records the three
 disagreement rates for escape, nature and severity, each with its disagreed

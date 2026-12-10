@@ -1,0 +1,149 @@
+---
+title: Dashboard runs
+description: "Use the runs areas of the Orbit dashboard."
+reader: Orbit dashboard users
+question: "How do I use dashboard runs?"
+---
+
+## Auto-drain
+
+The **Drain** tab in the Tasks dock starts and watches a
+[delivery window](/how-to/continuous-delivery/): a time-bounded run that
+ships approved backlog tasks in parallel.
+
+![The Tasks dock's Drain pane with Drain, Notices, Residents and Log tabs, a load throttle hold, and Start a window length and parallel-task steppers.](../../../../assets/dashboard/dashboard-drain-card.png)
+
+To start a window:
+
+1. Open **Tasks**, then the dock's **Drain** tab. In a narrow window, use the
+   rail's **Drain** item.
+2. Under **Start a window**, check how many tasks are eligible now, then set
+   the controls below.
+3. Click **Start … window** and confirm. Nothing starts before that.
+
+| Control | Effect |
+|---|---|
+| **Window length** | Whole hours from 1 to 24 (`--for`). The default is `1h`. |
+| **Parallel tasks** | The maximum number of tasks at once. Blank uses the drain job's default (5 in the shipped job); the forecast may admit fewer. |
+| **Mark shipped tasks done** | Off (default) leaves shipped tasks in `review`. On moves every task the window ships to `done` (`--complete`). |
+| **Approve qualifying proposals** | Off (default) leaves `proposed` tasks for you. On (`--approve-proposed`) lets each pass approve proposed tasks that have context files and an assessed complexity, or the `no-diff-expected` tag, and a clean task-pilot verification. Tasks tagged `no-drain` or `no-auto-approve` are skipped. |
+| **Auto-fix PR blockers** | Off by default. On (`--auto-fix`) repairs failed required checks and merge conflicts on the window's own pull requests. It does not merge or approve anything. |
+| **Review before landing** | On adds before-landing review to this window only (`--review before-landing`). When workspace policy already sets `review.timing`, the switch is on and locked: a window can add review, never remove it. It is refused when no reviewer crew is configured and for local-only delivery. See [Review layers](/concepts/tasks/#adding-review-to-one-run). |
+| **Stop** | Stops new admissions (`orbit run auto --stop`). Admitted workers keep running; this is not cancellation. |
+
+**Mark shipped tasks done**, **Approve qualifying proposals**, **Auto-fix PR
+blockers**, and **Stop** need an [operator session](/how-to/dashboard/access/#authorization). Without
+one you can still start a window that stops at review. If the response to
+**Start** is lost, check the card and **Jobs › History** before you start
+again; the browser does not retry.
+
+The card shows the live window, including windows started from the CLI:
+
+| On the card | Meaning |
+|---|---|
+| **Draining** | A window is admitting work. The card shows time left and the live pilots, recovery, and reviewers figures. |
+| **Winding down · N workers still running** | Admissions have stopped; admitted workers are finishing. |
+| A queued window | A window started while another runs waits under the live one, showing its wait state, parallel ceiling, completion mode, crews, and window length. **Cancel** removes it only before it starts. |
+| A line under the capacity bar | Why nothing more can start. |
+| Admission forecast | The last pass's forecast CPU and memory peaks against the admit thresholds, such as `85.6% / 98%`, and the tasks it admitted or held. Shadow decisions are marked hypothetical and hold nothing. |
+
+In the task list, the **Backlog** card splits the backlog into **Eligible
+now**, **Waiting on locks**, **Waiting on capacity**, and **Waiting, other**.
+Click one to filter the list.
+
+### On a replica or follower
+
+- On a replica checkout, **Start** pulls work from the owner. The header of a
+  live pull reads **Pull drain**.
+- **Mark shipped tasks done**, **Approve qualifying proposals**, **Auto-fix PR
+  blockers**, and **Review before landing** are disabled on a replica: the
+  owner decides those.
+- When no window is admitting, a replica shows **Send pending results** in
+  place of **Stop**. It delivers pull settlements this replica has recorded
+  but not yet delivered to its owner.
+- When the fleet lists followers, the **Drain target** select lists the workspace
+  on its owner (`(owner)`, the default) and on each follower that holds a replica
+  (`(pull)`), so you choose the host that runs the pull.
+- Stopping a pull drain leaves admitted tasks claimed by their owner. See
+  [Stop, cancel, and settle](/how-to/distributed-drain/#stop-cancel-and-settle).
+
+## Residents
+
+**Residents** is a tab on the Tasks dock (**Tasks dock > Residents**). It sets
+up and steers [resident mandates](/reference/resident-mandates/) and standing
+seats in the selected workspace. `#tasks/residents` (or `#operations/residents`)
+opens Tasks with this tab selected.
+
+Configured [standing seats](/reference/resident-mandates/#standing-seats)
+appear first, showing each seat's status (`filled`, `between shifts`, `paused`,
+`stopped`, or `fill failed`), crew, and live shift (its goal, state, and next
+wake, or why the seat is empty). **Details** opens that shift's dialog, or an
+empty seat's status and **Shift handoffs** list (`#tasks/residents/seat:<name>`).
+Mandates with no configured seat appear below under **No seat**, followed by
+**Ended**.
+
+To start an unseated mandate, click **Start** to open the dialog and fill in
+three steps: what it should do, what it may do (rights need **Your words**;
+with no rights the resident only observes), and when it runs. The flow creates
+the mandate, grants the rights, then turns the cycle routine on. If a later step
+is refused, the message names the step and says what already exists.
+
+The **Cycle routine** row has a **Turn on** / **Turn off** control and must be
+on: without it, no cycle wakes a mandate. Mandates that need you (an open
+request, an invalid mandate, or a stall) sort first. Select a mandate to answer
+its requests and steer it:
+
+- **Pause**, **Takeover**, and **Stop** ask for a reason, as
+  `orbit resident control` does. **Relay** asks for the direction to send, as
+  `orbit resident relay` does. **Wake for status**, **Resume**, and
+  **Release** run at once.
+- **Change authority** adds or removes rights and workspaces, and can shorten
+  the deadline. A widening needs your words in **Quote**.
+
+## Runs and errors
+
+**Jobs › History** lists job runs for the selected workspace. It opens on
+**Running**, the runs pending or running now. Tasks with multiple in-flight runs are
+grouped; a shared run appears in every group for a task that has multiple runs, and
+appears once as a plain row when none of its tasks has a group. A task group's header names
+its task and shows the most severe state among its runs (failed, timeout, interrupted, running,
+then pending). Its expanded child rows always show the job, run ID, age, and duration. A
+child shows its state only when that differs from the header's, and lists only the tasks the
+header does not name, leaving the cell blank when none remain. So a child whose state matches
+the header's, such as a running child of a running group, has a blank State cell. Its Task
+cell is blank only when the run names no task besides the group's task: two running children
+that name only that task show neither cell, while a running child that also names task B keeps
+a link to B. A child of a group of repeated failures of one job keeps its task links, because
+that header names no task. Under **Running**, the panel header counts
+the tasks and runs in flight as `N tasks, M runs in flight` (`nothing in flight` when none is);
+**All** and **Failed** show the number of runs listed instead. Switch to **All**
+or **Failed**, narrow the list with a task ID or job ID, and pick a time window (**Running**
+ignores the window).
+
+Click a run for its steps, events, and child runs. A failed, timed-out, or
+interrupted run opens on the step it stopped at and the error it recorded.
+
+| Action | Available for | Effect |
+|---|---|---|
+| **cancel** | `pending` or `running` | Cancels the run. |
+| **Resume** | `failed`, `interrupted`, or `timeout` | Restarts from the first step that did not succeed. Resuming a run authorized to mark tasks done requires an operator session. |
+| **Replay run** | Any run | Submits a new run of the same job. Requires an operator session. |
+
+A `409` from ship or another start means a conflicting run or workspace
+claim is held: refresh and open the named run instead of retrying. On a
+distributed-drain follower, cancelling a run that works a claimed task fails
+the claim on the owner and blocks the owner's task.
+
+These counts answer different questions:
+
+| Where | Counts |
+|---|---|
+| **Jobs** rail count | Job runs pending or running now, not tasks. It ignores the History window and filters. |
+| **Jobs › History**, **Running** | Runs pending or running now, whatever the window. |
+| **Jobs › History**, **Failed** | Failed, timed-out, and interrupted runs in the selected window. |
+| **Health → Incidents → Events** | Audited calls. It opens on **failure + denied**; choose **all** to list every status. |
+| **Health → Incidents → Errors** | Step and event failures in the selected window. |
+
+From a terminal, the same facts come from `orbit task show <task-id>`,
+`orbit run show <run-id>`, and `orbit audit list`.
+

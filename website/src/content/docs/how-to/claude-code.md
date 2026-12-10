@@ -30,7 +30,7 @@ written.
 Links use `http://localhost:7878` by default. Start the local dashboard with
 `orbit web serve`. If you use a remote dashboard, a different port or a tunnel
 on another port,
-[set the public dashboard address](/how-to/dashboard/#set-the-public-dashboard-address).
+[set the public dashboard address](/how-to/dashboard/access/#set-the-public-dashboard-address).
 Start a new Claude Code session after changing the address or registering a host.
 
 Task links open the task on the host that owns its prefix. A run link opens a

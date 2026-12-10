@@ -456,7 +456,7 @@
   },
   {
     "identifier": "net",
-    "doc": "website/src/content/docs/how-to/dashboard.md",
+    "doc": "website/src/content/docs/how-to/dashboard/access.md",
     "reason": "Names the unrelated tailnet host `ts.net`, not the removed task flow report method."
   },
   {

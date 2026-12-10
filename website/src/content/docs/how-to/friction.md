@@ -12,7 +12,7 @@ cause be found, counted and fixed.
 
 Your agent records friction when it hits it. The commands below do the same
 from a terminal, and the dashboard's
-[Knowledge view](/how-to/dashboard/#knowledge--frictions) shows the same ledger.
+[Knowledge view](/how-to/dashboard/automation/#knowledge--frictions) shows the same ledger.
 
 ## Record it
 
@@ -303,6 +303,6 @@ orbit friction update <friction-id> --rehome-to ""
 
 ## Related
 
-- [Use the dashboard](/how-to/dashboard/#knowledge--frictions): search, triage
+- [Use the dashboard](/how-to/dashboard/automation/#knowledge--frictions): search, triage
   and resolve the same records in the browser.
 - [CLI commands](/reference/cli/): every `orbit friction` verb.

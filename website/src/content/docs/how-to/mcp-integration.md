@@ -328,7 +328,7 @@ Command execution and job submission need an operator session, such as
 | `orbit.pipeline.invoke`, `orbit.pipeline.cancel` | [Activities and jobs](/concepts/activities-jobs/), [Write an activity](/how-to/write-activity/), and [Activity and Job YAML](/reference/activity-job-yaml/) |
 | `orbit.routine.control`, `orbit.auto_task` | [Routines and auto-tasks](/concepts/scheduling/) and [Schedule recurring work](/how-to/recurring-work/) |
 | `orbit.decision`, `orbit.decision.digest`, `orbit.decision.submit` | [Decision channels](/how-to/decision-channels/). Agents cannot answer requests. |
-| `orbit.codebase` | [Use the dashboard](/how-to/dashboard/) |
+| `orbit.codebase` | [Use the dashboard](/how-to/dashboard/analytics/#codebase) |
 | `orbit.ui` | [Open the MCP Apps control center](/how-to/mcp-apps/) |
 | Plugin tools marked `agent_callable`, once the plugin is granted `agent_tools` | [Install and grant plugins](/how-to/plugins/) |
 
