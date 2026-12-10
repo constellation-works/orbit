@@ -2936,7 +2936,7 @@
       },
       {
         "name": "complexity",
-        "description": "Complexity.",
+        "description": "Required for ordinary creation (without request_id): low, medium, hard, xhard.",
         "param_type": "string",
         "required": false,
         "enum": [

@@ -477,7 +477,7 @@
             "hard",
             "xhard"
           ],
-          "description": "Complexity."
+          "description": "Required for ordinary creation (without request_id): low, medium, hard, xhard."
         },
         "type": {
           "type": "string",
