@@ -1,6 +1,7 @@
 //! Reconciling a recorded merge intent against what the provider or target ref shows.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::POST_HANDOFF_EVIDENCE_FIELD;
 use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -9,11 +10,12 @@ use super::observe::{adopt_base_update, observe_candidate, pin_for, resolve_land
 use super::record::{complete, describe, record, stop, stop_pr};
 use super::run::LandingPass;
 use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
 use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state, diagnostics};
+use crate::executor::automation::vcs::unmet_criteria::landed_pull_request_evidence;
 
 /// The owner's view of the landing branch, refreshed once per attempt.
 ///
@@ -83,7 +85,7 @@ impl LandingView {
 /// different identity resolves the external uncertainty before recording Stop;
 /// resolving an intent is not proof that the authorized candidate landed.
 pub(super) fn reconcile_intent<
-    H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
 >(
     host: &H,
     context: &LandingPass,
@@ -108,10 +110,20 @@ pub(super) fn reconcile_intent<
                     let mut pin = pin_for(candidate);
                     adopt_base_update(&host.process_env(), &mut pin, context, &status);
                     let evidence = match pin.ensure_delivered(&status, &number.to_string()) {
+                        // The owner records a partial owed to this evidence met
+                        // when the completion write lands, as the ordinary
+                        // route does. Required checks are read fresh and count
+                        // only when they passed on the landed head.
                         Ok(delivered) => json!({
                             "reconciled": "pull_request_merged",
                             "pull_request": number,
                             "delivery": delivered.as_json(),
+                            (POST_HANDOFF_EVIDENCE_FIELD): landed_pull_request_evidence(
+                                host,
+                                &context.workspace_path,
+                                &delivered,
+                                std::slice::from_ref(&context.task_id),
+                            ),
                         }),
                         Err(error) => {
                             let evidence = json!({

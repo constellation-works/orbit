@@ -32,8 +32,8 @@ use orbit_types::workflow::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT,
     CiBaseSuspectReclassification, CiFailureClass, CiInfrastructureRetryPolicy, CiRerunAdmission,
     CiRerunPlan, DeliveryRefusal, HeldFailure, JobRunState, PR_BASE_UPDATE_RESERVED_EVENT,
-    PrBaseUpdateAdmission, PrBaseUpdateReservation, ci_failure_ledger, decide_ci_rerun_with_policy,
-    decide_pr_base_update,
+    PrBaseUpdateAdmission, PrBaseUpdateReservation, UNMET_CRITERIA_REPORTED_EVENT,
+    ci_failure_ledger, decide_ci_rerun_with_policy, decide_pr_base_update,
 };
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -3466,6 +3466,7 @@ scenario_family! {
         owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evidence,
         externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref,
         handoff_merge_in_progress_contracts,
+        recovered_merge_intent_carries_post_handoff_evidence,
 }
 
 #[cfg(unix)]
@@ -3712,6 +3713,102 @@ fn externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref() {
         ev["external_merge"], true,
         "completion records external merge"
     );
+}
+
+/// A current unmet-criteria report with one partial criterion owed to each kind.
+fn owed_report(kinds: &[&str]) -> TaskHistoryEntry {
+    let criteria: Vec<Value> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| {
+            json!({"criterion": i + 1, "status": "partial", "reason": "owed", "owed_to": kind})
+        })
+        .collect();
+    let report = json!({"run_id": "run-1", "criteria": criteria});
+    history_row(
+        "system",
+        UNMET_CRITERIA_REPORTED_EVENT,
+        Some(report.to_string()),
+    )
+}
+
+/// Recovering a merge intent whose pull request merged carries the post-handoff
+/// evidence the ordinary route does, so a partial owed to the merge or to the
+/// required checks is met only by what the recovery observed.
+fn recovered_merge_intent_carries_post_handoff_evidence() {
+    // (label, required-checks answer, whether the checks partial is met)
+    type ChecksAnswer = fn(&str) -> Value;
+    let rows: [(&str, ChecksAnswer, bool); 4] = [
+        (
+            "passed",
+            |head| pending_policy(head, "COMPLETED", true),
+            true,
+        ),
+        (
+            "pending",
+            |head| pending_policy(head, "IN_PROGRESS", true),
+            false,
+        ),
+        (
+            "other head",
+            |_| {
+                pending_policy(
+                    "0000000000000000000000000000000000000000",
+                    "COMPLETED",
+                    true,
+                )
+            },
+            false,
+        ),
+        ("unreadable", |_| json!("auth"), false),
+    ];
+    for (label, policy, checks_met) in rows {
+        let (_sb, mut forge, head, _) = forge_fixture(false, false);
+        forge.context.unresolved_merge_intent = Some("handoff-1:42".into());
+        forge.push_history(owed_report(&["merged", "required_checks"]));
+        let policy = policy(&head);
+        forge.with_state(|s| {
+            s.merged = true;
+            s.policies = vec![policy].into();
+        });
+        assert_landed(land_now(&forge), label);
+        forge.assert_none(&["pr.merge"], label);
+        let updates = forge.updates.lock().unwrap().clone();
+        assert!(
+            matches!(updates[0].step, ResolveIntent { merged: true, .. }),
+            "{label}: the recovered intent resolves merged first"
+        );
+        let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+        let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
+        let kinds: Vec<&str> = evidence["post_handoff_evidence"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{label}: no post-handoff evidence: {evidence}"))
+            .iter()
+            .map(|seen| seen["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            if checks_met {
+                vec!["merged", "required_checks"]
+            } else {
+                vec!["merged"]
+            },
+            "{label}"
+        );
+        forge.assert_sent("pr.required_checks", 1, label);
+    }
+
+    // Nothing owed to the checks: they are not read at all.
+    let (_sb, mut forge, _, _) = forge_fixture(false, false);
+    forge.context.unresolved_merge_intent = Some("handoff-1:42".into());
+    forge.push_history(owed_report(&["merged"]));
+    forge.with_state(|s| s.merged = true);
+    assert_landed(land_now(&forge), "merge-only partial");
+    forge.assert_none(&["pr.merge", "pr.required_checks"], "merge-only partial");
+    let updates = forge.updates.lock().unwrap().clone();
+    let complete = updates.iter().find(|u| u.step == Complete).unwrap();
+    let evidence: Value = serde_json::from_str(&complete.evidence).unwrap();
+    assert_eq!(evidence["post_handoff_evidence"][0]["kind"], "merged");
 }
 
 fn handoff_merge_in_progress_contracts() {
