@@ -520,6 +520,18 @@ fn completed_delivery(
     usd: Option<f64>,
     hours: u64,
 ) -> String {
+    completed_delivery_with_tokens(fixture, at, complexity, model, usd, hours, 100)
+}
+
+fn completed_delivery_with_tokens(
+    fixture: &Fixture,
+    at: DateTime<Utc>,
+    complexity: TaskComplexity,
+    model: &str,
+    usd: Option<f64>,
+    hours: u64,
+    tokens: u64,
+) -> String {
     let id = dated_done_task(fixture, at, complexity, &[], &[]);
     fixture
         .runtime
@@ -535,7 +547,7 @@ fn completed_delivery(
             trace: InvocationTrace {
                 duration_ms: hours * 3_600_000,
                 usage: TokenUsage {
-                    input: 100,
+                    input: tokens,
                     ..Default::default()
                 },
                 provider_cost_usd: usd,
@@ -1560,13 +1572,25 @@ pub(super) fn completed_work(
     complexity: TaskComplexity,
     hours: u64,
 ) -> String {
-    completed_delivery(
+    completed_work_tokens(fixture, at, complexity, hours, 100)
+}
+
+/// A completed delivery of `hours` and `tokens` input tokens.
+pub(super) fn completed_work_tokens(
+    fixture: &Fixture,
+    at: DateTime<Utc>,
+    complexity: TaskComplexity,
+    hours: u64,
+    tokens: u64,
+) -> String {
+    completed_delivery_with_tokens(
         fixture,
         at,
         complexity,
         "gpt-6.1-sol",
         Some(hours as f64),
         hours,
+        tokens,
     )
 }
 

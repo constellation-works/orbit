@@ -2,7 +2,7 @@
 title: Backlog Forecast — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-12-04
+updated_date: 2026-12-10
 last_validated: 2026-11-25
 status: Accepted
 feature: backlog-forecast
@@ -180,7 +180,10 @@ version **17** [ORB-20729], reads one documented forecast per task with
 a held-out p90 check as model version **18** [ORB-21949], and shifts by
 the fitted p50 adjustment only, with a held-out p50 check, as model
 version **20** [ORB-25278]. Model **22** can widen the range from each
-task's own p50 to its p90. The simulation still resamples delivery
+task's own p50 to its p90. Model **26** [ORB-35104] revises the held-out
+p50 gate so a correction that removes signed bias and improves p50
+coverage is not withheld for a small skewness-induced rise in median
+absolute error. The simulation still resamples delivery
 history. Before a script is scheduled, the map learned from scored
 per-task residuals is applied once per metric to the script's
 uncorrected full-script total, and its steps are scaled so their
@@ -242,16 +245,26 @@ because the schedule charges the corrected attempts.
   a corrected hit when it is at or under that base p90 mapped by the
   refitted terms. The same held-out task is also scored at the p50: its
   base and corrected `ln(actual / p50)` errors are collected over the
-  cohort. These are unweighted task counts and unweighted error medians.
+  cohort, giving unweighted hit shares, unweighted signed and absolute
+  error medians, and unweighted mean p50 pinball loss
+  `0.5 * |ln(actual / p50)|`.
   When the corrected p90 coverage is below both the base coverage and the
   **90%** target, the cohort is not applied (`withheld: "p90_holdout"`)
-  and its draws stay uncorrected. When the held-out corrected p50 error
-  is worse than the base's — either `|median ln(actual / corrected p50)|`
-  exceeds the base's, or the median `|ln(actual / corrected p50)|` does —
-  the cohort is likewise not applied (`withheld: "p50_holdout"`). The p90
-  check is reported first when both fail. A correction that narrows an
-  over-wide base toward 90% still applies; its `holdout` shows the lower
-  coverage and the p50 figures.
+  and its draws stay uncorrected. Otherwise, the p50 check withholds the
+  cohort (`withheld: "p50_holdout"`) when:
+  - `|median ln(actual / corrected p50)|` exceeds the base's (signed bias
+    worsens), or
+  - `median |ln(actual / corrected p50)|` exceeds the base's, **unless**
+    both signed bias (`|median ln(actual / p50)|`) and held-out p50
+    coverage (`|under_p50 - 0.5|`) strictly improve **and** either the
+    median absolute error rise is at most **0.06**
+    (`p50_abs_error_tolerance`) or mean p50 pinball loss does not worsen.
+  This keeps cohorts whose correction degrades held-out error without
+  improving calibration withheld while allowing bias- and
+  coverage-improving shifts on skewed cohorts where median absolute error
+  rises slightly. The p90 check is reported first when both fail. A
+  correction that narrows an over-wide base toward 90% still applies; its
+  `holdout` shows the lower coverage and the p50 figures.
 - **No leakage.** A task trains a forecast only when it is done, its
   complexity still matches the stored bucket, and its durable done time is
   strictly after that forecast's `forecast_at`, within 90 days, and not
@@ -283,16 +296,17 @@ because the schedule charges the corrected attempts.
   their scores and do not train the current model.
 - **Payload.** `inputs.correction` reports `half_life_days`, `window_days`,
   `min_n`, `max_abs_log_adjust`, `population`
-  (`first_not_started_forecast_per_task`), `p90_holdout_target` and one
+  (`first_not_started_forecast_per_task`), `p90_holdout_target`,
+  `p50_abs_error_tolerance` and one
   cohort per complexity and metric (`n`, `weight`, `applied`, `withheld`
   (`null`, `below_min_n`, `p90_holdout` or `p50_holdout`), `holdout`
   (`method: "leave_one_out"`, `n`, `base_under_p90`,
   `corrected_under_p90`, `base_under_p50`, `corrected_under_p50`,
   `base_median_log_p50_error`, `corrected_median_log_p50_error`,
-  `base_median_abs_log_p50_error` and
-  `corrected_median_abs_log_p50_error` (each also under its
-  `*_p50_median_*` alias), or `null` below the minimum), and the terms
-  when `n > 0`). `n` counts distinct tasks. `timing.correction_ms` is
+  `base_median_abs_log_p50_error`, `corrected_median_abs_log_p50_error`
+  (each also under its `*_p50_median_*` alias), `base_p50_pinball_loss`
+  and `corrected_p50_pinball_loss`, or `null` below the minimum), and the
+  terms when `n > 0`). `n` counts distinct tasks. `timing.correction_ms` is
   how long that pass took.
   `assumptions.residual_correction` retains the
   `per_metric_complexity_log_affine` identifier for this correction family.
@@ -555,7 +569,7 @@ Retain `backlog_forecasts` (introduced by store migration v62) behind `BacklogFo
 
 Persist the additive response inputs and per-task predictions: snapshot status/dependencies/footprint hash, phase/review basis, start distributions, completion probabilities, riskiness estimator version and expected synthetic work. Store the factor manifest alongside numeric `model_version`; old rows lacking these fields remain readable under their original measure. Do not rewrite old predictions with today's risk, policy or task metadata.
 
-**Bump once per landed forecast factor**, in integration order: (1) dependencies/locks/footprint/reservations/dispatch, (2) review-mode cells, (3) outcome/return phases, (4) resource fit, (5) regression rework. The standalone task-riskiness feature versions its estimator independently; when consumed or recalibrated in forecasts it also bumps `model_version`. Record each factor's own revision in `inputs.admission_factors` so reordered implementations remain identifiable. Further changes to sampling, fallback, timing, risk priors or quantile/scoring meaning require another bump, including bug fixes that alter predictions. Model 15 is that bump for the residual correction. Model 16 [ORB-20728] recounts it by distinct task, one residual from the latest eligible forecast, so repeated snapshots cannot satisfy the minimum. Model 17 [ORB-20729] applies it to the full-script total and distributes it over the steps. Model 18 [ORB-21949] fits it on the first not-started forecast per task and withholds a cohort that lowers held-out p90 coverage. Model 20 [ORB-25278] shifts by the fitted p50 adjustment only and withholds a cohort whose held-out p50 error worsens. Model 21 [ORB-25806] is regression rework factor revision 3: in-origin defect records and bounded fix-history gaps (see the Support policy under [Shipped so far](#shipped-so-far)); as a bump it starts the residual correction uncorrected. Model 22 fits the upper-tail adjustment at a finite-sample rank and applies it using each task's own draw quantiles. Model 23 [ORB-26752] makes the weighted quantile accept a cumulative weight within a relative tolerance of its target, so equal residuals at the finite-sample rank select that rank rather than the next. Model 24 [ORB-28343] falls back along the return-basis chain when a blocked task's count-selected return pool has an unsupported tail at its elapsed age, and marks a blocked task whose tail remains unsupported across every basis as `unforecastable: "return_tail_unsupported"` with `schedulable_subset`. Model 25 [ORB-31383] loads current-model first-not-started forecasts across the 90-day observation window (up to 240 rows before the newest 60) instead of truncating scoring and correction memory to the newest 60 hourly snapshots. None adds an admission factor. Display-only changes do not. Never reuse a version for different enabled factors. Sequential hourly snapshots allow factor effects to be compared with support/changed-workload caveats, not claimed as causal ablations.
+**Bump once per landed forecast factor**, in integration order: (1) dependencies/locks/footprint/reservations/dispatch, (2) review-mode cells, (3) outcome/return phases, (4) resource fit, (5) regression rework. The standalone task-riskiness feature versions its estimator independently; when consumed or recalibrated in forecasts it also bumps `model_version`. Record each factor's own revision in `inputs.admission_factors` so reordered implementations remain identifiable. Further changes to sampling, fallback, timing, risk priors or quantile/scoring meaning require another bump, including bug fixes that alter predictions. Model 15 is that bump for the residual correction. Model 16 [ORB-20728] recounts it by distinct task, one residual from the latest eligible forecast, so repeated snapshots cannot satisfy the minimum. Model 17 [ORB-20729] applies it to the full-script total and distributes it over the steps. Model 18 [ORB-21949] fits it on the first not-started forecast per task and withholds a cohort that lowers held-out p90 coverage. Model 20 [ORB-25278] shifts by the fitted p50 adjustment only and withholds a cohort whose held-out p50 error worsens. Model 21 [ORB-25806] is regression rework factor revision 3: in-origin defect records and bounded fix-history gaps (see the Support policy under [Shipped so far](#shipped-so-far)); as a bump it starts the residual correction uncorrected. Model 22 fits the upper-tail adjustment at a finite-sample rank and applies it using each task's own draw quantiles. Model 23 [ORB-26752] makes the weighted quantile accept a cumulative weight within a relative tolerance of its target, so equal residuals at the finite-sample rank select that rank rather than the next. Model 24 [ORB-28343] falls back along the return-basis chain when a blocked task's count-selected return pool has an unsupported tail at its elapsed age, and marks a blocked task whose tail remains unsupported across every basis as `unforecastable: "return_tail_unsupported"` with `schedulable_subset`. Model 25 [ORB-31383] loads current-model first-not-started forecasts across the 90-day observation window (up to 240 rows before the newest 60) instead of truncating scoring and correction memory to the newest 60 hourly snapshots. Model 26 [ORB-35104] revises the held-out p50 gate so a cohort whose correction strictly improves both signed median log bias and p50 coverage is applied when median absolute log error rises by at most `p50_abs_error_tolerance` (0.06) or mean p50 pinball loss does not worsen, while continuing to withhold cohorts that degrade error without improving calibration. None adds an admission factor. Display-only changes do not. Never reuse a version for different enabled factors. Sequential hourly snapshots allow factor effects to be compared with support/changed-workload caveats, not claimed as causal ablations.
 
 Keep the newest-60-snapshot read (`SCORED_FORECASTS`) for v1 scoring and recent v2 provisional diagnostics. For current-model task-level calibration and the residual correction across the 90-day window (beyond the ~60 hours that 60 hourly snapshots span), also load up to 240 (`SCORED_WINDOW_FORECASTS`) current-model rows inside `(now - 90 days, oldest_recent)` that hold each `(task_id, complexity)` pair's earliest not-started forecast (`in_progress` not `true`), ordered newest first with `result_json.snapshot` stripped. Its effective memory is therefore the 90-day window up to 240 distinct pre-recent first-not-started snapshots (and the newest 240 beyond that). For v2 horizon metrics also read up to the newest 60 mature snapshots per model version, with `forecast_at` at least 90 days old; otherwise hourly snapshots would age out of a 60-row window before they were ever scoreable. Cache these bounded maturity reads and report their window/counts. Partition calibration by model version/factor manifest and execution-host/mode. Keep v1 scoring unchanged: invocation-union hours and its original exclusions. For v2:
 
@@ -639,6 +653,7 @@ The implementation tasks below implement this scope. Scheduling tasks sharing th
 | [ORB-26752] | Shipped: the weighted quantile's cumulative-weight tolerance is relative to the total, so equal residuals at the finite-sample upper rank select that rank, not the next (model 23). |
 | [ORB-28343] | Shipped: blocked tasks whose selected return pool has an unsupported tail at their elapsed age fall back along the return-basis chain; if no pool supports that age, the task is `unforecastable: "return_tail_unsupported"` with `schedulable_subset`, and the dashboard names the unsupported return tail instead of horizon censoring (model 24). |
 | [ORB-31383] | Shipped: scoring and the residual correction load up to 240 additional current-model rows inside the 90-day window holding each task's earliest not-started forecast before the newest 60 rows (model 25). |
+| [ORB-35104] | Shipped: revised held-out p50 gate applies bias- and coverage-improving corrections within `p50_abs_error_tolerance` (0.06) or with non-worsening p50 pinball loss, reports pinball loss in `inputs.correction.cohorts[].holdout`, and keeps degrading cohorts withheld (model 26). |
 
 ## Task References
 
@@ -669,5 +684,6 @@ The implementation tasks below implement this scope. Scheduling tasks sharing th
 - [ORB-25886] — aligns the response contract's regression qualifiers with the model 21 bounded-gap rule.
 - [ORB-28343] — falls back along the return-basis chain for a blocked task's unsupported return tail, marks un-rescuable tails `return_tail_unsupported` with `schedulable_subset`, and names unsupported return tails instead of horizon censoring in the dashboard (model 24).
 - [ORB-31383] — loads current-model first-not-started rows across the 90-day observation window (up to 240 rows before the newest 60) so scoring and the residual correction keep the documented 90-day memory (model 25).
+- [ORB-35104] — revises the held-out p50 gate so bias- and coverage-improving corrections with bounded median absolute error rise or non-worsening p50 pinball loss apply instead of being withheld on zero-tolerance skewness noise (model 26).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
