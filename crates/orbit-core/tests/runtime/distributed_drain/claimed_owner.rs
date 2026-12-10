@@ -53,7 +53,12 @@ pub(crate) fn terminal_claimed_mutations_are_fenced() {
         )
     };
     add().expect("live claimed add succeeds");
-    put("evidence/live.txt").expect("live claimed artifact succeeds");
+    put("evidence/other.txt").expect("unrelated artifact succeeds");
+    let expected = json!([{"path": "evidence/live.txt", "size": 8, "media_type": "text/plain"}]);
+    for _ in 0..2 {
+        let receipt = put("evidence//live.txt").expect("live claimed artifact succeeds");
+        assert_eq!(receipt["stored_artifacts"], expected, "{receipt}");
+    }
     assert!(
         leaf.pair
             .follower_jobs

@@ -213,7 +213,14 @@ pub(crate) fn execute(
         }
         WorkerRoute::FrictionAdd => worker_friction_add(runtime, session, binding, input),
         WorkerRoute::TaskAdd => worker_task_add(runtime.stored(), session, binding, input),
-        WorkerRoute::TaskWrite => worker_update(runtime, session, binding, input).map(Some),
+        WorkerRoute::TaskWrite => worker_update(
+            runtime,
+            session,
+            binding,
+            input,
+            matches!(action, OrbitBuiltinAction::Task(TaskVerb::ArtifactPut)),
+        )
+        .map(Some),
         WorkerRoute::Refuse => Err(OrbitError::PolicyDenied(
             "claimed worker operation requires its lifecycle boundary".into(),
         )),
@@ -476,6 +483,7 @@ fn worker_update(
     session: &ToolSessionContext,
     binding: &WorkerInvocation,
     input: &Value,
+    artifact_put: bool,
 ) -> Result<Value, OrbitError> {
     binding.validate_arguments(input)?;
     // Artifact attachments can reach the mutation receipt path, which
@@ -547,6 +555,24 @@ fn worker_update(
             crate::app::task::admit_agent_artifact(artifact)?;
         }
     }
+    // The claim receipt can replay after another write to the same path.
+    // Keep the metadata of this mutation rather than the current manifest.
+    let stored_artifacts = if artifact_put {
+        Some(
+            artifacts
+                .iter()
+                .map(|artifact| {
+                    Ok(serde_json::json!({
+                        "path": orbit_types::task::canonical_artifact_path(&artifact.path)?,
+                        "size": artifact.content.len(),
+                        "media_type": artifact.media_type,
+                    }))
+                })
+                .collect::<Result<Vec<_>, OrbitError>>()?,
+        )
+    } else {
+        None
+    };
     let mutation = ClaimMutation::Update(ClaimWorkerUpdate {
         plan: orbit_common::protocol::tool_input::optional_raw_string(input, "plan")?,
         context_files: orbit_common::protocol::tool_input::optional_csv_or_string_list_alias(
@@ -566,7 +592,11 @@ fn worker_update(
         },
         ..Default::default()
     });
-    apply(runtime, session, mutation, Vec::new())
+    let mut response = apply(runtime, session, mutation, Vec::new())?;
+    if let (Some(artifacts), Some(object)) = (stored_artifacts, response.as_object_mut()) {
+        object.insert("stored_artifacts".into(), Value::Array(artifacts));
+    }
+    Ok(response)
 }
 
 fn optional_field<T: serde::de::DeserializeOwned>(
