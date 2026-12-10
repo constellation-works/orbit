@@ -457,3 +457,47 @@ fn open_notices_follow_the_shared_list_order() {
         );
     });
 }
+
+/// The post reply's `narrowed` flag is the dashboard's authoritative signal
+/// that a post turned a global notice into a workspace one; a workspace-only
+/// update, a global update and a fresh notice all report it false.
+#[test]
+fn post_notice_reply_flags_only_a_global_notice_narrowed_to_workspace() {
+    isolated(
+        "notices::post_notice_reply_flags_only_a_global_notice_narrowed_to_workspace",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            let post = |scope: &str, body: &str| {
+                json_ok(server.send(
+                    "POST",
+                    "/api/notices",
+                    json!({
+                        "kind": "warn",
+                        "title": "Shared warning",
+                        "dedupe_key": "narrowing",
+                        "scope": scope,
+                        "body": body,
+                    }),
+                ))
+            };
+            let created = post("workspace", "first");
+            assert_eq!(created["outcome"], "created");
+            assert_eq!(created["narrowed"], false, "{created}");
+
+            let edited = post("workspace", "second");
+            assert_eq!(edited["outcome"], "updated");
+            assert_eq!(edited["notice"]["scope"], "workspace");
+            assert_eq!(edited["narrowed"], false, "{edited}");
+
+            let widened = post("global", "third");
+            assert_eq!(widened["notice"]["scope"], "global");
+            assert_eq!(widened["narrowed"], false, "{widened}");
+
+            let narrowed = post("workspace", "fourth");
+            assert_eq!(narrowed["outcome"], "updated");
+            assert_eq!(narrowed["notice"]["scope"], "workspace");
+            assert_eq!(narrowed["narrowed"], true, "{narrowed}");
+        },
+    );
+}
