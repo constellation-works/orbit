@@ -932,7 +932,7 @@ function reasonNodes(text) {
 // One reason stated once, with the tasks it holds out listed by ID and title.
 function scopeGroup(group) {
   const items = group.tasks.map((task) => {
-    const link = el("a", { class: "fc-scope-id mono", text: task.id, title: task.title });
+    const link = el("a", { class: "fc-scope-id mono", text: task.id, "aria-label": `${task.id}: ${task.title}` });
     bindTaskLink(link, task.id);
     return el("li", {}, [link, el("span", { class: "fc-scope-title", text: task.title })]);
   });
