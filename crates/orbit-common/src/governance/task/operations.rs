@@ -325,7 +325,7 @@ const LIST: TaskOperation = TaskOperation {
         mcp_only(
             "fields",
             ParamType::StringList,
-            "Name fields, or fetch one task with `orbit.task.show`; compact rows match `orbit tool run orbit.task.list`.",
+            "Name fields, or fetch one task with `orbit.task.show`.",
         ),
         mcp_only(
             "view",

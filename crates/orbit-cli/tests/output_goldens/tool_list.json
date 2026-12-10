@@ -3310,7 +3310,7 @@
       },
       {
         "name": "fields",
-        "description": "Name fields, or fetch one task with `orbit.task.show`; compact rows match `orbit tool run orbit.task.list`.",
+        "description": "Name fields, or fetch one task with `orbit.task.show`.",
         "param_type": "string_list",
         "required": false
       },

@@ -784,7 +784,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Name fields, or fetch one task with `orbit_task_show`; compact rows match `orbit tool run orbit.task.list`."
+          "description": "Name fields, or fetch one task with `orbit_task_show`."
         },
         "view": {
           "type": "string",
