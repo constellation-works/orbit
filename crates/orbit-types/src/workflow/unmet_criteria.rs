@@ -286,6 +286,20 @@ impl UnmetCriteriaReport {
         Ok((held && !report.criteria.is_empty()).then_some(report))
     }
 
+    /// Whether an automation-written [`UNMET_CRITERIA_HELD_EVENT`] follows the
+    /// newest automation-written [`UNMET_CRITERIA_REPORTED_EVENT`] in `history`,
+    /// including when that report is unreadable.
+    pub fn has_completion_hold(history: &[TaskHistoryEntry]) -> bool {
+        let Some(reported) = history.iter().rposition(|entry| {
+            entry.event == UNMET_CRITERIA_REPORTED_EVENT && is_automation_actor(&entry.by)
+        }) else {
+            return false;
+        };
+        history[reported..]
+            .iter()
+            .any(|entry| entry.event == UNMET_CRITERIA_HELD_EVENT && is_automation_actor(&entry.by))
+    }
+
     /// Why a completion-authorized run must keep the task in `review`, or
     /// `None` when its current report names no criterion. An unreadable
     /// report holds too. No post-handoff evidence is observed here; see
