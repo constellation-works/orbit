@@ -461,6 +461,10 @@ fn routed_task_show_prints_the_same_blocked_guidance() {
             "run_id": run_id,
             "resume_command": null,
             "requeue_command": format!("orbit task update {id} --status backlog"),
+            "requeue": {
+                "tool": "orbit.task.update",
+                "input": {"id": id, "status": "backlog"},
+            },
         })
     );
     assert_eq!(shown["final_recovery"]["decision"], "escalate");

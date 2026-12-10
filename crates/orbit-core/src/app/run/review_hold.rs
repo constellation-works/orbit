@@ -85,16 +85,34 @@ impl ReviewHold {
     }
 
     /// The MCP tool that performs the next step, when one does. A completion
-    /// hold's approval has no MCP tool. A resumable completion hold uses
-    /// the resume tool. Other delivery holds show their runs.
+    /// hold completes the task in review through `orbit.task.update`. A
+    /// resumable delivery hold uses the resume tool. Other delivery holds show
+    /// their runs.
     #[must_use]
     pub fn next_tool(&self) -> Option<&'static str> {
         match self.kind {
-            ReviewHoldKind::CompletionHold => None,
+            ReviewHoldKind::CompletionHold => Some("orbit.task.update"),
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 Some("orbit.workflow.run.resume")
             }
             ReviewHoldKind::DeliveryHold => Some("orbit.workflow.run.show"),
+        }
+    }
+
+    /// Input for [`Self::next_tool`], using the operation's canonical field
+    /// names before family wrapping.
+    #[must_use]
+    pub fn next_input(&self, workspace_id: &str, task_id: &str) -> Option<serde_json::Value> {
+        match self.kind {
+            ReviewHoldKind::CompletionHold => Some(serde_json::json!({
+                "id": task_id,
+                "workspace": workspace_id,
+                "status": "done",
+            })),
+            ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
+                "id": self.run_id,
+                "workspace": workspace_id,
+            })),
         }
     }
 

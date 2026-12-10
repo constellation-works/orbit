@@ -479,8 +479,12 @@ impl RuntimeAttention<'_> {
                 } else {
                     next.also.push(AttentionNext {
                         summary: "Cancel the run after inspection".into(),
-                        tool: None,
-                        input: None,
+                        tool: Some("orbit.pipeline.cancel".into()),
+                        input: Some(json!({
+                            "run_id": run.run_id,
+                            "confirm": true,
+                            "workspace": self.workspace.id,
+                        })),
                         command: format!(
                             "orbit --workspace '{}' run cancel {}",
                             self.workspace.id, run.run_id

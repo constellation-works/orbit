@@ -429,8 +429,12 @@ pub(super) fn derive_subject_kind(
                 let next = if waiting_on == "approval" {
                     AttentionNext {
                         summary: "Approve the settled review".into(),
-                        tool: None,
-                        input: None,
+                        tool: Some("orbit.task.update".into()),
+                        input: Some(json!({
+                            "id": task.id,
+                            "workspace": subject.workspace.id,
+                            "status": "done",
+                        })),
                         command: format!(
                             "orbit --workspace '{}' task update {} --approve",
                             subject.workspace.id, task.id

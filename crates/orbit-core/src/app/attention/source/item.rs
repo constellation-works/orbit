@@ -148,9 +148,7 @@ pub(super) fn review_hold_attention_item(
     let mut hold_next = AttentionNext {
         summary: hold.next_summary.clone(),
         tool: hold.next_tool().map(str::to_owned),
-        input: hold
-            .next_tool()
-            .map(|_| json!({"id": hold.run_id, "workspace": subject.workspace.id})),
+        input: hold.next_input(&subject.workspace.id, &subject.task.id),
         command: hold.next_command(&subject.workspace.id, &subject.task.id),
         needs: vec![],
         also: vec![subject.show_next()],

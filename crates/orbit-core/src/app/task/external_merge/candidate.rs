@@ -912,7 +912,8 @@ pub(super) fn settlement_hold(
             needs_plan: task::ensure_task_has_execution_plan(&task.id, &task.plan).is_err(),
             has_published_pr: task::run_published_through_pipeline(rt, &task).unwrap_or(false)
                 || task::handoff_receipt(rt, &task).ok().flatten().is_some(),
-            local_backlog_refusal: task::requeue::backlog_return_refused_locally(rt, &task),
+            local_backlog_refusal: task::requeue::backlog_return_refused_locally(rt, &task)
+                .map(|override_kind| override_kind.command(&task.id)),
         });
     let history = match task::get_task_history(rt.stored(), task_id) {
         Ok(history) => history,

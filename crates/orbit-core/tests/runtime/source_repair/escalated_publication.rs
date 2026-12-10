@@ -531,6 +531,26 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
             f.task
         )
     );
+    assert_eq!(next.requeue.tool, "orbit.task.recover");
+    assert_eq!(
+        next.requeue.input,
+        serde_json::json!({
+            "action": "requeue",
+            "id": f.task,
+            "discard_candidate": true,
+        })
+    );
+    assert_eq!(next.requeue.needs, vec!["reason".to_string()]);
+    let mut discard_input = next.requeue.input.clone();
+    discard_input["reason"] = serde_json::json!("discard stale candidate");
+    let registry = f.runtime.tool_registry();
+    let (op, call) = registry
+        .resolve_tool_call(&next.requeue.tool, discard_input)
+        .unwrap();
+    assert_eq!(
+        registry.check_input(&op, &call).unwrap(),
+        Vec::<String>::new()
+    );
 }
 
 /// While a run is still live, `blocked_next_step` never points at a failing
@@ -547,9 +567,24 @@ fn live_run_refusal_and_next_step_name_cancel() {
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
     assert_eq!(next.resume_command, None);
+    assert_eq!(next.resume, None);
     assert_eq!(
         next.requeue_command,
         format!("orbit run cancel {} --confirm", f.source.run_id)
+    );
+    assert_eq!(next.requeue.tool, "orbit.pipeline.cancel");
+    assert_eq!(
+        next.requeue.input,
+        serde_json::json!({"run_id": f.source.run_id, "confirm": true})
+    );
+    assert!(next.requeue.needs.is_empty());
+    let registry = f.runtime.tool_registry();
+    let (op, call) = registry
+        .resolve_tool_call(&next.requeue.tool, next.requeue.input.clone())
+        .unwrap();
+    assert_eq!(
+        registry.check_input(&op, &call).unwrap(),
+        Vec::<String>::new()
     );
 }
 

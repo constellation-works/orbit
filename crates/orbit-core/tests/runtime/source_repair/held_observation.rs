@@ -172,6 +172,21 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
         next.resume_command.as_deref(),
         Some(format!("orbit job resume {run}").as_str())
     );
+    let resume = next.resume.as_ref().expect("resume tool call");
+    assert_eq!(resume.tool, "orbit.run");
+    assert_eq!(
+        resume.input,
+        serde_json::json!({"action": "resume", "id": run})
+    );
+    assert!(resume.needs.is_empty());
+    let registry = f.runtime.tool_registry();
+    let (op, call) = registry
+        .resolve_tool_call(&resume.tool, resume.input.clone())
+        .unwrap();
+    assert_eq!(
+        registry.check_input(&op, &call).unwrap(),
+        Vec::<String>::new()
+    );
 
     // The answer as attempted: an automation caller is refused, and the
     // human's answer keeps the task blocked with its candidate and hold.

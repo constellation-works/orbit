@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-11-28
+last_validated: 2026-12-10
 title: Spec — Attention item
 owner: claude
 status: Draft
 feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, human-decision-channel, distributed-drain]
-related_artifacts: [ORB-21164, ORB-29657]
-last_updated: 2026-12-09
+related_artifacts: [ORB-21164, ORB-29657, ORB-34935]
+last_updated: 2026-12-10
 ---
 
 # Spec: Attention item
@@ -205,8 +205,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 
 - `summary` is a short imperative ("After editing the description, acceptance criteria or context_files, run `task repilot`; automatic re-pilot depends on the routine. A comment alone does not clear the hold.").
 - `tool` and `input` are the exact MCP call; `command` is the same call rendered for the CLI.
-  `tool` and `input` are omitted when no MCP tool performs the action (the operator-only
-  `orbit decision answer`, `orbit run cancel`, `orbit task update --approve`); `command` is
+  `tool` and `input` are omitted when no MCP tool performs the action (such as `orbit routine breaker reset` / `bypass`, reads without a tool like `run logs` and `doctor`, `gh`/`git` commands, and `orbit decision answer`, whose decision card is its own button); `command` is
   always present. Both resolve ids and carry `--workspace` (and `--host` for a non-local host) so the text is
   copyable from where the reader sits.
 - `needs` lists arguments only the operator can supply (a `--reason`, a `--request` key, a
@@ -221,10 +220,10 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `pilot_hold` | `orbit decision answer` on the folded request, the recommended answer first when it has one; with no request, `orbit.task.recover` action `repilot` for a stale assessment, otherwise `orbit.task.show` (the hold text names the verdict comment) |
 | `blocked` | `orbit decision answer` on the folded request; else `orbit.task.recover` action `requeue`; `also`: `orbit.task.show` |
 | `decision_open` | `orbit.decision` action `show` (read the options); `also`: one `orbit decision answer` per allowed answer |
-| `review_waiting` | merge the pull request and `orbit --workspace '<ws>' task update <id> --approve` for `completion_hold`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit --workspace '<ws>' task update <id> --approve` for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage`, `reason`) for `review_budget` |
+| `review_waiting` | merge the pull request and `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `completion_hold`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage_key`, `reason`) for `review_budget` |
 | `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
 | `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs. A superseded PR watcher (`detail.superseded`, condition in the `run_failed` and the owner's task note above) instead gets `orbit.task.show` on its task (`input {id, workspace}`); `also`: run logs |
-| `run_stuck` | `orbit.run` action `show`; `also`: `orbit run cancel` |
+| `run_stuck` | `orbit.run` action `show`; `also`: `orbit.pipeline.cancel` (`confirm: true`, CLI `orbit run cancel`) |
 | `delivery_stale_base` | inspect owner-only commits and preserve them and tracked changes before reconciling the base with origin, then retry delivery |
 | `claim_stale` | `orbit.task.recover` action `recover_claim` (needs exact tool keys `reason`, `request_key`, `expected_phase`, `status`; CLI flags `--reason`, `--request`, `--phase`, `--status`); its `summary` says it needs an operator, or a resident cycle holding `recover` once the reservation has expired and the claiming host reports no live run ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)); `also`: the claim inspection |
 | `ci_red` | the repair task's `orbit.task.show` when one exists, else `github.run.view` on the failing run |
@@ -233,9 +232,9 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `notice_open` | `orbit.notice.show`; `also`: `orbit.notice.close` (needs `reason`) |
 | `resident_stalled` | for a stalled mandate: `orbit.resident.control` with `action: wake` and `status_request: true` (needs `reason`) when the resident cycle routine is enabled; `orbit.routine.control` with `action: toggle`, `expected_enabled: false`, `enabled: true` and the observed routine `name` and `target` (no `needs`) when it is disabled — routine enablement requires trusted operator authority and an explicit workspace; `also`: `orbit.resident.show`. For an unfilled seat (`detail.kind` `seat_unfilled`): `orbit.resident.show` with `task_id` set to the seat name (no `needs`); `also`: `orbit.resident.control` `action: pause` on that seat (needs `reason`). Wake is not this variant's action, and the seat pause is not the stalled-mandate action |
 | `routine_tripped` | `orbit routine breaker reset <name>` once the cause is fixed; `also`: `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) |
-| `drain_paused` | `orbit run auto --for 24h` (a hand start lifts the pause); `also`: `orbit run readiness` |
-| `drain_breaker_open` | `orbit run auto --for 24h` once the cause is found (a hand start closes the breaker); `also`: `orbit run readiness` |
-| `held_ready` | `orbit.task.update` with `hold: {}` (release the hold so a drain can admit the task); `also`: `orbit run ship <id>` (runs the task once and leaves the hold) and `orbit.task.show`, and with no hold recorded an `orbit.task.update` whose `needs` are `reason` and `until` |
+| `drain_paused` | `orbit.workflow` (`action: auto`, `mode: start`, `for_seconds: 86400`, CLI `orbit run auto --for 24h`; a hand start lifts the pause); `also`: `orbit run readiness` |
+| `drain_breaker_open` | `orbit.workflow` (`action: auto`, `mode: start`, `for_seconds: 86400`, CLI `orbit run auto --for 24h`) once the cause is found (a hand start closes the breaker); `also`: `orbit run readiness` |
+| `held_ready` | `orbit.task.update` with `hold: {}` (release the hold so a drain can admit the task); `also`: `orbit.workflow` (`action: ship`, `task_ids: [<id>]`, CLI `orbit run ship <id>`, which runs the task once and leaves the hold) and `orbit.task.show`, and with no hold recorded an `orbit.task.update` whose `needs` are `reason` and `until` |
 | `provider_limit_wait` | for a pool-drawn crew, `orbit.task.update` with `crew: ""` (draw again from the pool); `also`: set another crew and `orbit.task.show`. Otherwise `orbit.task.update` whose `needs` is `crew`, `also` `orbit.task.show`. Each summary names waiting for the reset |
 | `parked_lock` | `orbit.task.show` on the holder; `also`: `orbit run readiness`. Attention never moves the holder |
 

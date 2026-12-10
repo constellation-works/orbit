@@ -7,14 +7,27 @@
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::readout::{blocking_run_id, current_block, is_escalation};
 use crate::OrbitRuntime;
-use crate::app::task::requeue::backlog_return_refused_locally;
+use crate::app::task::requeue::{BacklogReturnOverride, backlog_return_refused_locally};
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 
 /// The status events a run failure records when it blocks a task.
 const RUN_BLOCK_EVENTS: [&str; 2] = ["workflow_run_failed", "workflow_run_interrupted"];
+
+/// One registered tool call for a blocked-task next step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BlockedNextCall {
+    /// Registered tool name (family name for family actions).
+    pub tool: String,
+    /// Complete known input; arguments needing operator judgment are omitted.
+    pub input: Value,
+    /// Arguments the operator must provide before calling the tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+}
 
 /// What an operator can do about a task blocked by a run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -23,8 +36,13 @@ pub struct BlockedNextStep {
     pub run_id: String,
     /// Set when that run can be resumed, so the failed work retries in place.
     pub resume_command: Option<String>,
+    /// Registered tool call for `resume_command`, when that run can be resumed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<BlockedNextCall>,
     /// Returns the task to the queue for a fresh run.
     pub requeue_command: String,
+    /// Registered tool call for `requeue_command`.
+    pub requeue: BlockedNextCall,
 }
 
 /// Guidance for a `blocked` task, or `None` for any other status or a
@@ -46,9 +64,10 @@ pub fn blocked_next_step(
         .map(str::to_string)
         .or_else(|| task.job_run_id.clone())?;
     let requeue_override = backlog_return_refused_locally(rt, task);
-    let live_cancel = requeue_override
-        .as_deref()
-        .is_some_and(|cmd| cmd.starts_with("orbit run cancel "));
+    let live_cancel = matches!(
+        requeue_override,
+        Some(BacklogReturnOverride::CancelLiveRun(_))
+    );
     // A delivery held on a read-only forge observation resumes the run
     // that held, which may be a resume of the blocking run.
     let held_resume = if live_cancel {
@@ -64,14 +83,51 @@ pub fn blocked_next_step(
         && crate::app::port::TaskJob(rt)
             .observed_job_run(&run_id)
             .is_ok_and(|run| is_resumable(&run));
-    let resume_command = held_resume
-        .map(|held| format!("orbit job resume {held}"))
-        .or_else(|| resumable.then(|| format!("orbit job resume {run_id}")));
+    let resume_run_id = held_resume.or_else(|| resumable.then(|| run_id.clone()));
+    let resume_command = resume_run_id
+        .as_ref()
+        .map(|target| format!("orbit job resume {target}"));
+    let resume = resume_run_id.map(|target| BlockedNextCall {
+        tool: "orbit.run".into(),
+        input: json!({"action": "resume", "id": target}),
+        needs: Vec::new(),
+    });
+    let (requeue_command, requeue) = match requeue_override {
+        Some(ref override_kind @ BacklogReturnOverride::CancelLiveRun(ref live_run_id)) => (
+            override_kind.command(&task.id),
+            BlockedNextCall {
+                tool: "orbit.pipeline.cancel".into(),
+                input: json!({"run_id": live_run_id, "confirm": true}),
+                needs: Vec::new(),
+            },
+        ),
+        Some(ref override_kind @ BacklogReturnOverride::DiscardCandidate) => (
+            override_kind.command(&task.id),
+            BlockedNextCall {
+                tool: "orbit.task.recover".into(),
+                input: json!({
+                    "action": "requeue",
+                    "id": task.id,
+                    "discard_candidate": true,
+                }),
+                needs: vec!["reason".into()],
+            },
+        ),
+        None => (
+            format!("orbit task update {} --status backlog", task.id),
+            BlockedNextCall {
+                tool: "orbit.task.update".into(),
+                input: json!({"id": task.id, "status": "backlog"}),
+                needs: Vec::new(),
+            },
+        ),
+    };
     Some(BlockedNextStep {
         run_id,
         resume_command,
-        requeue_command: requeue_override
-            .unwrap_or_else(|| format!("orbit task update {} --status backlog", task.id)),
+        resume,
+        requeue_command,
+        requeue,
     })
 }
 

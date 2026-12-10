@@ -139,8 +139,8 @@ fn held_ready_next(subject: &Subject<'_>, recorded: bool) -> AttentionNext {
     let mut also = vec![
         AttentionNext {
             summary: "Run the task once; the hold stays".into(),
-            tool: None,
-            input: None,
+            tool: Some("orbit.workflow".into()),
+            input: Some(json!({"action": "ship", "task_ids": [id], "workspace": workspace})),
             command: format!("orbit --workspace '{workspace}' run ship {id}"),
             needs: Vec::new(),
             also: Vec::new(),

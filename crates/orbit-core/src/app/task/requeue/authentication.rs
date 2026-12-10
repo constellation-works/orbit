@@ -16,6 +16,28 @@ use crate::app::task::ConflictSourceRepairRoute;
 use crate::app::task::authoritative_recovery_outcome;
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 
+/// Why a plain blocked-to-backlog move is already guaranteed to fail based
+/// solely on local state, and which operator action can succeed instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BacklogReturnOverride {
+    /// A non-terminal run still owns or blocks the task; cancel it first.
+    CancelLiveRun(String),
+    /// A preserved candidate cannot be resumed; discard it and requeue fresh.
+    DiscardCandidate,
+}
+
+impl BacklogReturnOverride {
+    /// The CLI command that performs this override for `task_id`.
+    pub(crate) fn command(&self, task_id: &str) -> String {
+        match self {
+            Self::CancelLiveRun(run_id) => format!("orbit run cancel {run_id} --confirm"),
+            Self::DiscardCandidate => {
+                format!("orbit task update {task_id} --status backlog --discard-candidate")
+            }
+        }
+    }
+}
+
 /// Authenticate a plain blocked/review-to-backlog status update without a
 /// discard, exactly as an operator requeue does. Returns the
 /// publication-preservation record to append with the status change
@@ -58,29 +80,24 @@ pub(crate) fn authenticate_published_backlog_return_with(
     Ok(None)
 }
 
-/// Authenticate what an operator requeue without a discard resumes: the
-/// failure handoff's publication when there is one, else nothing, refusing
-/// exactly what the next admission would refuse. The preservation record
-/// is `None` when the task already holds that same record.
 /// Whether returning `task` to the backlog without `--discard-candidate` is
 /// already guaranteed to fail based solely on local state (without querying
-/// remotes or the forge), and the exact CLI command that can succeed.
-pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> Option<String> {
-    let discard = format!(
-        "orbit task update {} --status backlog --discard-candidate",
-        task.id
-    );
+/// remotes or the forge), and the operator action that can succeed.
+pub(crate) fn backlog_return_refused_locally(
+    rt: &OrbitRuntime,
+    task: &Task,
+) -> Option<BacklogReturnOverride> {
     let cancel_if_live = |run_id: &str| {
         crate::app::port::TaskJob(rt)
             .observed_job_run(run_id)
             .ok()
             .filter(|run| !run.state.is_terminal())
-            .map(|_| format!("orbit run cancel {run_id} --confirm"))
+            .map(|_| BacklogReturnOverride::CancelLiveRun(run_id.to_string()))
     };
     if let Ok(Some((live_run_id, _))) =
         crate::app::task::live_local_run_owning(rt.stored(), &task.id)
     {
-        return Some(format!("orbit run cancel {live_run_id} --confirm"));
+        return Some(BacklogReturnOverride::CancelLiveRun(live_run_id));
     }
     if unsettled_run(rt, task).ok().flatten().is_some() {
         if let Some(run_id) = task.job_run_id.as_deref()
@@ -88,16 +105,16 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
         {
             return Some(cancel);
         }
-        return Some(discard);
+        return Some(BacklogReturnOverride::DiscardCandidate);
     }
     if task.job_run_id.is_none() {
         return kept_claim_requeue(rt.stored(), task)
             .is_err()
-            .then_some(discard);
+            .then_some(BacklogReturnOverride::DiscardCandidate);
     }
     if let Ok(Some(receipt)) = handoff_receipt(rt, task) {
         if !task.spec_digest_matches(&receipt.task_spec_digest) {
-            return Some(discard);
+            return Some(BacklogReturnOverride::DiscardCandidate);
         }
         if let Err(err) = crate::app::port::TaskJob(rt).check_failure_handoff_requeue(task) {
             if err.source_repair_run_state_refusal().is_some()
@@ -106,7 +123,7 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
             {
                 return Some(cancel);
             }
-            return Some(discard);
+            return Some(BacklogReturnOverride::DiscardCandidate);
         }
         return None;
     }
@@ -119,14 +136,14 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
             {
                 return Some(cancel);
             }
-            return Some(discard);
+            return Some(BacklogReturnOverride::DiscardCandidate);
         }
         return None;
     }
     if crate::app::port::TaskJob(rt).unbound_publication(task).ok() == Some(true)
         || kept_claim_requeue(rt.stored(), task).is_err()
     {
-        return Some(discard);
+        return Some(BacklogReturnOverride::DiscardCandidate);
     }
     None
 }

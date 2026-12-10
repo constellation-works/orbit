@@ -129,6 +129,33 @@ fn three_failures_in_an_hour_stay_open_after_the_hour_passes() {
         "breaker must stay open past the hour: {items:?}"
     );
     assert_eq!(items[0]["detail"]["failed_in_last_hour"], 3, "{items:?}");
+    let workspace_id = fixture.runtime.workspace_id().unwrap();
+    assert_eq!(items[0]["next"]["tool"], "orbit.workflow", "{items:?}");
+    assert_eq!(
+        items[0]["next"]["input"],
+        json!({
+            "action": "auto",
+            "mode": "start",
+            "for_seconds": 86_400,
+            "workspace": workspace_id,
+        }),
+        "{items:?}"
+    );
+    assert_eq!(
+        items[0]["next"]["command"], "orbit run auto --for 24h",
+        "{items:?}"
+    );
+    let registry = fixture.runtime.tool_registry();
+    let (op, call) = registry
+        .resolve_tool_call(
+            items[0]["next"]["tool"].as_str().unwrap(),
+            items[0]["next"]["input"].clone(),
+        )
+        .unwrap();
+    assert_eq!(
+        registry.check_input(&op, &call).unwrap(),
+        Vec::<String>::new()
+    );
     let view = orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host()).unwrap();
     assert!(
         view.breaker.unwrap().open(),
