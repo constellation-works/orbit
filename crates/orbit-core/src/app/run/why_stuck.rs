@@ -1,4 +1,5 @@
-//! Read-only "Why stuck" facts for a blocked task or a held delivery run.
+//! Read-only "Why stuck" facts for a blocked task or a held delivery run,
+//! and the task's next steps, each with whether the dashboard may run it.
 //!
 //! The card is a detail-only sibling of `delivery_attention`. List rows keep
 //! the attention badge they already have, and this module does not change
@@ -30,6 +31,8 @@ pub(super) fn attach_why_stuck(
         return Ok(());
     }
     let landing = landing_review(runtime.stored(), run.as_ref());
+    let next_steps =
+        crate::app::task::why_stuck_next_steps(runtime.host(), detail.get("next_step"));
     detail.insert(
         "why_stuck".to_string(),
         json!({
@@ -37,6 +40,7 @@ pub(super) fn attach_why_stuck(
             "landing_review": landing,
             "root_cause": root_cause(runtime, run.as_ref(), &landing),
             "pull_request": pull_request(runtime.host(), &row.task),
+            "next_steps": next_steps,
         }),
     );
     Ok(())

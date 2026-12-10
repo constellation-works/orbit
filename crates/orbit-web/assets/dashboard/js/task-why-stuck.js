@@ -1,7 +1,8 @@
 // Orbit dashboard task description and criteria toggles, why-stuck and the block callout.
 
-import { el } from './common.js';
-import { taskState, absTimeNode, taskRunHref } from './task-shared.js';
+import { captureWorkspaceVisit, el, fetchJson, onWorkspaceChange, postJson } from './common.js';
+import { taskState, absTimeNode, taskRunHref, aggregateRefusalTitle, canMutateTask, refreshTasks, rerender, taskDispatchIdentity, taskMutationPath } from './task-shared.js';
+import { confirmActPress } from './act-press.js';
 import * as taskComments from './task-comments.js';
 import * as taskFields from './task-fields.js';
 import * as taskDecision from './task-decision.js';
@@ -34,21 +35,187 @@ export function goToLandingRetry(detail, claim) {
 }
 
 // The five facts an operator needs before deciding what to do with a blocked
-// task or a held delivery. Read-only: the block callout keeps the actions.
-export function buildWhyStuckCard(task) {
+// task or a held delivery, then the task's next steps. A step that is an
+// Orbit write has a Run button: a press shows the call's act card and Run
+// makes the call at once as the operator. A read, or a step with no call,
+// stays text. The block callout keeps the other actions.
+export function buildWhyStuckCard(task, context) {
   const stuck = task.why_stuck;
   if (!stuck || typeof stuck !== "object") return null;
   const headingId = `why-stuck-${task.id}`;
+  const rows = [
+    whyStuckRow("Escalation", whyStuckEscalationValue(task, stuck.escalation_note)),
+    whyStuckRow("Landing review", whyStuckLanding(stuck.landing_review)),
+    whyStuckRow("Root cause", whyStuckLongNote(task, "root cause", whyStuckNote(stuck.root_cause))),
+    whyStuckRow("Mergeable", whyStuckMergeable(stuck.pull_request)),
+    whyStuckRow("Required checks", whyStuckChecks(stuck.pull_request)),
+  ];
+  const steps = whyStuckSteps(stuck);
+  if (steps.length) rows.push(whyStuckRow("Next steps", whyStuckStepList(task, steps, context)));
   return el("section", { class: "card why-stuck", "aria-labelledby": headingId }, [
     el("h3", { class: "why-stuck-title", id: headingId, text: "Why stuck" }),
-    el("dl", { class: "why-stuck-rows" }, [
-      whyStuckRow("Escalation", whyStuckEscalationValue(task, stuck.escalation_note)),
-      whyStuckRow("Landing review", whyStuckLanding(stuck.landing_review)),
-      whyStuckRow("Root cause", whyStuckLongNote(task, "root cause", whyStuckNote(stuck.root_cause))),
-      whyStuckRow("Mergeable", whyStuckMergeable(stuck.pull_request)),
-      whyStuckRow("Required checks", whyStuckChecks(stuck.pull_request)),
-    ]),
+    el("dl", { class: "why-stuck-rows" }, rows),
   ]);
+}
+
+// How long a step's outcome stays on the panel before it expires; Dismiss
+// clears it sooner.
+const STEP_OUTCOME_MS = 20000;
+// `<task identity>:<step>` → { state: "applied" | "refused", text }: the last
+// press's outcome, kept across the rebuilds a refresh makes.
+const stepOutcomes = new Map();
+const stepOutcomeTimers = new Map();
+// Presses in flight, keyed like the outcomes: one press per step at a time.
+const stepPresses = new Set();
+onWorkspaceChange(() => {
+  for (const timer of stepOutcomeTimers.values()) clearTimeout(timer);
+  stepOutcomeTimers.clear();
+  stepOutcomes.clear();
+  stepPresses.clear();
+});
+
+const STEP_LABELS = { resume: "Resume", requeue: "Requeue" };
+
+function whyStuckSteps(stuck) {
+  return (Array.isArray(stuck.next_steps) ? stuck.next_steps : [])
+    .filter((step) => step && typeof step.step === "string" && typeof step.command === "string");
+}
+
+function stepKey(task, step) {
+  return `${taskDispatchIdentity(task)}:${step.step}`;
+}
+
+// What this panel's step state adds to the task's render signature.
+export function whyStuckSignature(task) {
+  const prefix = `${taskDispatchIdentity(task)}:`;
+  const parts = [];
+  for (const [key, outcome] of stepOutcomes) if (key.startsWith(prefix)) parts.push(`${key}=${outcome.state}:${outcome.text}`);
+  for (const key of stepPresses) if (key.startsWith(prefix)) parts.push(`${key}#pressing`);
+  return parts.sort().join("\n");
+}
+
+function whyStuckStepList(task, steps, context) {
+  return el("ul", { class: "why-stuck-steps" }, steps.map((step) => whyStuckStep(task, step, context)));
+}
+
+function whyStuckStep(task, step, context) {
+  const label = STEP_LABELS[step.step] || step.step;
+  const item = el("li", { class: "why-stuck-step" }, [
+    el("span", { class: "why-stuck-step-name", text: label }),
+    el("span", { class: "why-stuck-step-command mono", text: step.command }),
+  ]);
+  const key = stepKey(task, step);
+  if (step.writes === true && typeof step.tool === "string" && step.tool) {
+    const mutable = canMutateTask(task);
+    const run = el("button", {
+      class: "action why-stuck-step-run",
+      type: "button",
+      text: "Run",
+      "aria-description": mutable
+        ? `Show the ${step.tool} call this step makes, then make it as the operator`
+        : aggregateRefusalTitle("Run", "run a next step"),
+    });
+    run.disabled = !mutable || stepPresses.has(key);
+    run.addEventListener("click", (event) => {
+      event.stopPropagation();
+      pressStep(task, step, label, context);
+    });
+    item.appendChild(run);
+  }
+  const outcome = stepOutcomes.get(key);
+  if (outcome) item.appendChild(stepOutcomeNode(key, outcome, context));
+  return item;
+}
+
+function stepOutcomeNode(key, outcome, context) {
+  const dismiss = el("button", {
+    class: "why-stuck-toggle",
+    type: "button",
+    text: "Dismiss",
+    "aria-description": "Hide this outcome",
+  });
+  dismiss.addEventListener("click", (event) => {
+    event.stopPropagation();
+    forgetStepOutcome(key, context);
+  });
+  const node = el("div", { class: `why-stuck-step-outcome ${outcome.state}` }, [
+    el("span", { class: "why-stuck-step-outcome-text", text: outcome.text }),
+    dismiss,
+  ]);
+  node.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
+  return node;
+}
+
+function rememberStepOutcome(key, outcome, visit, context) {
+  clearTimeout(stepOutcomeTimers.get(key));
+  stepOutcomes.set(key, outcome);
+  stepOutcomeTimers.set(key, setTimeout(() => {
+    stepOutcomeTimers.delete(key);
+    if (!visit.isCurrent() || stepOutcomes.get(key) !== outcome) return;
+    stepOutcomes.delete(key);
+    rerender(context);
+  }, STEP_OUTCOME_MS));
+}
+
+function forgetStepOutcome(key, context) {
+  clearTimeout(stepOutcomeTimers.get(key));
+  stepOutcomeTimers.delete(key);
+  if (stepOutcomes.delete(key)) rerender(context);
+}
+
+function refusalText(error) {
+  const message = error && error.message ? error.message : String(error);
+  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
+}
+
+// Read the step's card as it is now, show it, and on Run make the call the
+// card showed. The server derives the step again and refuses a call that
+// moved, so a stale card runs nothing; the tool's own refusal comes back as
+// its message and shows on the step unchanged.
+async function pressStep(task, step, label, context) {
+  if (!canMutateTask(task)) return;
+  const key = stepKey(task, step);
+  if (stepPresses.has(key)) return;
+  const visit = captureWorkspaceVisit();
+  const path = `/next-steps/${encodeURIComponent(step.step)}`;
+  stepPresses.add(key);
+  forgetStepOutcome(key, context);
+  rerender(context);
+  const settle = (outcome) => {
+    stepPresses.delete(key);
+    if (outcome) rememberStepOutcome(key, outcome, visit, context);
+    rerender(context);
+  };
+  let shown;
+  try {
+    shown = await fetchJson(visit.path(taskMutationPath(task, path)));
+  } catch (error) {
+    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    return;
+  }
+  if (!visit.isCurrent()) return;
+  const confirmed = await confirmActPress({ title: `${label} ${task.id}?`, shown });
+  if (!visit.isCurrent()) return;
+  if (!confirmed) {
+    settle(null);
+    return;
+  }
+  let result;
+  try {
+    result = await postJson(visit.path(taskMutationPath(task, `${path}/run`)), {
+      tool: shown.tool,
+      input: shown.input,
+      values: confirmed.values,
+    });
+  } catch (error) {
+    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    return;
+  }
+  if (!visit.isCurrent()) return;
+  const tool = (result && result.tool) || shown.tool;
+  settle({ state: "applied", text: `Applied: ${tool}` });
+  taskState.taskActionNotice = `${task.id}: ${label.toLowerCase()} applied (${tool})`;
+  await refreshTasks(context);
 }
 
 function whyStuckEscalationValue(task, fact) {

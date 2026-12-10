@@ -778,7 +778,7 @@ export function buildTaskDetail(task, context, drain = null) {
   if (triageBadges.length) band.appendChild(el("div", { class: "task-active-triage" }, triageBadges));
   const blockCallout = taskWhyStuck.buildTaskBlockCallout(task, context, detail);
   if (blockCallout) band.appendChild(blockCallout);
-  const whyStuck = taskWhyStuck.buildWhyStuckCard(task);
+  const whyStuck = taskWhyStuck.buildWhyStuckCard(task, context);
   if (whyStuck) band.appendChild(whyStuck);
   const pilotCallout = taskReadiness.buildPilotWarnings(task, detail, context);
   if (pilotCallout) band.appendChild(pilotCallout);

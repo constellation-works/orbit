@@ -16,6 +16,7 @@ import { buildRelationRow, drainDependencyIds, relationTargets } from './task-re
 import * as taskReadiness from './task-readiness.js';
 import * as taskComments from './task-comments.js';
 import * as taskFields from './task-fields.js';
+import { whyStuckSignature } from './task-why-stuck.js';
 import { decisionAnswerSignature, refreshDecisionAnswerFeedback, retainDecisionNotes, retireClosedDecisionCards } from './task-decision.js';
 
 // A detail kept for an open draft can refresh its read-only readiness and
@@ -182,7 +183,7 @@ function refreshDraftComplexityControl(wrap, task, context) {
   if (newFeedback) control.appendChild(newFeedback);
 }
 function taskActionSignature(task) {
-  return [pilotSignature(task), triageSignature(task), recoverySignature(task)].join("|");
+  return [pilotSignature(task), triageSignature(task), recoverySignature(task), whyStuckSignature(task)].join("|");
 }
 
 // The pinned resolver result shares the normal detail's crew control. Only

@@ -200,6 +200,24 @@ fn apply(
         DashboardAction::Propose(input) => {
             task::create_proposed_task(runtime, *input).map(|id| outcome(Outcome::Created(id)))
         }
+        DashboardAction::RunNextStep {
+            id,
+            step,
+            tool,
+            input,
+            values,
+        } => {
+            let row = task::get_task_row(runtime.stored(), &id)?;
+            let next = task::blocked_next_step(runtime, &row.task, &row.history);
+            let press = task::NextStepPress {
+                step: &step,
+                tool: &tool,
+                input: &input,
+                values,
+            };
+            task::run_next_step(runtime.host(), runtime, &row.task, next, press)
+                .map(|answer| outcome(Outcome::Answer(answer)))
+        }
     }
 }
 
@@ -296,6 +314,12 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
         Read::Locks => runtime.task_locks_snapshot().map(Outcome::Answer),
         Read::CompletionByComplexity => {
             task::task_completion_by_complexity(runtime.stored()).map(Outcome::Completion)
+        }
+        Read::NextStep { id, step } => {
+            let row = task::get_task_row(runtime.stored(), &id)?;
+            let next = task::blocked_next_step(runtime, &row.task, &row.history);
+            task::next_step_card(runtime.host(), runtime, &row.task, next, &step)
+                .map(Outcome::Answer)
         }
     }
 }

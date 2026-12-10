@@ -143,6 +143,8 @@ mod task_contracts;
 mod task_create;
 #[path = "http_api/task_hands.rs"]
 mod task_hands;
+#[path = "http_api/task_next_step.rs"]
+mod task_next_step;
 #[path = "http_api/task_operator_records.rs"]
 mod task_operator_records;
 #[path = "http_api/task_pilot.rs"]

@@ -203,6 +203,46 @@
 .why-stuck-check[data-state="failed"] .why-stuck-state { color: var(--state-failed); font-weight: 600; }
 .why-stuck-check[data-state="passed"] .why-stuck-state { color: var(--state-success); }
 .why-stuck-check[data-state="pending"] .why-stuck-state { color: var(--warn-fg); }
+/* Next steps: the command each step names, and a Run button where the step
+   is an Orbit write. The command wraps under the name at any width. */
+.why-stuck-steps {
+  display: grid;
+  align-content: start;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.why-stuck-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-12);
+  align-items: start;
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+.why-stuck-step-name { grid-column: 1; color: var(--fg-strong); }
+.why-stuck-step-command {
+  grid-column: 1;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.why-stuck-step-run { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.why-stuck-step-outcome {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-12);
+  color: var(--fg-soft);
+  font-size: var(--text-sm);
+}
+.why-stuck-step-outcome-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.why-stuck-step-outcome.applied .why-stuck-step-outcome-text { color: var(--state-success); }
+.why-stuck-step-outcome.refused .why-stuck-step-outcome-text { color: var(--warn-fg); }
 
 .row-detail > .action-error {
   grid-column: 1 / -1;
@@ -2092,6 +2132,22 @@ input.field-editor-input {
 .act-outcomes { display: grid; gap: var(--space-12); }
 .act-outcome { display: grid; gap: var(--space-8); }
 .act-outcome-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
+/* A press of one call (operator acts §9): the act card in a modal, with a
+   field for each input the call needs. */
+.act-press-dialog { width: min(640px, calc(100vw - var(--space-32))); margin: auto; padding: 0; }
+.act-press-dialog .dialog-body { display: grid; gap: var(--space-12); min-width: 0; }
+.act-press-input {
+  width: 100%;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  color: var(--fg);
+  font: var(--text-md) var(--font-sans);
+}
+.act-press-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 @media (max-width: 480px) {
   .decision-option { grid-template-columns: minmax(0, 1fr); }
   .act-call-fields, .act-raiser-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }

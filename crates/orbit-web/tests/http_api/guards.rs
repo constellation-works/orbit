@@ -266,6 +266,7 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                     .replace("{page}", "missing")
                     .replace("{kind}", "routine")
                     .replace("{batch}", "missing")
+                    .replace("{step}", "requeue")
                     .replace("{*path}", "missing")
                     .replace("{*rest}", "tasks");
                 let uri = format!("/api{concrete}?workspace=ws_http_fixture");

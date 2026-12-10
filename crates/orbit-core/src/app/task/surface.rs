@@ -4,8 +4,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
-    DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE,
-    DASHBOARD_TASK_SETTLE_MERGED, GovernedOperation, agent_context_declared,
+    DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY,
+    DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED, GovernedOperation,
+    agent_context_declared,
 };
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -106,7 +107,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
         },
         Command::Record(write) => {
             let operation = unlisted(write.verb).target(None, write.target_id.clone());
-            apply_dashboard_governance(operation, write)
+            apply_dashboard_governance(operation, write.as_ref())
         }
         Command::Read(read) => unlisted(match read {
             Read::Pages { .. } => "list",
@@ -114,6 +115,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::Rows(_) => "list",
             Read::Locks => "locks-list",
             Read::CompletionByComplexity => "completion-by-complexity",
+            Read::NextStep { .. } => "next-step-show",
         }),
     }
 }
@@ -126,6 +128,7 @@ pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
         DashboardOperation::SettleMerged => "settle_merged",
         DashboardOperation::PilotAdmission => "pilot_admission",
         DashboardOperation::PostDeploy => "post_deploy",
+        DashboardOperation::NextStepRun => "next_step_run",
     };
     Operation::dashboard_read("task", subcommand).requires(governed_dashboard_operation(operation))
 }
@@ -138,6 +141,7 @@ pub(super) fn governed_dashboard_operation(
         DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,
         DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
         DashboardOperation::PostDeploy => &DASHBOARD_TASK_POST_DEPLOY,
+        DashboardOperation::NextStepRun => &DASHBOARD_TASK_NEXT_STEP_RUN,
     }
 }
 
@@ -174,6 +178,11 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
             DashboardOperation::PostDeploy,
             id.clone(),
             json!({ "criterion": record.criterion() }),
+        )),
+        DashboardAction::RunNextStep { id, step, tool, .. } => Some((
+            DashboardOperation::NextStepRun,
+            id.clone(),
+            json!({ "step": step, "tool": tool }),
         )),
         DashboardAction::Add { .. }
         | DashboardAction::Update { .. }

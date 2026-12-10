@@ -4,6 +4,7 @@ mod artifacts;
 pub(super) mod auto_fix;
 pub(super) mod create;
 mod lifecycle;
+mod next_step;
 pub(super) mod pilot;
 mod reads;
 mod records;
@@ -16,6 +17,7 @@ pub(super) use lifecycle::{
     approve_task_action, archive_task_action, reject_task_action, requeue_task_action,
     settle_merged_task_action,
 };
+pub(super) use next_step::{next_step_card, run_next_step};
 pub(super) use reads::{completion_by_complexity, get_task, list_task_locks, list_tasks};
 pub(super) use records::{
     pilot_admission_task_action, post_deploy_met_task_action, post_deploy_task_action,
