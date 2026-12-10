@@ -1,6 +1,6 @@
 ---
 type: design
-status: Draft
+status: Accepted
 summary: "Spec: Press binding — a write to an operator dashboard needs a token that an enrolled browser holds; an accident guard against a sandboxed run pressing as the operator"
 last_validated: 2026-12-10
 tags: [operator-act, remote-access, security]
@@ -8,7 +8,7 @@ tags: [operator-act, remote-access, security]
 
 # Spec: Press Binding
 
-Draft, for the operator's approval. Nothing is built. It settles the prerequisite named in
+The operator approved this spec on 2026-12-10 ([ORB-34922]). Nothing is built. It settles the prerequisite named in
 [the acts design §11](../2_design.md#11-concerns--honest-limitations), which holds stage 4
 (`free_form`) until a dashboard press is bound to the operator.
 
