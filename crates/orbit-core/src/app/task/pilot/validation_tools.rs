@@ -33,7 +33,7 @@
 
 use orbit_common::governance::authorization::governed_tool;
 use orbit_types::task::Task;
-use orbit_types::tool::McpCapability;
+use orbit_types::tool::{McpCapability, tool_family};
 use orbit_types::workflow::activity_job::{
     ActivityV2Spec, tool_allowed, tools_allowed_by_disallow_list,
 };
@@ -44,7 +44,7 @@ use crate::OrbitRuntime;
 use crate::app::task::TaskDispatchPort;
 use crate::app::task::pilot::{OperatorValidationRequirement, operator_validation_requirements};
 use crate::app::task::validation_tool::{
-    names_tool, positive_criterion_sentences, sentence_requires_tool_invocation,
+    names_tool, positive_sentences_with_raw, sentence_requires_tool_invocation,
 };
 
 /// Owner-mode attachment tool. Claimed mode does not need it: the implement
@@ -346,19 +346,23 @@ impl ImplementationLane {
                 }
             }
         }
-        for (_, _, sentences) in positive_criterion_sentences(task) {
-            for sentence in sentences {
-                if requires_owner_sign_off(&sentence) {
-                    findings.push(OWNER_SIGN_OFF_FINDING.into());
-                    if findings.is_full() {
-                        return findings.ordered;
-                    }
+        for (sentence, raw_sentence) in positive_sentences_with_raw(task) {
+            if requires_owner_sign_off(&sentence) {
+                findings.push(OWNER_SIGN_OFF_FINDING.into());
+                if findings.is_full() {
+                    return findings.ordered;
                 }
-                for tool in self.tools_named_in(&sentence) {
-                    self.report(tool, &sentence, granted.as_deref(), &mut findings);
-                    if findings.is_full() {
-                        return findings.ordered;
-                    }
+            }
+            for tool in self.tools_named_in(&sentence) {
+                self.report(
+                    tool,
+                    &sentence,
+                    &raw_sentence,
+                    granted.as_deref(),
+                    &mut findings,
+                );
+                if findings.is_full() {
+                    return findings.ordered;
                 }
             }
         }
@@ -391,6 +395,7 @@ impl ImplementationLane {
         &self,
         tool: &str,
         sentence: &str,
+        raw_sentence: &str,
         granted: Option<&[String]>,
         findings: &mut Findings,
     ) {
@@ -411,7 +416,7 @@ impl ImplementationLane {
         // the task's own tests or doc check, not by granting the tool, so
         // it must not hold promotion [ORB-23615].
         if sentence_requires_tool_invocation(sentence, tool)
-            && granted.is_some_and(|granted| !tool_allowed(tool, granted))
+            && granted.is_some_and(|granted| !criterion_tool_allowed(tool, raw_sentence, granted))
         {
             findings.push(format!(
                 "acceptance criterion requires `{tool}`, which the `{}` allowlist does not grant and this task's `required_tools` does not declare; declare it in `required_tools` at creation, because that field is immutable once the task exists",
@@ -464,6 +469,49 @@ impl Findings {
 struct ClauseToken {
     clause: usize,
     word: String,
+}
+
+/// Qualify only recognized action names, retaining the conservative family
+/// check when the sentence does not specify one. Check every named action.
+fn criterion_tool_allowed(tool: &str, sentence: &str, granted: &[String]) -> bool {
+    let Some(family) = tool_family(tool) else {
+        return tool_allowed(tool, granted);
+    };
+    let actions: Vec<_> = sentence
+        .match_indices("action")
+        .filter_map(|(index, _)| {
+            let before = sentence[..index].chars().next_back();
+            if before.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+                return None;
+            }
+            let after = &sentence[index + "action".len()..];
+            let value = if before == Some('"') {
+                after
+                    .strip_prefix('"')?
+                    .trim_start()
+                    .strip_prefix(':')?
+                    .trim_start()
+            } else {
+                if !after.starts_with(char::is_whitespace) {
+                    return None;
+                }
+                after.trim_start()
+            };
+            let quote = value.chars().next()?;
+            if !matches!(quote, '"' | '`') || (before == Some('"') && quote != '"') {
+                return None;
+            }
+            let name = value[quote.len_utf8()..].split_once(quote)?.0;
+            family.action(name)
+        })
+        .collect();
+    if actions.is_empty() {
+        tool_allowed(tool, granted)
+    } else {
+        actions
+            .iter()
+            .all(|action| tool_allowed(&family.qualified_action(action.action), granted))
+    }
 }
 
 /// Whether the clause of `sentence` that names `tool` states that the run

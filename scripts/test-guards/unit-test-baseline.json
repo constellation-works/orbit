@@ -390,6 +390,7 @@
         "app/task/pilot/tests/persist.rs::seeded_scope_is_retained_when_pilot_widens_selectors",
         "app/task/pilot/tests/prepare.rs::automatic_admission_between_selection_and_hydration_settles_superseded",
         "app/task/pilot/tests/prepare.rs::explicit_admission_between_selection_and_hydration_settles_superseded",
+        "app/task/pilot/tests/prepare.rs::pilot_checks_named_family_actions_against_partial_grants",
         "app/task/pilot/tests/prepare.rs::unliftable_required_tool_is_a_blocking_pilot_finding",
         "app/task/requeue/tests/requeue.rs::requeue_reports_the_candidate_its_stopped_run_held",
         "app/task/tests/add.rs::creation_provenance_failure_keeps_one_task",
