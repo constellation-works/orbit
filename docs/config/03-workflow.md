@@ -30,7 +30,7 @@ task_types = []
 |---|---|---|
 | `workflow.base_branch` | `main` | **Advanced.** Fallback base branch for ship, auto and pilot. The workspace registry's value (`orbit workspace show`) wins; `--base <branch>` overrides both for the ship target only and does not change the provider boundary guard. For a two-branch repo, register with `--base-branch agent-main`. The provider boundary guard's baseline for the primary checkout is the workspace base branch (the registered value, else `workflow.base_branch`): a primary left on another branch is tolerated with a warning while it stays put. The guard accepts a qualifying return to the base branch. Other primary moves fail with `primary_checkout_drift` unless a confined claimed run qualifies for a [retry hold](../design/activity-job/4_decisions.md#claimed-runs-hold-on-disjoint-primary-commit-moves). |
 | `workflow.default_crew` | see [resolution](08-providers.md#resolution-precedence) | Crew for a task with no `crew`. Must name a defined crew. |
-| `workflow.system_crew` | — | **Deprecated, ignored.** Loads with a deprecation warning for one release; `config get`/`set` refuse it. System work draws from the complexity pools instead: see [system work](06-crews.md#system-work-draws-from-the-complexity-pools). Delete the key. |
+| `workflow.system_crew` | — | **Deprecated, ignored.** Loads with a deprecation warning for one release; `config get`/`set` refuse it. System work draws from the complexity pools instead: see [old pool keys](06-crews.md#old-pool-keys). Delete the key. |
 | `workflow.low_complexity_crews` | `[]` | Pool a crew-less `low` task draws from, and the task pilot and PR auto-fix while their [purpose pools](06-crews.md#purpose-crew-pools) are unset; empty uses `default_crew`. See [pools](06-crews.md#automatic-crew-pools-by-complexity). |
 | `workflow.medium_complexity_crews` | `[]` | The same, for `medium`; step-failure and PR conflict recovery draw from it too while `workflow.purpose_crews.failure_recovery` is unset. |
 | `workflow.hard_complexity_crews` | `[]` | The same, for `hard`. |
@@ -169,7 +169,7 @@ When a stopped rebase conflicts on a matching path, the conflict recovery agent 
 
 Only the global file, and only when it is absent (or under `--force`):
 
-- every [built-in crew](06-crews.md#crewsname--which-provider-model-runs-the-task), enabled for each detected provider CLI and `enabled = false` otherwise;
+- every [built-in crew](06-crews.md#the-crews-orbit-ships), enabled for each detected provider CLI and `enabled = false` otherwise;
 - `default_crew`: the default crew of the first detected family in preference order;
 - the four complexity pools, as bare lists:
 
