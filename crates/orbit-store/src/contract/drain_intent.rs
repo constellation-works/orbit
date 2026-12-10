@@ -46,4 +46,6 @@ pub struct DrainIntentRecord {
     pub source: String,
     pub reason: Option<String>,
     pub updated_at: DateTime<Utc>,
+    /// Most recent hand start, retained across pauses when known.
+    pub last_started_at: Option<DateTime<Utc>>,
 }

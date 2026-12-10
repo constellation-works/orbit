@@ -1127,7 +1127,7 @@ The keeper never resumes a pause. A hand stop, `orbit run auto --stop` or the da
 
 ### The crash breaker
 
-Once `max_failed_resubmits` keeper drains end `failed` or `interrupted` within one hour of each other, the keeper submits nothing. An upgrade interruption does not count. The breaker stays open however much time passes, until a person starts a drain.
+Once `max_failed_resubmits` keeper drains end `failed` or `interrupted` within one hour of each other, the keeper submits nothing. An upgrade interruption does not count. The breaker stays open however much time passes, until a person starts a drain. A later pause preserves that reset, so only keeper failures created after the latest hand start count. For paused records created before this reset was stored, the view can only use the last hour of history.
 
 ### What a keeper drain may do
 

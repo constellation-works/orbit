@@ -293,25 +293,25 @@ pub(crate) fn standing_drain_work_waiting(rt: &Stored) -> Result<bool, OrbitErro
 /// after the latest hand start count. Upgrade interruptions are deploys
 /// and do not count. While closed, `failed` is the number of failures in
 /// the last hour. While the intent is not `on` (paused or never started)
-/// the last hand start is not visible, so only the last hour is read and
-/// failures from before a pause cannot reopen a breaker a start closed.
+/// the last hand start is retained across pauses. Legacy paused records without
+/// a known start use the last hour of history.
 pub(crate) fn standing_drain_keeper_breaker(
     rt: &Stored,
     settings: &StandingDrainSettings,
     intent: Option<&DrainIntentRecord>,
     now: DateTime<Utc>,
 ) -> Result<KeeperBreaker, OrbitError> {
-    let hand_start = intent
-        .filter(|intent| intent.intent == DrainIntentState::On)
-        .map(|intent| intent.updated_at);
+    let hand_start = intent.and_then(|intent| {
+        intent
+            .last_started_at
+            .or_else(|| (intent.intent == DrainIntentState::On).then_some(intent.updated_at))
+    });
     let failed = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
         job_id: Some(WORKSPACE_AUTO_PIPELINE_JOB.to_string()),
         trigger_routine: Some(STANDING_DRAIN_KEEPER.to_string()),
         states: vec![JobRunState::Failed, JobRunState::Interrupted],
         created_since: hand_start,
-        // Without an `on` intent the last hand start is not recorded (a
-        // pause overwrites it), so history cannot be attributed to the
-        // breaker a start closed: read only the last hour.
+        // Old paused records may have no known hand start.
         recency_since: hand_start.is_none().then_some(now - BREAKER_WINDOW),
         order_by: JobRunOrder::Recency,
         limit: Some(BREAKER_SCAN_LIMIT),

@@ -36,17 +36,18 @@ impl<'a, 'tx> DrainIntentRepository<'a, Tx<'tx>> {
         }
     }
 
-    /// Replace `workspace_id`'s drain intent with `record`.
+    /// Replace `workspace_id`'s drain intent with `record`. The start cutoff
+    /// is set on a start and retained atomically on a pause.
     pub fn put(&self, workspace_id: &str, record: &DrainIntentRecord) -> Result<(), OrbitError> {
         self.conn
             .execute(
                 "INSERT INTO drain_intents \
-                 (workspace_id, intent, actor, source, reason, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 (workspace_id, intent, actor, source, reason, updated_at, last_started_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, CASE WHEN ?2 = 'on' THEN ?6 ELSE NULL END) \
                  ON CONFLICT(workspace_id) DO UPDATE SET \
                  intent = excluded.intent, actor = excluded.actor, \
                  source = excluded.source, reason = excluded.reason, \
-                 updated_at = excluded.updated_at",
+                 updated_at = excluded.updated_at, last_started_at = CASE WHEN excluded.intent = 'on' THEN excluded.updated_at ELSE drain_intents.last_started_at END",
                 params![
                     workspace_id,
                     record.intent.as_str(),
@@ -71,7 +72,7 @@ impl<Access> DrainIntentRepository<'_, Access> {
         let row = self
             .conn
             .query_row(
-                "SELECT intent, actor, source, reason, updated_at FROM drain_intents \
+                "SELECT intent, actor, source, reason, updated_at, last_started_at FROM drain_intents \
                  WHERE workspace_id = ?1",
                 params![workspace_id],
                 |row| {
@@ -81,12 +82,13 @@ impl<Access> DrainIntentRepository<'_, Access> {
                         row.get::<_, String>(2)?,
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
             .optional()
             .map_err(sqlite_store_error)?;
-        let Some((intent, actor, source, reason, updated_at)) = row else {
+        let Some((intent, actor, source, reason, updated_at, last_started_at)) = row else {
             return Ok(None);
         };
         let intent = DrainIntentState::parse_stored(&intent)
@@ -94,12 +96,22 @@ impl<Access> DrainIntentRepository<'_, Access> {
         let updated_at = DateTime::parse_from_rfc3339(&updated_at)
             .map_err(|error| OrbitError::Store(format!("invalid drain intent time: {error}")))?
             .with_timezone(&Utc);
+        let last_started_at = last_started_at
+            .map(|time| {
+                DateTime::parse_from_rfc3339(&time)
+                    .map(|time| time.with_timezone(&Utc))
+                    .map_err(|error| {
+                        OrbitError::Store(format!("invalid drain start time: {error}"))
+                    })
+            })
+            .transpose()?;
         Ok(Some(DrainIntentRecord {
             intent,
             actor,
             source,
             reason,
             updated_at,
+            last_started_at,
         }))
     }
 }

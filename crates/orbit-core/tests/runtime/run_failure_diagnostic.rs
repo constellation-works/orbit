@@ -2,7 +2,7 @@
 
 use orbit_core::app::run::{job_run_to_json, run_display_steps};
 use orbit_core::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
-use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
+use orbit_types::workflow::{JobRun, JobRunStep};
 use serde_json::{Value, json};
 
 #[test]
@@ -55,6 +55,8 @@ fn historical_and_audited_worktree_failures_keep_reachable_diagnostics() {
     );
     assert_eq!(displayed.records[0].to_json()["state"], "error");
     // Historical events with no diagnostic still project normally.
-    run.state = JobRunState::Success;
-    assert_eq!(job_run_to_json(&run, None)["error_diagnostic"], Value::Null);
+    run.steps[0].error_message = Some("legacy plain error".into());
+    let legacy = job_run_to_json(&run, None);
+    assert_eq!(legacy["error_message"], "legacy plain error");
+    assert_eq!(legacy["error_diagnostic"], Value::Null);
 }

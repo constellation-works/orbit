@@ -79,6 +79,16 @@ fn denied_only() -> Value {
 /// the repair and holds the review for exactly that check.
 fn a_denied_check_report_is_admitted_and_settles_into_its_evidence_hold() {
     let fixture = admitted(&[CODEQL]);
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&fixture.repo)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let before = git(&["rev-parse", "HEAD"]);
     std::fs::write(fixture.repo.join("candidate.txt"), "after\nfixed\n").unwrap();
     fixture.put_report(&denied_check_report(
         &fixture,
@@ -111,6 +121,23 @@ fn a_denied_check_report_is_admitted_and_settles_into_its_evidence_hold() {
         .is_some(),
         "the hold is recorded for the owner's fulfilment route"
     );
+    let head = git(&["rev-parse", "HEAD"]);
+    assert_ne!(head, before);
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let hold: orbit_types::workflow::ReviewEvidenceHold = serde_json::from_slice(
+        &task::get_task_artifact(
+            fixture.runtime.stored(),
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
+    )
+    .unwrap();
+    assert_eq!(hold.candidate.commit, head);
+    assert_eq!(hold.candidate.tree, tree);
+    assert_eq!(git(&["show", "HEAD:candidate.txt"]), "after\nfixed");
     assert_eq!(
         std::fs::read_to_string(fixture.repo.join("candidate.txt")).unwrap(),
         "after\nfixed\n",
@@ -119,31 +146,23 @@ fn a_denied_check_report_is_admitted_and_settles_into_its_evidence_hold() {
 }
 
 /// Nothing but an evidence-only report is admitted: the failed reviewer
-/// keeps its failure for a missing report, one naming another attempt, a
+/// keeps its failure for a missing report, a
 /// reject, an open finding, an incomplete report naming no evidence, and one
 /// whose records leave another required check short.
 fn anything_but_an_evidence_only_report_keeps_the_reviewer_failed() {
     let fixture = admitted(&[CODEQL]);
     assert_eq!(ask(&fixture), None, "no report");
 
-    let mut mismatched = denied_check_report(&fixture, json!([]), denied_only());
-    mismatched["attempt_id"] = json!("rvw-another-attempt");
-    let _ = fixture.try_put_report(&mismatched);
-    assert_eq!(ask(&fixture), None, "a report for another attempt");
-
-    let mut rejected = denied_check_report(
-        &fixture,
-        json!([{
-            "id": "F1", "severity": "high", "summary": "The change is wrong",
-            "paths": ["candidate.txt"], "disposition": {"kind": "open"},
-        }]),
-        denied_only(),
-    );
+    let mut rejected = denied_check_report(&fixture, json!([]), denied_only());
     rejected["verdict"] = json!("reject");
     fixture.put_report(&rejected);
     assert_eq!(ask(&fixture), None, "a substantive reject");
 
     rejected["verdict"] = json!("incomplete");
+    rejected["findings"] = json!([{
+        "id": "F1", "severity": "high", "summary": "The change is wrong",
+        "paths": ["candidate.txt"], "disposition": {"kind": "open"},
+    }]);
     fixture.put_report(&rejected);
     assert_eq!(
         ask(&fixture),

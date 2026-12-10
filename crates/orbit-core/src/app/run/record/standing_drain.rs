@@ -110,12 +110,14 @@ pub(crate) fn record_hand_drain_intent(
     source: &str,
     reason: Option<&str>,
 ) -> Option<DrainIntentRecord> {
+    let now = Utc::now();
     let record = DrainIntentRecord {
         intent,
         actor: rt.base().actor_label().to_string(),
         source: source.to_string(),
         reason: reason.map(str::to_string),
-        updated_at: Utc::now(),
+        updated_at: now,
+        last_started_at: (intent == DrainIntentState::On).then_some(now),
     };
     match rt.stores().jobs().record_drain_intent(&record) {
         Ok(()) => Some(record),

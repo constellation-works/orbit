@@ -36,7 +36,7 @@ fn insert(runtime: &OrbitRuntime, event_id: &str, body: Value) {
         .unwrap();
 }
 
-fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) {
+fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) -> String {
     let blobs =
         BlobStore::new(orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs"));
     let blob = blobs.write(stdout.as_bytes()).unwrap();
@@ -47,9 +47,54 @@ fn invocation(runtime: &OrbitRuntime, event_id: &str, step: &str, stdout: &str) 
             "body_kind": "cli_invocation_finished",
             "parent_event_id": format!("start-{step}"),
             "provider": "codex",
-            "stdout_blob_ref": blob,
+            "stdout_blob_ref": blob.clone(),
         }),
     );
+    blob
+}
+
+#[cfg(target_os = "linux")]
+fn watch_capture_reads(runtime: &OrbitRuntime, refs: &[&str]) -> (std::fs::File, Vec<i32>) {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(fd >= 0, "inotify: {}", std::io::Error::last_os_error());
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    let root = orbit_core::runtime::data_root(runtime.base()).join("state/audit/blobs");
+    let watches = refs
+        .iter()
+        .map(|hash| {
+            let path = root.join(&hash[..2]).join(hash);
+            let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let wd =
+                unsafe { libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) };
+            assert!(
+                wd >= 0,
+                "inotify watch: {}",
+                std::io::Error::last_os_error()
+            );
+            wd
+        })
+        .collect();
+    (file, watches)
+}
+
+#[cfg(target_os = "linux")]
+fn opened_captures(mut events: &std::fs::File) -> Vec<i32> {
+    use std::io::Read;
+    let mut buffer = [0u8; 4096];
+    let size = events.read(&mut buffer).unwrap();
+    let mut opened = Vec::new();
+    let mut offset = 0;
+    while offset < size {
+        opened.push(i32::from_ne_bytes(
+            buffer[offset..offset + 4].try_into().unwrap(),
+        ));
+        let length =
+            u32::from_ne_bytes(buffer[offset + 12..offset + 16].try_into().unwrap()) as usize;
+        offset += 16 + length;
+    }
+    opened
 }
 
 #[test]
@@ -76,8 +121,8 @@ fn new_invocations_skip_seen_events_and_other_steps() {
             json!({"body_kind": "step_started", "step_id": step}),
         );
     }
-    invocation(&runtime, "inv-1", "implement", "first\n");
-    invocation(&runtime, "inv-other", "review", "elsewhere\n");
+    let seen_blob = invocation(&runtime, "inv-1", "implement", "first\n");
+    let other_blob = invocation(&runtime, "inv-other", "review", "elsewhere\n");
 
     let mut seen = HashSet::new();
     let first = runtime
@@ -101,10 +146,21 @@ fn new_invocations_skip_seen_events_and_other_steps() {
         "an emitted invocation is not loaded again"
     );
 
-    invocation(&runtime, "inv-2", "implement", "second\n");
+    let selected_blob = invocation(&runtime, "inv-2", "implement", "second\n");
+    #[cfg(target_os = "linux")]
+    let (events, watches) =
+        watch_capture_reads(&runtime, &[&seen_blob, &other_blob, &selected_blob]);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (seen_blob, other_blob, selected_blob);
     let next = runtime
         .collect_new_run_cli_invocations(RUN, Some("implement"), &seen)
         .unwrap();
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        opened_captures(&events),
+        vec![watches[2]],
+        "only the selected capture is opened"
+    );
     assert_eq!(
         next.iter()
             .map(|record| record.event_id.as_str())

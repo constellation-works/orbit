@@ -358,9 +358,8 @@ fn a_revision_dropping_a_record_id_is_refused_at_attach_and_resubmitted() {
     );
 }
 
-/// Reports written without record ids attach and settle as before: a
-/// command-identity match resolves the earlier record, and a renamed command
-/// is still a dropped obligation.
+/// Already-stored reports without record IDs settle by command identity; a
+/// renamed command remains a dropped obligation. New required records need IDs.
 fn reports_without_record_ids_keep_the_command_identity_rules() {
     for (earlier, current, passes) in [
         (
