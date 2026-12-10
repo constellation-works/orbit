@@ -1,6 +1,8 @@
 ---
 title: Decision channels
 description: "Answer the decision requests held work is waiting on, let agents raise them, and connect a plugin that delivers them to a human and returns authenticated answers."
+reader: "an operator answering held decisions or connecting a decision transport plugin"
+question: "how do I inspect, raise, answer, and deliver decision requests?"
 ---
 
 A decision request is held work waiting on a human answer. You can answer one
@@ -23,8 +25,8 @@ rest. You can also filter with `--state`, `--task`, `--gate`, `--topic` or `--q`
 `show` prints the request's allowed answer IDs. A stale or expired request refuses the answer.
 
 The dashboard offers the same answers. Answering directly needs no channel and
-no token. Over MCP, `orbit.decision` has the read-only actions `list` and
-`show`, and no answering action.
+no token. Over MCP, `orbit.decision` has `list`, `show` and `raise`, and no
+answering action.
 
 ## Decisions an agent raises on a human task
 
@@ -46,7 +48,7 @@ Over MCP the same call is `orbit.decision` action `raise`.
 
 | Input | Rules |
 |---|---|
-| `--task` | A task assigned to a human crew and still open. A done, rejected or archived task refuses the raise, and so does a task that already holds a different open request. Raising an identical open question returns the existing request. |
+| `--task` | An open task assigned to a human crew. A done, rejected or archived task refuses the raise, as does one holding a different open request. Re-raising an identical open question returns the existing request. |
 | `--question` | One or two sentences, at most 600 characters. |
 | `--options` | A JSON array of two to four objects, each with a one-line `label`, a one-line `consequence` and a `recommended` boolean. Exactly one option is recommended. |
 | `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. The request takes the highest tier among its options, and `unknown` ranks above `spend`. |
@@ -80,7 +82,7 @@ existing request unchanged. These commands are CLI only:
 | Command | Effect |
 |---|---|
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
-| `orbit decision reverse <id>` | Re-opens a request that a precedent or model answered, and restores the task status that answer recorded. Operator only. |
+| `orbit decision reverse <id>` | Re-opens a request that a precedent, model or peer answered, and restores the task status that answer recorded. Operator only. |
 
 ## Decisions raised by a plugin
 
@@ -132,23 +134,22 @@ consent on the host:
 orbit decision apply-tool revoke inventory.apply_decision
 ```
 
-`subject` is a stable plugin object identifier. Optionally supply `task_id` to
-attach the request to an open task; omit it to use the plugin's holder task.
-`summary` is required and may contain up to 600 characters. Supply two to four
-answers, each with a unique `id`; after trimming, each answer's `label` and
-`consequence` must be nonempty, single-line and no longer than 240 characters.
-IDs match `[a-z][a-z0-9_]{0,31}`. `recommended` is optional;
-when present it names one of those IDs. Both `subject` and `apply.revision`
-are 1–128 printable characters.
+| Field | Rules |
+|---|---|
+| `subject` | Required. A stable plugin object identifier, 1–128 printable characters. |
+| `task_id` | Optional. Attaches the request to an open task. Omit it to use the plugin's holder task. |
+| `summary` | Required. Up to 600 characters. |
+| `answers` | Two to four objects, each with a unique `id` matching `[a-z][a-z0-9_]{0,31}`. Trimmed `label` and `consequence` must be nonempty, single-line and at most 240 characters. |
+| `recommended` | Optional. When present, names one of the answer IDs. |
+| `apply` | Required. Names the allowed plugin `tool`, `revision` (1–128 printable characters) and pinned `input` (a JSON object of at most 8 KiB with no top-level `decision` key). |
 
-The required `apply` object names the allowed plugin tool, the object revision,
-and the input pinned for the eventual call. `input` must be a JSON object of at
-most 8 KiB and must not contain a top-level `decision` key: Orbit adds that
-key with the request ID, answer, revision, human, answer surface and note.
-The plugin should check the revision before changing its object. Raising again
-for the same plugin, subject and revision on the same task returns the open
-request; a new revision replaces it. A workspace permits at most 50 open
-plugin requests, and each plugin at most 20.
+When the tool runs, Orbit adds a top-level `decision` key carrying the request
+ID, answer, revision, human, answer surface and note. The plugin should check
+the revision before changing its object.
+
+Raising again for the same plugin, subject and revision on the same task returns
+the open request; a new revision replaces it. A workspace permits at most 50
+open plugin requests, and each plugin at most 20.
 
 To withdraw the open request, call the same tool with only the subject,
 `withdraw: true`, and the same `task_id` if one was supplied:
@@ -159,16 +160,19 @@ To withdraw the open request, call the same tool with only the subject,
 
 When a human answers, Orbit checks that the plugin and tool are still available
 and allowed at the request's recorded manifest digest. If that check fails, the
-answer is refused and the request stays open. Otherwise Orbit records the answer
-and a pending apply under the task lock, then releases the lock and calls the
-plugin tool once. The apply outcome is recorded separately. Revoking consent
-after the answer is admitted does not guarantee that its apply will stop; it may
-still complete. After answering, run `orbit decision show '<request-id>'` to
-check the apply outcome before taking further action. The answer remains final
-if the apply fails or times out; a timeout has an unknown outcome, and Orbit
-does not retry it. Inspect the plugin object before deciding what to do next. An
-upgrade can supersede an existing request, so re-allowing a new digest does not
-authorize an old request at its previous digest.
+answer is refused and the request stays open.
+
+Otherwise Orbit records the answer and a pending apply under the task lock, then
+releases the lock and calls the plugin tool once. The apply outcome is recorded
+separately. Revoking consent after the answer is admitted does not guarantee
+that its apply will stop; it may still complete.
+
+After answering, run `orbit decision show '<request-id>'` to check the apply
+outcome before taking further action. The answer remains final if the apply
+fails or times out; a timeout has an unknown outcome, and Orbit does not retry
+it. Inspect the plugin object before deciding what to do next. An upgrade can
+supersede an existing request, so re-allowing a new digest does not authorize
+an old request at its previous digest.
 
 ## Enable requests in a workspace
 
@@ -290,15 +294,16 @@ The JSON includes these lists:
 | `notices` | Optional standing notices; omitted when none qualify or notices are disabled. |
 
 Each `notices` entry has five fields: `id`, `title`, `workspace` (the notice's
-home workspace `id` and `name`), `linked_task` (the linked task, or `null`) and `age_seconds`
-(whole seconds since it was opened). Only readable, effective-open `warn`
-notices from this workspace or the global scope qualify. Operator-authored
-notices and resident status-line notices are excluded, and a notice must have
-been open for at least `[decision_channel] notice_after` (60 minutes by
-default). The list includes notices that still stand whether or not the
-transport has already notified the human. It is ordered oldest first, with
-notice id breaking ties.
-Setting `notice_after = "off"` or disabling the decision channel omits it.
+home workspace `id` and `name`), `linked_task` (the linked task, or `null`) and
+`age_seconds` (whole seconds since it was opened). The list is ordered oldest
+first, with notice ID breaking ties.
+
+Only readable, effective-open `warn` notices from this workspace or the global
+scope qualify. Operator-authored notices and resident status-line notices are
+excluded, and a notice must have been open for at least
+`[decision_channel] notice_after` (60 minutes by default). Standing notices stay
+in the list whether or not the transport has already notified the human. Setting
+`notice_after = "off"` or disabling the decision channel omits `notices`.
 
 The digest sends no message and approves nothing. The plugin renders and
 delivers it. For every open request, use `orbit decision list`. Agents are

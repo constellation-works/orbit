@@ -1,6 +1,8 @@
 ---
 title: Post and retire fleet notices
 description: "Tell agents and operators about an incident or maintenance window with a scoped, expiring notice, then close it."
+reader: "an operator or agent sharing temporary operational news across a workspace"
+question: "how do I post, inspect, and close fleet notices?"
 ---
 
 A fleet notice tells agents and operators about a short-lived incident,
@@ -95,7 +97,9 @@ holds the record.
 
 ## Notices for agents
 
-**MCP.** The `notice` toolset exposes `orbit_notice_post`, `orbit_notice_list`,
+### MCP
+
+The `notice` toolset exposes `orbit_notice_post`, `orbit_notice_list`,
 `orbit_notice_show` and `orbit_notice_close`, the names clients see in
 `tools/list`. `orbit tool run` takes the canonical dotted names instead:
 `orbit.notice.post`, `orbit.notice.list`, `orbit.notice.show` and
@@ -104,29 +108,37 @@ with `orbit mcp serve --toolset notice`, or choose a
 [role or toolset](/how-to/mcp-integration/#toolsets) that does.
 `orbit tool run` and activities reach the tools under their own permissions.
 
-**Activity briefs.** An `agent_loop` activity gets a `fleet_notices` block in
-its prompt only when its YAML asks, with `fleet_notices: read` or `post` or a
-non-empty `notice_instruction`. That block holds up to 5 open notices, marked
-as untrusted data: open notices homed in the run's workspace, and open global
-notices from the same owner. `warn` notices and residents' status lines are
-excluded: an operator ask and a resident's own status report give a working
-agent nothing to act on, and would crowd incidents out of the block. Posting
-guidance, from `fleet_notices: post` or `notice_posting_instruction`, applies
-whenever the activity may call `orbit.notice.post`, even when no block is
-delivered. None of these grants authority. See the
+### Activity briefs
+
+An `agent_loop` activity gets a `fleet_notices` block in its prompt only when
+its YAML asks, with `fleet_notices: read` or `post` or a non-empty
+`notice_instruction`. That block holds up to 5 open notices, marked as untrusted
+data: open notices homed in the run's workspace, and open global notices from
+the same owner.
+
+`warn` notices and residents' status lines are excluded: an operator ask and a
+resident's own status report give a working agent nothing to act on, and would
+crowd incidents out of the block. Posting guidance, from `fleet_notices: post`
+or `notice_posting_instruction`, applies whenever the activity may call
+`orbit.notice.post`, even when no block is delivered. None of these grants
+authority. See the
 [fleet notice instructions](/reference/activity-job-yaml/#fleet-notice-instructions)
 reference for each level and its built-in text.
 
-**Resident cycles.** A resident cycle is an `agent_loop` activity with neither
-opt-in field, so it gets no `fleet_notices` block. Its brief quotes its own
-notices instead: up to 20 notices in the mandate's scope, in every state. Open
-notices come first, then the retained closed and expired ones, and every kind
-is included, status lines too. Each body is cut to 600 characters, and each
-entry shows its `status`. Notices not quoted are counted in `notices_omitted`,
-but the brief gives no ID for any of them. A list runs against one workspace
-only — that workspace's notices plus same-owner globals — so a resident based
-in workspace A still misses a workspace-local notice homed in covered
-workspace B. Repeat the targeted list in each covered workspace:
+### Resident cycles
+
+A resident cycle is an `agent_loop` activity with neither opt-in field, so it
+gets no `fleet_notices` block. Its brief quotes its own notices instead: up to
+20 notices in the mandate's scope, in every state. Open notices come first, then
+the retained closed and expired ones, and every kind is included, status lines
+too.
+
+Each body is cut to 600 characters, and each entry shows its `status`. Notices
+not quoted are counted in `notices_omitted`, but the brief gives no ID for any
+of them. A list runs against one workspace only — that workspace's notices plus
+same-owner globals — so a resident based in workspace A still misses a
+workspace-local notice homed in covered workspace B. Repeat the targeted list in
+each covered workspace:
 
 ```bash
 orbit --workspace <name|ws_*|checkout-path> notice list --status all   # or closed, expired
