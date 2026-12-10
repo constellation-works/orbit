@@ -24,7 +24,7 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 docs/
 ├── INDEX.md              generated entry point
 ├── CONFIG.md             guide: one row per docs/config/ page       [ORB-29292]
-├── DEVELOPMENT.md        map of old headings to docs/development/   [ORB-29291]
+├── DEVELOPMENT.md        guide: one row per docs/development/ page  [ORB-29291]
 ├── principles/           new
 │   ├── CONVENTIONS.md        admission test and page shape
 │   ├── 01-positioning.md        moved from the root positioning page
