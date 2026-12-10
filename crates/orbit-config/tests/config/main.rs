@@ -220,10 +220,6 @@ impl Roots {
         self.workspace.path().join("config.toml")
     }
 
-    fn global_config(&self) -> PathBuf {
-        self.global.path().join("config.toml")
-    }
-
     fn config_roots(&self) -> ConfigRoots {
         ConfigRoots::new(self.global.path(), self.workspace.path())
     }

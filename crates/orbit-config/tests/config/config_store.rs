@@ -275,25 +275,6 @@ fn review_timing_writes_remain_readable_by_previous_readers() {
 }
 
 #[test]
-fn removed_assistance_table_loads_as_a_deprecated_key() {
-    // [ORB-22808] Decision assistance was removed; a global `[assistance]`
-    // table with sub-tables still loads, warns and is ignored.
-    let roots = Roots::new();
-    let raw = "[assistance.limits]\nconcurrency = 4\n\
-         [assistance.budget]\nepoch = \"allocation_1\"\ntoken_ceiling = 500\n";
-    std::fs::write(roots.global_config(), raw).expect("write assistance tables");
-
-    roots.load();
-    let document: toml::Value = toml::from_str(raw).expect("parse assistance tables");
-    let compatibility = orbit_config::compatibility_config_keys_present(&document);
-    assert_eq!(
-        compatibility.iter().map(|key| key.key).collect::<Vec<_>>(),
-        ["assistance"]
-    );
-    assert!(orbit_config::unknown_config_keys_present(&document).is_empty());
-}
-
-#[test]
 fn quoted_dotted_crew_keys_and_table_removal_preserve_same_prefix_crews() {
     let roots = Roots::new();
     let workspace_path = roots.workspace_config();

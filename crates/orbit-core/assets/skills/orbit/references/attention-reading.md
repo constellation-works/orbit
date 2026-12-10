@@ -84,4 +84,4 @@ any source is unreadable: not all-clear. Re-mint when the grant expires.
 
 These values are fixed in code, not settings: `cursor_ttl_hours=24`, `age_bump_hours=[24,72]`, `run_window_hours=48`, `run_stuck_after_minutes=120`, `ci_cache_seconds=60`, `source_timeout_seconds=10`, `fanout_budget_seconds=20`, `per_workspace_item_cap=200`.
 
-The former `attention.*` keys are removed: they load only as ignored keys (recognised until 2026-12-08), `orbit config get`/`set` refuse them, and there is no config readback for them; delete them from config. Querying attention changes none of these fixed values.
+The former `attention.*` keys are removed: they are ordinary unknown settings, `orbit config get`/`set` report an unknown key, and there is no config readback for them; delete them from config. Querying attention changes none of these fixed values.

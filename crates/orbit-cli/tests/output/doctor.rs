@@ -1094,7 +1094,7 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     let fx = Fx::new();
     let gl_body = "[workflow]\nbase_branch = \"main\"\n";
     let ws_body = "# keep this note\n[workflow]\nbase_branch = \"agent-main\"\n\
-        system_crew = \"sol\"\n\n[lease]\nenabled = false\n\n\
+        system_crew = \"sol\"\n\n[workflow.agent_corpus]\nagent_implement = false\n\n\
         [task.approval]\ndelegate_approval = true\n\n\
         [workflow.future]\nenabled = true\n\n\
         [plugins.future]\narbitrary = { nested = true }\n\n[future]\n";
@@ -1108,7 +1108,7 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     );
     let is_ret = |en: &&Value| en["check"] == "retired-config-keys" && en["status"] == "warning";
     let retired: Vec<&Value> = reported.iter().filter(is_ret).collect();
-    let keys = "workflow.system_crew lease.enabled task workflow.future future";
+    let keys = "workflow.system_crew workflow.agent_corpus task workflow.future future";
     for key in keys.split_whitespace() {
         assert!(
             retired.iter().any(|en| mentions(en, key, &cfg.ws)),
@@ -1131,14 +1131,14 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     let fixed = fx.fix();
     let repair = expect_status(&fixed, "fix-retired-config-keys", "ok");
     let rmsg = repair["message"].as_str().unwrap_or_default();
-    for tok in "workflow.system_crew lease.enabled".split(' ') {
+    for tok in "workflow.system_crew workflow.agent_corpus".split(' ') {
         has(rmsg, tok);
     }
     has(rmsg, &cfg.ws.display().to_string());
     let updated = read_str(&cfg.ws);
     has(&updated, "# keep this note");
     has(&updated, "base_branch = \"agent-main\"");
-    let gone_keys = "system_crew enabled [future] delegate_approval";
+    let gone_keys = "system_crew agent_corpus [future] delegate_approval";
     for gone in gone_keys.split_whitespace() {
         lacks(&updated, gone);
     }
@@ -1372,12 +1372,10 @@ fn doctor_retired_repair_rewrites_consolidated_key_families() {
         workflow.purpose_crews.sweep_tasks review.timing machine.worker_containment";
     let fx = Fx::new();
     let global = "[workflow]\nfinal_recovery_crews = [\"sol\"]\n\n\
-        [workflow.validation_env]\nlogin_shell = false\n\n\
         [machine]\nworker_containment = false\n";
     let ws = "# keep this note\n[operation]\nreview_crew = [\"sol\", \"grok\"]\n\n\
         [review]\nbefore_landing = false\n\n[workflow.purpose_crews]\n\
-        ci_failure_sweep = [\"sol\"]\nmerged_head_repair = [\"sol\"]\n\n\
-        [workflow.validation_env]\ninteractive = false\n";
+        ci_failure_sweep = [\"sol\"]\nmerged_head_repair = [\"sol\"]\n";
     let cfg = fx.cfg(global, ws);
     let effective = || -> Vec<Value> {
         let get = |ky| fx.json(&format!("config get {ky} --json"))["value"].clone();
@@ -1390,12 +1388,6 @@ fn doctor_retired_repair_rewrites_consolidated_key_families() {
     expect_status(&fixed, "fix-retired-config-keys", "ok");
     expect_status(&fixed, "retired-config-keys", "ok");
     assert_eq!(effective(), before, "repair keeps every effective value");
-    // The shell probe is fixed [ORB-22808]: its switches are deleted, not translated.
-    let no_probe = |doc: &toml::Value, ky: &str| {
-        let ve = doc["workflow"].get("validation_env");
-        assert!(ve.and_then(|tb| tb.get(ky)).is_none(), "{ky}");
-        assert!(ve.and_then(|tb| tb.get("shell_probe")).is_none());
-    };
     let arr = |items: &[&str]| toml::Value::Array(items.iter().map(|it| (*it).into()).collect());
     let gl = read_toml(&cfg.global);
     assert_eq!(
@@ -1403,7 +1395,6 @@ fn doctor_retired_repair_rewrites_consolidated_key_families() {
         arr(&["sol"])
     );
     assert!(gl["workflow"].get("final_recovery_crews").is_none());
-    no_probe(&gl, "login_shell");
     assert_eq!(gl["machine"]["worker_containment"].as_str(), Some("off"));
     let wd = read_toml(&cfg.ws);
     let pc = &wd["workflow"]["purpose_crews"];
@@ -1414,7 +1405,6 @@ fn doctor_retired_repair_rewrites_consolidated_key_families() {
     assert!(op_crew.is_none());
     assert_eq!(wd["review"]["timing"].as_str(), Some("off"));
     assert!(wd["review"].get("before_landing").is_none());
-    no_probe(&wd, "interactive");
     has(&read_str(&cfg.ws), "# keep this note");
     cfg.assert_backups(global, ws);
 }

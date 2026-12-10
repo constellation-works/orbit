@@ -25,8 +25,8 @@ enabled = true
 
 At most 3 experiments run at once per workspace; a readout withholds its
 verdict when any treatment arm's delivered rate is below 0.9.
-`experiments.max_running` and `experiments.min_delivered_rate` load with a
-deprecation warning, are ignored, and stop being recognised after 2026-12-08.
+`experiments.max_running` and `experiments.min_delivered_rate` are ordinary
+unknown settings.
 
 An arm's stored config key needs both the built-in typed allowlist and
 `experiments.config_keys`; any other key, a wrong-typed value, or an

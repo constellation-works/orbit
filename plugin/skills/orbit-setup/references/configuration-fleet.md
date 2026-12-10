@@ -22,8 +22,7 @@ before applying version-dependent values.
 
 The dashboard Jobs catalogue badges a job failing after 5 consecutive failed
 runs. The badge is display only: it never pauses, disables or changes a job.
-`jobs.failure_streak_warn` loads with a deprecation warning, is ignored, and
-stops being recognised after 2026-12-08. Delete it.
+`jobs.failure_streak_warn` is an ordinary unknown setting. Delete it.
 
 ### Fleet notices
 
@@ -52,8 +51,8 @@ fixed; no key changes them:
   (excluding warn notices and residents' status lines), each body cut to 600
   characters; a read over 2000 ms gives an unavailable brief.
 
-The former `notice.*` keys load with a deprecation warning, are ignored, and
-stop being recognised after 2026-12-08. Delete the `[notice]` table.
+The former `notice.*` keys are ordinary unknown settings. Delete the `[notice]`
+table.
 
 ### Attention
 
@@ -64,8 +63,7 @@ cached 60 seconds, each source read gets 10 seconds, a cross-host call 20
 seconds, each workspace contributes at most 200 candidates, and severity steps
 up at 24 and 72 hours.
 
-The `attention.*` keys load with a deprecation warning, are ignored, and stop
-being recognised after 2026-12-08. Delete them.
+The former `attention.*` keys are ordinary unknown settings. Delete them.
 
 ## Host capability labels
 

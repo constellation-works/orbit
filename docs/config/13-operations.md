@@ -57,7 +57,7 @@ When a job's streak reaches 5, the dashboard's Jobs › Catalogue row shows a "F
 
 The warning is display only: it never pauses, disables or changes a job, and it sends no notification outside the dashboard.
 
-The threshold is fixed [ORB-22808]; `jobs.failure_streak_warn` is [deprecated](15-validation.md#validation-and-errors).
+The threshold is fixed [ORB-22808]; `jobs.failure_streak_warn` is now an ordinary unknown setting.
 
 Agent relay output goes to `orbit-agent.jsonl` with its own 200 MiB archive budget and 50 MiB active-file limit, so it cannot consume the operational budget; each feed is pruned by its own size and age limits. A full agent queue blocks the relay instead of dropping lines. The operational feed can still drop a line when its queue is full. The dashboard and `orbit log tail` merge both active feeds. Full rotation runs in long-lived processes (`orbit mcp serve`, `orbit clock tick`/`orbit sweep`, `orbit web serve`); short-lived commands only roll an oversized active file.
 
