@@ -4,6 +4,7 @@
 from fnmatch import fnmatchcase
 import html
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -39,6 +40,13 @@ LINK = re.compile(
     r"(?P<plain>(?:[^\s()\\]|\\.|\([^()]*\))+))"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
 )
+# Site-relative destinations (`/how-to/dashboard/#tasks`) in the website's pages.
+SITE_CONTENT = "website/src/content/docs/"
+SITE_PAGES = "website/src/pages/"
+SITE_PUBLIC = "website/public/"
+SITE_REDIRECTS = SITE_PUBLIC + "_redirects"
+CONTENT_SUFFIXES = (".md", ".mdx")
+PAGE_SUFFIXES = (".astro", ".md", ".mdx", ".html", ".ts", ".js")
 README_MAX_LINES = 150
 README_MAX_WORDS = 1200
 HTML_TAG = re.compile(r"<[A-Za-z][\w-]*\b[^>]*>")
@@ -134,6 +142,67 @@ def anchors(text):
     return result
 
 
+def page_routes(repository_files):
+    """Routes of src/pages as segment lists; `[param]` matches one segment, `[...rest]` the tail."""
+    routes = []
+    for name in repository_files:
+        if not name.startswith(SITE_PAGES) or not name.endswith(PAGE_SUFFIXES):
+            continue
+        segments = posixpath.splitext(name[len(SITE_PAGES):])[0].split("/")
+        # Astro ignores files and directories whose name starts with an underscore.
+        if any(segment.startswith("_") for segment in segments):
+            continue
+        if segments[-1] == "index":
+            segments.pop()
+        routes.append(segments)
+    return routes
+
+
+def route_matches(pattern, segments):
+    for index, part in enumerate(pattern):
+        if part.startswith("[..."):
+            return len(segments) > index
+        if index >= len(segments) or not (part.startswith("[") and part.endswith("]")
+                                          or part == segments[index]):
+            return False
+    return len(pattern) == len(segments)
+
+
+def redirect_rules(root):
+    """(regex, destination) for each rule in the site's _redirects file."""
+    path = root / SITE_REDIRECTS
+    rules = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else ():
+        fields = line.split("#", 1)[0].split()
+        if len(fields) >= 2:
+            pattern = re.sub(r":\w+", "[^/]+", re.escape(fields[0]).replace(r"\*", ".*").replace(r"\:", ":"))
+            rules.append((re.compile(pattern.rstrip("/") + "/?"), fields[1]))
+    return rules
+
+
+def site_target(route, repository_files, pages, root):
+    """Resolve a site route to (kind, path) with kind "page" or "file", or (None, redirect or None)."""
+    route = posixpath.normpath(route) if route else ""
+    segments = [] if route in ("", ".") else route.split("/")
+    if ".." in segments:
+        return None, None
+    route = "/".join(segments)
+    stems = [route] if route else []
+    stems += [f"{route}/index" if route else "index"]
+    for stem in stems:
+        for suffix in CONTENT_SUFFIXES:
+            if SITE_CONTENT + stem + suffix in repository_files:
+                return "page", SITE_CONTENT + stem + suffix
+    if any(route_matches(pattern, segments) for pattern in pages):
+        return "file", SITE_PAGES
+    if route and SITE_PUBLIC + route in repository_files and not route.endswith("_redirects"):
+        return "file", SITE_PUBLIC + route
+    for pattern, destination in redirect_rules(root):
+        if pattern.fullmatch("/" + route):
+            return None, destination
+    return None, None
+
+
 def check(root):
     root = root.resolve()
     repository_files = set(subprocess.check_output(
@@ -142,6 +211,7 @@ def check(root):
     documents = sorted(path for path in repository_files if path.endswith(".md")
                        and not any(fnmatchcase(path, pattern) for pattern in EXCLUSIONS))
     heading_cache = {}
+    pages = page_routes(repository_files)
     errors = []
     # The README is the front page: at most 150 lines and 1,200 words (STD-09 R2).
     readme_path = root / "README.md"
@@ -196,10 +266,29 @@ def check(root):
         for offset, destination in destinations:
             destination = html.unescape(re.sub(r"\\(.)", r"\1", destination))
             url = urlsplit(destination)
-            if url.scheme or url.netloc or url.path.startswith("/"):
+            if url.scheme or url.netloc:
                 continue
-            target = path.parent / unquote(url.path) if url.path else path
-            if (document.startswith("website/src/content/docs/") and url.path
+            fragment_checked = True
+            if url.path.startswith("/"):
+                # A site link is checked only inside the website's content pages.
+                if not document.startswith(SITE_CONTENT):
+                    continue
+                kind, found = site_target(unquote(url.path).strip("/"), repository_files, pages, root)
+                if kind is None:
+                    if found:
+                        report(offset, f"link reaches only a redirect to {found}; "
+                                       f"link the new address: {destination}")
+                    else:
+                        report(offset, f"missing link target: {destination}")
+                    continue
+                # A route in src/pages or a file in public only has to exist.
+                fragment_checked = kind == "page"
+                if kind == "file" and found == SITE_PAGES:
+                    continue
+                target = root / found
+            else:
+                target = path.parent / unquote(url.path) if url.path else path
+            if (document.startswith(SITE_CONTENT) and url.path and not url.path.startswith("/")
                     and not Path(url.path).suffix):
                 # Starlight pages have directory URLs: ../ from a page's slug
                 # refers to a sibling page, not its parent's sibling file.
@@ -218,7 +307,9 @@ def check(root):
             if target.is_file() and target.relative_to(root).as_posix() not in repository_files:
                 report(offset, f"link target is outside the repository file inventory: {destination}")
                 continue
-            if target.suffix.lower() == ".md" and url.fragment:
+            if (fragment_checked and target.suffix.lower() in CONTENT_SUFFIXES and url.fragment
+                    # Starlight gives every page a `_top` anchor.
+                    and not (url.path.startswith("/") and url.fragment == "_top")):
                 if target not in heading_cache:
                     heading_cache[target] = anchors(target.read_text(encoding="utf-8"))
                 if unquote(url.fragment) not in heading_cache[target]:
