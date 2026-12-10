@@ -1,10 +1,11 @@
 ---
 title: Executor YAML
 description: "Override a shipped executor: file location, envelope, fields, sandbox, host_os, inspection arguments, auth probes and image input."
+reader: "an operator overriding how Orbit launches or sandboxes a shipped provider CLI"
+question: "how do I override a shipped executor's YAML, and what does each field do?"
 ---
 
-An **executor** is the recipe Orbit uses to spawn a provider CLI: its command,
-static arguments, output format and OS sandbox. Edit an executor's YAML to:
+Edit `~/.orbit/resources/executors/<name>.yaml` to override how Orbit launches and sandboxes a shipped provider CLI on this machine. An **executor** is the recipe Orbit uses to spawn that CLI: its command, static arguments, output format and OS sandbox. Edit an executor's YAML to:
 
 - pin it to the hosts it can run on (`host_os`);
 - change its sandbox backend or fallback;
@@ -109,7 +110,7 @@ holds an invalid value.
 ## Sandbox and fallback
 
 `sandbox` selects the OS wrapper around the provider CLI, scoped by the
-activity's filesystem profile.
+activity's [filesystem profile](/reference/policy-format/).
 
 | Value | Effect |
 |---|---|
@@ -151,7 +152,7 @@ spec:
 
 - The value is a non-empty subset of `linux`, `macos` and `windows`. An empty
   list or any other name fails to load.
-- Omit `host_os`, or set it to null, to allow every host. Most shipped
+- Omit `host_os`, or set it to null, to allow every host. All shipped
   executors omit it.
 - `host_os` does not pick or translate a sandbox. A macOS-only executor still
   needs a `sandbox` value that applies on macOS.
@@ -196,7 +197,7 @@ the OS sandbox keep inspection read-only.
 
 ## Authentication probes: `auth_probe`
 
-An executor may declare one bounded call that a pull drain uses to recover a
+An executor may declare one bounded call that a [pull drain](/how-to/distributed-drain/) uses to recover a
 provider account excluded for an authentication failure. Only the shipped
 `claude` executor declares one. A probe never runs at drain start, for a
 healthy crew, or for a capacity or refusal exclusion.
