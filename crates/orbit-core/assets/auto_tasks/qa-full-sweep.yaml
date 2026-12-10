@@ -41,17 +41,14 @@ template:
       waits for every area.
     - If any task listed above other than this one is still open (area tasks
       or a roll-up from an earlier sweep), do not file a second set. Record
-      their IDs in the execution summary and finish. A roll-up this
-      coordinator already filed for the commit it pinned is not an earlier
-      sweep: wire its dependencies as specified below instead of finishing
-      while that field is unset.
+      their IDs in the execution summary and finish. A roll-up already filed
+      for this pinned commit is not an earlier sweep: wire it under `## File
+      the roll-up`.
     - Never repair what you find, dispatch agents or jobs, release, tag,
       publish or deploy.
     - This coordinator, its area tasks and the roll-up are `no-diff-expected`,
-      in owner or claimed mode: run no workspace gates or required validation
-      commands and attach no `no-diff.json` or workspace validation logs.
-      Run only commands their own brief requires; the area's product build
-      and scenario commands remain required. Retain the brief's QA evidence.
+      in owner or claimed mode: run only commands their own brief requires
+      and retain its evidence (see the area brief below).
 
     ## Pin the commit
 
@@ -383,27 +380,16 @@ template:
     `INCOMPLETE` otherwise, including when an area's `qa-progress.json` is
     missing, unreadable, or names another SHA or area, with each non-`PASS`
     required scenario named; `sweep-cursor.json` records the pinned SHA;
-    the decision was executed on the owning machine from that machine's
-    area-task statuses and per-area `qa-progress.json` artifacts, and
-    preparation recorded `required_machine` for this owner-evidence contract
-    before admission. A follower claim is not evidence for this decision.
-    A claimed worker may read ordinary task records and non-review artifacts,
-    including another task's `qa-progress.json`, for any task in the claimed
-    workspace. That permission does not satisfy this roll-up: the decision
-    still requires the owner-local reads named above. Another task's `review-*`
-    artifacts stay refused. Supported tool names do not authorize the
-    owner-local evidence or those review artifacts.
+    the decision ran on the owning machine from its own area-task status
+    and `qa-progress.json` reads.
 
     ## Finish
 
-    Finish once every area task and the roll-up are filed and the roll-up's
-    `dependencies` field lists every area task. A comment or summary that
-    only names those IDs is not that field; if the owner update could not
-    be written, the `qa_rollup_dependencies_unwired` handoff is still open
-    and this coordinator is not finished. Record in the execution summary
-    the integration branch and pinned SHA, the inventory source, the area
-    table (area name, surface, required scenario count, complexity, task ID)
-    with any exclusions, and the roll-up task ID.
+    Finish once every area task and the roll-up are filed and wired under
+    `## File the roll-up`. Record in the execution summary the integration
+    branch and pinned SHA, the inventory source, the area table (area name,
+    surface, required scenario count, complexity, task ID) with any
+    exclusions, and the roll-up task ID.
   acceptance_criteria:
   - One integration-branch commit was pinned by full SHA and every area task and the roll-up name it.
   - '`qa-full-sweep-inventory.json` is attached to this task with `schema_version`, `pinned_sha`, the areas and their scenarios, and every exclusion with its reason; each area holds at most 20 required scenarios.'
