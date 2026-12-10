@@ -18,7 +18,7 @@ Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file;
 - For [breaking changes](RELEASING.md#versioning), tag the task `breaking-change` and add one execution-summary line `Breaking: <x removed → use y>`; the reviewer confirms both.
 - Update affected docs in the code PR. Stale docs block review.
 - Edit `AGENTS.md` only to add, revise or remove an affected rule, command or pointer. Delete or rewrite rules whose subject disappears. Give new features their own docs.
-- Never list `docs/config/` pages in a task's `context_files`: the implementer updates them in the same PR.
+- On code tasks, never list `docs/config/` pages in a task's `context_files`: the implementer updates them in the same PR. Docs-only tasks whose edit target is under `docs/config/` may list those pages.
 - The `doc-duties` auto-task validates root `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ARCHITECTURE.md` and `RELEASING.md`; keep their `last_validated` frontmatter.
 - At handoff list commands as passed, failed or not run. Never say "tested" or count unavailable checks as passes.
 
