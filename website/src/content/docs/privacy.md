@@ -33,9 +33,10 @@ This policy covers the Orbit project maintained by
 
 Orbit keeps its state in local files and local SQLite databases:
 
-- **Global root** (`~/.orbit`, or `ORBIT_REGISTRY_ROOT` if set): configuration,
-  the workspace registry, task records, the audit log, run history, logs, and
-  saved MCP destinations.
+- **Global root** (`~/.orbit` by default; override it with `--root` or
+  `ORBIT_ROOT`; Orbit-managed child runs may use `ORBIT_REGISTRY_ROOT`):
+  configuration, the workspace registry, task records, the audit log, run
+  history, logs, and registered hosts in `hosts.toml`.
 - **Repository root** (`.orbit/` in each workspace): workspace configuration,
   resources, runtime state, the local search index, and agent worktrees.
 
