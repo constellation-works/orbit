@@ -233,8 +233,9 @@ can find it again.
 These rights reach any covered workspace on this host. Name the covered
 workspace when it differs from your own.
 
-- `jobs`: call `orbit.pipeline.invoke` with `job_name` and `input`, or use
-  `default_input: true` with `workspace` to use the catalog defaults. To cancel
+- `jobs`: call `orbit.pipeline.invoke` with `job_name` and explicit `input`
+  (for `store_gc_pipeline`, use `input: {}`). Using `default_input: true`
+  with `workspace` requires an operator. To cancel
   a run, call `orbit.pipeline.cancel` with `run_id` and `confirm: true`.
   Resident cycle and drain jobs are reserved. Invocation of `store_gc_pipeline`
   ships on the leader approval list.

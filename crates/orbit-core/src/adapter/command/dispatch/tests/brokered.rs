@@ -805,6 +805,115 @@ fn resident_cycle_run(
     run
 }
 
+#[test]
+fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input,
+    )) {
+        return;
+    }
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.workspace_root.join("config.toml"),
+        "[consensus]\nshadow = false\n",
+    )
+    .expect("consensus config");
+    let jobs_dir = fixture.global_root.join("resources/jobs");
+    std::fs::create_dir_all(&jobs_dir).expect("job catalog");
+    std::fs::write(
+        jobs_dir.join("store_gc_pipeline.yaml"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/jobs/store_gc_pipeline.yaml"
+        )),
+    )
+    .expect("store gc job");
+    let runtime = fixture.runtime();
+    let workspace = runtime.workspace_id().expect("workspace");
+    let mut cycle = resident_cycle_run(&fixture, &runtime, &["jobs"]);
+    cycle.workspace = Some(workspace.clone());
+    cycle.allowed_tools = Vec::new();
+    cycle.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
+        activity: "resident_cycle".to_string(),
+        disallow_list: vec!["orbit.command.exec".to_string()],
+    });
+    let serving = serve(&fixture, cycle);
+    let cwd = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .expect("cwd");
+    let consensus = json!({
+        "reason": "Reclaim store space",
+        "evidence": ["store usage"],
+        "undo": "Restore from backup"
+    });
+    let call = |input: Value| serving.call(request("orbit.pipeline.invoke", input, &cwd));
+    let refused = call(
+        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
+        "default_input": true, "consensus": consensus}),
+    );
+    assert_eq!(
+        refused["error"]["code"], "plugin_broker_refused",
+        "{refused}"
+    );
+    assert!(
+        refused.to_string().contains("orbit.routine.control"),
+        "{refused}"
+    );
+    assert!(refused.to_string().contains("operator"), "{refused}");
+    let held = call(
+        json!({"job_name": "store_gc_pipeline", "workspace": workspace,
+        "input": {}, "consensus": consensus}),
+    );
+    assert!(held.to_string().contains("consensus_held"), "{held}");
+    let requests = task::list_decision_requests(
+        &serving.runtime,
+        Some(orbit_types::task::DecisionGate::ConsensusCall),
+        None,
+        false,
+    )
+    .expect("decision requests");
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    let record = requests[0].consensus_call.as_deref().expect("held call");
+    assert_eq!(record.operation, "orbit.pipeline.invoke");
+    assert_eq!(record.input["input"], json!({}));
+    assert_eq!(
+        record.route.list,
+        orbit_types::workflow::ConsensusList::LeaderApproval
+    );
+
+    for job in ["resident_cycle_pipeline", "workspace_auto_pipeline"] {
+        let denied = call(json!({"job_name": job, "workspace": workspace, "input": {}}));
+        assert!(
+            denied.to_string().contains("resident_tool_refused"),
+            "{denied}"
+        );
+    }
+    let outside =
+        call(json!({"job_name": "store_gc_pipeline", "workspace": "outside-grant", "input": {}}));
+    assert_eq!(outside["ok"], false, "{outside}");
+    assert!(!outside.to_string().contains("consensus_held"), "{outside}");
+
+    let mut no_jobs = resident_cycle_run(&fixture, &runtime, &["promote"]);
+    no_jobs.workspace = Some(workspace.clone());
+    no_jobs.allowed_tools = Vec::new();
+    no_jobs.tool_deny_policy = Some(orbit_types::workflow::ActivityToolDenyPolicy {
+        activity: "resident_cycle".to_string(),
+        disallow_list: vec!["orbit.command.exec".to_string()],
+    });
+    let no_jobs = serve(&fixture, no_jobs);
+    let denied = no_jobs.call(request(
+        "orbit.pipeline.invoke",
+        json!({
+            "job_name": "store_gc_pipeline", "workspace": workspace, "input": {}
+        }),
+        &cwd,
+    ));
+    assert!(
+        denied.to_string().contains("resident_right_refused"),
+        "{denied}"
+    );
+}
+
 /// A sandboxed cycle's ship reaches the host through its broker [ORB-21968], so
 /// the leaf's worker starts beside the cycle's read-only sandbox. The broker
 /// serves a cycle's run alone, for the run it was started for, and the cycle
