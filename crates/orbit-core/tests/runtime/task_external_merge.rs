@@ -68,6 +68,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     unmet_criteria_hold,
     an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared,
+    an_unmet_criteria_report_does_not_hold_a_merged_review_task_the_operator_merged,
     an_in_progress_task_with_an_active_report_gets_usable_settlement_guidance,
     an_unmet_criteria_report_keeps_a_merged_blocked_task_blocked_with_a_usable_remedy,
     blocked_task_without_authored_plan_recovers_via_remedy,
@@ -1020,6 +1021,7 @@ fn an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared()
     let fx = Fixture::new();
     let task = fx.add_task("Delivered with a shortfall", TaskStatus::Review, &[701]);
     fx.merge(701, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
     fx.report_partial_criterion(&task);
     let error = fx.settle_err(&task, "unclaimed active report");
     assert!(error.contains("approve the task"), "{error}");
@@ -1028,6 +1030,37 @@ fn an_unmet_criteria_report_keeps_a_merged_review_task_unsettled_until_cleared()
     let settlement = fx.settle_one(&task);
     assert_eq!(settlement.pr_number, 701, "cleared report settles");
     fx.assert_done(&task, "a later handoff with no unmet criteria releases it");
+}
+
+/// A review task whose delivery run never carried completion authority (an
+/// operator's approval starts one with `completion: review`) is merged by the
+/// operator, whose merge is the decision: the pipeline's unmet-criteria report
+/// (here a shortfall only the merge itself closes) does not hold the next
+/// clock tick from settling it. Without a delivery run the same holds.
+fn an_unmet_criteria_report_does_not_hold_a_merged_review_task_the_operator_merged() {
+    for run_completion in [Some("review"), None] {
+        let fx = Fixture::new();
+        let task = fx.add_task("Operator merged", TaskStatus::Review, &[702]);
+        if let Some(completion) = run_completion {
+            auto_landing::delivery_run(&fx, &task, completion, JobRunState::Success, None);
+        }
+        fx.report_partial_criterion(&task);
+        fx.merge(702, &task, BOT, &fx.base.clone());
+        let outcome = tick(&fx, false, false);
+        assert_eq!(
+            outcome.external_merge_settlements.len(),
+            1,
+            "{run_completion:?}: {outcome:?}"
+        );
+        fx.assert_done(&task, "the operator's merge settles it on the next tick");
+    }
+    // An authorised run's shortfall still holds the same task.
+    let fx = Fixture::new();
+    let task = fx.add_task("Authorised shortfall", TaskStatus::Review, &[703]);
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    fx.report_partial_criterion(&task);
+    fx.merge(703, &task, BOT, &fx.base.clone());
+    assert_unmet_hold_everywhere(&fx, &task, "criterion 2 partial", "authorised run");
 }
 
 fn cli_update_task(
@@ -1626,6 +1659,7 @@ fn an_unreadable_unmet_criteria_report_holds_settlement_fail_closed() {
     let fx = Fixture::new();
     let task = fx.add_task("Unreadable report", TaskStatus::Review, &[711]);
     fx.merge(711, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
     fx.report_unmet_criteria(&task, "not json");
     assert_unmet_hold_everywhere(&fx, &task, "unreadable", "unreadable report");
     // An older readable clearing report must not shadow the unreadable newest.
