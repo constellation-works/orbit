@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-11-27
+updated_date: 2026-12-09
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
@@ -12,7 +12,7 @@ summary: Shipped review contract (before_pr deprecated but honoured; off/before_
 tags: [review-gate, review-policy, automation, delivery, operations]
 paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/completion_hold.rs"]
 related_features: [automation-triggers, activity-job, auditability]
-related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322]
+related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688]
 ---
 
 # Review Gate — Design [ORB-11333]
@@ -556,6 +556,39 @@ promoted, an evidence-only `incomplete` first replays its admitted
 (§4). A complete passing replay can establish the review. If evidence is still
 missing, it is not held in progress: it ends like any other `incomplete`. Final
 recovery still gets one look, as for a failed re-review.
+
+**Required hosted CI still queued [ORB-34688].** Hosted CI can outlast the
+review. A macOS job can wait for a runner well past `review.minutes`. A
+reviewer that found nothing else names such a job `hosted_ci` evidence. In an
+owner run, settlement reads the pull request before it ends the review
+`incomplete`. It defers the job when all of these hold:
+
+- the reviewer committed no repair;
+- the review has no open finding and no owner question;
+- every named gap is `hosted_ci`;
+- the forge reports the reviewed head as the pull request's head;
+- no required check failed on that head;
+- each named job is a required check there, pending or passed.
+
+A job matches by its exact `hosted_check` or, failing that, by a name that
+contains the check's whole name. Deferral also needs the remaining records,
+with the job's unavailable records excluded, to establish the candidate.
+
+A deferred job becomes owner-owed evidence. Its check is named in the
+certificate's `owner_owed_evidence`, and its unavailable records are excluded
+with a note naming the check. The review then settles as an accept on its
+other records, with no second attempt.
+
+`complete_pr` merges only that head, and only once every required check has
+passed. If its wait budget ends first, the run holds with
+`delivery_completion_budget_expired`. The owner's landing pass then waits on
+the same head and merges it when the checks pass. A failed required check
+records `required_checks_failed` and merges nothing. Nothing rebases unless the
+pull request conflicts.
+
+A forge that cannot be read, a moved head, a failed check or a job that is not
+required keeps the `incomplete` verdict. A claimed leaf keeps its evidence
+hold.
 
 **Claimed leaves: the review runs on the leaf.** A claim from an owner with
 `review.timing = "before_landing"`, or a caller matching

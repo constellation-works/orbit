@@ -288,6 +288,11 @@ spec:
         a `hosted_ci` or `native_os` requirement, so name one only for a check
         that truly needs that route, and never promise or expect its automatic
         fulfilment.
+      - In a before-landing review, a required pull request check still queued
+        or running on the published head is `hosted_ci` with `hosted_check` set
+        to its exact name as the forge shows it, such as `ci (macos-latest)`.
+        Do not wait for it: when it is the only gap, landing waits for it on
+        that head.
       - `host_sandbox_test` with `os` (`linux` or `macos`): its command is an
         exact owner-required command,
         `cargo test -p <crate> --test <target> [<filter>]`, or
@@ -374,7 +379,8 @@ spec:
                "kind":{"enum":["hosted_ci","native_os","codeql","host_sandbox_test"]},
                "name":{"type":"string"},"command":{"type":"string"},
                "artifact":{"type":"string","description":"task artifact path for the external result"},
-               "os":{"enum":["linux","macos"],"description":"the OS a host_sandbox_test needs; required for that kind"}}}},
+               "os":{"enum":["linux","macos"],"description":"the OS a host_sandbox_test needs; required for that kind"},
+               "hosted_check":{"type":"string","description":"before landing, a hosted_ci job's exact required check name on the pull request"}}}},
            "findings":{"type":"array","items":{"type":"object",
              "required":["id","severity","summary","disposition"],
              "properties":{

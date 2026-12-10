@@ -10,6 +10,7 @@ mod host_gates;
 mod judgement;
 mod owed;
 mod release;
+mod required_check;
 mod settle;
 
 pub(crate) use admit::review_gate_admit;

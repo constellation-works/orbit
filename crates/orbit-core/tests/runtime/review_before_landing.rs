@@ -2,6 +2,7 @@
 //! its unpublished candidate, and any outcome but an approve keeps that PR
 //! open and unmerged with the task in review [ORB-14849].
 
+mod required_check;
 mod security_state;
 
 use chrono::Utc;
@@ -20,6 +21,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use self::required_check::{
+    a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
+    a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
+};
 use self::security_state::security_state_review_is_required_at_the_captured_delivery_layer;
 use super::review_gate_audit::Fixture;
 
@@ -1369,5 +1374,7 @@ crate::scenario_table!(
     failed_reviewer_commit_preservation_excludes_protected_descendants_when_a_directory_replaces_a_file,
     refused_reviewer_commit_patch_reproduces_tracked_binary_and_final_whitespace,
     refused_durable_push_patch_reproduces_saved_commit_binary_changes,
-    security_state_review_is_required_at_the_captured_delivery_layer
+    security_state_review_is_required_at_the_captured_delivery_layer,
+    a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
+    a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review
 );

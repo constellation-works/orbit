@@ -10,7 +10,7 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     REVIEW_ABANDONED_MARKER, REVIEW_CONTRACT_VERSION, ReviewAttemptState, ReviewCertificate,
     ReviewGateAdmissionOutput, ReviewGateAdmitted, ReviewGateDecision, ReviewGateRefusal,
-    ReviewerIdentity,
+    ReviewVerdict, ReviewerIdentity,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -30,6 +30,7 @@ use crate::app::review::gate::owed::{
     BubblewrapReach, defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
 };
 use crate::app::review::gate::release::release_review_attempt;
+use crate::app::review::gate::required_check::required_check_deferrals;
 
 /// Close the admitted attempt with an honest verdict.
 ///
@@ -462,6 +463,23 @@ fn settle(
         scope: &validation_scope,
     };
     judgement.reconcile_external_evidence(runtime.stored(), inputs, carry.carried(), host)?;
+    // [ORB-34688] An owner before-landing review whose only gaps are hosted
+    // CI jobs still queued or running on the published head leaves them to
+    // the pull request's required checks there, which landing waits for, so
+    // a slow runner queue never stops the review or restarts it on a rebase.
+    if held.is_none()
+        && repair.is_none()
+        && judgement.verdict == ReviewVerdict::Incomplete
+        && judgement.only_hosted_ci_gaps()
+        && let Some(deferred) = required_check_deferrals(
+            runtime.host(),
+            context,
+            &judgement.external_evidence,
+            &final_candidate.commit,
+        )
+    {
+        judgement.defer_to_required_checks(&deferred, &final_candidate.commit, &validation_scope);
+    }
     // [ORB-14434] Check the reviewer's red-base claims on the final
     // candidate before the verdict is reconciled: a refused claim settles
     // the review incomplete. [ORB-15122] A check the host passes on the
