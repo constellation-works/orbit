@@ -698,7 +698,8 @@ operator sets `machine_approval` to `on`.
   `crates/orbit-web/src/state/dashboard/state.rs`). A local process that passes the origin guard
   presses as the operator. Today that reaches triage answers and page actions. With `free_form`
   it would reach a command line outside the caller's own sandbox. Stage 4 should not ship until
-  this is settled. It is an accident guard as it stands (STD-05 §R5).
+  this is settled. It is an accident guard as it stands (STD-05 §R5). The accepted answer is
+  [specs/press-binding.md](./specs/press-binding.md).
 - **The operator override approves too.** A session that sets it on the operator's word can
   approve an act, its own included. The audit row marks the use. Nothing stops it.
 - **The card is the only check on a line.** Orbit binds the line, not the files it runs. `make
