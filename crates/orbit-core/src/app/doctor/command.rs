@@ -261,8 +261,8 @@ pub struct DoctorProbe {
     /// expands into several rows. Names the probe when it cannot report.
     pub name: &'static str,
     check: ProbeCheck,
-    /// Walks a large tree or reads every task, so a parallel runner should
-    /// start it first: the report cannot finish before its slowest probe.
+    /// Walks a large tree or reads every task, so `run_doctor_report` starts it
+    /// before cheap probes and the `orbit attention` doctor read excludes it.
     slow: bool,
     /// The operator's `orbit doctor` runs it, so its check may make GitHub
     /// requests.
@@ -313,12 +313,14 @@ impl DoctorProbe {
     }
 
     /// Mark a probe whose cost grows with the workspace (a tree walk or a scan
-    /// of every task), so `run_doctor_report` starts it before the cheap ones.
+    /// of every task), so `run_doctor_report` starts it early and `orbit
+    /// attention` excludes it from its doctor read.
     pub(crate) const fn slow(self) -> Self {
         Self { slow: true, ..self }
     }
 
-    /// Whether `run_doctor_report` starts this probe before the cheap ones.
+    /// Whether `run_doctor_report` starts this probe early and `orbit attention`
+    /// excludes it from its doctor read.
     pub(crate) const fn is_slow(&self) -> bool {
         self.slow
     }
