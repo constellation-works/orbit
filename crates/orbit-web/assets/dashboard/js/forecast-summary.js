@@ -84,6 +84,15 @@ export function formatForecastQuantileRange(quantiles, fmt) {
   return `${fmt(p50)} – ${fmt(p90)}`;
 }
 
+/// "p50 – p90" with a side the response left out read as "unknown", the wording
+/// the Time to drain tile and the drain card use. Null when neither side is known.
+export function formatForecastRange(quantiles, fmt) {
+  const p50 = num(quantiles?.p50);
+  const p90 = num(quantiles?.p90);
+  if (p50 == null && p90 == null) return null;
+  return `${p50 == null ? "unknown" : fmt(p50)} – ${p90 == null ? "unknown" : fmt(p90)}`;
+}
+
 export function quantilePair(quantiles) {
   return num(quantiles?.p50) != null || num(quantiles?.p90) != null;
 }
@@ -444,13 +453,28 @@ function subsetMetricGapText(forecast, metric = null) {
   }).join(" ");
 }
 
+// Why the schedulable subset has no figures, or no drain p90, from the payload's
+// own flags and counts; null when it names no cause. A cut arrivals simulation
+// clears every figure it drew, so it alone explains the gap. Otherwise only the
+// included tasks can: an excluded blocked task's tail says why it is left out,
+// not why the rest has none. Supported return waits that run past the horizon
+// are horizon censoring, not an unreported reason.
+function subsetFigureCause(forecast, coverage = {}) {
+  if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) return "the arrivals simulation was cut short";
+  if (hasIncludedReturnTail(forecast)) return "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
+  if (hasIncludedNonReturn(forecast)) return "some blocked tasks may not return within the 90-day horizon";
+  if (hasHorizonCensoringEvidence(forecast, coverage)) return "the simulated backlog may not drain within the 90-day horizon";
+  return null;
+}
+
 /// One explanation of a schedulable-subset forecast, shared by the totals
 /// tiles, the scope line, Data gaps and the Tasks drain card so they cannot
 /// disagree. `exclusion` names every kind of task left out of the full totals;
 /// `missing` says why the other tasks have no figures, or is null when they do.
-/// `text` is the whole sentence pair; `figuresText` is its second sentence plus
-/// each missing subset cost or token gap; `fullText` joins the exclusion to
-/// `figuresText`, for surfaces that show the whole reason at once.
+/// `text` is the whole sentence pair; `figuresText` holds the sentences on the
+/// subset's own figures (no figures, a drain p50 without its p90, each missing
+/// cost or token gap); `fullText` joins the exclusion to `figuresText`, for
+/// surfaces that show the whole reason at once.
 export function forecastSubsetReason(forecast, coverage = {}) {
   const figures = schedulableSubsetFigures(forecast);
   const of = forecastCount(figures?.subset?.of);
@@ -465,21 +489,15 @@ export function forecastSubsetReason(forecast, coverage = {}) {
     noReturn > 0 ? `${countPhrase(noReturn, "blocked task has", "blocked tasks have")} no return history` : null,
   ].filter(Boolean);
   const exclusion = joinPhrases(parts) || "some tasks cannot be scheduled";
-  let missing = null;
-  if (figures && !subsetHasQuantile(figures.subset)) {
-    // A cut arrivals simulation clears every figure it drew, so it alone
-    // explains the gap. Otherwise only the included tasks can: an excluded
-    // blocked task's tail says why it is left out, not why the rest has none.
-    if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) missing = "the arrivals simulation was cut short";
-    else if (hasIncludedReturnTail(forecast)) missing = "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
-    // Supported return waits that run past the horizon are horizon censoring,
-    // not an unreported reason.
-    else if (hasIncludedNonReturn(forecast)) missing = "some blocked tasks may not return within the 90-day horizon";
-    else if (hasHorizonCensoringEvidence(forecast, coverage)) missing = "the simulated backlog may not drain within the 90-day horizon";
-    else missing = "the forecast did not report why";
-  }
+  const cause = subsetFigureCause(forecast, coverage);
+  const missing = figures && !subsetHasQuantile(figures.subset) ? cause ?? "the forecast did not report why" : null;
+  // A drain p50 without its p90 gets the same cause, or an explicit "not reported".
+  const drainP90 = figures && num(figures.subset.time_to_drain_hours?.p50) != null && num(figures.subset.time_to_drain_hours?.p90) == null
+    ? `p90 unknown: ${cause ?? "reason not reported"}.`
+    : null;
   const figuresText = [
     missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : null,
+    drainP90,
     figures ? subsetMetricGapText(forecast) : null,
   ].filter(Boolean).join(" ");
   const missingFiguresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
@@ -599,11 +617,8 @@ export function backlogForecastSummary(payload) {
   const hours = forecast.time_to_drain_hours;
   if (quantilePair(hours)) {
     const costed = quantilePair(forecast.usd);
-    const drain = num(hours.p50) != null && num(hours.p90) == null
-      ? `${formatForecastHours(hours.p50)} – unknown`
-      : formatForecastQuantileRange(hours, formatForecastHours);
     return {
-      drain,
+      drain: formatForecastRange(hours, formatForecastHours),
       cost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
       tokens: quantilePair(forecast.tokens) ? formatForecastQuantileRange(forecast.tokens, formatForecastTokens) : null,
       bars: backlogBarQuantiles(forecast),
@@ -704,7 +719,7 @@ function backlogBarRow([key, label, , fmt], quantiles, reference, caveat) {
   const top = Math.max(p50 ?? 0, p90 ?? 0, reference ?? 0);
   const at = (value) => (top > 0 ? Math.max(0, value) / top * BACKLOG_BAR_SPAN * 100 : 0);
   const share = (value) => `${at(value).toFixed(2)}%`;
-  const figures = `${p50 == null ? "unknown" : fmt(p50)} – ${p90 == null ? "unknown" : fmt(p90)}`;
+  const figures = formatForecastRange({ p50, p90 }, fmt);
   let band = null;
   if (p50 != null && p90 != null && p90 > p50) {
     const start = Math.max(0, p50 - (p90 - p50));
