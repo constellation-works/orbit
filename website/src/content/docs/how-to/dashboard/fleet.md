@@ -337,18 +337,22 @@ To tidy the whole workspace file, open **Other**. **Keys that only repeat the
 global or built-in value** lists the workspace values that match their removal
 fallback. Treat each one as a candidate, not a promise.
 
-**Remove all N workspace values** sends a guarded removal for each candidate,
-and the server re-checks each key under the config write lock. It refuses a
-key, and keeps that key's entry, when:
+**Remove all N workspace values** sends a guarded removal for each candidate.
+The server does not compare with the values the page loaded. It re-resolves
+each key under the config write lock and checks the current effective value
+and the current removal fallback. It refuses a key, and keeps that key's entry,
+when:
 
-- the value or fallback changed after load; or
-- the removal would drop the workspace policy layer or change the effective
-  value, even though the value matches its fallback.
+- the removal would change the effective configuration: the current value
+  differs from the current fallback, the fallback is unknown, or the key no
+  longer resolves from this workspace file; or
+- the removal would drop the workspace policy layer.
 
-For example, a workspace file whose only other content is
-`[plugin_enablement]` no longer counts as a policy layer once its last dotted
-key is removed. The refusal is reported with the server's message, and the
-other keys are still removed.
+So a value and fallback that both changed after load are removed when they
+still match and the policy layer stays. For example, a workspace file whose
+only other content is `[plugin_enablement]` no longer counts as a policy layer
+once its last dotted key is removed. The refusal is reported with the server's
+message, and the other keys are still removed.
 
 ### Crews
 
