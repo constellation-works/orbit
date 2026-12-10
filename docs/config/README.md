@@ -160,7 +160,7 @@ Both ship modes also get `review.minutes = 30`, an explicit 30-minute budget. Ea
 Without a workspace file, `config set` needs one of two flags:
 
 - `--fresh` starts an empty file.
-- `--seed-from-global` copies the global file without its global-only keys: `[machine]`, each `[crews.<name>] env`, `lease.intake.peer_user` and `[lease.listener]`.
+- `--seed-from-global` copies the global file without its global-only keys: `[machine]` and each `[crews.<name>] env`.
 
 ## What `orbit config show` prints
 
