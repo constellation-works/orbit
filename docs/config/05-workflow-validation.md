@@ -141,7 +141,7 @@ Another provider whose shell tool starts a login shell rereads profiles; check i
 
 `task_pr_pipeline` and `task_local_pipeline` run `workflow.required_validation_commands` on the exact candidate before push or merge and attach each command's log to the task.
 
-Commands run sequentially in list order, and the first failing command fails the step, so put cheap gates before long test suites ([rollout](../development/validation-and-ci.md#required-validation-commands)).
+Commands run sequentially in list order, and the first failing command fails the step, so put cheap gates before long test suites ([rollout](../development/validation-and-ci.md#change-the-list)).
 
 ### Implementer and pipeline checks
 
@@ -149,7 +149,7 @@ A [claimed leaf](../runbooks/RB-38-claim-recovery.md#claim-inspection-and-manual
 
 These pipelines and the claimed leaves set `final_validation` on their implementer's input, and its envelope lists the commands this validation will run as `task.final_validation_commands`: this host's list, or the owner's list a claim captured. For a diff the implementer leaves those to the pipeline, but still runs before handoff each pre-handoff check the workspace guide requires (such as `make ci-guards`) even when the list names it, plus focused checks and every workspace check the list omits.
 
-A pre-handoff run does not count as pipeline final validation. The implementer records the two phases in its task execution summary: each pre-handoff command's actual outcome under the pre-handoff phase, and each listed command as `not_run` under the pipeline final-validation phase ([contributor guide](../development/validation-and-ci.md#required-validation-commands)). The logs this validation attaches to the task remain the record of committed-candidate validation. A clean no-op or already-landed handoff skips this validation, so its implementer still runs every required command.
+A pre-handoff run does not count as pipeline final validation. The implementer records the two phases in its task execution summary: each pre-handoff command's actual outcome under the pre-handoff phase, and each listed command as `not_run` under the pipeline final-validation phase ([contributor guide](../development/validation-and-ci.md#how-a-managed-implementer-treats-the-list)). The logs this validation attaches to the task remain the record of committed-candidate validation. A clean no-op or already-landed handoff skips this validation, so its implementer still runs every required command.
 
 The field is absent for an empty list, for a claim whose admission captured no owner gates (it validates against this replica's copy, which the owner may refuse), and outside these pipelines, such as a manual or direct run; the implementer then runs every check itself.
 
@@ -487,7 +487,7 @@ Readiness, the backlog snapshot and pull admission only read verdicts, so a hold
 
 ### Compare self-selecting commands
 
-**Self-selecting commands** (`make ci-test-affected`) report their selection and executed-test count through `ORBIT_VALIDATION_SUMMARY`, and the base run reruns the candidate's selection from `ORBIT_VALIDATION_SELECTION`; a base run with another selection, or a pass with no counted test, is not comparable ([validation summary](../development/validation-and-ci.md#validation-summary-and-base-reruns)). A hold records the selection and lifts only when that selection passes on a moved base with at least one test executed.
+**Self-selecting commands** (`make ci-test-affected`) report their selection and executed-test count through `ORBIT_VALIDATION_SUMMARY`, and the base run reruns the candidate's selection from `ORBIT_VALIDATION_SELECTION`; a base run with another selection, or a pass with no counted test, is not comparable ([validation summary](../development/validation-evidence.md#report-a-selection-the-validation-summary)). A hold records the selection and lifts only when that selection passes on a moved base with at least one test executed.
 
 A hold from before selections were recorded is judged by exit status, and a still-red base re-holds the next delivery with the selection. A command that writes no summary has no selection check, but reproduction still requires completed failures with the same exit status and either a nonempty candidate failure set covered by the base identities or equal diagnostic fingerprints when neither run names identities.
 
@@ -517,13 +517,13 @@ The candidate and base logs retain their complete parsed identity sets and the r
 
 **Candidate-only flakes.** A comparable passing base triggers one isolated candidate replay when the captured failure set contains at most three tests and the command reports a replayable selection. The affected-test gate runs only those tests serially, with retries disabled. A pass must report the exact selection and executed coverage without host refusals. Delivery then proceeds with `flaky_validation` history, captured original/base/replay evidence and a PR section naming the tests; each command/test signature is filed once as a workspace friction.
 
-Claimed handoffs carry the same pinned evidence, which the owner validates and records at acceptance. A repeated failure, an over-bound set, or missing comparable evidence keeps the normal failure handling. See [validation summaries](../development/validation-and-ci.md#validation-summary-and-base-reruns).
+Claimed handoffs carry the same pinned evidence, which the owner validates and records at acceptance. A repeated failure, an over-bound set, or missing comparable evidence keeps the normal failure handling. See [validation summaries](../development/validation-evidence.md#report-a-selection-the-validation-summary).
 
 ### Check a reviewer’s red-base claim
 
 **Reviewer claims.** A before-PR reviewer can attach a `baseline` claim to a further failing check. Settlement runs on the host, outside the reviewer's sandbox, so it reruns only `workflow.required_validation_commands` and `review.baseline_commands` entries (never the reviewer's command text) on the final candidate and the pinned base, using the lists captured at admission.
 
-On the base it reads a full result already cached for that exact base, or else, when every failure the candidate run printed is a test and the command reports a selection, replays only those tests (`failing_tests`, [validation summary](../development/validation-and-ci.md#validation-summary-and-base-reruns)); other failures replay the whole selection. `review-baseline.json` records the path as `base_replay` (`cached_failure_set`, `failing_tests` or `full_selection`).
+On the base it reads a full result already cached for that exact base, or else, when every failure the candidate run printed is a test and the command reports a selection, replays only those tests (`failing_tests`, [validation summary](../development/validation-evidence.md#hand-back-a-selection)); other failures replay the whole selection. `review-baseline.json` records the path as `base_replay` (`cached_failure_set`, `failing_tests` or `full_selection`).
 
 Each claim's host runs get `review.minutes` of wall clock, the last quarter reserved for the base: the candidate rerun is stopped at three quarters (each run still at most 45 minutes), and a stopped run settles `incomplete` under `baseline_cut`, naming the cut and the failures it printed that the base shares.
 

@@ -26,6 +26,7 @@ Test design (boundary first, unit tests by exception, binary layout) is in [test
 - [Tests that depend on host process visibility](#tests-that-depend-on-host-process-visibility)
 - [Tests and macOS temp paths](#tests-and-macos-temp-paths)
 - [Test process environment](#test-process-environment)
+- [Contract tables in the task and MCP CLI binaries](#contract-tables-in-the-task-and-mcp-cli-binaries)
 - [Authorization coverage](#authorization-coverage)
 - [Dashboard HTTP integration fixtures](#dashboard-http-integration-fixtures)
 - [Coverage](#coverage)
@@ -147,6 +148,50 @@ How each clock behaves:
 - The isolated stdin fixture scales its output-drain allowance with a `cfg(test)` guard. It asks its escaped helper to acknowledge kernel `POLLHUP` after finalization, while that helper still holds the unread pipe.
 
 These thread-local hooks restore prior clocks on unwind, and they require the dev-only `test-support` feature. Cleanup and the outer child-test hang guard keep their real clocks, so a broken handshake still fails and is reaped.
+
+### Clocks for delivery, engine and landing fixtures
+
+Delivery remote-source and provider-attribution fixtures freeze monotonic source-budget time through `ORBIT_TEST_SOURCE_ELAPSED_MS`. Their isolated children and the built CLI inherit it.
+
+Zero elapsed milliseconds removes the assumption that real Git and provider commands finish within their budgets on a busy host. Those are the two-second command budget, the thirty-second source deadline and the twenty-second lookup window.
+
+The runner still waits for command completion and enforces output limits. The isolated child-test guard bounds hangs and reaps the process group.
+
+The existing scoped `with_delivery_source_clock` hook uses the same budget clock for in-process boundary fixtures. An expired injected clock exercises deadline refusal without sleeping or host load. The same clock covers instruction-tree preparation.
+
+This hook exists only with the dev-dependency `test-support` feature. Production builds keep their monotonic wall-clock budgets and recognize no override.
+
+#### Engine scenario families
+
+The engine's integration scenario families keep named assertion bodies under bounded isolated child tests. Pristine Git fixture templates save repeated initialization; each row receives independent repository files and objects.
+
+The isolated Git config sets `maintenance.autoDetach` and `gc.autoDetach` to false. Automatic maintenance still runs with its normal locks and durability, but completes before preparation returns and the seed is copied. This prevents Git 2.55's detached temporary-lock owner from changing a supposedly pristine seed during the copy.
+
+Missing source files remain fixture failures, with source and destination observations. The [scenario mapping](../../crates/orbit-engine/tests/engine/SCENARIOS.md) lists retired nextest names and their surviving rows.
+
+#### PR landing and build-slot fixtures
+
+PR landing fixtures use the engine's dev-only `with_vcs_retry_wait` hook for fixed delays. Poll counts, logical wait budgets and remote mutations still run, while subprocess deadlines and cleanup stay real.
+
+Completion's waited-seconds elapsed term reads the same prerequisite clock as the completion deadline. A fixture that advances that clock by each logical wait does not pick up wall-clock seconds between samples.
+
+Build-slot fixtures use the existing CLI supervision clock only after a real wrapper heartbeat proves the queue interval. This removes host-speed assumptions without extending timeout or cleanup budgets.
+
+### Clocks a debug child reads from its environment
+
+A debug `orbit` or dashboard child does not see the thread-local hooks. Three environment variables reach that child instead.
+
+| Variable | What it changes |
+|---|---|
+| `ORBIT_TEST_HOST_FORWARD_ATTACH_TIMEOUT_MS` | The host-forward attach budget |
+| `ORBIT_TEST_MCP_LIFECYCLE_INTERVAL_MS` | The stdio lifecycle tick |
+| `ORBIT_TEST_PIPELINE_WAIT_VIRTUAL=1` | A pipeline wait adds each poll to its elapsed time instead of sleeping, and does not wake on a reaped worker |
+
+Each is honoured only in a debug build with the `test-support` feature, or in a unit-test binary. Any other build, a plain `cargo build` included, ignores all three and uses the production timings.
+
+The quiet-deadline child fixture injects its bound through `run_child_test_within`. The real child and the real reap stay in place.
+
+`ORBIT_TEST_MERGEABILITY_WAIT=virtual` has the same extra condition, for landing's mergeability poll. The external-merge fixtures run that poll in-process rather than in a child, and set it with `test_env::scoped`.
 
 ## Skip durability syncs in test runs
 
@@ -392,6 +437,12 @@ The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SA
 | `ps` denied on macOS | `DEFERRED: ps denied: …` | Process-identity tests |
 
 Each notice passes the test, so `make ci-test-affected` can exit 0 without having run it. Inside the agent sandbox that is expected. [Hand off a gate that deferred sandbox tests](deferred-sandbox-validation.md) says how to hand the gap off [ORB-15287] [ORB-15409] [ORB-15587].
+
+## Contract tables in the task and MCP CLI binaries
+
+The task and MCP CLI integration binaries use named contract tables, with four and eight nextest slots respectively. Each row keeps its assertions and disposable state. Rows that share a workspace address independent task IDs.
+
+Exact-child fixtures isolate the complete table once, rather than re-executing removed test entry points. The [MCP and task test budget report](../agents/records/reviews/cli-mcp-task-test-budget.md) records the coverage mapping and the candidate-host before and after measurements.
 
 ## Authorization coverage
 

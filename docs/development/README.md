@@ -15,7 +15,10 @@ Pick a subject and open its page. Every page in this folder is listed once.
 | Subject | Page | What you find there |
 |---|---|---|
 | Repository workflow | [Operating model](operating-model.md) | Tasks and delivery, standards, designs, agent rules and companion tools, each linked to its owner |
-| Validation and CI | [Validation and CI](validation-and-ci.md) | Pre-handoff checks, pilot origin fixtures, affected-test selection, required validation commands, failure diagnostics and base reruns |
+| Validation and CI | [Validation and CI](validation-and-ci.md) | Pre-handoff checks, affected-test selection, pre-existing failures, Python setup, required validation commands and checks that skip pull requests |
+| Validation and CI | [Repository guards](repository-guards.md) | What each guard in `make ci-guards` and `make ci-fast` checks, how the guard runner schedules them, and how to fix a finding |
+| Validation and CI | [Validation evidence](validation-evidence.md) | What Orbit records when a required command fails, the validation summary, and when a base rerun proves a red base |
+| Validation and CI | [Pilot origin fixtures](pilot-origin-fixtures.md) | Running the task-pilot origin suite and comparing two pilot instructions |
 | Validation and CI | [Hosted CI](hosted-ci.md) | How PR checks split across jobs, getting a result for an `agent-main` SHA, PR test selection and the CI budget handoff |
 | Validation and CI | [Rust build caches in hosted CI](ci-build-caches.md) | How hosted CI caches Rust dependencies and workspace outputs, which changes rebuild them, cache seeders and measurements |
 | Validation and CI | [Deferred sandbox validation](deferred-sandbox-validation.md) | Handing off an affected-test gate that deferred sandbox tests, and how Orbit checks and replays it |
@@ -29,12 +32,6 @@ Pick a subject and open its page. Every page in this folder is listed once.
 
 ## Run build provenance
 
-A job run (one recorded execution of an Orbit workflow) stores `build` with the compiled Orbit `version`, full `source_commit`, and `dirty` flag. `orbit run show --json` exposes that record at `.run.build`, and `orbit run history --json` exposes it at `.runs[].build`.
+New job runs store `build` with the compiled Orbit `version`, full `source_commit`, and `dirty` flag. `orbit run show --json` and `orbit run history --json` expose that record at `.run.build` and `.runs[].build`, respectively. Admission records the submitting build; the winning first start replaces it with the worker's build, and subsequent updates preserve it. Historical rows remain `null`, including after migration or inspection.
 
-Admission (when Orbit accepts a run) records the submitting build. The winning first start replaces it with the worker's build, and subsequent updates preserve it. Historical rows remain `null`, including after migration or inspection.
-
-`orbit-cli/build.rs` embeds Git identity while compiling the `orbit` binary. It watches worktree `HEAD`, branch refs and source changes so an incremental rebuild refreshes it. `main` registers that identity before any store opens.
-
-The embed sits on the leaf binary so a provenance refresh recompiles `orbit` alone. Processes that never register (other crates' tests and examples) record unknown provenance: no source commit and `dirty: true`.
-
-Builds from source archives without Git record a `null` source commit. Dirty builds identify their base commit, but cannot prove a fix was included. Deployment analysis must use clean run builds and commit ancestry, never the current checkout, semantic version order, or today's installed binary.
+`orbit-cli/build.rs` embeds Git identity while compiling the `orbit` binary, watching worktree `HEAD`, branch refs and source changes so an incremental rebuild refreshes it. `main` registers that identity before any store opens. The embed sits on the leaf binary so a provenance refresh recompiles `orbit` alone. Processes that never register (other crates' tests and examples) record unknown provenance: no source commit and `dirty: true`. Builds from source archives without Git record a null source commit. Dirty builds identify their base commit but cannot prove a fix was included. Deployment analysis must use clean run builds and commit ancestry, never the current checkout, semantic version order, or today's installed binary.
