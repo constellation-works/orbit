@@ -4,7 +4,7 @@ The attention kinds for hosts, fleet notices, residents, routines, the standing-
 
 ## Host health
 
-Local `host_unhealthy` reports failing or warning default `orbit doctor` workspace checks, which include a follower's pull drain ending on protocol skew. Its severity is `critical` on the owner host only when a check errors; a result with warnings alone is `high`. On a federated read it also reports a registered host whose binary version or pull-protocol fingerprint differs from this one.
+Local `host_unhealthy` reports failing or warning default `orbit doctor` workspace checks except those marked slow, which the `orbit attention` doctor read omits. This includes a follower's pull drain ending on protocol skew. Its severity is `critical` on the owner host only when a check errors; a result with warnings alone is `high`. On a federated read it also reports a registered host whose binary version or pull-protocol fingerprint differs from this one.
 
 ## Fleet notices
 
