@@ -1827,6 +1827,23 @@ fn pending_policy(head: &str, status: &str, required: bool) -> Value {
     json!({"pull_request":{"headRefOid":head,"commits":{"nodes":[{"commit":{"oid":head,"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"__typename":"CheckRun","name":"clippy","status":status,"conclusion":pick(status=="COMPLETED","SUCCESS",""),"isRequired":required,"checkSuite":{"workflowRun":{"workflow":{"name":"CI"}}}}]}}}}]}}})
 }
 
+fn completed_check_policy(head: &str, conclusion: &str, failed_history: Option<&[&str]>) -> Value {
+    let mut policy = pending_policy(head, "COMPLETED", true);
+    let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
+    commit["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = json!(conclusion);
+    if let Some(failed_names) = failed_history {
+        let failed_runs: Vec<_> = failed_names
+            .iter()
+            .map(|name| json!({"name":name,"conclusion":"FAILURE"}))
+            .collect();
+        policy["pull_request"]["commits"]["nodes"][0]["commit"]["checkSuites"] = json!({
+            "pageInfo":{"hasNextPage":false},
+            "nodes":[{"checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":failed_runs}}],
+        });
+    }
+    policy
+}
+
 fn pending_forge(
     obs: Vec<Value>,
     make_policies: impl FnOnce(&str) -> Vec<Value>,
@@ -3738,10 +3755,10 @@ fn owed_report(kinds: &[&str]) -> TaskHistoryEntry {
 fn recovered_merge_intent_carries_post_handoff_evidence() {
     // (label, required-checks answer, whether the checks partial is met)
     type ChecksAnswer = fn(&str) -> Value;
-    let rows: [(&str, ChecksAnswer, bool); 4] = [
+    let rows: [(&str, ChecksAnswer, bool); 9] = [
         (
-            "passed",
-            |head| pending_policy(head, "COMPLETED", true),
+            "successful rerun after failure",
+            |head| completed_check_policy(head, "SUCCESS", Some(&["clippy"])),
             true,
         ),
         (
@@ -3761,6 +3778,31 @@ fn recovered_merge_intent_carries_post_handoff_evidence() {
             false,
         ),
         ("unreadable", |_| json!("auth"), false),
+        (
+            "skipped after failure",
+            |head| completed_check_policy(head, "SKIPPED", Some(&["clippy"])),
+            false,
+        ),
+        (
+            "neutral after failure",
+            |head| completed_check_policy(head, "NEUTRAL", Some(&["clippy"])),
+            false,
+        ),
+        (
+            "skipped with inconclusive history",
+            |head| completed_check_policy(head, "SKIPPED", None),
+            false,
+        ),
+        (
+            "neutral with inconclusive history",
+            |head| completed_check_policy(head, "NEUTRAL", None),
+            false,
+        ),
+        (
+            "skipped with complete never-failed history",
+            |head| completed_check_policy(head, "SKIPPED", Some(&[])),
+            true,
+        ),
     ];
     for (label, policy, checks_met) in rows {
         let (_sb, mut forge, head, _) = forge_fixture(false, false);

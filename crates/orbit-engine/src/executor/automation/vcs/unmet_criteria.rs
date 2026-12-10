@@ -236,9 +236,11 @@ pub(in crate::executor::automation::vcs) fn landed_pull_request_evidence<
 }
 
 /// [`PostHandoffEvidence::RequiredChecks`] when branch protection requires at
-/// least one check on `head` and every one passed there. A failed read, a
-/// different head, no required check or any check not passed observes
-/// nothing, so the criterion keeps holding.
+/// least one check on `head` and every one passed there. An explicit success
+/// passes even after a failed run; a skipped or neutral check passes only when
+/// complete history shows it never failed on this head. A failed read, a
+/// different head, no required check or any check not passed observes nothing,
+/// so the criterion keeps holding.
 fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
@@ -258,10 +260,10 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     };
     let passed = required.head_sha == head
         && !required.checks.is_empty()
-        && required
-            .checks
-            .iter()
-            .all(|check| check.state == Some(CheckState::Passed));
+        && required.checks.iter().all(|check| {
+            check.state == Some(CheckState::Passed)
+                && (check.owed_state == Some(CheckState::Passed) || required.never_failed(check))
+        });
     passed.then(|| {
         let names = required
             .checks
