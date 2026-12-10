@@ -16,6 +16,7 @@ use super::super::loader::{
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
 };
 use super::dispatch::RuntimeDispatch;
+use super::provider_usage;
 use super::{
     AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepOptions, SweepOutcome,
     workspaces,
@@ -342,8 +343,10 @@ fn run_pre_admission_maintenance(
     );
 
     // Lifetime maintenance starts no work and must also run during an
-    // admission hold. Load the clock credentials before checking the forge.
+    // admission hold. Load the clock credentials before checking the forge or
+    // reading provider usage.
     report.clock_env_loaded = workspaces::load_clock_env_for(global_root, discovered, load_errors);
+    provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
     sweep_owner_lease_lifetimes(discovered, deadline, skipped_workspaces);
 
     // Settle owner tasks whose delivery PR merged outside Orbit. Runs after

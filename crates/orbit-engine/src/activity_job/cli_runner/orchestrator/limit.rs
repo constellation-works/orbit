@@ -7,16 +7,22 @@ use orbit_agent::{
     antigravity_terminal_error_diagnostic, muse_terminal_failure_diagnostic, provider_usage_limit,
     provider_usage_limit_details, provider_usage_snapshot,
 };
+use orbit_common::env_vars;
+use orbit_common::security::child_env::{MCP_MANAGED_BINDING_ENV_VARS, TASK_IDENTITY_ENV_VARS};
+use orbit_types::identity::CrewEnvVar;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::ProviderLimitFailure;
 use orbit_types::workflow::activity_job::Provider;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::antigravity_usage::AntigravityUsageRequest;
 use super::completion::{provider_failure, stdout_frames};
+use super::environment::{provider_child_environment, require_crew_env};
 use super::grok_usage::GrokUsageRequest;
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use super::policy::drop_inherited_policy_env;
+use crate::activity_job::cli_runner::launcher::{orbit_tool_env, resolve_provider_launcher};
+use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// State resolved from the provider child's environment before dispatch.
 #[derive(Default)]
@@ -169,15 +175,58 @@ pub(super) fn record_usage_windows(
     crew: Option<&str>,
     account: Option<&str>,
 ) {
-    let usage = match provider {
-        Provider::Grok => context
-            .grok
-            .as_ref()
-            .and_then(|request| request.read(&host.process_env())),
-        Provider::Antigravity => context
-            .antigravity
-            .as_ref()
-            .and_then(|request| request.read(&host.process_env())),
+    let usage = if matches!(provider, Provider::Grok | Provider::Antigravity) {
+        let process_env = host.process_env();
+        match provider {
+            Provider::Grok => context
+                .grok
+                .as_ref()
+                .and_then(|request| request.read(&process_env)),
+            Provider::Antigravity => context
+                .antigravity
+                .as_ref()
+                .and_then(|request| request.read(&process_env)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let source = if matches!(provider, Provider::Grok | Provider::Antigravity) {
+        usage.as_deref().unwrap_or_default()
+    } else {
+        stdout
+    };
+    let snapshot =
+        provider_usage_snapshot(provider, source, context.codex_home.as_deref(), Utc::now());
+    record_usage_snapshot(
+        host,
+        provider,
+        snapshot.observations,
+        snapshot.complete,
+        run_id,
+        crew,
+        account,
+    );
+}
+
+/// Read and store usage directly from a provider Orbit can ask for free outside
+/// a run: Antigravity (`/usage`) and Grok (its billing API). Reuses the same
+/// launcher, child environment, direct read, parser and timeouts as post-run
+/// reads. A failed, timed-out or unreadable read leaves the host's store
+/// unchanged and returns `false`.
+pub fn record_direct_provider_usage<
+    H: Dispatch + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
+    host: &H,
+    provider: Provider,
+    crew_env: &[CrewEnvVar],
+    account: Option<&str>,
+    cwd: Option<&Path>,
+    now: DateTime<Utc>,
+) -> bool {
+    let required_env_vars: &[&str] = match provider {
+        Provider::Antigravity => &[env_vars::HOME, env_vars::PATH],
+        Provider::Grok => &[env_vars::HOME, env_vars::PATH, env_vars::GROK_HOME],
         Provider::Claude
         | Provider::Codex
         | Provider::Gemini
@@ -187,17 +236,80 @@ pub(super) fn record_usage_windows(
         | Provider::Cursor
         | Provider::Pi
         | Provider::Opencode
-        | Provider::Muse => None,
+        | Provider::Muse => return false,
     };
-    let source = if matches!(provider, Provider::Grok | Provider::Antigravity) {
-        usage.as_deref().unwrap_or_default()
-    } else {
-        stdout
+    let process_env = host.process_env();
+    let mut child_env =
+        provider_child_environment(host, provider.as_str(), None, crew_env, required_env_vars);
+    if require_crew_env(&process_env, crew_env, &child_env).is_err() {
+        return false;
+    }
+    child_env.retain(|(key, _)| {
+        !MCP_MANAGED_BINDING_ENV_VARS.contains(&key.as_str())
+            && !key.starts_with("ORBIT_ACTIVITY_")
+            && !TASK_IDENTITY_ENV_VARS.contains(&key.as_str())
+    });
+    drop_inherited_policy_env(&mut child_env);
+    if let Ok(tool_env) = orbit_tool_env(&process_env, &child_env) {
+        child_env.retain(|(key, _)| !tool_env.iter().any(|(tool_key, _)| tool_key == key));
+        child_env.extend(tool_env);
+    }
+    let body = match provider {
+        Provider::Antigravity => {
+            let Ok(cli_executor) = host.resolve_cli_executor(provider.as_str()) else {
+                return false;
+            };
+            let Ok(program) = resolve_provider_launcher(
+                &process_env,
+                provider.as_str(),
+                &cli_executor.command,
+                cwd,
+            ) else {
+                return false;
+            };
+            AntigravityUsageRequest {
+                program,
+                args: cli_executor.args,
+                environment: child_env,
+                cwd: cwd.map(Path::to_path_buf),
+            }
+            .read(&process_env)
+        }
+        Provider::Grok => {
+            GrokUsageRequest::from_env(&child_env).and_then(|request| request.read(&process_env))
+        }
+        _ => None,
     };
-    let snapshot =
-        provider_usage_snapshot(provider, source, context.codex_home.as_deref(), Utc::now());
-    let complete = snapshot.complete;
-    let mut observations = snapshot.observations;
+    let Some(body) = body else {
+        return false;
+    };
+    let snapshot = provider_usage_snapshot(provider, &body, None, now);
+    if snapshot.observations.is_empty() {
+        return false;
+    }
+    record_usage_snapshot(
+        host,
+        provider,
+        snapshot.observations,
+        snapshot.complete,
+        "",
+        None,
+        account,
+    )
+}
+
+fn record_usage_snapshot(
+    host: &(impl HostEnvironment + ?Sized),
+    provider: Provider,
+    mut observations: Vec<ProviderLimitObservation>,
+    complete: bool,
+    run_id: &str,
+    crew: Option<&str>,
+    account: Option<&str>,
+) -> bool {
+    if observations.is_empty() {
+        return false;
+    }
     for observation in &mut observations {
         observation.run_id = (!run_id.is_empty()).then(|| run_id.to_string());
         observation.crew = crew.map(str::to_string);
@@ -214,22 +326,27 @@ pub(super) fn record_usage_windows(
                 run_id,
                 "could not record the provider usage reading on this host: {error}"
             );
+            return false;
         }
-        return;
+        return true;
     }
+    let mut stored = false;
     for observation in &observations {
-        record(host, observation);
+        stored |= record(host, observation);
     }
+    stored
 }
 
 /// The store is advisory: a host that cannot record an observation logs it
 /// and the step's outcome stands.
-fn record(host: &(impl HostEnvironment + ?Sized), observation: &ProviderLimitObservation) {
+fn record(host: &(impl HostEnvironment + ?Sized), observation: &ProviderLimitObservation) -> bool {
     if let Err(error) = host.record_provider_limit(observation) {
         tracing::warn!(
             provider = observation.provider,
             run_id = observation.run_id,
             "could not record the provider usage limit on this host: {error}"
         );
+        return false;
     }
+    true
 }

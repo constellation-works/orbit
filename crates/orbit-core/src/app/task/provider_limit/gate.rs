@@ -15,13 +15,16 @@
 //! the next admission pass after that simply draws the crew again.
 //!
 //! A stored reading below exhaustion gates for at most
-//! [`THRESHOLD_GATE_LIFETIME`] after it was taken. A provider is read only
-//! after one of its runs, and a gated crew does not run, so a weekly reading
-//! at 94% would otherwise stand for days after the account had reset or been
-//! raised. Past that the crew is drawn again and its run takes a fresh
-//! reading. A ledger reading is already fresh on every read, so its gate uses
-//! the spend expiry it computed; an exhausted reading still gates until its
-//! reset.
+//! [`THRESHOLD_GATE_LIFETIME`] after it was taken. Claude, Codex and Muse are
+//! read only after one of their runs, and a gated crew does not run, so a
+//! weekly reading at 94% would otherwise stand for days after the account had
+//! reset or been raised. Past that the crew is drawn again and its run takes a
+//! fresh reading. Antigravity and Grok are also read directly by the sweep
+//! clock at most once every five minutes while the host has an enabled crew on
+//! them. A ledger reading is already fresh on every read, so its gate uses
+//! the spend expiry it computed; an exhausted reading gates until its reset
+//! unless a newer reading below 100% of the same account covering its model
+//! removes the `error` row earlier.
 //!
 //! [ORB-17288] A crew that sets `env` is its own account: only readings taken
 //! under it, and its own budget, gate it, and a reading of the provider's
@@ -599,7 +602,9 @@ fn admissible_crew_candidates_for(
 /// When `observation` stops counting: the reset it reported; else, for an
 /// exhausted error reading, the first backoff a usage-limit hold uses; else
 /// its window's length, or an hour when that is unknown.
-pub(super) fn reading_lifetime(observation: &ProviderLimitObservation) -> DateTime<Utc> {
+pub(in crate::app::task) fn reading_lifetime(
+    observation: &ProviderLimitObservation,
+) -> DateTime<Utc> {
     match (observation.resets_at, observation.window_minutes) {
         (Some(resets_at), _) => resets_at,
         (None, _) if observation.exhausted && observation.source == ProviderLimitSource::Error => {
@@ -637,7 +642,7 @@ pub(super) fn reading_at_limit(observation: &ProviderLimitObservation, threshold
 /// names one, applies to `crew`. [ORB-17288] A crew account's reading
 /// applies only to that crew, and the default login's (`None`) only to the
 /// provider's crews without `env`.
-pub(super) fn reading_covers(
+pub(in crate::app::task) fn reading_covers(
     provider: &str,
     account: Option<&str>,
     model: Option<&str>,

@@ -119,15 +119,23 @@ its note lists them as selected.
   [the table](#the-four-kinds-of-provider-failure) doubles for each other hold the task
   got in the last 24 hours, up to 24 hours.
 - **Usage limit with a readable reset.** The hold lasts until the provider's reset,
-  clamped to between 5 minutes and 7 days after the failure.
+  clamped to between 5 minutes and 7 days after the failure, unless a newer usage reading
+  on this host ends its exclusions sooner.
 - **Usage limit with no readable reset.** The hold starts at 30 minutes. It doubles for
   each earlier usage-limit hold on that provider account in the last 24 hours, up to 6
   hours. This is the default hold backoff.
+- **Usage limit cleared by a newer reading.** On a host where a newer gating reading below
+  100% of the same provider account is stored after the hold was placed (with no live
+  exhausted window covering those crews), the usage-limit hold no longer excludes the
+  crews that reading covers, without changing the task's status. A reading at 100%, of
+  another account, not covering the limited model, or older than the failure changes
+  nothing. Capacity, unavailability and refusal holds are unaffected.
 - **Earlier holds.** Crews an earlier, still-standing hold excluded stay excluded, each on
   the machines it was excluded on.
 
-The hold ends at its `not_before` time, or at any later status change of the task. The
-next run resumes the committed candidate.
+The hold ends at its `not_before` time, at any later status change of the task, or — for a
+usage-limit hold on a host with a newer covering reading below 100% — once that reading
+releases its excluded crews. The next run resumes the committed candidate.
 
 ### What the run records
 

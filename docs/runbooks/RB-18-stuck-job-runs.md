@@ -2074,15 +2074,22 @@ deadline, and its skipped crews, and `orbit doctor` warns on the provider's
 A ledger budget reading is recomputed on each read and gates until its calculated
 spend expiry, even when non-exhausted; the six-hour cap does not apply.
 For an exhausted reading, the gate deadline is the provider reset (or its
-backoff/window lifetime without a reset). For a stored non-exhausted reading
+backoff/window lifetime without a reset), unless a newer gating reading of the
+same account below 100% covering the limited model removes the older `error` row
+and releases older usage-limit task holds for its covered crews on that host.
+The sweep clock reads Antigravity (`/usage`) and Grok (its billing API) directly
+at most once every five minutes while the host has an enabled crew on them;
+Claude, Codex and Muse refresh after runs. For a stored non-exhausted reading
 (below exhaustion, even at or above threshold), the gate deadline—and its
 effect on weekly usage pressure—ends at the earlier of that lifetime and six
 hours after observation, while the reading itself stays visible (with `gated`
 false) until its reset or lifetime; stale readings with no other qualifying
 weekly window leave pressure neutral (`1`). Nothing failed and nothing needs
 repair: the wait lifts by itself at the next admission pass after the gate
-deadline. A stored reading can then be refreshed by a run without claiming
-the provider account has already reset; a ledger gate waits for spend expiry.
+deadline or once a fresh reading clears an older failure. A stored reading can
+then be refreshed by a run (or by the sweep clock for Antigravity and Grok)
+without claiming the provider account has already reset; a ledger gate waits for
+spend expiry.
 
 To run it sooner, give the pool an unlimited member, set the task's `crew` to
 a crew on another provider, or raise the threshold

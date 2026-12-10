@@ -7,11 +7,13 @@
 //! every platform.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::task;
 use orbit_types::task::TaskStatus;
-use orbit_types::workflow::{ProviderFailureClass, ProviderLimitFailure};
+use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
+use orbit_types::workflow::{ProviderFailureClass, ProviderLimitFailure, provider_failure_text};
 
 use super::dispatch_admission::isolated;
-use super::provider_failure_hold::{Fixture, fixture};
+use super::provider_failure_hold::{Fixture, fixture, fixture_with_global};
 
 /// Two Antigravity crews in the task's complexity pool and a Claude default.
 const ANTIGRAVITY_CREWS: &str = r#"[workflow]
@@ -373,6 +375,351 @@ fn a_quota_hold_on_a_purpose_assignment_draws_another_purpose_member() {
     assert_eq!(deferred["reason"], "provider_backoff", "{deferred}");
 }
 
+/// Criterion 3: after a limit failure stores an `error` row, a newer reading
+/// of the same account below 100% covering the limited model removes that row
+/// and lifts gating under a percent threshold. A reading at 100%, of another
+/// account, not covering the limited model, or older than the failure leaves
+/// the row.
+fn a_newer_reading_below_full_clears_matching_error_rows_and_lifts_gating() {
+    let global = r#"[crews.flash-alt]
+provider = "antigravity"
+model = "gemini-3.8-flash-high"
+env = ["ANTIGRAVITY_ALT_KEY"]
+"#;
+    let config = r#"[workflow]
+default_crew = "opus"
+medium_complexity_crews = ["gemini-flash", "argon"]
+provider_limit_overrides = ["antigravity:90"]
+
+[crews.gemini-flash]
+provider = "antigravity"
+model = "gemini-3.8-flash-high"
+
+[crews.argon]
+provider = "antigravity"
+model = "gemini-4-argon-high"
+
+[crews.opus]
+provider = "claude"
+model = "opus-model"
+"#;
+    let fx = fixture_with_global(global, config);
+    let t0 = Utc::now();
+    let t1 = t0 + Duration::minutes(1);
+    let t2 = t0 + Duration::minutes(2);
+    let t3 = t0 + Duration::minutes(3);
+    let reset = t0 + Duration::days(3);
+
+    let error_row = |model: Option<&str>, observed_at: DateTime<Utc>| ProviderLimitObservation {
+        provider: "antigravity".into(),
+        account: None,
+        model: model.map(str::to_string),
+        window: None,
+        exhausted: true,
+        source: ProviderLimitSource::Error,
+        resets_at: Some(reset),
+        observed_at,
+        run_id: Some("run-limit".into()),
+        crew: Some("gemini-flash".into()),
+        detail: "Individual quota reached.".into(),
+        used_percent: None,
+        window_minutes: None,
+        gating: true,
+        partial: false,
+    };
+    let event_row = |account: Option<&str>,
+                     model: Option<&str>,
+                     window: &str,
+                     used_percent: f64,
+                     observed_at: DateTime<Utc>| ProviderLimitObservation {
+        provider: "antigravity".into(),
+        account: account.map(str::to_string),
+        model: model.map(str::to_string),
+        window: Some(window.into()),
+        exhausted: used_percent >= 100.0,
+        source: ProviderLimitSource::Event,
+        resets_at: Some(reset),
+        observed_at,
+        run_id: None,
+        crew: None,
+        detail: "Antigravity CLI /usage".into(),
+        used_percent: Some(used_percent),
+        window_minutes: Some(10080),
+        gating: true,
+        partial: false,
+    };
+    let has_error = |model: Option<&str>| {
+        fx.runtime.provider_limits().unwrap().iter().any(|obs| {
+            obs.provider == "antigravity"
+                && obs.account.is_none()
+                && obs.source == ProviderLimitSource::Error
+                && obs.model.as_deref() == model
+        })
+    };
+    let crew_gated = |crew: &str, now: DateTime<Utc>| {
+        task::provider_limits_view(fx.runtime.host(), now)
+            .crew(crew)
+            .is_some_and(|limit| limit.gated)
+    };
+
+    // Part A: account-wide `error` row (the Antigravity incident shape).
+    orbit_core::runtime::record_provider_limit(fx.runtime.stored(), &error_row(None, t1)).unwrap();
+    assert!(has_error(None));
+    assert!(crew_gated("gemini-flash", t1));
+    assert!(crew_gated("argon", t1));
+
+    // A reading older than the failure leaves the error row.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[event_row(None, Some("gemini"), "gemini-weekly", 1.0, t0)])
+        .unwrap();
+    assert!(has_error(None), "older reading must leave error row");
+    assert!(crew_gated("gemini-flash", t1));
+
+    // A reading at 100% leaves the error row.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[event_row(
+            None,
+            Some("gemini"),
+            "gemini-weekly",
+            100.0,
+            t2,
+        )])
+        .unwrap();
+    assert!(has_error(None), "100% reading must leave error row");
+    assert!(crew_gated("gemini-flash", t2));
+
+    // A reading of another account leaves the default login's error row.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[event_row(
+            Some("flash-alt"),
+            Some("gemini"),
+            "gemini-weekly",
+            1.0,
+            t3,
+        )])
+        .unwrap();
+    assert!(
+        has_error(None),
+        "another account's reading must leave default login's error row"
+    );
+    assert!(crew_gated("gemini-flash", t3));
+
+    // A newer reading of the same account below 100% removes the error row and lifts gating.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[event_row(
+            None,
+            Some("gemini"),
+            "gemini-weekly",
+            1.21,
+            t3,
+        )])
+        .unwrap();
+    assert!(!has_error(None), "newer <100% reading removes error row");
+    assert!(!crew_gated("gemini-flash", t3));
+    assert!(!crew_gated("argon", t3));
+
+    // Part B: model-scoped `error` row is left by a non-covering reading and
+    // removed once a newer below-100% reading covers that model.
+    let t4 = t0 + Duration::minutes(4);
+    let t5 = t0 + Duration::minutes(5);
+    let t6 = t0 + Duration::minutes(6);
+    orbit_core::runtime::record_provider_limit(fx.runtime.stored(), &error_row(Some("argon"), t4))
+        .unwrap();
+    assert!(has_error(Some("argon")));
+    assert!(crew_gated("argon", t4));
+
+    // Non-covering model reading (`flash`) leaves the `argon` error row.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[event_row(None, Some("flash"), "gemini-5h", 5.0, t5)])
+        .unwrap();
+    assert!(
+        has_error(Some("argon")),
+        "reading not covering argon must leave argon error row"
+    );
+    assert!(crew_gated("argon", t5));
+
+    // Covering reading (`argon`) below 100% removes the `argon` error row and lifts gating.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[event_row(
+            None,
+            Some("argon"),
+            "gemini-argon-wtu-weekly",
+            5.0,
+            t6,
+        )])
+        .unwrap();
+    assert!(
+        !has_error(Some("argon")),
+        "covering <100% reading removes argon error row"
+    );
+    assert!(!crew_gated("argon", t6));
+}
+
+/// Criterion 4: a task held for a usage limit draws its excluded crews again
+/// once a newer covering reading below 100% is stored on the host, without any
+/// status change. Capacity, unavailable (login) and refusal holds are
+/// unaffected.
+fn a_newer_reading_below_full_releases_usage_limit_holds_without_touching_other_holds() {
+    let config = ANTIGRAVITY_CREWS.replacen(
+        "[workflow]\n",
+        "[workflow]\nprovider_limit_overrides = [\"antigravity:off\"]\n",
+        1,
+    );
+    let fx = fixture(&config);
+    let limit_task = fx.task("gemini-flash");
+    let reset = Utc::now() + Duration::days(3);
+    fail_with_limit(&fx, &limit_task, "gemini-flash", &resetting_at(reset));
+
+    let history_len_before = task::get_task_history(fx.runtime.stored(), &limit_task)
+        .unwrap()
+        .len();
+    assert_eq!(fx.status(&limit_task), TaskStatus::Backlog);
+    assert!(
+        !fx.admitted(&limit_task, &["gemini-flash"]),
+        "usage-limit hold excludes gemini-flash before a fresh reading"
+    );
+    assert_eq!(
+        fx.exclusion(&limit_task, &["gemini-flash"])["reason"],
+        "provider_backoff"
+    );
+
+    let now = Utc::now();
+    let reading = |account: Option<&str>,
+                   model: Option<&str>,
+                   used_percent: f64,
+                   observed_at: DateTime<Utc>| ProviderLimitObservation {
+        provider: "antigravity".into(),
+        account: account.map(str::to_string),
+        model: model.map(str::to_string),
+        window: Some("gemini-weekly".into()),
+        exhausted: used_percent >= 100.0,
+        source: ProviderLimitSource::Event,
+        resets_at: Some(reset),
+        observed_at,
+        run_id: None,
+        crew: None,
+        detail: "Antigravity CLI /usage".into(),
+        used_percent: Some(used_percent),
+        window_minutes: Some(10080),
+        gating: true,
+        partial: false,
+    };
+
+    // Older, 100%, other-account, or non-covering readings do not release the hold.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[reading(
+            None,
+            Some("gemini"),
+            1.0,
+            now - Duration::minutes(5),
+        )])
+        .unwrap();
+    assert!(!fx.admitted(&limit_task, &["gemini-flash"]));
+
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[reading(
+            None,
+            Some("gemini"),
+            100.0,
+            now + Duration::seconds(1),
+        )])
+        .unwrap();
+    assert!(!fx.admitted(&limit_task, &["gemini-flash"]));
+
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[reading(
+            Some("other-account"),
+            Some("gemini"),
+            1.0,
+            now + Duration::seconds(2),
+        )])
+        .unwrap();
+    assert!(!fx.admitted(&limit_task, &["gemini-flash"]));
+
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[reading(
+            None,
+            Some("pro"),
+            1.0,
+            now + Duration::seconds(3),
+        )])
+        .unwrap();
+    assert!(
+        !fx.admitted(&limit_task, &["gemini-flash"]),
+        "a reading covering only pro leaves gemini-flash excluded"
+    );
+
+    // A newer covering reading below 100% releases the hold without changing task status.
+    fx.runtime
+        .stored()
+        .record_provider_usage_reading(&[reading(
+            None,
+            Some("gemini"),
+            1.21,
+            now + Duration::seconds(4),
+        )])
+        .unwrap();
+    assert!(
+        fx.admitted(&limit_task, &["gemini-flash"]),
+        "newer <100% covering reading lets the held task draw gemini-flash again"
+    );
+    assert_eq!(fx.status(&limit_task), TaskStatus::Backlog);
+    assert_eq!(
+        task::get_task_history(fx.runtime.stored(), &limit_task)
+            .unwrap()
+            .len(),
+        history_len_before,
+        "releasing the hold writes no status change"
+    );
+
+    // Capacity, unavailable (login) and refusal holds are unaffected by a newer <100% reading.
+    for (index, class) in [
+        ProviderFailureClass::Capacity,
+        ProviderFailureClass::Unavailable,
+        ProviderFailureClass::Refusal,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let other_fx = fixture(&config);
+        let task_id = other_fx.task("gemini-flash");
+        let run = other_fx.admit(&task_id, "gemini-flash");
+        let failure = format!(
+            "step `implement_one`: {}",
+            provider_failure_text(class, "antigravity", "provider failure")
+        );
+        other_fx.fail(&run, &failure);
+        assert!(
+            !other_fx.admitted(&task_id, &["gemini-flash"]),
+            "{class:?} hold excludes gemini-flash"
+        );
+        other_fx
+            .runtime
+            .stored()
+            .record_provider_usage_reading(&[reading(
+                None,
+                Some("gemini"),
+                1.0,
+                Utc::now() + Duration::seconds(10 + index as i64),
+            )])
+            .unwrap();
+        assert!(
+            !other_fx.admitted(&task_id, &["gemini-flash"]),
+            "{class:?} hold must remain unaffected by a usage reading"
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_limit_without_a_reported_reset_backs_off_from_thirty_minutes_to_six_hours_scenarios,
@@ -380,5 +727,7 @@ crate::scenario_table!(
     a_reported_reset_is_clamped_to_five_minutes_through_seven_days,
     a_model_scoped_limit_excludes_only_the_crews_on_that_model,
     an_off_override_still_records_a_usage_limit_hold,
-    a_quota_hold_on_a_purpose_assignment_draws_another_purpose_member
+    a_quota_hold_on_a_purpose_assignment_draws_another_purpose_member,
+    a_newer_reading_below_full_clears_matching_error_rows_and_lifts_gating,
+    a_newer_reading_below_full_releases_usage_limit_holds_without_touching_other_holds
 );
