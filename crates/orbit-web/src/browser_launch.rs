@@ -10,6 +10,7 @@ use orbit_common::fs::io as private_io;
 use orbit_common::security::token::random_hex;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::process::Child;
 use std::time::{Duration, SystemTime};
 
 use crate::press_binding::{self, PressKey, TICKET_FRAGMENT_PREFIX, TICKET_LIFETIME_SECS};
@@ -41,8 +42,22 @@ pub(crate) fn open_with_ticket(dir: Option<&Path>, dashboard: &str) {
 }
 
 /// Open the ticket URL `url` in a browser through a private launch file in
-/// `dir`, so the ticket is in no process's arguments.
+/// `dir`, so the ticket is in no process's arguments. Returns once the opener
+/// has started; see [`open_ticket_url_checked`] for a refusal.
 pub(crate) fn open_ticket_url(dir: &Path, url: &str) -> Result<(), OrbitError> {
+    start_ticket_opener(dir, url).map(|_| ())
+}
+
+/// [`open_ticket_url`], and an error when the opener refuses the launch file:
+/// it exits with failure within a short wait (see `await_refusal`).
+pub(crate) fn open_ticket_url_checked(dir: &Path, url: &str) -> Result<(), OrbitError> {
+    let mut opener = start_ticket_opener(dir, url)?;
+    await_refusal(&mut opener)
+}
+
+/// Write the launch file for the ticket URL `url` in `dir`, and start the
+/// opener on it.
+fn start_ticket_opener(dir: &Path, url: &str) -> Result<Child, OrbitError> {
     // The URL is built from a socket address or a configured host name and a
     // hex ticket. Anything else would need escaping to sit in an attribute.
     let plain = url
@@ -75,9 +90,9 @@ pub(crate) fn ticket_url(dashboard: &str, ticket: &str) -> String {
     format!("{dashboard}/#{TICKET_FRAGMENT_PREFIX}{ticket}")
 }
 
-/// Hand `target`, a URL or a file, to the desktop's opener and do not wait
-/// for it.
-fn spawn_opener(target: &OsStr) -> std::io::Result<()> {
+/// Hand `target`, a URL or a file, to the desktop's opener. The caller decides
+/// whether to wait for it.
+fn spawn_opener(target: &OsStr) -> std::io::Result<Child> {
     #[cfg(target_os = "macos")]
     let cmd = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -90,7 +105,41 @@ fn spawn_opener(target: &OsStr) -> std::io::Result<()> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map(|_| ())
+}
+
+/// Wait a short while for `opener` to exit. A failing status is a refusal. A
+/// refused launch file ends the opener at once, so the wait only delays an
+/// opener that stays attached to its browser. One still running at the end
+/// has the URL and is left to its browser, unkilled.
+#[cfg(not(windows))]
+fn await_refusal(opener: &mut Child) -> Result<(), OrbitError> {
+    /// How long `orbit web open` waits for the opener to exit.
+    const EXIT_WINDOW: Duration = Duration::from_secs(2);
+    /// How often that wait checks the opener.
+    const POLL: Duration = Duration::from_millis(20);
+    let deadline = std::time::Instant::now() + EXIT_WINDOW;
+    loop {
+        match opener.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(OrbitError::Execution(format!(
+                    "browser launcher failed ({status})"
+                )));
+            }
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(POLL),
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                return Err(OrbitError::Execution(format!("browser launcher: {error}")));
+            }
+        }
+    }
+}
+
+/// Windows' `explorer` does not report in its exit status whether it opened
+/// the file, so the launch is not checked there.
+#[cfg(windows)]
+fn await_refusal(_opener: &mut Child) -> Result<(), OrbitError> {
+    Ok(())
 }
 
 /// Remove launch files whose ticket has expired. Best effort: a leftover file

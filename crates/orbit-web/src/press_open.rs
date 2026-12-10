@@ -64,7 +64,7 @@ pub struct OpenReceipt {
 ///
 /// Refuses when this host has no press key and `--reset` was not given, when
 /// `--host` names no trusted host, when `--root` is given without `--host`,
-/// and when no browser can be started.
+/// and when the browser launcher cannot start or refuses the launch file.
 pub fn open_dashboard(
     args: &OpenArgs,
     root_override: Option<&Path>,
@@ -100,7 +100,7 @@ pub fn open_dashboard(
             reset: args.reset,
         });
     }
-    browser_launch::open_ticket_url(&dir, &ticket_url).map_err(|error| {
+    browser_launch::open_ticket_url_checked(&dir, &ticket_url).map_err(|error| {
         OrbitError::Execution(format!(
             "cannot open a browser here ({error}); run `orbit web open --no-open` and open the \
              URL it prints"
