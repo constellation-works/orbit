@@ -6317,6 +6317,27 @@
           "no-diff-expected"
         ]
       }
+    },
+    {
+      "comments": [
+        "## Persist the execution summary",
+        "## Record the cursor"
+      ],
+      "digest": "fbf4b14a60c33050bf38f0ad25aaa6d2b84d94dec9180523bcc66a6ba757c032",
+      "revision": "4879b3f67882654cbd0506a0c90a793b7eb89769",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "50 * * * *"
+        },
+        "tags": [
+          "qa-sweep",
+          "no-diff-expected"
+        ]
+      }
     }
   ],
   "recovery-fault-audit": [
