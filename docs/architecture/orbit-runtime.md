@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-runtime: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-09
 tags: [architecture, orbit-runtime]
 ---
 
@@ -45,7 +45,7 @@ Job runs, local pull admissions and drain intent are reached through `stores().j
 
 `RuntimeKernel` holds `Run` and two test hooks, and nothing else. `orbit-core`'s `OrbitRuntime` wraps it. Its methods are unchanged, and each reads its state through the layer that holds it. A kernel method that a `&Base`, `&Stored` or `&Host` function calls is a method of the lowest layer it reaches, and the kernel keeps a one-line forwarder to it (`self.base().host_os()`, `self.stored().sqlite_store()`, `self.host().host_capacity()`), so a caller holding the kernel is unchanged.
 
-A function names the lowest layer its calls reach. `scripts/architecture/report-runtime-layers.py` lists every function and struct that takes the runtime with the type it declares and the layer it reaches, following calls by name through methods, port bindings and aliases; `--summary` prints the counts, `--narrowable` the functions declared above what they reach, and `--reaches <layer>` one layer. It reports `Whole` when a function clones the runtime, reads a field of the `OrbitRuntime` wrapper or uses the runtime in a way the script does not follow, so a count at `Whole` is an upper bound. Functions that reach only `Base` take `&Base`, those that stop at the stores take `&Stored` and those that stop at `Host` take `&Host`; `Run` is not narrowed yet. A method on the runtime (`&self`), a function that takes the runtime by value and a struct that owns one keep their type. A field goes to the lowest layer in which every operation could use it. A field that is optional today stays optional.
+A function names the lowest layer its calls reach. `scripts/architecture/report-runtime-layers.py` lists every function and struct that takes the runtime with the type it declares and the layer it reaches, following calls by name through methods, port bindings and aliases; `--summary` prints the counts, `--narrowable` the functions and structs declared above what they reach, and `--reaches <layer>` the functions and structs that reach one layer. It reports `Whole` when a function clones the runtime, reads a field of the `OrbitRuntime` wrapper or uses the runtime in a way the script does not follow, so a count at `Whole` is an upper bound. Functions that reach only `Base` take `&Base`, those that stop at the stores take `&Stored` and those that stop at `Host` take `&Host`; `Run` is not narrowed yet. `--narrowable` lists a function or struct only when every runtime parameter or field is a plain `&` reference (`&T` or `&'a T`). A method on the runtime (`&self`), a function that takes the runtime by value or as `&mut`, and a struct that owns the runtime or holds it behind another pointer keep their type and are never listed. A field goes to the lowest layer in which every operation could use it. A field that is optional today stays optional.
 
 ### Where each former kernel field lives
 

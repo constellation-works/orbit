@@ -10,8 +10,8 @@ from the same list.
 
   report-runtime-layers.py                 every function, then the summary
   report-runtime-layers.py --summary       the summary only
-  report-runtime-layers.py --reaches Base  only functions that reach that layer
-  report-runtime-layers.py --narrowable    only functions declared above what they reach
+  report-runtime-layers.py --reaches Base  only functions and structs that reach that layer
+  report-runtime-layers.py --narrowable    only functions and structs declared above what they reach
   report-runtime-layers.py --json          the functions and structs as JSON
 
 A line reads `path:line name declares=<type> reaches=<layer> [via …]`. The
@@ -39,6 +39,12 @@ in a kernel method) is read from the source:
   callee) counts as Whole, so an unknown never reports a layer too low.
 
 A function that reaches nothing reports Base, the lowest layer there is.
+
+What `--narrowable` lists. A function or struct whose layer is below the type it declares,
+and whose runtime parameters or fields are all plain shared references (`&T` or `&'a T`), so
+a lower layer's `&` reference can take their place. A method on the runtime (`&self`), a
+parameter taken by value or as `&mut`, and a struct field that owns the runtime or holds it
+behind another pointer are never listed: they keep their declared type.
 
 The second table lists the structs that hold the runtime the same way.
 
@@ -926,7 +932,10 @@ def record(node):
 
 
 def narrowable(function):
-    """Whether a function declares a higher type than it reaches, as a plain `&` parameter."""
+    """Whether a function declares a higher type than it reaches.
+
+    Every runtime parameter must be a plain `&` reference, which excludes `&self`.
+    """
     return function.reach < function.declared and all(
         plain and not pattern == SELF_PATTERN for pattern, _, plain in function.runtime)
 
@@ -957,9 +966,11 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT,
                         help="repository root (default: this checkout)")
     parser.add_argument("--summary", action="store_true", help="print the summary only")
-    parser.add_argument("--reaches", choices=LAYERS, help="list only what reaches this layer")
+    parser.add_argument("--reaches", choices=LAYERS,
+                        help="list only the functions and structs that reach this layer")
     parser.add_argument("--narrowable", action="store_true",
-                        help="list only what declares a higher type than it reaches")
+                        help="list only the functions and structs declared above what they reach, "
+                             "with a plain & runtime parameter or field")
     parser.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = parser.parse_args(argv)
     try:
