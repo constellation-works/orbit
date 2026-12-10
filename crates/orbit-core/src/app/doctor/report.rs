@@ -220,11 +220,12 @@ fn host_labels_row(runtime: &Base) -> WorkspaceDoctorResult {
 fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResult> {
     match crate::app::run::build_budget_capacity_warnings(runtime) {
         Ok(warnings) if warnings.is_empty() => vec![WorkspaceDoctorResult {
-            call: None,
             check_name: "build-budget".into(),
             status: WorkspaceDoctorStatus::Ok,
             message: "No running drain exceeds host build slots.".into(),
-            remediation: None, duration_ms: 0,
+            remediation: None,
+            call: None,
+            duration_ms: 0,
         }],
         Ok(warnings) => warnings.into_iter().map(|warning| WorkspaceDoctorResult {
             check_name: "build-budget".into(),
