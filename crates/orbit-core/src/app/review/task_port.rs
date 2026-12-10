@@ -324,6 +324,26 @@ impl TaskReviewPort for TaskPort<'_> {
         .then_some(head))
     }
 
+    fn landing_owed_hosted_checks(&self, task: &Task) -> Result<Vec<String>, OrbitError> {
+        use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), &task.id, REVIEW_GATE_ARTIFACT)?
+        else {
+            return Ok(Vec::new());
+        };
+        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+            return Ok(Vec::new());
+        };
+        if !certificate.verdict.passed() {
+            return Ok(Vec::new());
+        }
+        Ok(certificate
+            .owner_owed_evidence
+            .into_iter()
+            .filter_map(|owed| owed.hosted_check)
+            .collect())
+    }
+
     fn task_review_evidence(
         &self,
         task: &Task,

@@ -149,7 +149,7 @@ impl DeliveryMergeOutcome {
 }
 
 enum KnownMergeBlockers {
-    Ready(PullRequestBlockers),
+    Ready(Box<PullRequestBlockers>),
     Unavailable(String),
 }
 
@@ -393,7 +393,7 @@ pub(super) fn merge_delivery_pull_request(
     let forge = rt.task_pr_forge();
     let env = rt.execution_env_policy().process_env();
     let blockers = match await_known_merge_blockers(number, forge, &repo_root, env)? {
-        KnownMergeBlockers::Ready(blockers) => blockers,
+        KnownMergeBlockers::Ready(blockers) => *blockers,
         KnownMergeBlockers::Unavailable(reason) => {
             return Ok(DeliveryMergeOutcome::BlockersUnavailable { reason });
         }
@@ -422,6 +422,17 @@ pub(super) fn merge_delivery_pull_request(
         return Ok(DeliveryMergeOutcome::ChecksNotReady {
             failed: blockers.failed_required_checks,
             pending: blockers.pending_required_checks,
+        });
+    }
+    // [ORB-34907] Branch protection counts a skipped or neutral required
+    // check as satisfied. A hosted job the review owed the pull request
+    // must have run: until it reports an explicit success, landing waits.
+    let owed = crate::app::port::TaskReview(rt).landing_owed_hosted_checks(&task)?;
+    let unproven = unproven_owed_checks(&owed, &blockers);
+    if !unproven.is_empty() {
+        return Ok(DeliveryMergeOutcome::ChecksNotReady {
+            failed: Vec::new(),
+            pending: unproven,
         });
     }
     let base = forge
@@ -456,6 +467,26 @@ pub(super) fn merge_delivery_pull_request(
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
     }
+}
+
+/// The checks in `owed` that have no explicit success among the required
+/// checks on the head: not reported as passed, or only skipped or neutral.
+/// Names compare ignoring case and surrounding space.
+fn unproven_owed_checks(owed: &[String], blockers: &PullRequestBlockers) -> Vec<String> {
+    let same = |left: &str, right: &str| left.trim().eq_ignore_ascii_case(right.trim());
+    owed.iter()
+        .filter(|name| {
+            !blockers
+                .passed_required_checks
+                .iter()
+                .any(|passed| same(passed, name))
+                || blockers
+                    .inconclusive_required_checks
+                    .iter()
+                    .any(|inconclusive| same(inconclusive, name))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Every required check passed on the head about to merge: at least one
@@ -535,7 +566,7 @@ fn await_known_merge_blockers(
     let mut attempt = 0_u32;
     loop {
         match forge.pull_request_blockers(repo_root, number) {
-            Ok(Some(blockers)) => return Ok(KnownMergeBlockers::Ready(blockers)),
+            Ok(Some(blockers)) => return Ok(KnownMergeBlockers::Ready(Box::new(blockers))),
             Ok(None) => {
                 return Ok(KnownMergeBlockers::Unavailable(format!(
                     "the forge cannot say what holds pull request #{number} back"

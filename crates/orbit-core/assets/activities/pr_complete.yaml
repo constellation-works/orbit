@@ -76,6 +76,16 @@ spec:
           The published head a before-landing review settled; empty when none
           ran. When set it is the head to merge, and the published head after
           a reviewer fix, with the head it replaced as the previous one.
+      landing_owed_hosted_checks:
+        type: array
+        items:
+          type: string
+        description: >
+          Required hosted jobs the before-landing review left to the pull
+          request's own checks. Completion merges only once each reports an
+          explicit success on the reviewed head: a skipped or neutral result
+          keeps it waiting, and the budget hold then leaves the pull request
+          open for the owner's landing pass.
       re_review_on_conflict:
         type: boolean
         description: >

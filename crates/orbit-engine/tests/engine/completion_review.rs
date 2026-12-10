@@ -231,6 +231,7 @@ impl_test_host! {
                             "selective_selection_head_sha": "",
                             "selective_receipt": null,
                             "reviewer_fixed": false,
+                            "owed_hosted_checks": [],
                         })
                     } else {
                         let attempt = input
@@ -263,6 +264,7 @@ impl_test_host! {
                                 "candidate".to_string()
                             },
                             "reviewer_fixed": re_review && self.repaired,
+                            "owed_hosted_checks": [],
                             "review_fixes": "",
                         })
                     }

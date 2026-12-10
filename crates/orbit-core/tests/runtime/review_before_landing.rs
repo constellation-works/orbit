@@ -25,6 +25,7 @@ use self::required_check::{
     a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
     a_required_check_queued_past_the_review_lands_its_reviewed_head_once_it_passes,
     a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review,
+    a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_until_it_succeeds,
     an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete,
     two_required_hosted_checks_running_one_command_are_both_deferred,
 };
@@ -1382,5 +1383,6 @@ crate::scenario_table!(
     a_hosted_ci_gap_no_pending_required_check_answers_still_stops_the_review,
     two_required_hosted_checks_running_one_command_are_both_deferred,
     a_second_hosted_check_that_is_unmatched_or_failed_still_stops_the_review,
-    an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete
+    an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete,
+    a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_until_it_succeeds
 );

@@ -30,6 +30,7 @@ mod merge_conflict;
 mod merge_in_progress;
 mod merge_quota;
 mod owed_evidence;
+mod owed_hosted_check;
 mod review_watch;
 #[cfg(target_os = "linux")]
 mod stable_build_mount;
@@ -1271,7 +1272,9 @@ fn run_shipped_landing_push(
         }));
         "test_stub_push" => (json!({"branch": BRANCH, "local_sha": fx.candidate, "phase": "push", "decision": "reused_current"}));
         "test_stub_pr_open" => (json!({"pr_number": PR_NUMBER}));
-        "test_stub_landing_review_gate_settle" => (json!({"reviewer_fixed": true}));
+        "test_stub_landing_review_gate_settle" => (json!({
+            "reviewer_fixed": true, "owed_hosted_checks": [],
+        }));
         "test_stub_implement_one" => (json!({"summary": "implemented"}))
     });
     let shipped = shipped_job(pipeline);

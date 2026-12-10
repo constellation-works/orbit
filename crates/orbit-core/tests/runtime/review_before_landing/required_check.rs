@@ -34,6 +34,9 @@ const WINDOWS: &str = "ci (windows-latest)";
 enum Check {
     Pending,
     Passed,
+    /// Completed `SKIPPED` or `NEUTRAL`: branch protection accepts it, but it
+    /// is no explicit success.
+    Inconclusive,
     Failed,
 }
 
@@ -75,18 +78,27 @@ impl TaskPrForge for QueuedCheckForge {
             failed_required_checks: Vec::new(),
             pending_required_checks: Vec::new(),
             passed_required_checks: vec![UBUNTU.into()],
+            inconclusive_required_checks: Vec::new(),
             unreported_required_checks: Vec::new(),
             requires_status_checks: Some(true),
         };
         match self.windows {
             Some(Check::Pending) => blockers.pending_required_checks.push(WINDOWS.into()),
             Some(Check::Passed) => blockers.passed_required_checks.push(WINDOWS.into()),
+            Some(Check::Inconclusive) => {
+                blockers.passed_required_checks.push(WINDOWS.into());
+                blockers.inconclusive_required_checks.push(WINDOWS.into());
+            }
             Some(Check::Failed) => blockers.failed_required_checks.push(WINDOWS.into()),
             None => {}
         }
         match *self.macos.lock().unwrap() {
             Check::Pending => blockers.pending_required_checks.push(MACOS.into()),
             Check::Passed => blockers.passed_required_checks.push(MACOS.into()),
+            Check::Inconclusive => {
+                blockers.passed_required_checks.push(MACOS.into());
+                blockers.inconclusive_required_checks.push(MACOS.into());
+            }
             Check::Failed => blockers.failed_required_checks.push(MACOS.into()),
         }
         Ok(Some(blockers))
@@ -443,4 +455,32 @@ pub(super) fn an_unrun_record_no_hosted_job_covers_keeps_the_review_incomplete()
         certificate.validation
     );
     assert!(!forge.merged.load(Ordering::Relaxed));
+}
+
+pub(super) fn a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_until_it_succeeds() {
+    // Skipped and neutral both reach the forge's passed bucket, so the one
+    // `Inconclusive` state stands for either conclusion.
+    let (fixture, forge) = reviewed_with_queued_macos(Check::Pending, MACOS);
+    let head = forge.head.clone();
+    let settled = fixture.settle().unwrap();
+    assert_eq!(settled["gate"], "passed", "{settled}");
+    assert_eq!(settled["owed_hosted_checks"], json!([MACOS]), "{settled}");
+    held_completion(&fixture);
+
+    // The job finishes without running: the owner's pass keeps waiting even
+    // though the forge reports the pull request mergeable.
+    forge.set(Check::Inconclusive);
+    for _ in 0..2 {
+        let landed = task::land_completion_authorized_tasks(&fixture.runtime).unwrap();
+        assert!(landed.is_empty(), "{landed:?}");
+        assert!(!forge.merged.load(Ordering::Relaxed));
+        assert_eq!(status(&fixture), TaskStatus::Review);
+    }
+
+    // A rerun reports an explicit success on the same head: it lands.
+    forge.set(Check::Passed);
+    let landed = task::land_completion_authorized_tasks(&fixture.runtime).unwrap();
+    assert_eq!(landed.len(), 1, "{landed:?}");
+    assert_eq!(landed[0].merge_commit, head, "the reviewed head lands");
+    assert!(forge.merged.load(Ordering::Relaxed));
 }

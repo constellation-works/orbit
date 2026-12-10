@@ -32,6 +32,7 @@ pub(super) fn not_required(reason: Option<String>) -> Value {
         "reviewed_base_sha": "",
         "reviewer_fixed": false,
         "review_fixes": "",
+        "owed_hosted_checks": [],
         // Always present: a claimed leaf's handoff forwards it typed.
         "handoff_evidence": null,
     })
@@ -254,6 +255,11 @@ fn passed_output(certificate: &ReviewCertificate) -> Value {
         "repair_commits": certificate.repair_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
         "reviewer_fixed": !certificate.repair_commits.is_empty(),
         "review_fixes": review_fixes_section(certificate).unwrap_or_default(),
+        "owed_hosted_checks": certificate
+            .owner_owed_evidence
+            .iter()
+            .filter_map(|owed| owed.hosted_check.as_deref())
+            .collect::<Vec<_>>(),
         "findings": certificate.findings.len(),
         "consumed": certificate.consumed,
         "certificate_artifact": REVIEW_GATE_ARTIFACT,

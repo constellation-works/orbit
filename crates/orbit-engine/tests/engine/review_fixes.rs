@@ -181,6 +181,7 @@ impl ScriptedHost {
                 "selective_receipt": null,
                 "reviewed_base_sha": "",
                 "reviewer_fixed": false,
+                "owed_hosted_checks": [],
                 "review_fixes": "",
                 "handoff_evidence": null,
             }));
@@ -199,6 +200,7 @@ impl ScriptedHost {
                 "reviewed_base_sha": "base-sha",
                 "implementation_head_sha": implementation,
                 "reviewer_fixed": false,
+                "owed_hosted_checks": [],
                 "review_fixes": "",
                 "handoff_evidence": null,
             })),
@@ -214,6 +216,7 @@ impl ScriptedHost {
                     "reviewed_base_sha": "base-sha",
                     "implementation_head_sha": implementation,
                     "reviewer_fixed": true,
+                    "owed_hosted_checks": [],
                     "review_fixes": REVIEW_FIXES,
                     "handoff_evidence": null,
                 }))
