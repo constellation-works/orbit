@@ -768,6 +768,11 @@ fn fallback_fixture_goldens() {
         for (job, log) in case["job_logs"].as_object().unwrap() {
             std::fs::write(root.path().join(format!("job_{job}")), source(log)).unwrap();
         }
+        // The stub answers every job endpoint with this metadata, so a case
+        // that writes it may request only one job the latest attempt does not list.
+        if let Some(metadata) = case.get("job_metadata") {
+            std::fs::write(root.path().join("job_metadata"), metadata.to_string()).unwrap();
+        }
         let input = case["input"].clone();
         let selected = case["selected"] != false;
         let result = if case["registered"] == true {
@@ -1024,6 +1029,62 @@ fn two_windows_of_a_completed_fallback_job_download_its_log_once() {
         .unwrap();
         assert_eq!(log_text(read), uncached.log.text, "{window}");
     }
+}
+
+/// A job the latest attempt does not list is read through the registered tool
+/// like any other fallback job: its own metadata is verified, its log downloads
+/// once, and a second window is served from the cache.
+#[test]
+#[cfg(unix)]
+fn an_earlier_attempt_job_log_downloads_once_and_is_cached() {
+    if !isolated(
+        "public_tool_surface::github_log_goldens::an_earlier_attempt_job_log_downloads_once_and_is_cached",
+    ) {
+        return;
+    }
+    let (fallback, _env) = CachedLogRead::fallback("earlier");
+    // The latest attempt lists only job 7, so job 9 belongs to an earlier attempt.
+    let view = json!({
+        "databaseId": 123,
+        "url": "https://github.com/acme/orbit/actions/runs/123",
+        "jobs": [{"databaseId": 7, "name": "lint", "status": "completed", "conclusion": "success"}],
+    });
+    std::fs::write(fallback.root.path().join("view.json"), view.to_string()).unwrap();
+    let metadata = json!({
+        "id": 9,
+        "run_id": 123,
+        "name": "build",
+        "status": "completed",
+        "conclusion": "failure",
+        "url": "https://api.github.com/repos/acme/orbit/actions/jobs/9",
+        "html_url": "https://github.com/acme/orbit/actions/runs/123/job/9",
+    });
+    std::fs::write(
+        fallback.root.path().join("job_metadata"),
+        metadata.to_string(),
+    )
+    .unwrap();
+
+    let early = fallback
+        .run_read(json!({"job": "9", "line_start": 5, "line_end": 8}))
+        .unwrap();
+    let later = fallback
+        .run_read(json!({"job": "9", "byte_start": 0, "byte_end": 60}))
+        .unwrap();
+
+    for read in [&early, &later] {
+        assert_eq!(read["source"], "job_api_log");
+        assert_eq!(read["source_jobs"][0]["job_id"], 9);
+    }
+    assert!(log_text(&early).contains("earlier line 5"));
+    assert!(log_text(&later).contains("earlier line 1"));
+    assert_eq!(
+        fallback.fallback_downloads(),
+        1,
+        "the earlier attempt's job log is downloaded once: {:?}",
+        fallback.calls()
+    );
+    assert_eq!(fallback.cache_entries().len(), 1);
 }
 
 /// Only a completed fallback job's log is cached. A running job, a refused read

@@ -2,10 +2,11 @@ use orbit_common::OrbitError;
 use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once, run_process_streaming_stdout};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use super::selection::*;
 use crate::builtin::github::log_cache::{LogCache, LogCacheKey, RedactedLog};
-use crate::builtin::github::throttle::check_read_result;
+use crate::builtin::github::throttle::{check_read_result, throttle_of};
 use crate::builtin::github::{LogSelection, StreamedLog, StreamedLogCollector};
 
 // Only completed responses can qualify for caching. Unknown statuses are misses.
@@ -15,12 +16,22 @@ enum CompletedStatus {
     Completed,
 }
 
+/// One job as the job API serves it. Parsing refuses any status but
+/// `completed`, so a job that is still running is never a `Some`.
 #[derive(Deserialize)]
-struct GitHubCompletedJobMetadata {
-    id: u64,
-    run_id: u64,
+pub(super) struct GitHubCompletedJobMetadata {
+    pub(super) id: u64,
+    pub(super) run_id: u64,
     status: CompletedStatus,
     url: String,
+    /// The job's page, `…/actions/runs/<run>/job/<job>`, when GitHub reports it.
+    #[serde(default)]
+    pub(super) html_url: Option<String>,
+    #[serde(default)]
+    pub(super) name: String,
+    /// The conclusion GitHub reports; `null` when it reports none.
+    #[serde(default)]
+    pub(super) conclusion: Value,
 }
 
 #[derive(Deserialize)]
@@ -251,21 +262,26 @@ pub(super) fn run_scoped_log(
     Ok(store(&key, cache, (log, downloaded)))
 }
 
-/// One lightweight metadata read, or `None` when it cannot be made or parsed.
-/// The child is killed at its budget, even one that ignores SIGTERM.
-fn read_api_json<T: DeserializeOwned>(
+/// One lightweight metadata read. `Ok(None)` when it cannot be made, fails for
+/// a reason no caller acts on, or does not parse; `Err` carries the quota
+/// refusal or provider throttle a caller reports. The child is killed at its
+/// budget, even one that ignores SIGTERM.
+pub(super) fn read_api_json<T: DeserializeOwned>(
     env: &orbit_common::Env,
     request: ExecRequest,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
-) -> Option<T> {
-    let request = guard(&request).ok()?;
+) -> Result<Option<T>, OrbitError> {
+    let request = guard(&request)?;
     let deadline = crate::github_quota::gh_request_deadline(&request, std::time::Instant::now());
-    let result = run_process_kill_at_once(env, &request, &NoSandbox).ok()?;
+    let Ok(result) = run_process_kill_at_once(env, &request, &NoSandbox) else {
+        return Ok(None);
+    };
     crate::github_quota::observe_gh_result_by_deadline(env, &request, &result, deadline);
-    if !result.success {
-        return None;
+    match check_read_result(&result, "gh api metadata") {
+        Ok(()) => Ok(serde_json::from_str(&result.stdout).ok()),
+        Err(error) if throttle_of(&error).is_some() => Err(error),
+        Err(_) => Ok(None),
     }
-    serde_json::from_str(&result.stdout).ok()
 }
 
 /// The resolved source of a completed job of this run: the host and repository
@@ -279,7 +295,7 @@ pub(super) fn completed_job_source(
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Option<String> {
     let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
-    let view: GitHubCompletedJobMetadata = read_api_json(env, request, guard)?;
+    let view: GitHubCompletedJobMetadata = read_api_json(env, request, guard).ok().flatten()?;
     let CompletedStatus::Completed = view.status;
     if view.id.to_string() != job || view.run_id.to_string() != requests.run_id {
         return None;
@@ -298,7 +314,7 @@ fn completed_run_attempt(
         "repos/{}/actions/runs/{}",
         requests.repository, requests.run_id
     ));
-    let view: GitHubCompletedRunMetadata = read_api_json(env, request, guard)?;
+    let view: GitHubCompletedRunMetadata = read_api_json(env, request, guard).ok().flatten()?;
     let CompletedStatus::Completed = view.status;
     if view.id.to_string() != requests.run_id {
         return None;

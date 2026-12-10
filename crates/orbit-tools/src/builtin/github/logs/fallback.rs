@@ -286,28 +286,98 @@ fn fallback_jobs(
             jobs
         }
     };
-    if jobs.is_empty() {
-        return Err(FallbackGap::from(match (&requests.job, requests.scope) {
-            (Some(job), LogScope::Failed) => format!(
-                "job {job} is not a job of run {} that this run reported unsuccessful",
-                requests.run_id
-            ),
-            (Some(job), LogScope::All) => {
-                format!("job {job} is not a job of run {}", requests.run_id)
-            }
-            (None, LogScope::Failed) => format!(
-                "run {} reported no failed job whose log could be read",
-                requests.run_id
-            ),
-            (None, LogScope::All) => {
-                format!(
-                    "run {} reported no job whose log could be read",
-                    requests.run_id
-                )
-            }
-        }));
+    if !jobs.is_empty() {
+        return Ok(jobs);
     }
-    Ok(jobs)
+    match requests.job.as_deref() {
+        // A rerun reports only its latest attempt, yet GitHub still serves an
+        // earlier attempt's job under its own id. A job the attempt lists in
+        // any state stays refused here, as does a run with no narrowed job.
+        Some(job) if !lists_job(view, job) => {
+            earlier_attempt_job(env, requests, job, guard).map(|job| vec![job])
+        }
+        _ => Err(FallbackGap::from(no_job_reason(requests))),
+    }
+}
+
+/// Why the run offers no job for this request's narrowing and scope.
+fn no_job_reason(requests: &RunLogRequests) -> String {
+    match (&requests.job, requests.scope) {
+        (Some(job), LogScope::Failed) => format!(
+            "job {job} is not a job of run {} that this run reported unsuccessful",
+            requests.run_id
+        ),
+        (Some(job), LogScope::All) => {
+            format!("job {job} is not a job of run {}", requests.run_id)
+        }
+        (None, LogScope::Failed) => format!(
+            "run {} reported no failed job whose log could be read",
+            requests.run_id
+        ),
+        (None, LogScope::All) => {
+            format!(
+                "run {} reported no job whose log could be read",
+                requests.run_id
+            )
+        }
+    }
+}
+
+/// Whether the run view lists `job` at all, whatever its state.
+fn lists_job(view: &Value, job: &str) -> bool {
+    view.get("jobs")
+        .and_then(Value::as_array)
+        .is_some_and(|jobs| {
+            jobs.iter().any(|listed| {
+                listed
+                    .get("job_id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| id.to_string() == job)
+            })
+        })
+}
+
+/// One job the latest attempt does not list, verified from its own job API.
+///
+/// The metadata must be completed (parsing refuses any other status), name this
+/// run, have an `html_url` (when present) that does not name another run, and
+/// under `failed` scope carry an unsuccessful conclusion.
+/// Only a provider throttle or a quota refusal is reported as such; every other
+/// failure, identity or scope mismatch refuses with the run-view reason.
+fn earlier_attempt_job(
+    env: &orbit_common::Env,
+    requests: &RunLogRequests,
+    job: &str,
+    guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
+) -> Result<FallbackJob, FallbackGap> {
+    let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
+    let metadata: GitHubCompletedJobMetadata = read_api_json(env, request, guard)
+        .map_err(|error| FallbackGap {
+            reason: error.to_string(),
+            throttle: throttle_of(&error).map(Box::new),
+        })?
+        .ok_or_else(|| FallbackGap::from(no_job_reason(requests)))?;
+    let other_run = metadata
+        .html_url
+        .as_deref()
+        .and_then(url_run_id)
+        .is_some_and(|run| run != requests.run_id);
+    let scope_ok = requests.scope == LogScope::All
+        || crate::builtin::github::run::view::is_unsuccessful(&metadata.conclusion);
+    if metadata.id.to_string() != job
+        || metadata.run_id.to_string() != requests.run_id
+        || other_run
+        || !scope_ok
+    {
+        return Err(FallbackGap::from(no_job_reason(requests)));
+    }
+    Ok(FallbackJob {
+        id: metadata.id,
+        name: metadata.name,
+        status: "completed".to_string(),
+        conclusion: metadata.conclusion.as_str().unwrap_or_default().to_string(),
+        url: metadata.html_url,
+    })
 }
 
 /// Read one job array out of a projected run view, keeping only jobs this
