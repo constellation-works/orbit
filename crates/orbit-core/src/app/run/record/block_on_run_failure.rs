@@ -632,8 +632,9 @@ fn task_coupled_to_run(
 /// The landed delivery of a cancelled run's task, if any. A pull request
 /// found only through a link counts when it merged into the task's delivery
 /// branch `target_branch` and, unless this run's own `pr_open` published it,
-/// names the task as its delivery, the proof external-merge settlement
-/// requires, so a review task is never one that settlement refuses.
+/// names the task as its delivery and was authored by a delivery identity
+/// (`pr.delivery_authors`), the proof external-merge settlement requires, so
+/// a review task is never one that settlement refuses.
 fn observe_cancelled_task_landing(
     host: &crate::runtime::Host,
     target_branch: &str,
@@ -692,6 +693,8 @@ fn observe_cancelled_task_landing(
     }
 
     let branch_template = &host.base().settings().pr_settings().conventions.branch_name;
+    // Read lazily, once: only a link this run did not publish needs an author.
+    let mut delivery_authors: Option<Vec<String>> = None;
     for LinkedPr {
         number: pr_number,
         opened_by_run,
@@ -709,6 +712,25 @@ fn observe_cancelled_task_landing(
                         ))
                 {
                     continue;
+                }
+                if !opened_by_run {
+                    let authors = delivery_authors.get_or_insert_with(|| {
+                        task::delivery_authors(host.base(), forge, repo_root).unwrap_or_else(
+                            |error| {
+                                tracing::warn!(
+                                    run_id = %run.run_id,
+                                    task_id = %task.id,
+                                    %error,
+                                    "could not read the delivery identity during run cancellation; \
+                                     a manually linked pull request cannot count as landed"
+                                );
+                                Vec::new()
+                            },
+                        )
+                    });
+                    if !authors.contains(&merged.pull.author.to_ascii_lowercase()) {
+                        continue;
+                    }
                 }
                 return Some(CancelledTaskLanding::PullRequest {
                     pr_number: merged.pull.number,
