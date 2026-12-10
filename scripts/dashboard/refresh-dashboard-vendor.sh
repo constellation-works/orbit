@@ -75,22 +75,16 @@ def install_staged(staged_path, destination):
 
 
 def patch_marked_list_setext_tabs(blob):
-    # Match Marked's general Setext rule in the list lazy-continuation guard,
-    # and let a zero-padded ordered marker whose numeric start is 1 interrupt
-    # a paragraph (CommonMark allows leading zeroes in the 1-9 digit marker).
+    # Match Marked's general Setext rule in the list lazy-continuation guard.
     # Require the exact upstream bundle so the patch is reviewed on upgrade.
-    upstream_sha256 = "f8c7f128939415995e2219e8a84bec42fab27f5980d22e361339e6901da5eadf"
+    upstream_sha256 = "ab94b9fb8f0be18b3f0e3e25982653014149e36edde6a16367e327f10e273bdc"
     guard = rb"/^ {0,3}(?:=+|-+) *$/"
-    interrupt = rb"|1[.)]"
     if (
         hashlib.sha256(blob).hexdigest() != upstream_sha256
         or blob.count(guard) != 1
-        or blob.count(interrupt) != 4
     ):
-        raise SystemExit("refresh-dashboard-vendor: recheck the Marked list patches for this bundle")
-    return blob.replace(guard, rb"/^ {0,3}(?:=+|-+)[ \t]*$/").replace(
-        interrupt, rb"|0{0,8}1[.)]"
-    )
+        raise SystemExit("refresh-dashboard-vendor: recheck the Marked list patch for this bundle")
+    return blob.replace(guard, rb"/^ {0,3}(?:=+|-+)[ \t]*$/")
 
 
 def unchanged(step):
@@ -169,8 +163,8 @@ try:
             if "patch" in asset:
                 if asset["patch"] != "marked-list-setext-tabs":
                     raise SystemExit(f"refresh-dashboard-vendor: unknown patch for {spec}")
-                if spec != "marked@18.3.0" or asset["npm_file"] != "lib/marked.umd.js":
-                    raise SystemExit("refresh-dashboard-vendor: recheck the Marked list patches for this pin")
+                if spec != "marked@18.4.0" or asset["npm_file"] != "lib/marked.umd.js":
+                    raise SystemExit("refresh-dashboard-vendor: recheck the Marked list patch for this pin")
                 blob = patch_marked_list_setext_tabs(blob)
             staged_path.write_bytes(blob)
             staged.append((destination, staged_path))

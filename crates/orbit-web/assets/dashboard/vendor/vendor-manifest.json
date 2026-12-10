@@ -5,23 +5,23 @@
     {
       "name": "DOMPurify",
       "npm_package": "dompurify",
-      "version": "3.5.0",
+      "version": "3.5.1",
       "upstream": "https://github.com/cure53/DOMPurify",
-      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz",
+      "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
       "npm_file": "dist/purify.min.js",
       "path": "purify.min.js",
-      "sha256": "f69a46022ab1f53e969c8ebbca98172c8995785a9b3be72ea4a12d25b1a1bf67"
+      "sha256": "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64"
     },
     {
       "name": "marked",
       "npm_package": "marked",
-      "version": "18.3.0",
+      "version": "18.4.0",
       "upstream": "https://github.com/markedjs/marked",
-      "source": "https://registry.npmjs.org/marked/-/marked-18.3.0.tgz",
+      "source": "https://registry.npmjs.org/marked/-/marked-18.4.0.tgz",
       "npm_file": "lib/marked.umd.js",
       "path": "marked.umd.js",
       "patch": "marked-list-setext-tabs",
-      "sha256": "79ad1730185f70f84360ddaa04d861b40121ee6504ba1751409768bd08b396e5"
+      "sha256": "8c4353b54bf4cf007185126f5c5bb840071ea46e2909e654806dd72e3afd7fb6"
     }
   ]
 }
