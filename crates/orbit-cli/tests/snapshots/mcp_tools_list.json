@@ -477,7 +477,7 @@
             "hard",
             "xhard"
           ],
-          "description": "Required for ordinary creation (without request_id): low, medium, hard, xhard."
+          "description": "Required unless request_id: low|medium|hard|xhard."
         },
         "type": {
           "type": "string",
@@ -784,7 +784,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Name fields, or fetch one task with `orbit_task_show`."
+          "description": "Name fields, or fetch one task with `orbit_task_show`; rows match `orbit tool run orbit.task.list`."
         },
         "view": {
           "type": "string",
@@ -863,7 +863,7 @@
         },
         "view": {
           "type": "string",
-          "description": "Bounded view; requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`."
+          "description": "Requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`."
         },
         "limit": {
           "type": "integer",

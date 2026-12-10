@@ -148,7 +148,7 @@ pub const TASK_HOST_HELP: &str = "Host that `--workspace` names (`orbit host lis
 const BOUNDED_VIEW_PARAM: ParamSpec = mcp_only(
     "view",
     ParamType::String,
-    "Bounded view; requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
+    "Requires `workspace`, rejects `fields`, `field`, `run_id`, `snapshot`. The only accepted value is `bounded`.",
 );
 
 const LIST: TaskOperation = TaskOperation {
@@ -325,7 +325,7 @@ const LIST: TaskOperation = TaskOperation {
         mcp_only(
             "fields",
             ParamType::StringList,
-            "Name fields, or fetch one task with `orbit.task.show`.",
+            "Name fields, or fetch one task with `orbit.task.show`; rows match `orbit tool run orbit.task.list`.",
         ),
         mcp_only(
             "view",

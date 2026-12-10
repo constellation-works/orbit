@@ -287,7 +287,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             cli_required(both(
                 "complexity",
                 ParamType::Enum(TASK_COMPLEXITY_VALUES),
-                "Required for ordinary creation (without request_id): low, medium, hard, xhard.",
+                "Required unless request_id: low|medium|hard|xhard.",
                 flag_named("complexity", "low|medium|hard|xhard"),
                 "Task complexity (low, medium, hard, or xhard). Required",
             )),
