@@ -7,11 +7,11 @@ orbit run cancel <run_id> --confirm
 ```
 
 This stops a pending, running or retrying run, releases its task reservations and
-marks it `cancelled`; without `--confirm` it changes nothing. A finished run reports
+marks it `cancelled`; without `--confirm` it changes nothing. A finished run is
 `already_terminal`. A cancelled task leaf returns its task to the backlog unless
-`--block`. A pull drain cancels gracefully and waits for launched leaves unless
-`--force`, which also stops a local drain's child runs and returns a pull drain's
-claims to the owner's backlog. The command exits 1 when a stop cannot be confirmed.
+`--block`, or `review` if its delivery landed. A pull drain waits for running leaves
+unless `--force`, which also stops a local drain's child runs and returns a pull
+drain's claims to the owner's backlog. The command exits 1 when a stop cannot be confirmed.
 
 For a stuck rather than slow run, diagnose before killing:
 [run-debugging-live-processes.md](run-debugging-live-processes.md) covers matching a

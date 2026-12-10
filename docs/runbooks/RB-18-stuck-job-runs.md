@@ -500,7 +500,9 @@ A failed, timed-out, or interrupted run ordinarily leaves its task `blocked`, wh
 skips. Typed holds use their own task states: a baseline-red or provider-failure hold returns the
 task to `backlog`, while a forge hold keeps it `in-progress` as described below. An operator
 cancellation returns its task to `backlog` with the cancellation reason, preserving the candidate
-for a later resume. Pass `--block` to `orbit run cancel` when the existing manual recovery flow is
+for a later resume; when the delivery already landed (a local fast-forward, or a merged pull request
+on the task's delivery branch that the run opened or that names the task) the task moves to
+`review` instead. Pass `--block` to `orbit run cancel` when the existing manual recovery flow is
 preferred; the dashboard cancel uses the backlog default. `orbit task show
 <task-id>`, local or routed to the host the id names, prints a `Next:` line for a blocked task:
 the exact `orbit job resume <run-id>` when that run is resumable (`failed`, `timeout`,
@@ -580,7 +582,7 @@ A running follower pull drain (`workspace_pull_pipeline`) is cancelled gracefull
 
 The dashboard's queued-window **Cancel** is queued-only (`POST /api/runs/<id>/cancel` with `queued_only: true`): it cancels the run only while it is still `pending`, deciding in the same store transaction that starts runs, and refuses a run that started first with 409 without recording, signalling or stopping anything. Cancel a running window from its run view or with `orbit run cancel`.
 
-Cancelling a task leaf returns its task to the backlog with the reason and keeps the candidate available to resume. `--block` keeps the task blocked for the existing manual recovery flow, including for the leaves and children a `--force` or cascading cancel stops; a pull drain's released claims always return to the owner's backlog.
+Cancelling a task leaf returns its task to the backlog with the reason and keeps the candidate available to resume, unless its delivery already landed: then the task moves to `review`, as for a merged pull request on the task's delivery branch that the run opened or that names the task. A linked pull request merged into another branch, or one that does not deliver the task, does not count. `--block` keeps the task blocked for the existing manual recovery flow, including for the leaves and children a `--force` or cascading cancel stops; a pull drain's released claims always return to the owner's backlog.
 
 ## Historical agent invocations
 
