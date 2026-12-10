@@ -1,11 +1,13 @@
 ---
 title: Publish and restore tasks
 description: "Back up a workspace's task records to a Git repository you control, on demand or weekly, and restore them after losing the machine."
+reader: "an operator who wants the backlog to survive losing the machine"
+question: "how do I back up my task records to a Git repository, and restore them?"
 ---
 
-Task publication pushes a snapshot of one workspace's task records to a Git
-repository you control, so the backlog survives losing the machine. It covers
-task records only. For audit events, run history and configuration, see
+Bind a Git repository you control, then publish: Orbit pushes a snapshot of one
+workspace's task records there, so the backlog survives losing the machine. It
+covers task records only. For audit events, run history and configuration, see
 [Back up and move Orbit state](/how-to/state-and-backup/).
 
 :::tip[Let your agent do it]
@@ -19,8 +21,9 @@ checks that it landed. Ask the same way to publish again or to restore.
 - A private Git repository used only for task publications, reachable over
   SSH or HTTPS. Task text can hold sensitive detail. Orbit refuses the source
   repository itself and any URL with credentials in it.
-- The workspace's owner checkout, not a replica, with a Git `origin` remote.
-  Orbit identifies the source repository by that remote.
+- The workspace's owner checkout, not a
+  [replica](/how-to/distributed-drain/), with a Git `origin` remote. Orbit
+  identifies the source repository by that remote.
 
 ## Publish
 
@@ -43,21 +46,20 @@ By default, `publish` refuses if any task has an attachment, and lists them.
 | Flag | Effect |
 |---|---|
 | `--attachments omit` | Publishes the task records without attachments. |
-| `--attachments include --allow-unscanned-attachments` | Publishes attachments. Review their content first: Orbit has no scanner. |
+| `--attachments include --allow-unscanned-attachments` | Publishes attachments within size and deny-pattern limits. Review their content first: Orbit has no scanner. |
 
 ## Scheduled publication
 
-`orbit workspace init` seeds a weekly routine, `task-publication-<workspace>`,
-disabled. `orbit workspace sync` adds it, also disabled, to a workspace that
-lacks it. Check your binding and unattended credentials first, then enable
-it with the name from `orbit routine list`:
+`orbit workspace init` seeds a weekly [routine](/how-to/recurring-work/),
+`task-publication-<workspace>`, disabled. `orbit workspace sync` adds it, also disabled, to a workspace that
+lacks it. Check your binding and unattended credentials first. Enabling is
+operator-only and audited; an agent session is refused. Do not edit `enabled`
+in the routine's YAML by hand, which skips both. Enable the routine with the
+name from `orbit routine list`:
 
 ```bash
 orbit routine enable task-publication-<workspace>
 ```
-
-Enabling is operator-only and audited; an agent session is refused. Do not
-edit `enabled` in the routine's YAML by hand, which skips both.
 
 The routine runs Sundays at 04:47 host-local time, skips missed runs, and
 always omits attachments. Replicas never run it. To run the same job now:
@@ -137,7 +139,8 @@ because they can echo credentials, so diagnose a failure with
 `gh auth status`, repository access, and the service environment.
 
 For scheduled runs, set both variables in the Orbit service's environment,
-not only in your shell. A systemd user-service drop-in can contain:
+not only in your shell. Do not put a token value in a unit file or on a command
+line. A systemd user-service drop-in can contain:
 
 ```ini
 [Service]
@@ -146,9 +149,9 @@ Environment=LC_ALL=C
 ```
 
 Restart the service afterwards. Its `PATH` must include `gh`, and its
-credential store must open without an interactive keyring unlock. Do not put
-a token value in a unit file or on a command line. Before you rely on the
-schedule, run `publish` and `status` from that service account's environment.
+credential store must open without an interactive keyring unlock. Before you
+rely on the schedule, run `publish` and `status` from that service account's
+environment.
 
 ## Restore
 
@@ -184,5 +187,6 @@ use export and import: see
 | The first publish finds unrelated history on its branch. | Stop. Orbit won't adopt a branch it didn't create for this workspace. Bind an unused branch. |
 | `status` reports a moved branch or an authority conflict. | Stop publishing and find the other writer or the stale binding. |
 
-The [task publication runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-19-task-publication.md)
-covers rebinding and attachment limits.
+If the workspace's own repository moves to a new Git remote, remove the
+publication binding before you rebind it: see
+[Rebind a moved source Git remote](/how-to/workspace-maintenance/#rebind-a-moved-source-git-remote).

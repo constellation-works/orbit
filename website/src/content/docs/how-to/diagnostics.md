@@ -1,6 +1,8 @@
 ---
 title: Investigate failures from the terminal
 description: "Trace a failed run or a denied tool call through doctor, run output, host logs and audit events."
+reader: "an operator whose run failed or whose tool call was denied"
+question: "where do I look, and in what order, to find why it failed?"
 ---
 
 When a run fails or a tool call is denied, work through four sources in
@@ -149,7 +151,7 @@ History is finite. Save evidence before it ages out or you clean up.
 
 - **Audit rows and output:** kept for `retention.audit_days`, 60 by default.
   Nothing is deleted until you run `orbit gc audit --confirm` or enable the
-  `store-gc` routine. Without `--confirm`, `orbit gc audit` only reports what
+  `store-gc` [routine](/how-to/recurring-work/#2-turn-on-routines). Without `--confirm`, `orbit gc audit` only reports what
   it would delete.
 - **Host log archives:** kept for seven days, or less when they exceed their
   size budget. `log tail` reads the active log, not every archive.

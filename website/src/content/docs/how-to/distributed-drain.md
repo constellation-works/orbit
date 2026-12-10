@@ -1,11 +1,16 @@
 ---
 title: Set up a distributed drain
 description: "Let a second machine pull tasks from the machine that owns your backlog, run them, and hand back pull requests."
+reader: "an operator with a backlog on one machine and spare capacity on another"
+question: "how do I let a second machine pull work from my backlog and run it?"
 ---
 
-A distributed drain spreads one backlog across machines. The **owner** keeps
-the task store and decides what runs. A **replica** pulls tasks over SSH, runs
-each one locally, and hands back a pull request. The owner lands it.
+To let a second machine run tasks from your backlog, register it as a
+**replica** of the machine that owns the backlog, then start a pull
+[drain](/how-to/continuous-delivery/) on it. A distributed drain spreads one
+backlog across machines. The **owner** keeps the task store and decides what
+runs. A replica pulls tasks over SSH, runs each one locally, and hands back a
+pull request. The owner lands it.
 
 :::tip[Let your agent do it]
 On the second machine, ask your agent to **set this repository up as a replica
@@ -18,14 +23,13 @@ task that fails.
 ## How it fits together
 
 - **One owner per workspace.** Sharing Git history does not share Orbit state.
-  If two machines already own the same repository, collapse them to one first;
-  the [runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-07-distributed-drain.md)
-  shows how.
+  If two machines already own the same repository, collapse them to one first:
+  see [Turn a second owner into a replica](#turn-a-second-owner-into-a-replica).
 - **Matching builds.** Every replica runs the same Orbit version and
   distributed-drain protocol as the owner. A mismatch is refused.
 - **The owner's checks.** A replica runs the owner's
-  `workflow.required_validation_commands`. If the replica's own list differs,
-  the drain warns when it starts.
+  [`workflow.required_validation_commands`](/reference/config/#settable-keys).
+  If the replica's own list differs, the drain warns when it starts.
 - **SSH is the access control.** Anyone who can `ssh` to the owner owns it. To
   shut a replica out, remove its key from the owner's `authorized_keys`.
 - **Landing stays on the owner.** Replicas never merge. Approve each handoff
@@ -78,15 +82,19 @@ orbit workspace readiness
 `orbit workspace readiness` runs on the replica and reports checks relevant to
 starting a pull. Its `owner-probe` row is an owner preflight: it asks whether
 the owner admits this replica, using a read-only check that submits nothing.
+
 This diagnostic does not guarantee that the pull will start. Pull startup runs
 earlier local checks, including crew availability and Git protection, which
-can refuse before contacting the owner. Every row reports a state and a message.
-A failed row may also name the command that fixes it, on a `fix` line; some
-failures name none. An `owner-probe` failure has a fix only when this host has
-no route to the owner. Other failures, such as a protocol mismatch between the
-two builds, have no fix, and the message gives the cause. The command exits 1
-when a row fails; rerun it after each fix, or add `--json` for the full report,
-where a row without a fix has `"fix": null`.
+can refuse before contacting the owner.
+
+Every row reports a state and a message. A failed row may also name the command
+that fixes it, on a `fix` line; some failures name none. An `owner-probe`
+failure has a fix only when this host has no route to the owner. Other
+failures, such as a protocol mismatch between the two builds, have no fix, and
+the message gives the cause.
+
+The command exits 1 when a row fails. Rerun it after each fix, or add `--json`
+for the full report, where a row without a fix has `"fix": null`.
 
 ## Start the pull drain
 
@@ -98,7 +106,9 @@ orbit run auto --pull <workspace> --host <owner> --for 8h --concurrency 3
 
 `<workspace>` is the owner's workspace name or `ws_*` ID, and `<owner>` is the
 host's name or machine ID from `orbit host list`. Without `--host`, pass the
-full `<owner-machine>/<ws_id>` selector that federated discovery reports.
+full `<owner-machine>/<ws_id>` selector that
+[federated MCP](/how-to/mcp-integration/#register-the-federated-mux)
+discovery reports.
 
 Each claimed task runs locally: it implements, validates, pushes, and opens a
 pull request. The replica hands the pull request to the owner, which moves
@@ -136,11 +146,12 @@ keeps its candidate available to resume. Add `--block` to leave the task
 A task that fails on a replica goes to `blocked` on the owner, with a summary
 naming the replica's run. `orbit run show <run>` on the replica has the
 detail. After three failed claims in a row the drain stops asking for work, and
-`orbit run show <drain-run>` prints a `Breaker:` line. The drain does not stay
-stopped: after a cooldown (15 minutes by default) it asks for one probe task,
-and a probe that hands off closes the breaker. Fix the cause and move the
-blocked tasks back to `backlog`; if the drain's window has ended, start a new
-drain.
+`orbit run show <drain-run>` prints a `Breaker:` line.
+
+The drain does not stay stopped: after a cooldown (15 minutes by default) it
+asks for one probe task, and a probe that hands off closes the breaker. Fix the
+cause and move the blocked tasks back to `backlog`. If the drain's window has
+ended, start a new drain.
 
 Nothing reclaims a stuck claim on its own, and a dead replica holds its claims
 until you recover them. On the owner's dashboard, open the task, choose a
@@ -198,6 +209,35 @@ Each row in `rows` reports one `outcome`:
 Stored evidence never changes. A default run skips claims that already hold
 evidence; add `--recheck` to revisit them. Hydration starts, retries and
 cancels no work.
+
+## Turn a second owner into a replica
+
+Do this only when two machines each own a checkout of the same repository. Keep
+one as owner and demote the other, from the checkout you demote. Do not delete
+the `[machine]` table in `~/.orbit/config.toml`, `workspaces.json` or the store
+to force the switch.
+
+1. Stop owner-side admission: cancel or wait out its `orbit run auto` drains.
+   Stopping a drain stops new admissions. It does not cancel live runs.
+2. Settle in-flight runs, pull requests and path reservations. Drain or move
+   tasks that must keep their IDs.
+3. Note the workspace name from `orbit workspace show`.
+4. Remove the registration and register the checkout again as a replica, using
+   the owner's machine ID.
+
+A checkout registered as an owner cannot be rebound in place: `orbit workspace
+init --role replica` and `orbit workspace role` both refuse with "refusing to
+rebind". Removing the registration changes the registry only. The checkout's
+`.orbit/` directory and its tasks stay.
+
+```bash
+ORBIT_OPERATOR=1 orbit workspace remove <workspace-id>
+orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>
+```
+
+Reuse the original name with `--name`. If you first initialized the workspace
+without `--name`, use the checkout directory's name. `ORBIT_OPERATOR=1` makes a
+shell that has no terminal an operator.
 
 For a drain on one machine, see
 [Run a delivery window](/how-to/continuous-delivery/).
