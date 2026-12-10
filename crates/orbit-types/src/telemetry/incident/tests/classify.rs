@@ -201,6 +201,71 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
 }
 
 #[test]
+fn completion_deadline_holds_are_expected_but_other_evidence_stays_unexpected() {
+    // [ORB-34075] The completion deadline ended a prerequisite read, so the run
+    // holds (`delivery_completion_budget_expired`). The audit row keeps the
+    // refusal text, not the typed code, and the refusal leads with the message
+    // the engine renders for `CompletionBudgetExpired`.
+    let deadline_hold = "execution failed: deterministic action `pr_complete` refused: \
+                         workflow prerequisite evidence is unavailable \
+                         (completion deadline expired)";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(deadline_hold),
+        ),
+        FailureClass::Expected,
+        "a completion-deadline hold is a documented hold even when its audit row has failure status"
+    );
+    let deadline_after_recovery = format!(
+        "{deadline_hold}; original error before recovery: recoverable VCS conflict during \
+         'git_rebase': conflicting paths: src/lib.rs"
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&deadline_after_recovery),
+        ),
+        FailureClass::Expected,
+        "the original error recorded before a completion-deadline hold does not change it"
+    );
+
+    // Other prerequisite-evidence failures are real evidence failures.
+    let invalid_json = "deterministic action `pr_complete` refused: workflow prerequisite \
+                        evidence is unavailable (invalid API JSON)";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(invalid_json),
+        ),
+        FailureClass::Unexpected,
+        "an unreadable prerequisite evidence response is not the completion-deadline hold"
+    );
+
+    // The deadline sentence quoted inside another failure's text is not the hold.
+    let quoted_sentence = "execution failed: plugin tool 'pilot.refresh' exited with 1: retry \
+                           after workflow prerequisite evidence is unavailable (completion \
+                           deadline expired): refresh worker failed";
+    let quoted_refusal = "execution failed: plugin tool 'pilot.refresh' exited with 1: \
+                          deterministic action `pr_complete` refused: workflow prerequisite \
+                          evidence is unavailable (completion deadline expired)";
+    for quoted in [quoted_sentence, quoted_refusal] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a deadline sentence quoted inside another failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
 fn doctor_findings_are_expected_but_a_doctor_crash_stays_unexpected() {
     let findings = format!("{DOCTOR_FINDINGS_MESSAGE_PREFIX}1 failure (review), 3 warnings");
     assert_eq!(

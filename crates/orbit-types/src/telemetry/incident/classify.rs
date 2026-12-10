@@ -52,6 +52,11 @@ const DOCTOR_SURFACE: &str = "doctor";
 /// classifies as a denial so the two populations do not blur.
 const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permission denied"];
 
+/// Reason the engine renders when a read runs past the completion deadline: the
+/// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
+const COMPLETION_DEADLINE_REASON: &str =
+    "workflow prerequisite evidence is unavailable (completion deadline expired)";
+
 /// Classifies one failed audit row. A deferral wins outright, then a
 /// failure-only diagnostic surface, then denial status; otherwise the
 /// `OrbitError`-derived markers decide whether this was a documented negative
@@ -139,6 +144,9 @@ fn is_task_pilot_refusal(message: &str) -> bool {
 // known decision shapes within that action; a generic "stays in review" also
 // occurs on forge and executor faults and is not sufficient evidence.
 fn is_delivery_outcome(message: &str) -> bool {
+    if is_completion_deadline_hold(message) {
+        return true;
+    }
     fn refusal<'a>(message: &'a str, action: &str) -> Option<&'a str> {
         [
             format!("deterministic action `{action}` refused: "),
@@ -188,6 +196,37 @@ fn is_delivery_outcome(message: &str) -> bool {
             && (reason.contains("no authorized conflict repair is admitted")
                 || reason.contains("was closed without being merged")
                 || reason.contains("has no workflow run and no run of any required check")))
+}
+
+/// True when a deterministic action's refusal is the completion-deadline hold.
+/// [ORB-34075] Any action making a deadline-bounded read raises this refusal, so
+/// the action name is read from the message rather than listed. The match is
+/// anchored at the refusal's start (past the `execution failed: ` wrapper), so
+/// the sentence quoted inside another failure's text does not match. Recovery may
+/// append the original error after the sentence; the hold stands either way.
+fn is_completion_deadline_hold(message: &str) -> bool {
+    let message = message.trim_start();
+    let message = message
+        .strip_prefix("execution failed: ")
+        .unwrap_or(message)
+        .trim_start();
+    let Some(refusal) = message.strip_prefix("deterministic action ") else {
+        return false;
+    };
+    let Some((action, reason)) = refusal.split_once(" refused: ") else {
+        return false;
+    };
+    let action = action.trim_matches('`');
+    let is_action_name = !action.is_empty()
+        && action
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+    is_action_name
+        && reason
+            .strip_prefix(COMPLETION_DEADLINE_REASON)
+            .is_some_and(|tail| {
+                tail.is_empty() || tail.starts_with("; original error before recovery: ")
+            })
 }
 
 /// True when the message is the deferred-footprint hold: a resumed published
