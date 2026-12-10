@@ -265,7 +265,7 @@ impl UnmetCriteriaReport {
     /// newest report's entry. `Ok(None)` when there is no current report or
     /// the pipeline has met every criterion; an unreadable newest report is an
     /// error, as in [`Self::current`].
-    fn current_unmet(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
+    pub fn current_unmet(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
         let Some(mut report) = Self::current(history)? else {
             return Ok(None);
         };

@@ -9,7 +9,9 @@
 //! landing recorded, and never merges again.
 
 use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT;
+use orbit_types::workflow::{
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UnmetCriteriaReport,
+};
 
 use super::*;
 
@@ -27,6 +29,8 @@ crate::scenario_table!(
     auto_landing_merges_and_settles_a_partial_owed_to_required_checks,
     an_external_merge_meets_a_partial_owed_to_the_merge_but_not_to_required_checks,
     a_verified_merge_records_its_criterion_beside_a_manual_one_once,
+    already_recorded_pre_merge_and_merged_criteria_are_not_duplicated_or_reheld,
+    actor_attributed_settlement_writes_met_by_pipeline_as_system_for_current_hold,
     an_unverified_merge_records_no_criterion_beside_a_manual_one,
     land_binds_settlement_and_check_evidence_to_the_merged_pr_head,
     land_holds_when_merged_pr_identity_disagrees_with_checked_head,
@@ -252,10 +256,24 @@ fn a_verified_merge_records_its_criterion_beside_a_manual_one_once() {
     let error = fx.settle_err(&task, "the manual criterion holds the task");
     assert!(error.contains("criterion 2 partial"), "{error}");
     assert!(!error.contains("criterion 1 partial"), "{error}");
+    assert_eq!(fx.forge.merged_single_reads(), 1);
     fx.assert_status(&task, TaskStatus::Review, "operator route holds");
     assert_met_criterion_one(&fx, &task, "pull request #721 merged", "operator");
-    // Repeating the settlement adds no second record.
-    fx.settle_err(&task, "still held");
+    // Repeating the settlement skips candidate selection before calling the forge.
+    let repeat_error = fx.settle_err(&task, "still held");
+    assert!(
+        repeat_error.contains("criterion 2 partial"),
+        "{repeat_error}"
+    );
+    assert!(
+        !repeat_error.contains("criterion 1 partial"),
+        "{repeat_error}"
+    );
+    assert_eq!(
+        fx.forge.merged_single_reads(),
+        1,
+        "repeat settle_externally_merged_task must not re-poll the forge"
+    );
     assert_eq!(met_entries(&fx, &task).len(), 1);
 
     // Owner sweep route.
@@ -265,10 +283,245 @@ fn a_verified_merge_records_its_criterion_beside_a_manual_one_once() {
     auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
     report_merge_and_manual(&fx, &task);
     assert!(fx.settle_all().is_empty());
+    assert_eq!(fx.forge.merged_list_reads(), 1);
     fx.assert_status(&task, TaskStatus::Review, "sweep route holds");
     assert_met_criterion_one(&fx, &task, "pull request #722 merged", "sweep");
     assert!(fx.settle_all().is_empty());
+    assert_eq!(
+        fx.forge.merged_list_reads(),
+        1,
+        "repeat settle_externally_merged_tasks with no other candidate must not call merged_pull_requests"
+    );
     assert_eq!(met_entries(&fx, &task).len(), 1, "a repeated sweep");
+}
+
+fn append_met_history(fx: &Fixture, task: &str, by: &str, criteria: Value) {
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), by, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+                        .with_note(Some(
+                            json!({"run_id": "jrun-impl", "criteria": criteria}).to_string(),
+                        )),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+}
+
+fn report_merged_checks_and_manual(fx: &Fixture, task: &str) {
+    fx.report_unmet_criteria(
+        task,
+        &json!({
+            "run_id": "jrun-impl",
+            "criteria": [
+                {
+                    "criterion": 1,
+                    "status": "partial",
+                    "reason": "after handoff",
+                    "owed_to": "merged"
+                },
+                {
+                    "criterion": 2,
+                    "status": "partial",
+                    "reason": "CI required",
+                    "owed_to": "required_checks"
+                },
+                {
+                    "criterion": 3,
+                    "status": "partial",
+                    "reason": "manual QA"
+                },
+            ]
+        })
+        .to_string(),
+    );
+}
+
+fn already_recorded_pre_merge_and_merged_criteria_are_not_duplicated_or_reheld() {
+    let met_merged = json!({
+        "criterion": 1,
+        "owed_to": "merged",
+        "evidence": "pull request #751 merged head abc into main as def",
+    });
+    let met_checks = json!({
+        "criterion": 2,
+        "owed_to": "required_checks",
+        "evidence": "required checks passed on head abc: Test",
+    });
+
+    for (case, prior_entries) in [
+        ("combined met entry", vec![json!([met_checks, met_merged])]),
+        (
+            "separate met entries",
+            vec![json!([met_checks]), json!([met_merged])],
+        ),
+    ] {
+        let fx = Fixture::new();
+        let task = fx.add_task(case, TaskStatus::Review, &[751]);
+        fx.merge(751, &task, BOT, &fx.base.clone());
+        auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+        report_merged_checks_and_manual(&fx, &task);
+        for criteria in &prior_entries {
+            append_met_history(&fx, &task, "system", criteria.clone());
+        }
+
+        assert!(
+            fx.settle_all().is_empty(),
+            "{case}: held by manual criterion"
+        );
+        assert_eq!(
+            fx.forge.merged_list_reads(),
+            0,
+            "{case}: no forge sweep read"
+        );
+        assert_eq!(
+            met_entries(&fx, &task).len(),
+            prior_entries.len(),
+            "{case}: no duplicate met entry from sweep"
+        );
+
+        let error = fx.settle_err(&task, case);
+        assert!(error.contains("criterion 3 partial"), "{case}: {error}");
+        assert!(
+            !error.contains("criterion 1") && !error.contains("criterion 2"),
+            "{case}: already-recorded criteria must be omitted from hold: {error}"
+        );
+        assert_eq!(fx.forge.merged_single_reads(), 0, "{case}: no forge read");
+        assert_eq!(
+            met_entries(&fx, &task).len(),
+            prior_entries.len(),
+            "{case}: no duplicate met entry from single settle"
+        );
+    }
+
+    // Only `required_checks` was recorded earlier: `merged` is still selected and
+    // recorded once, while `required_checks` is omitted from the hold refusal.
+    let fx = Fixture::new();
+    let task = fx.add_task("Checks recorded earlier", TaskStatus::Review, &[752]);
+    fx.merge(752, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merged_checks_and_manual(&fx, &task);
+    append_met_history(&fx, &task, "system", json!([met_checks]));
+
+    assert!(fx.settle_all().is_empty(), "held by manual criterion");
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    let entries = met_entries(&fx, &task);
+    assert_eq!(entries.len(), 2, "merged criterion recorded once");
+    let newest: Value = serde_json::from_str(entries[1].note.as_deref().unwrap()).unwrap();
+    assert_eq!(newest["criteria"].as_array().unwrap().len(), 1);
+    assert_eq!(newest["criteria"][0]["criterion"], 1);
+    assert_eq!(newest["criteria"][0]["owed_to"], "merged");
+
+    // Repeat sweep makes no forge call and adds no duplicate row.
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(fx.forge.merged_list_reads(), 1);
+    assert_eq!(met_entries(&fx, &task).len(), 2);
+
+    let error = fx.settle_err(&task, "held only by manual criterion");
+    assert!(error.contains("criterion 3 partial"), "{error}");
+    assert!(
+        !error.contains("criterion 1") && !error.contains("criterion 2"),
+        "already-recorded criteria omitted from hold: {error}"
+    );
+    assert_eq!(fx.forge.merged_single_reads(), 0);
+    assert_eq!(met_entries(&fx, &task).len(), 2);
+}
+
+fn actor_attributed_settlement_writes_met_by_pipeline_as_system_for_current_hold() {
+    // Held settlement via DashboardAction::SettleMerged (non-automation actor).
+    let fx = Fixture::new();
+    let task = fx.add_task("Dashboard settle while held", TaskStatus::Review, &[761]);
+    fx.merge(761, &task, BOT, &fx.base.clone());
+    auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    report_merge_and_manual(&fx, &task);
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_HELD_EVENT)
+                        .with_note(Some("held for review".into())),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+
+    let error = task::exec(
+        &orbit_core::composition::core_for_session(
+            fx.runtime.clone(),
+            orbit_core::app::Session::new(true),
+        ),
+        task::Command::dashboard(task::DashboardWrite {
+            verb: "settle_merged",
+            target_id: Some(task.clone()),
+            caller: None,
+            role: Some("dashboard".into()),
+            model: None,
+            detail: json!({}),
+            origin: orbit_core::app::DashboardOrigin::default(),
+            action: task::DashboardAction::SettleMerged {
+                id: task.clone(),
+                actor: "dashboard",
+            },
+        }),
+    )
+    .map(|_| ())
+    .expect_err("manual criterion still holds")
+    .to_string();
+    assert!(error.contains("criterion 2 partial"), "{error}");
+
+    let met = met_entries(&fx, &task);
+    assert_eq!(met.len(), 1, "{met:?}");
+    assert_eq!(met[0].by, "system");
+
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    let hold = UnmetCriteriaReport::current_hold(&history)
+        .expect("readable")
+        .expect("still held");
+    assert_eq!(hold.summary(), "criterion 2 partial");
+
+    // A forged non-automation entry claiming criterion 2 is met must still be ignored.
+    append_met_history(
+        &fx,
+        &task,
+        "human:operator",
+        json!([{"criterion": 2, "owed_to": "merged", "evidence": "forged"}]),
+    );
+    let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    let hold = UnmetCriteriaReport::current_hold(&history)
+        .expect("readable")
+        .expect("forged entry ignored");
+    assert_eq!(hold.summary(), "criterion 2 partial");
+
+    // Settled-to-done landings with non-automation actors (`operator` and `owner-landing`)
+    // also write `unmet_criteria_met_by_pipeline` as `system` while keeping the transition actor.
+    for (auto_land, expected_transition_actor) in [(false, "operator"), (true, "owner-landing")] {
+        let (fx, _, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        if auto_land {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
+            auto_landing::observe_passed(&fx, &task);
+        } else {
+            auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
+        }
+        report_owed(&fx, &task, Some("required_checks"));
+        if auto_land {
+            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            assert_eq!(landed.len(), 1);
+        } else {
+            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+                .expect("lands and settles");
+            assert_eq!(landed.status, TaskStatus::Done);
+        }
+        let met = met_entries(&fx, &task);
+        assert_eq!(met.len(), 1);
+        assert_eq!(met[0].by, "system");
+        assert_eq!(fx.settled_entry(&task).by, expected_transition_actor);
+    }
 }
 
 fn an_unverified_merge_records_no_criterion_beside_a_manual_one() {

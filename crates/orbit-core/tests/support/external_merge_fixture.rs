@@ -99,6 +99,8 @@ pub(crate) struct ForgeState {
     pub(crate) answers: VecDeque<MergeabilityAnswer>,
     pub(crate) repeat: Option<MergeabilityAnswer>,
     pub(crate) reads: u32,
+    pub(crate) merged_list_reads: u32,
+    pub(crate) merged_single_reads: u32,
     /// The head reports no required check run at all.
     pub(crate) no_required_checks: bool,
     /// Required checks the scripted head reports as failed.
@@ -240,6 +242,14 @@ impl FakeForge {
         self.0.lock().unwrap().reads
     }
 
+    pub(crate) fn merged_list_reads(&self) -> u32 {
+        self.0.lock().unwrap().merged_list_reads
+    }
+
+    pub(crate) fn merged_single_reads(&self) -> u32 {
+        self.0.lock().unwrap().merged_single_reads
+    }
+
     pub(crate) fn merges(&self) -> Vec<(u64, String)> {
         self.0.lock().unwrap().merges.clone()
     }
@@ -375,6 +385,7 @@ impl TaskPrForge for FakeForge {
 
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         let mut state = self.0.lock().unwrap();
+        state.merged_list_reads += 1;
         if state.fails_merged_read() {
             return Err(OrbitError::Execution("forge unavailable".into()));
         }
@@ -389,6 +400,7 @@ impl TaskPrForge for FakeForge {
         number: u64,
     ) -> Result<Option<MergedPullRequest>, OrbitError> {
         let mut state = self.0.lock().unwrap();
+        state.merged_single_reads += 1;
         if state.fails_merged_read() {
             return Err(OrbitError::Execution("forge unavailable".into()));
         }
