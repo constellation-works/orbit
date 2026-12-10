@@ -1006,6 +1006,12 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: friction_records::apply_friction_actor,
     },
+    Migration {
+        version: 111,
+        name: "drain_start_cutoff",
+        compat: MigrationCompatibility::ReadCompatible,
+        apply: drain_intents::apply_drain_start_cutoff,
+    },
 ];
 
 #[cfg(test)]

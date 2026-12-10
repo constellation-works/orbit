@@ -1052,6 +1052,7 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
              DROP TRIGGER IF EXISTS friction_revision_delete;
              DROP TABLE IF EXISTS friction_revision;
              ALTER TABLE friction_records DROP COLUMN applicable_workspace_ids;
+             ALTER TABLE drain_intents DROP COLUMN last_started_at;
              DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0054';
              DROP TABLE landed_diff_stats;
              DROP TRIGGER job_run_tasks_insert;

@@ -27,7 +27,7 @@ const CONFIG: &str =
 
 /// The doctor's host reads, none of which a workspace probe in this fixture
 /// needs to answer for real.
-struct NoHost;
+pub(super) struct NoHost;
 
 impl Host for NoHost {
     fn hosts_row(&self, _global_root: &Path, _owner: Option<&str>) -> WorkspaceDoctorResult {

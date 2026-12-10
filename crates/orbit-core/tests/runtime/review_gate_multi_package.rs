@@ -135,7 +135,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
             "kind":"host_sandbox_test", "name":required.name, "command":required.command,
             "outcome":"passed", "log_artifact":log, "os":"linux",
         });
-        if index == 0 {
+        if index + 1 == hold.requirements.len() {
             result["candidate"]["tree"] = json!("0000000000000000000000000000000000000000");
             attach_as_operator(&fixture, &required.artifact, &result);
             assert_eq!(

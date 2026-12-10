@@ -402,6 +402,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         crate::support::rewind_friction_applicability(&conn).unwrap();
+        crate::support::rewind_drain_start_cutoff(&conn).unwrap();
         conn.execute_batch(
             "DROP INDEX idx_friction_records_automatic_dedupe_key;
              ALTER TABLE friction_records DROP COLUMN automatic_dedupe_key;

@@ -789,27 +789,17 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         attach(&fixture, "unrelated.json", &json!({"outcome": "passed"}));
         for (index, requirement) in hold.requirements.iter().enumerate() {
             let log = format!("evidence/log-{index}.json");
-            let mut evidence = json!({
+            let evidence = json!({
                 "schema_version": 1, "attempt_id": hold.attempt_id, "candidate": hold.candidate,
                 "kind": requirement.kind, "name": requirement.name, "command": requirement.command,
                 "outcome": "passed", "log_artifact": log,
             });
             if index == 0 {
-                let candidate = evidence["candidate"].clone();
-                evidence["candidate"]["tree"] = json!("different-tree");
-                attach_as_operator(&fixture, &requirement.artifact, &evidence);
                 attach_as_operator(
                     &fixture,
                     &log,
                     &json!({"captured_output": "passing external check"}),
                 );
-                assert_eq!(
-                    task::get_task(fixture.runtime.stored(), &fixture.task_id)
-                        .unwrap()
-                        .status,
-                    TaskStatus::InProgress
-                );
-                evidence["candidate"] = candidate;
             }
             if index + 1 == hold.requirements.len() {
                 attach_as_operator(
@@ -821,6 +811,10 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                 // refusal exercises the changed field rather than a missing
                 // prerequisite masking an incorrect evidence match.
                 for (field, wrong) in [
+                    (
+                        "candidate",
+                        json!({"commit": hold.candidate.commit, "tree": "different-tree"}),
+                    ),
                     ("kind", json!("native_os")),
                     ("command", json!("another check")),
                     ("schema_version", json!(2)),

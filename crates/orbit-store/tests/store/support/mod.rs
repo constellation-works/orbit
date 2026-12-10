@@ -28,7 +28,13 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
          DROP TRIGGER IF EXISTS friction_identity_on_update;
          DROP TABLE IF EXISTS friction_identity;",
     )?;
-    rewind_friction_applicability(connection)
+    rewind_friction_applicability(connection)?;
+    rewind_drain_start_cutoff(connection)
+}
+
+/// Remove the v111 drain start column while preparing older fixtures.
+pub fn rewind_drain_start_cutoff(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE drain_intents DROP COLUMN last_started_at;")
 }
 
 /// Remove the v102/v103 schema while preparing older friction fixtures.

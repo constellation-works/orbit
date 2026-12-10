@@ -28,8 +28,8 @@ use super::review_gate_audit::Fixture;
 use crate::scenarios::Outcome;
 
 /// The check the workspace requires beyond the host-required commands. It
-/// fails `suite::broken` wherever `broken` is set, and `suite::regressed`
-/// wherever the candidate's file says so. The red check also logs each
+/// always fails `suite::broken`, and fails `suite::regressed` when the
+/// candidate's file says so. The red check also logs each
 /// directory it ran in to [`CHECK_CWD_LOG`] in the Git common directory.
 const CHECK: &str = "sh check.sh";
 

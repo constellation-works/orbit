@@ -1,10 +1,10 @@
 //! Script grant requests (script steps phase 4): a script step refused for a
 //! missing, stale or insufficient grant raises one open `script_grant`
-//! decision request carrying the script, both digests, the diff and the
+//! decision request carrying the script, current digest, optional prior digest, diff and
 //! requested against granted capabilities; a repeat refusal reuses it. Only
 //! a human answer (the CLI funnel or a registered decision channel) writes
 //! the grant, bound to the reviewed digest; an agent session or plugin
-//! callback can neither answer nor grant.
+//! callback not bound to the channel can neither answer nor grant.
 
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
@@ -316,7 +316,7 @@ fn script_grant_request_scenarios() {
     granted_bytes_come_from_the_verified_witness_snapshot();
     a_symlinked_witness_is_refused_by_the_verified_read();
     a_non_ascii_witness_hex_is_refused_without_panicking();
-    agents_and_plugin_callbacks_cannot_answer_or_grant();
+    agents_and_unauthorized_callbacks_cannot_answer_or_grant();
 }
 
 fn granted_bytes_come_from_the_verified_witness_snapshot() {
@@ -741,7 +741,7 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
     assert_eq!(grant.provenance, format!("decision-channel {CHANNEL}"));
 }
 
-fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
+fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     let fx = fixture();
     task::register_decision_channel(
         fx.runtime.base(),

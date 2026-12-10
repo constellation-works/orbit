@@ -64,6 +64,7 @@ impl Fixture {
                 source: "cli".into(),
                 reason: None,
                 updated_at,
+                last_started_at: None,
             })
             .unwrap();
     }
@@ -157,22 +158,64 @@ fn a_hand_start_closes_the_latched_breaker() {
 }
 
 fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
+    for failures in [[200, 189, 178], [40, 30, 20]] {
+        let fixture = Fixture::new();
+        let now = Utc::now();
+        fixture.intent_on(now - Duration::hours(8));
+        for minutes_ago in failures {
+            fixture.failed_keeper_drain(now - Duration::minutes(minutes_ago));
+        }
+        assert_eq!(fixture.breaker_items().len(), 1);
+        // All seeded runs were created before this start, irrespective of
+        // their finish times; pausing must preserve that reset cutoff.
+        fixture.intent_on(Utc::now() + Duration::seconds(1));
+        fixture.intent_paused(Utc::now() + Duration::seconds(2));
+        assert!(fixture.breaker_items().is_empty());
+        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+            &fixture.runtime,
+            &[],
+            None,
+            50,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            readiness["drain_keeper"]["breaker"]["open"], false,
+            "{readiness}"
+        );
+        let probe = orbit_core::app::doctor::doctor_report_probes()
+            .find(|probe| probe.name == "standing-drain")
+            .unwrap();
+        let rows = probe.run(
+            &fixture.runtime,
+            &orbit_common::Env::capture(),
+            false,
+            &super::attention_host_health::NoHost,
+        );
+        assert!(
+            rows[0].message.contains("Crash breaker closed"),
+            "{:?}",
+            rows
+        );
+    }
+}
+
+fn post_start_failures_still_trip_the_breaker() {
     let fixture = Fixture::new();
     let now = Utc::now();
-    fixture.intent_on(now - Duration::hours(8));
-    for minutes_ago in [200, 189, 178] {
+    fixture.intent_on(now - Duration::minutes(10));
+    for minutes_ago in [3, 2, 1] {
         fixture.failed_keeper_drain(now - Duration::minutes(minutes_ago));
     }
     assert_eq!(fixture.breaker_items().len(), 1);
-    // A hand start closes the breaker, then a hand pause overwrites the
-    // intent record: the failures before the start must stay closed.
-    fixture.intent_on(Utc::now() + Duration::seconds(1));
-    fixture.intent_paused(Utc::now() + Duration::seconds(2));
-    let view = orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host()).unwrap();
-    let breaker = view.breaker.unwrap();
+    fixture.intent_paused(Utc::now());
+    assert!(fixture.breaker_items().is_empty());
     assert!(
-        !breaker.open(),
-        "a paused intent must not count failures a hand start closed: {breaker:?}"
+        orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host())
+            .unwrap()
+            .breaker
+            .unwrap()
+            .open()
     );
 }
 
@@ -191,5 +234,6 @@ crate::scenario_table!(
     three_failures_in_an_hour_stay_open_after_the_hour_passes,
     a_hand_start_closes_the_latched_breaker,
     a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker,
+    post_start_failures_still_trip_the_breaker,
     failures_spread_over_more_than_an_hour_do_not_trip_the_breaker,
 );

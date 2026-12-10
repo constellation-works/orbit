@@ -1164,12 +1164,39 @@ fn code_scanning_rule_missing_from_installed_bundle_waits_on_one_prerequisite() 
 fn code_scanning_without_installed_bundle_waits_on_a_prerequisite() {
     let (root, runtime) = fixture();
     drop(runtime);
+    use std::os::unix::fs::PermissionsExt as _;
     let empty = root.path().join("no-codeql");
     std::fs::create_dir_all(&empty).unwrap();
-    std::fs::write(root.path().join("repo/.orbit/config.toml"), "").unwrap();
+    let cli = empty.join("codeql");
+    std::fs::write(&cli, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = format!(
+        "[workflow.validation_env]\npath = [{:?}]\n",
+        empty.display().to_string()
+    );
+    std::fs::write(root.path().join("repo/.orbit/config.toml"), config).unwrap();
     let runtime = reopen_runtime(root.path());
-    let path = format!("{}:/usr/bin:/bin", empty.display());
-    let _env = orbit_common::test_env::scoped([("PATH", Some(path.as_str()))]);
+    let env = runtime.base().validation_environment().env;
+    let path = env
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .unwrap()
+        .1
+        .as_str();
+    assert_eq!(
+        std::env::split_paths(path).next().as_deref(),
+        Some(empty.as_path())
+    );
+    let output = std::process::Command::new("codeql")
+        .args(["version", "--format=json"])
+        .env_clear()
+        .envs(env)
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "the effective probe must use the unavailable fixture"
+    );
 
     let alert = held_code_alert(
         484,
