@@ -164,6 +164,18 @@ impl Fixture {
         Connection::open(self.home.join(".orbit/orbit.db")).expect("open fixture store")
     }
 
+    fn set_drain_intent(&self, intent: &str) {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.db()
+            .execute(
+                "INSERT INTO drain_intents \
+                 (workspace_id, intent, actor, source, reason, updated_at) \
+                 VALUES (?1, ?2, 'human:fixture', 'cli', NULL, ?3)",
+                params![self.workspace_id(), intent, now],
+            )
+            .expect("seed drain intent");
+    }
+
     fn workspace_id(&self) -> String {
         let raw = fs::read_to_string(self.work.join(".orbit/config.yaml")).expect("read config");
         let cfg: serde_yaml::Value = serde_yaml::from_str(&raw).expect("parse config");
@@ -1544,7 +1556,29 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: 
     let (det_leaf, done_wrap) = seed_pair(LEAF_PR, "retrying", "success", &tasks[1]);
     let kids = [(&old_wrap as &str, WRAPPER), (&done_wrap, WRAPPER)];
     let old = seed(AUTO, "running", json!({"max_active_leaf_runs": 2}), &kids);
+    let stopped_text = fx.cmd_text("run auto --stop");
+    contains(
+        &stopped_text,
+        &format!("Stopped admissions for job run {old} ({AUTO})."),
+    );
+    contains(
+        &stopped_text,
+        "Drain intent is now paused (changed from off; recorded by ",
+    );
     let stopped = fx.cmd_json("run auto --stop --json");
+    assert_eq!(stopped["drain_intent"]["intent"], "paused", "{stopped}");
+    assert_eq!(
+        stopped["drain_intent"]["previous_intent"], "paused",
+        "{stopped}"
+    );
+    assert!(!stopped["drain_intent"]["changed"].as_bool().unwrap_or(true));
+    assert!(
+        stopped["drain_intent"]["by"]
+            .as_str()
+            .is_some_and(|actor| !actor.is_empty()),
+        "stop intent has an actor: {stopped}"
+    );
+    assert_eq!(stopped["drain_intent"]["source"], "cli", "{stopped}");
     let coord = &stopped["coordinators"][0];
     assert_fields(coord, json!({"run_id": old, "job_id": AUTO}));
     assert_eq!(
@@ -1565,6 +1599,12 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: 
             .drain_admissions_stop
             .is_some()
     );
+    let repeated = fx.cmd_text("run auto --stop");
+    contains(
+        &repeated,
+        &format!("job run {old} already has admissions stopped."),
+    );
+    contains(&repeated, "Drain intent was already paused");
     fx.set_run_state(&old, "success");
     let repl = seed(AUTO, "running", json!({"max_active_leaf_runs": 3}), &[]);
     let verify = |occ: u64, inh: u64, offered: usize, lim: u64| {
@@ -1617,6 +1657,50 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish(fx: 
     verify(1, 0, 2, 3);
     let sum_want = json!({"admitted": 1, "succeeded": 1, "failed": 0});
     assert_fields(&fx.show_json(&repl)["drain_summary"], sum_want);
+}
+
+fn idle_stop_reports_the_recorded_drain_intent(_fx: &Fixture) {
+    let text_fx = Fixture::terminal();
+    text_fx.set_drain_intent("on");
+    let text = text_fx.cmd_text("run auto --stop");
+    contains(&text, "No active auto coordinator in this workspace.");
+    contains(
+        &text,
+        "Drain intent is now paused (changed from on; recorded by ",
+    );
+    contains(&text, " from cli).");
+
+    let repeated = text_fx.cmd_text("run auto --stop");
+    contains(&repeated, "Drain intent was already paused");
+
+    let json_fx = Fixture::terminal();
+    json_fx.set_drain_intent("on");
+    let json = json_fx.cmd_json("run auto --stop --json");
+    assert_eq!(json["outcome"], "idle", "{json}");
+    assert_eq!(json["drain_intent"]["intent"], "paused", "{json}");
+    assert_eq!(json["drain_intent"]["previous_intent"], "on", "{json}");
+    assert!(json["drain_intent"]["changed"].as_bool().unwrap_or(false));
+    assert_eq!(json["drain_intent"]["source"], "cli", "{json}");
+    assert!(
+        json["drain_intent"]["by"]
+            .as_str()
+            .is_some_and(|actor| !actor.is_empty()),
+        "stop intent has an actor: {json}"
+    );
+    let repeated_json = json_fx.cmd_json("run auto --stop --json");
+    assert_eq!(
+        repeated_json["drain_intent"]["intent"], "paused",
+        "{repeated_json}"
+    );
+    assert_eq!(
+        repeated_json["drain_intent"]["previous_intent"], "paused",
+        "{repeated_json}"
+    );
+    assert!(
+        !repeated_json["drain_intent"]["changed"]
+            .as_bool()
+            .unwrap_or(true)
+    );
 }
 
 fn run_concurrency_updates_persisted_revision_and_refuses_stale_writes(fx: &Fixture) {
@@ -2627,5 +2711,6 @@ fn run_observation_contracts_6() {
 contract!(
     run_observation_contracts_7,
     warnings_hold_findings_reach_run_show_and_readiness,
-    run_show_distinguishes_pull_supervisor_local_review_from_claimed_owner_review
+    run_show_distinguishes_pull_supervisor_local_review_from_claimed_owner_review,
+    idle_stop_reports_the_recorded_drain_intent
 );

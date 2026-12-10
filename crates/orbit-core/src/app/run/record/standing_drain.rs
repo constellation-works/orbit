@@ -92,7 +92,7 @@ pub(crate) fn record_drain_start_intent(
     use orbit_types::workflow::JobRunTriggerKind;
     match trigger {
         JobRunTriggerKind::Cli | JobRunTriggerKind::Dashboard | JobRunTriggerKind::Mcp => {
-            record_hand_drain_intent(rt, DrainIntentState::On, trigger.as_str(), None);
+            let _ = record_hand_drain_intent(rt, DrainIntentState::On, trigger.as_str(), None);
         }
         JobRunTriggerKind::Routine | JobRunTriggerKind::Child => {}
     }
@@ -109,7 +109,7 @@ pub(crate) fn record_hand_drain_intent(
     intent: DrainIntentState,
     source: &str,
     reason: Option<&str>,
-) {
+) -> Option<DrainIntentRecord> {
     let record = DrainIntentRecord {
         intent,
         actor: rt.base().actor_label().to_string(),
@@ -117,13 +117,17 @@ pub(crate) fn record_hand_drain_intent(
         reason: reason.map(str::to_string),
         updated_at: Utc::now(),
     };
-    if let Err(error) = rt.stores().jobs().record_drain_intent(&record) {
-        tracing::warn!(
-            intent = intent.as_str(),
-            source,
-            %error,
-            "drain intent not recorded"
-        );
+    match rt.stores().jobs().record_drain_intent(&record) {
+        Ok(()) => Some(record),
+        Err(error) => {
+            tracing::warn!(
+                intent = intent.as_str(),
+                source,
+                %error,
+                "drain intent not recorded"
+            );
+            None
+        }
     }
 }
 

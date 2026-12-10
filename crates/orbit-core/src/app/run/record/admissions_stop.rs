@@ -15,6 +15,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
+use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
@@ -107,6 +108,21 @@ pub struct DrainAdmissionsStopChange {
     pub unstopped_children: Vec<super::types::UnstoppedChild>,
 }
 
+/// Standing drain intent before and after a stop request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrainAdmissionsStopIntent {
+    /// Intent state before the request; `None` means `off` when known.
+    pub previous: Option<DrainIntentState>,
+    /// Whether the previous state could be read.
+    pub previous_known: bool,
+    /// The intent record after the request; `None` means `off` when known.
+    pub current: Option<DrainIntentRecord>,
+    /// Whether the current state could be confirmed.
+    pub current_known: bool,
+    /// Whether the recorded intent state changed; `None` means it is unknown.
+    pub changed: Option<bool>,
+}
+
 /// Workspace-scoped result of `orbit run auto --stop`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrainAdmissionsStopResult {
@@ -124,6 +140,8 @@ pub struct DrainAdmissionsStopResult {
     /// The owner machine when this checkout is a replica, so a report can say
     /// "no pull drain" rather than "no auto coordinator" there.
     pub replica_owner_machine_id: Option<String>,
+    /// The standing drain intent and whether this request changed its state.
+    pub drain_intent: DrainAdmissionsStopIntent,
 }
 
 impl DrainAdmissionsStopResult {
@@ -134,8 +152,22 @@ impl DrainAdmissionsStopResult {
     /// only its own envelope keys.
     #[must_use]
     pub fn to_json(&self) -> Value {
+        let mut drain_intent = if self.drain_intent.current_known {
+            super::standing_drain::drain_intent_json(self.drain_intent.current.as_ref())
+        } else {
+            json!({ "intent": "unknown" })
+        };
+        drain_intent["previous_intent"] = json!(if self.drain_intent.previous_known {
+            self.drain_intent
+                .previous
+                .map_or("off", DrainIntentState::as_str)
+        } else {
+            "unknown"
+        });
+        drain_intent["changed"] = json!(self.drain_intent.changed);
         json!({
             "outcome": self.outcome,
+            "drain_intent": drain_intent,
             "pull_settlements": serde_json::to_value(&self.pull_settlements)
                 .unwrap_or_else(|_| Value::Array(Vec::new())),
             "coordinators": self.coordinators.iter().map(|change| json!({
@@ -164,6 +196,14 @@ pub fn stop_workspace_auto_admissions(
     request: DrainAdmissionsStopRequest<'_>,
 ) -> Result<DrainAdmissionsStopResult, OrbitError> {
     rt.require_workspace_claim(STOP_OPERATION, request.claim_token)?;
+    let (previous_drain_intent_known, previous_drain_intent) =
+        match super::standing_drain::workspace_drain_intent(rt.stored()) {
+            Ok(intent) => (true, intent),
+            Err(error) => {
+                tracing::warn!(%error, "could not read drain intent before admissions stop");
+                (false, None)
+            }
+        };
     let request_id = audit_execution_id("admissions_stop");
     let drain_job_id = orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
     let mut coordinators = rt
@@ -199,12 +239,18 @@ pub fn stop_workspace_auto_admissions(
             json!({ "coordinator_count": 0 }),
             None,
         )?;
-        record_stop_drain_intent(rt.stored(), request);
+        let drain_intent = record_stop_drain_intent(
+            rt.stored(),
+            request,
+            previous_drain_intent_known,
+            previous_drain_intent,
+        );
         return Ok(DrainAdmissionsStopResult {
             outcome: DrainAdmissionsStopOutcome::Idle,
             coordinators: Vec::new(),
             pull_settlements: crate::app::port::JobPullSettlement(rt).settle_workspace_pulls(),
             replica_owner_machine_id: rt.role().replica_owner().map(str::to_owned),
+            drain_intent,
         });
     }
 
@@ -268,12 +314,18 @@ pub fn stop_workspace_auto_admissions(
     } else {
         DrainAdmissionsStopOutcome::Unchanged
     };
-    record_stop_drain_intent(rt.stored(), request);
+    let drain_intent = record_stop_drain_intent(
+        rt.stored(),
+        request,
+        previous_drain_intent_known,
+        previous_drain_intent,
+    );
     Ok(DrainAdmissionsStopResult {
         outcome,
         coordinators: changes,
         pull_settlements: crate::app::port::JobPullSettlement(rt).settle_workspace_pulls(),
         replica_owner_machine_id: rt.role().replica_owner().map(str::to_owned),
+        drain_intent,
     })
 }
 
@@ -281,13 +333,29 @@ pub fn stop_workspace_auto_admissions(
 /// starts a drain again, whether or not a drain was live to stop. The
 /// request's `actor` names the surface (`cli`, `dashboard`, `mcp`),
 /// the same word a start records.
-fn record_stop_drain_intent(rt: &Stored, request: DrainAdmissionsStopRequest<'_>) {
-    super::standing_drain::record_hand_drain_intent(
+fn record_stop_drain_intent(
+    rt: &Stored,
+    request: DrainAdmissionsStopRequest<'_>,
+    previous_known: bool,
+    previous: Option<DrainIntentRecord>,
+) -> DrainAdmissionsStopIntent {
+    let current = super::standing_drain::record_hand_drain_intent(
         rt,
         orbit_store::contract::DrainIntentState::Paused,
         request.actor,
         request.reason,
-    );
+    )
+    .or_else(|| previous.clone());
+    let previous_state = previous.as_ref().map(|record| record.intent);
+    let current_state = current.as_ref().map(|record| record.intent);
+    let current_known = current.is_some() || previous_known;
+    DrainAdmissionsStopIntent {
+        previous: previous_state,
+        previous_known,
+        current,
+        current_known,
+        changed: (previous_known && current_known).then_some(previous_state != current_state),
+    }
 }
 
 /// Whether this run's persisted control forbids further auto admissions.
