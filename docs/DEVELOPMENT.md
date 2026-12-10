@@ -7,7 +7,7 @@ last_validated: 2026-12-10
 # Developing Orbit
 
 Task pull requests target `agent-main`; `main` takes releases and hotfixes only.
-Before handoff, run `make ci-guards`, `cargo fmt --all -- --check` and `rustfmt --check --edition <crate edition>` on each changed test `.rs` file, plus `make ci-lint-affected` when a workspace crate changed. Then run the tests of the behaviour you changed, and the conditional targets the change needs (`make goldens`, `make docs-index`, `make check-ci-macos`). There is no local full-suite run: the required PR checks (Check / Clippy / Test and Test shard 1/3, 2/3 and 3/3) gate formatting, lint, rustdoc, goldens and the whole suite, and a red check is repaired in the PR. [Validation and CI](development/validation-and-ci.md#validation-and-ci) gives the full rules.
+Before handing off a diff, run `make ci-guards`, `cargo fmt --all -- --check` and `rustfmt --check --edition <crate edition>` on each changed test `.rs` file, plus `make ci-lint-affected` when a workspace crate changed. Then run the tests of the behaviour you changed, and the conditional targets the change needs (`make goldens`, `make docs-index`, `make check-ci-macos`). A `no-diff-expected` task runs no workspace gates or validation commands; it runs only the commands its brief requires. There is no local full-suite run: the required PR checks (Check / Clippy / Test and Test shard 1/3, 2/3 and 3/3) gate formatting, lint, rustdoc, goldens and the whole suite, and a red check is repaired in the PR. [Validation and CI](development/validation-and-ci.md#validation-and-ci) gives the full rules.
 
 | Topic | Covers |
 |---|---|
