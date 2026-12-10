@@ -18,6 +18,13 @@ Options:
           
           [default: 7878]
 
+      --bind <IP>
+          Loopback IP the dashboard listens on: 127.0.0.1 or ::1
+          
+          Use the same IP as the `--host` of `orbit web serve`.
+          
+          [default: 127.0.0.1]
+
       --reset
           Replace this host's press key first
           
