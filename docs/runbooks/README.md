@@ -40,6 +40,7 @@ This page lists every Orbit runbook, grouped by what it is about, so you can fin
 - [Requeue a blocked task onto its published candidate](./RB-27-requeue-published-candidate.md): requeue a blocked or review task onto its published pull request after a failure handoff, escalation, or transient lock block.
 - [Repair or rework a published pull request](./RB-28-source-repair-published-pr.md): authorize explicit source repair or bounded rework on an open pull request from a kept inline failure, successful unmerged run, or held run.
 - [Recover a stranded or cancelled source repair](./RB-29-source-repair-recovery.md): reconcile a stranded source-repair reservation and recover a cancelled, superseded, or footprint-held source repair.
+- [Why the host refuses a source-repair recovery](./RB-51-source-repair-recovery-checks.md): read the refusal cases, and the checks the host runs before it adopts a published source-repair head.
 - [Recover tasks held for a red base, provider, or forge](./RB-30-environment-and-provider-holds.md): handle tasks and deliveries held for a red base, provider failure, provider usage limit, or forge push refusal.
 - [Recover tasks held for owner sign-off, blockers, or landing review](./RB-31-operator-decision-holds.md): resolve tasks held for owner sign-off, an implementer-declared blocker, or the landing review gate.
 - [Recover an unwatched, conflicting, or red delivery pull request](./RB-32-unwatched-delivery-prs.md): adopt a dead delivery leaf and repair a conflicting or red pull request no live run is watching.

@@ -165,6 +165,7 @@ CLI behavior, state layout, or recovery semantics change.
 | [Review Migrations and Recover Version Ledgers](./runbooks/RB-48-version-ledgers-and-migrations.md) | Understand the layout, store-schema and task registry version ledgers, recover a task registry marked version 6, and review or apply pending migrations with `orbit migrate`. |
 | [Run an Older Binary Against a Newer Workspace](./runbooks/RB-49-older-binary-newer-workspace.md) | Decide what an older `orbit` binary may still read or write in a newer workspace, and what it refuses. |
 | [Read the Notes on Individual Schema Migrations](./runbooks/RB-50-schema-migration-notes.md) | Look up what each store schema migration, the lexical search migration and the context creation grants change, and what that means for older binaries and rollback. |
+| [Why the host refuses a source-repair recovery](./runbooks/RB-51-source-repair-recovery-checks.md) | Explain what the host checks before it adopts a published source-repair branch, PR or run chain, and why it refuses. |
 
 ### Develop and release
 
