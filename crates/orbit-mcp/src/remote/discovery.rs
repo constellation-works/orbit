@@ -1,7 +1,7 @@
 //! MCP machine-local discovery definitions and execution.
 
 use orbit_common::protocol::tool_input::{
-    optional_csv_or_string_list_alias, reject_unknown_tool_fields,
+    TOOL_INPUT_IDENTITY_KEYS, optional_csv_or_string_list_alias, reject_unknown_tool_fields,
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_registry::workspace_registry::WorkspaceListRow;
@@ -119,9 +119,13 @@ pub fn workspace_list_include_param() -> ToolParam {
 
 /// Whether a workspace-list call asked for crews. Unknown fields and unknown
 /// `include` values are refused rather than ignored, so a typo does not read
-/// as an unfiltered listing or "no crews".
+/// as an unfiltered listing or "no crews". The unadvertised `model`
+/// attribution key is allowed like every other builtin's input and does not
+/// affect the answer.
 pub fn workspace_list_includes_crews(input: &Value) -> Result<bool, OrbitError> {
-    reject_unknown_tool_fields(input, &["include"])?;
+    let mut allowed = vec!["include"];
+    allowed.extend(TOOL_INPUT_IDENTITY_KEYS.iter().copied());
+    reject_unknown_tool_fields(input, &allowed)?;
     let include = optional_csv_or_string_list_alias(input, &["include"])?.unwrap_or_default();
     let mut crews = false;
     for value in include {
