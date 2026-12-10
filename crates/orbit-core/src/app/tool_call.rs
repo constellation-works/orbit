@@ -65,6 +65,17 @@ pub(crate) struct Caller {
     pub(crate) model: Option<String>,
 }
 
+/// What a dry run of one tool call found, with the tool never run.
+#[derive(Debug, Clone)]
+pub(crate) struct ToolAdmission {
+    /// Whether policy would admit the call.
+    pub(crate) allowed: bool,
+    /// Why policy would refuse it.
+    pub(crate) denial: Option<String>,
+    /// Required inputs the call does not carry.
+    pub(crate) missing: Vec<String>,
+}
+
 /// Tool invocation an app reaches through a port the adapter implements
 /// [ORB-22004]. Every call still runs the adapter's tool chokepoint, which
 /// holds the audit trail, entry-point attribution and capability check, so a
@@ -98,6 +109,16 @@ pub(crate) trait ToolInvocationPort {
         tool_context: ToolContext,
         enforcement: CapabilityEnforcement,
     ) -> Result<Value, OrbitError>;
+
+    /// What a CLI-entry dispatch of `name` under `session_context` would
+    /// meet, without running the tool, as
+    /// `run_tool_dry_run_with_session_context` reports it.
+    fn dry_run_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: ToolSessionContext,
+    ) -> Result<ToolAdmission, OrbitError>;
 
     /// The admission a dispatch of `name` would pass, without running the
     /// tool: enabled, active and the capability floors.

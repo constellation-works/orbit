@@ -405,6 +405,7 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
                 rewrite: None,
                 action: Some(DecisionAction::Land),
             }),
+            acts: Vec::new(),
         });
         request.risk_tier = request.risk_tier.max(DecisionRiskTier::Irreversible);
     }

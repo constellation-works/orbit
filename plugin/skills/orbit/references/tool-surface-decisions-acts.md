@@ -1,0 +1,70 @@
+# Tools: acts on a decision option
+
+An act is one Orbit tool call that an option of a decision request carries. The
+operator approves the option once and Orbit makes its calls. Use one when the
+answer you need is itself a write you may not make, such as rejecting tasks.
+
+## Raising
+
+Raise with `orbit.decision` action `raise` as for any question (a human-crew
+task, a question, two to four options), and add `acts` to an option:
+
+```json
+{"label": "Reject both tasks", "consequence": "The design is withdrawn.",
+ "recommended": true,
+ "acts": [{"kind": "orbit", "tool": "orbit.task.update",
+           "input": {"id": "<task-id>", "status": "rejected"},
+           "reason": "Withdrawn after review."}]}
+```
+
+- An option carries one to eight acts, called in the order given.
+- `kind` is `orbit`. `tool` is a registered tool, `input` the JSON object it
+  takes, and `reason` one line in your own words.
+- Omit `workspace` from `input`: an act runs in the workspace it is raised in.
+
+The request gets gate `act_request`. An option with acts is tiered `authority`
+whatever tier you declare, so no precedent rule and no resident answers it. It
+counts toward the same caps as any agent-raised request. The same acts raised
+again by the same filer return the open request.
+
+The raise is refused, naming the act, when:
+
+- the tool is not registered, is a read, or is `orbit.decision.answer`;
+- the input fails the tool's own validation, or carries a field it does not take;
+- a task the input names is not in this workspace's store;
+- the act repeats another act of the same option;
+- the kind is not `orbit`, or the act carries a field this page does not list.
+
+## What the operator reads
+
+`orbit decision show <id>` prints Orbit's own account of each call first: the
+tool and its command-line form, the input field by field, what the registry
+declares about the tool, each target task as it reads now, a one-sentence
+preview where the tool has one, and whether a dry run would admit the call.
+Your label, consequence and reason come last, marked as the raiser's. Write
+them to match the calls, because the operator sees both.
+
+## Approval and what it records
+
+Only the operator approves, with `orbit decision answer <id> <answer>` from
+their own terminal. An agent session is refused `caller_not_allowed`.
+
+Each act stores a digest of its call and, for a task it names, the task's
+description, acceptance criteria and status at the raise. If any of those has
+changed when the operator answers, the answer is refused `request_superseded`,
+naming what changed, and nothing is called. Raise the acts again.
+
+An accepted answer is final at once. Orbit then calls each tool once, in order,
+as the operator, and stops at the first call a tool refuses. The request's
+`resolution.act_apply.rows` holds one row for each act:
+
+| `state` | Meaning |
+|---|---|
+| `pending` | Not called yet |
+| `applied` | The tool accepted the call |
+| `failed` | The tool refused it; `code` and `message` are the tool's own |
+| `not_run` | An earlier act did not apply |
+| `unknown` | The process making the calls ended first. Read the target before raising again |
+
+The task holding the request completes only when every act applied. Nothing
+retries an act. Read the rows with `orbit.decision` action `show`.

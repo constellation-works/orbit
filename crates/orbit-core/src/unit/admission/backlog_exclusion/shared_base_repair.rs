@@ -268,6 +268,7 @@ impl SharedBaseRepairWait {
                 ),
                 risk_tier: None,
                 recommended: true,
+                acts: Vec::new(),
             },
             AgentDecisionOptionInput {
                 label: format!("{holder}'s pull request carries the repair"),
@@ -277,6 +278,7 @@ impl SharedBaseRepairWait {
                 ),
                 risk_tier: None,
                 recommended: false,
+                acts: Vec::new(),
             },
             AgentDecisionOptionInput {
                 label: String::from("Keep both waiting"),
@@ -285,6 +287,7 @@ impl SharedBaseRepairWait {
                 ),
                 risk_tier: None,
                 recommended: false,
+                acts: Vec::new(),
             },
         ]
     }

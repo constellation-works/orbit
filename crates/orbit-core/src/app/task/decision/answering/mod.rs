@@ -1,10 +1,12 @@
 //! Apply and validate a human decision answer.
 
+mod act;
 mod admission;
 #[cfg(feature = "test-support")]
 pub(crate) mod answer_checkpoint;
 mod fresh;
 mod option;
+mod plugin_apply;
 mod record;
 mod resident;
 
@@ -39,6 +41,9 @@ struct DecisionAnswerEffects {
     /// A plugin request's apply call, admitted under the task lock and run
     /// once that lock is released.
     plugin_apply: Option<PluginApplyCall>,
+    /// An act request's approved acts, admitted under the task lock and
+    /// called once that lock is released.
+    act_apply: Option<act::ActApplyCall>,
 }
 
 /// One admitted apply call of an answered plugin request.

@@ -160,6 +160,7 @@ fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
         label: label.into(),
         consequence: consequence.into(),
         option: None,
+        acts: Vec::new(),
     }
 }
 

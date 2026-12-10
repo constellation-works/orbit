@@ -174,6 +174,7 @@ impl Plan {
                  Resume run {run_id} with `orbit job resume {run_id}` once the forge answers."
             ),
             option: None,
+            acts: Vec::new(),
         }];
         raise.recommended = Some(HELD_OBSERVATION_ANSWER_ID.to_string());
         let earlier = raise
@@ -242,6 +243,7 @@ impl Plan {
                 label: "Keep blocked".to_string(),
                 consequence: "The task stays blocked and nothing is requeued.".to_string(),
                 option: None,
+                acts: Vec::new(),
             }];
             raise.recommended = Some("dismiss".to_string());
         } else if raise
@@ -289,6 +291,7 @@ impl RaisedDecision {
                     rewrite: None,
                     action: Some(DecisionAction::Requeue),
                 }),
+                acts: Vec::new(),
             }],
             recommended: Some("done".to_string()),
             human_action: Some(human_action.trim().to_string()),
@@ -310,6 +313,7 @@ impl RaisedDecision {
                     rewrite: None,
                     action: Some(DecisionAction::Requeue),
                 }),
+                acts: Vec::new(),
             }],
             recommended: Some("done".to_string()),
             human_action: None,
@@ -391,6 +395,7 @@ impl RaisedDecision {
                 label: "Keep blocked".to_string(),
                 consequence: "The task stays blocked and nothing is requeued.".to_string(),
                 option: None,
+                acts: Vec::new(),
             }],
             recommended: Some("dismiss".to_string()),
             human_action: Some(human_action),
@@ -430,6 +435,7 @@ impl RaisedDecision {
                           requeued."
                 .to_string(),
             option: None,
+            acts: Vec::new(),
         });
         raise.recommended = Some("dismiss".to_string());
         let run = task

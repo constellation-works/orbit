@@ -388,6 +388,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         model: None,
         confirmation: None,
         apply: None,
+        act_apply: None,
     };
     history.push(entry(
         DECISION_ANSWERED_EVENT,
@@ -740,6 +741,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
             summary: None,
             finished_at: None,
         }),
+        act_apply: None,
     };
     let answered_history = vec![
         request.history_entry("plugin:demo"),
@@ -777,6 +779,7 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
                 code: code.map(str::to_string),
                 summary: Some("stale revision".into()),
                 finished_at: now,
+                acts: Vec::new(),
             })
             .unwrap(),
             None,
@@ -1242,6 +1245,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
         model: None,
         confirmation: None,
         apply: None,
+        act_apply: None,
     };
     let encoded_op = serde_json::to_value(&operator).unwrap();
     assert!(encoded_op.get("consensus_source").is_none());
@@ -1286,6 +1290,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
     let typed_override = DecisionResolution {
         provenance: Some("seat stale".into()),
         consensus_source: Some(ConsensusResolutionSource::QuorumPanel),
+        act_apply: None,
         ..operator
     };
     assert_eq!(

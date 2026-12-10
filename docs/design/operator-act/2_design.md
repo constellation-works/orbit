@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Nothing is built. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -636,6 +636,25 @@ tagged `operator-act`.
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report | Shadow first: what the council would have approved beside what the operator did |
 | 8 | **Landing stops and doctor remediations** gain acts | Two more surfaces stop handing over commands |
 
+**Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
+`act_request` gate and its `authority` tier, the raise checks, the digest and bindings, the
+two-phase apply, `preview` on the task status moves and the card in `orbit decision show`. The
+dashboard half is [ORB-34926]. Four points stand short of the text above:
+
+- **No `request_id` is passed (§3.4).** Every tool that takes one today gives it another
+  meaning: on `orbit.task.add` and `orbit.task.update` it selects the guarded write, which also
+  needs a workspace and an expected revision and refuses a `sha256:v2:` value; elsewhere it
+  names the request being answered. Each act's input reaches its tool exactly as approved. A
+  re-raise that would create the same thing twice is not yet stopped by the tool. The operator
+  is asked which way to settle it in [ORB-35161].
+- **`needs` is not built (§2).** An act that names it is refused at the raise.
+- **Only the command line approves.** Until the dashboard's operator-session check lands, an
+  answer to an act request from any other surface is refused `caller_not_allowed`.
+- **A task binding covers what a task revision covers**: the description, the acceptance
+  criteria and the status. Another edit to a target does not supersede the approval.
+
+A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
+
 **Verification**, through the public runtime interface:
 
 - an option with four acts, approved, runs four calls, completes the holder and records four
@@ -772,5 +791,8 @@ operator sets `machine_approval` to `on`.
 - [ORB-33806] — designed decision routing, whose table this design does not use.
 - [ORB-22824] — designed plugin requests and the apply step this design generalises.
 - [ORB-34235] — built landing stop requests, whose answers apply nothing today.
+- [ORB-34921] — builds stage 1 in core and on the command line.
+- [ORB-34926] — builds stage 1 on the dashboard.
+- [ORB-35161] — asks the operator what an approved act passes as `request_id`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

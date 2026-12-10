@@ -29,6 +29,7 @@ mod config_show_task_reads;
 mod context_selector_external_root;
 mod context_selector_worktree;
 mod crew_effort_admission;
+mod decision_act_cli;
 mod decision_cli;
 mod delivery_remote_source;
 #[path = "../support/fixture_crew.rs"]

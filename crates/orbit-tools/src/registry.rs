@@ -3,9 +3,9 @@
 use orbit_common::OrbitError;
 use orbit_types::plugin::RESERVED_CLI_COMMANDS;
 use orbit_types::tool::{
-    McpIdRoute, McpToolDefinition, McpToolDefinitionError, McpToolRules, McpToolScope, McpToolset,
-    TOOL_FAMILIES, ToolSchema, is_tool_family_operation, mcp_advertised_tool_name, tool_family,
-    tool_family_of_operation, validate_mcp_tool_definitions,
+    McpIdRoute, McpToolAnnotations, McpToolDefinition, McpToolDefinitionError, McpToolRules,
+    McpToolScope, McpToolset, TOOL_FAMILIES, ToolSchema, is_tool_family_operation,
+    mcp_advertised_tool_name, tool_family, tool_family_of_operation, validate_mcp_tool_definitions,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -61,6 +61,52 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Check `input` against the input contract of the tool `name` without
+    /// running it, and return the fields that contract does not declare.
+    /// `name` is a tool or a resolved family operation, never a family.
+    pub fn check_input(&self, name: &str, input: &Value) -> Result<Vec<String>, OrbitError> {
+        let entry = self
+            .tools
+            .get(name)
+            .ok_or_else(|| OrbitError::InvalidInput(format!("tool `{name}` is not registered")))?;
+        entry.tool.check_input(input)
+    }
+
+    /// One sentence saying what a call of `name` with `input` would do, when
+    /// the tool can say. Computing it writes nothing.
+    pub fn preview(&self, name: &str, input: &Value) -> Option<String> {
+        self.tools.get(name)?.tool.preview(input)
+    }
+
+    /// The command line that reaches the tool or family operation `name`,
+    /// without its arguments. `None` for a tool with no command.
+    pub fn cli_spelling(&self, name: &str) -> Option<String> {
+        self.tools.get(name)?.tool.cli_spelling()
+    }
+
+    /// The behavior hints of the tool or family operation `name`, as MCP
+    /// advertises them. A hint left unset is undeclared.
+    pub fn annotations(&self, name: &str) -> Option<McpToolAnnotations> {
+        let entry = self.tools.get(name)?;
+        Some(mcp_annotations(
+            &entry.tool.schema(),
+            entry.tool.execution_kind(),
+            |operation| {
+                self.tools
+                    .get(operation)
+                    .map(|operation| operation.tool.execution_kind())
+            },
+        ))
+    }
+
+    /// The id route the tool or family operation `name` declares.
+    pub fn id_route(&self, name: &str) -> McpIdRoute {
+        self.tools
+            .get(name)
+            .map(|entry| entry.tool.declared_id_route().resolve())
+            .unwrap_or_default()
     }
 
     pub fn register<T: Tool + 'static>(&mut self, tool: T) {

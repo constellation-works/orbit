@@ -277,6 +277,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
                 DecisionAnswer {
                     risk_tier: Default::default(),
@@ -284,6 +285,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
                     label: "Dismiss".to_string(),
                     consequence: "Leave blocked, stop asking for this episode.".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
             ],
             DecisionBinding::BlockEpisode {
@@ -585,6 +587,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
                 DecisionAnswer {
                     risk_tier: Default::default(),
@@ -592,6 +595,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Dismiss".to_string(),
                     consequence: "Leave blocked, stop asking for this episode.".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
             ],
             DecisionBinding::BlockEpisode {
@@ -665,6 +669,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Drop criterion 2".to_string(),
                     consequence: "the old API stays retired".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
                 DecisionAnswer {
                     risk_tier: Default::default(),
@@ -672,6 +677,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                     label: "Dismiss".to_string(),
                     consequence: "Leave blocked, stop asking for this episode.".to_string(),
                     option: None,
+                    acts: Vec::new(),
                 },
             ],
             DecisionBinding::BlockEpisode {

@@ -274,6 +274,12 @@ pub struct DecisionResolution {
     /// read from a later [`DECISION_APPLIED_EVENT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply: Option<DecisionApplyRecord>,
+    /// The calls a [`DecisionGate::ActRequest`] approval started: one row
+    /// per act of the chosen option, written `pending` with the answer.
+    /// Their outcomes are derived on read from a later
+    /// [`DECISION_APPLIED_EVENT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act_apply: Option<super::act::DecisionActApply>,
 }
 
 impl DecisionResolution {
@@ -413,6 +419,10 @@ pub struct DecisionApplied {
     pub summary: Option<String>,
     /// When the call returned.
     pub finished_at: chrono::DateTime<chrono::Utc>,
+    /// One row per act of an approved act request, in the order they ran.
+    /// Empty on a plugin request's outcome.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<super::act::DecisionActRow>,
 }
 
 /// Immutable apply metadata recorded when a plugin raises a decision.
@@ -562,6 +572,10 @@ impl DecisionRequest {
                     None => DecisionRiskTier::Unknown,
                 },
                 DecisionGate::AgentRequest | DecisionGate::ConsensusDecision => answer.risk_tier,
+                // A call made on approval is the operator's authority,
+                // whatever the raiser declared.
+                DecisionGate::ActRequest if !answer.acts.is_empty() => DecisionRiskTier::Authority,
+                DecisionGate::ActRequest => answer.risk_tier,
                 DecisionGate::ModelAnswerReview => match answer.id.as_str() {
                     MODEL_ANSWER_CONFIRM => DecisionRiskTier::Routine,
                     MODEL_ANSWER_VETO => DecisionRiskTier::Reversible,
@@ -574,7 +588,7 @@ impl DecisionRequest {
                 | DecisionGate::ConsensusCall => DecisionRiskTier::Authority,
             };
         }
-        let risk_tier = if gate == DecisionGate::PluginRequest {
+        let risk_tier = if matches!(gate, DecisionGate::PluginRequest | DecisionGate::ActRequest) {
             DecisionRiskTier::Authority
         } else {
             answers

@@ -461,6 +461,7 @@ pub fn decision_requests_from_history(
                         model: None,
                         confirmation: None,
                         apply: None,
+                        act_apply: None,
                     });
                 }
                 None => request.state = DecisionRequestState::Expired,
@@ -492,6 +493,9 @@ pub fn decision_requests_from_history(
                         resolution.answered_at,
                         now,
                     );
+                }
+                if let Some(acts) = resolution.act_apply.as_mut() {
+                    derive_act_rows(acts, applied.get(&request.id));
                 }
                 request.resolution = Some(resolution);
                 derive_consensus_call_state(
@@ -662,6 +666,19 @@ fn derive_consensus_call_state(
             } else {
                 call.state = ConsensusCallState::Approved;
             }
+        }
+    }
+}
+
+/// Fold an act request's recorded rows into its pending ones. A row is taken
+/// only for the act it was written for.
+fn derive_act_rows(apply: &mut super::act::DecisionActApply, outcome: Option<&DecisionApplied>) {
+    let Some(outcome) = outcome else {
+        return;
+    };
+    for (row, recorded) in apply.rows.iter_mut().zip(&outcome.acts) {
+        if row.digest == recorded.digest {
+            *row = recorded.clone();
         }
     }
 }

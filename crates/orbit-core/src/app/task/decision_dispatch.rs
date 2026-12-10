@@ -76,6 +76,13 @@ pub(super) fn dispatch(
             };
             let raised = match gate {
                 "consensus_decision" => {
+                    if params.options.iter().any(|option| !option.acts.is_empty()) {
+                        return Err(OrbitError::InvalidInput(
+                            "a consensus_decision option cannot carry `acts`: an act is approved \
+                             by the operator, so raise it without `gate`"
+                                .into(),
+                        ));
+                    }
                     let key = resident_action_key.ok_or_else(|| {
                         OrbitError::PolicyDenied(
                             "a consensus_decision requires a seated resident cycle".into(),

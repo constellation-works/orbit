@@ -912,6 +912,7 @@
         "param_type": "string_list",
         "required": false,
         "enum": [
+          "act_request",
           "agent_request",
           "block_triage",
           "consensus_call",
@@ -991,7 +992,7 @@
       },
       {
         "name": "options",
-        "description": "raise: 2-4 {label, consequence, recommended, risk_tier?} objects (risk_tier: routine|reversible|irreversible|authority|spend).",
+        "description": "raise: 2-4 {label, consequence, recommended, risk_tier?, acts?} objects (risk_tier: routine|reversible|irreversible|authority|spend; acts: 1-8 {kind, tool, input, reason}).",
         "param_type": "object_array",
         "required": false
       }

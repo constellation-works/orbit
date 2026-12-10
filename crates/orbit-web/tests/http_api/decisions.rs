@@ -106,6 +106,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                     label: "Dismiss".into(),
                     consequence: "Leave blocked".into(),
                     option: None,
+                    acts: Vec::new(),
                 }],
                 DecisionBinding::BlockEpisode {
                     episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
@@ -186,6 +187,7 @@ fn raise_block_triage(
             label: "Dismiss".into(),
             consequence: "Leave blocked".into(),
             option: None,
+            acts: Vec::new(),
         }],
         DecisionBinding::BlockEpisode {
             episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
@@ -414,6 +416,7 @@ fn plugin_request_answers_need_the_operator_session() {
                     label: "Accept".into(),
                     consequence: "The plugin records the acceptance".into(),
                     option: None,
+                    acts: Vec::new(),
                 }],
                 DecisionBinding::PluginObject {
                     plugin: "demo".into(),

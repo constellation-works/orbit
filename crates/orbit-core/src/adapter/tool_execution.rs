@@ -59,6 +59,25 @@ impl ToolInvocationPort for OrbitRuntime {
         run_tool_with_context_and_capability(self, name, input, tool_context, enforcement)
     }
 
+    fn dry_run_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: orbit_types::tool::ToolSessionContext,
+    ) -> Result<crate::app::tool_call::ToolAdmission, OrbitError> {
+        crate::adapter::command::run_tool_dry_run_with_session_context(
+            self,
+            name,
+            input,
+            session_context,
+        )
+        .map(|found| crate::app::tool_call::ToolAdmission {
+            allowed: found.policy_allowed,
+            denial: found.policy_denial_reason,
+            missing: found.missing_params,
+        })
+    }
+
     fn authorize_tool(
         &self,
         name: &str,

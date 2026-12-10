@@ -183,5 +183,6 @@ fn accept_findings_answer() -> DecisionAnswer {
             rewrite: None,
             action: Some(DecisionAction::Requeue),
         }),
+        acts: Vec::new(),
     }
 }

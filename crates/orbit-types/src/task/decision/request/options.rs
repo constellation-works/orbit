@@ -58,6 +58,10 @@ pub struct DecisionAnswer {
     /// pilot-admission answers and on requests raised before options existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<DecisionOption>,
+    /// The calls Orbit makes, in order, when the operator approves this
+    /// answer. Empty on every answer that calls nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<super::act::DecisionAct>,
 }
 
 impl DecisionAnswer {
@@ -73,6 +77,7 @@ impl DecisionAnswer {
             consequence: consequence.into(),
             risk_tier: DecisionRiskTier::Unknown,
             option: None,
+            acts: Vec::new(),
         }
     }
 }
@@ -274,6 +279,7 @@ pub fn decision_option_answers(
                     rewrite,
                     action,
                 }),
+                acts: Vec::new(),
             })
         })
         .collect()

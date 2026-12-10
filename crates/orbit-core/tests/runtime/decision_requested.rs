@@ -459,6 +459,7 @@ fn an_active_member_settles_when_its_request_is_answered() {
                     model: None,
                     confirmation: None,
                     apply: None,
+                    act_apply: None,
                 })
                 .ok(),
                 from_status: None,

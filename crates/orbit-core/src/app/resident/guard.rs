@@ -1069,12 +1069,7 @@ fn digest_of(bytes: &[u8]) -> String {
 /// `sha256:v2:` over the call's canonical input (object keys sorted
 /// recursively, array order preserved).
 pub(super) fn input_digest(tool: &str, input: &Value) -> String {
-    let canonical = serde_json::to_vec(&json!([
-        tool,
-        orbit_common::protocol::sorted_keys_json_value(input)
-    ]))
-    .unwrap_or_default();
-    format!("sha256:v2:{}", digest_of(&canonical))
+    orbit_common::protocol::canonical_call_digest(tool, input)
 }
 
 /// Pre-canonicalisation digest (`sha256:<hex>` over the input as

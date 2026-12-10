@@ -18,6 +18,7 @@
 
 mod answer;
 mod apply_tool;
+mod card;
 mod channel_list;
 mod channel_register;
 mod channel_revoke;

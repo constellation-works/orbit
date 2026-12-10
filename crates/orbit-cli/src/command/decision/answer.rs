@@ -1,6 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task::Outcome;
 
+use super::card;
 use super::support::apply_line;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
@@ -19,6 +20,7 @@ pub(super) fn render(outcome: Outcome, answer_text: Option<String>) -> CommandOu
     if let Some(apply) = apply_line(&value) {
         line.push_str(&format!("\n{apply}"));
     }
+    card::rows_section(&mut line, &value);
     let blocks = vec![Block::text(line)];
     Ok(Payload::blocks(value, blocks).into())
 }

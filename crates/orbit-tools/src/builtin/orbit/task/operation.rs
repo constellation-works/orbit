@@ -387,6 +387,74 @@ impl GuardedModes for TaskVerb {
             | TaskVerb::Delete => None,
         }
     }
+
+    fn preview(self, input: &Value) -> Option<String> {
+        let id = orbit_common::governance::task::task_id_alias_str(input)?;
+        match self {
+            TaskVerb::Update => status_move_preview(id, input),
+            TaskVerb::Reject => Some(format!("Rejects {id}")),
+            TaskVerb::Requeue => Some(format!("Returns {id} to the backlog")),
+            TaskVerb::Add
+            | TaskVerb::Show
+            | TaskVerb::List
+            | TaskVerb::Eligible
+            | TaskVerb::Lint
+            | TaskVerb::ArtifactGet
+            | TaskVerb::ArtifactPut
+            | TaskVerb::LocksList
+            | TaskVerb::LocksReserve
+            | TaskVerb::LocksRelease
+            | TaskVerb::ReviewReset
+            | TaskVerb::Repilot
+            | TaskVerb::ResumeDelivery
+            | TaskVerb::BlockTriage
+            | TaskVerb::ReconcileReview
+            | TaskVerb::RetryHandoff
+            | TaskVerb::RecoverClaim
+            | TaskVerb::RevokeHandoff
+            | TaskVerb::Delete => None,
+        }
+    }
+}
+
+/// The preview of an update that moves a task's status: one sentence naming
+/// the move, and how many other fields the same call edits. `None` for an
+/// update that moves no status.
+fn status_move_preview(id: &str, input: &Value) -> Option<String> {
+    let fields = input.as_object()?;
+    let approves = fields.get("approve").and_then(Value::as_bool) == Some(true);
+    let status = fields
+        .get("status")
+        .and_then(Value::as_str)
+        .map(|status| status.trim().to_ascii_lowercase().replace('_', "-"));
+    let sentence = match status.as_deref() {
+        Some("rejected") => format!("Rejects {id}"),
+        Some("done") => format!("Completes {id}"),
+        Some("archived") => format!("Archives {id}"),
+        Some("backlog") => format!("Moves {id} to the backlog"),
+        Some(status) if !status.is_empty() => format!("Moves {id} to {status}"),
+        Some(_) | None if approves => format!("Approves {id}"),
+        Some(_) | None => return None,
+    };
+    // The move's own fields; anything else the call carries is an edit.
+    const MOVE_FIELDS: [&str; 7] = [
+        "id",
+        "task_id",
+        "workspace",
+        "status",
+        "approve",
+        "note",
+        "request_id",
+    ];
+    let edits = fields
+        .keys()
+        .filter(|field| !MOVE_FIELDS.contains(&field.as_str()))
+        .count();
+    Some(match edits {
+        0 => sentence,
+        1 => format!("{sentence} and edits 1 other field"),
+        edits => format!("{sentence} and edits {edits} other fields"),
+    })
 }
 
 /// The refusal of an operator decision a managed run attempts.

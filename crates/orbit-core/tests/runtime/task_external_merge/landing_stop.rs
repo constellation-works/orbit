@@ -400,6 +400,7 @@ fn options() -> Vec<AgentDecisionOptionInput> {
             consequence: format!("{label} it is"),
             risk_tier: None,
             recommended: index == 0,
+            acts: Vec::new(),
         })
         .collect()
 }

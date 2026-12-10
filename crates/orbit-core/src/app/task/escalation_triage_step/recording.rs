@@ -137,6 +137,7 @@ pub fn record_pilot_warning_triage(
                             rewrite: None,
                             action: Some(DecisionAction::Requeue),
                         }),
+                        acts: Vec::new(),
                     }],
                     Some("done".to_string()),
                     Some(human_action),

@@ -392,6 +392,7 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
                 model: None,
                 confirmation: None,
                 apply: None,
+                act_apply: None,
             }
             .consensus_resolution_source();
             match source {
