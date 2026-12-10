@@ -369,11 +369,11 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
         return;
     };
     let hand_authored = HAND_AUTHORED_PROPERTY_TOOLS.contains(&tool_name);
-    // A family's descriptions are already one sentence each, and its
-    // `action` list names every action's required fields, so neither is cut.
+    // A family's parameter descriptions are already one sentence each; its
+    // `action` field is still bounded like any other family parameter.
     let family = tool_family(tool_name).is_some();
     for (name, property) in properties.iter_mut() {
-        if name == WORKSPACE_SELECTOR_PARAM || (family && name == TOOL_ACTION_FIELD) {
+        if name == WORKSPACE_SELECTOR_PARAM {
             continue;
         }
         let Some(object) = property.as_object_mut() else {
@@ -392,6 +392,9 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
             "Up to 8 {type, value} evidence references.".to_string()
         } else if tool_name == "orbit.codebase" && name == "window" {
             "Time period; defaults depend on the action.".to_string()
+        } else if tool_name == "orbit.task.recover" && name == TOOL_ACTION_FIELD {
+            "Recovery action; per-action fields: Orbit skill `references/tool-surface-registry-drain.md`."
+                .to_string()
         } else if tool_name.starts_with("orbit.agents.") && name == "min_support" {
             "Minimum ranked support (default: 10).".to_string()
         } else if hand_authored || family {

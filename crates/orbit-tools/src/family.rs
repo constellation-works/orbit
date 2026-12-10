@@ -112,7 +112,7 @@ type MergedParam<'a> = (String, Vec<(&'a str, String)>, usize, Option<Vec<String
 fn family_description(family: &ToolFamily) -> &'static str {
     match family.name {
         "orbit.task.recover" => {
-            "Recovery for stuck claims, blocked deliveries, handoffs and reviews."
+            "Recovery for stuck claims, blocked deliveries, handoffs and reviews. Action fields: installed Orbit skill `references/tool-surface-registry-drain.md`."
         }
         "orbit.run" => "List, show, observe or resume workflow runs.",
         "orbit.workflow" => {

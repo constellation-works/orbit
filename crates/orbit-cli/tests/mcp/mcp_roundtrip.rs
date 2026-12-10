@@ -1559,25 +1559,33 @@ fn operator_tools_list_stays_within_byte_budget() {
     );
 }
 
-/// Bound the serialized tools/list response for non-default discovery surfaces.
+/// Bound the serialized tools/list response and per-field descriptions across
+/// discovery profiles, and check experiment `primary_metric` enum + refusal.
 #[test]
 fn role_tools_list_descriptions_and_byte_budgets() {
+    const MAX_ADVERTISED_FIELD_DESCRIPTION_CHARS: usize = 200;
+
     let workspace = McpWorkspace::init();
     for (name, args, budget) in [
-        ("agent", &["--role", "agent"][..], 32_000),
-        ("manager", &["--role", "manager"][..], 29_000),
+        ("default", &[][..], None),
+        ("agent", &["--role", "agent"][..], Some(32_000)),
+        ("manager", &["--role", "manager"][..], Some(29_000)),
+        ("resident", &["--role", "resident"][..], None),
+        ("operator", &["--operator"][..], None),
         (
             "all operator",
             &["--toolset", "all", "--operator"][..],
-            80_000,
+            Some(80_000),
         ),
     ] {
         let mut client = workspace.serve_with_args(args);
         let response = client.tools_list();
-        let size = serde_json::to_vec(&response)
-            .expect("serialize response")
-            .len();
-        assert!(size <= budget, "{name}: {size} > {budget}");
+        if let Some(budget) = budget {
+            let size = serde_json::to_vec(&response)
+                .expect("serialize response")
+                .len();
+            assert!(size <= budget, "{name}: {size} > {budget}");
+        }
         for tool in response["result"]["tools"].as_array().expect("tools") {
             if let Some(properties) = tool["inputSchema"]["properties"].as_object() {
                 for (field, property) in properties {
@@ -1587,9 +1595,72 @@ fn role_tools_list_descriptions_and_byte_budgets() {
                             "{name}: {}.{field}: {description}",
                             tool["name"]
                         );
+                        if field != "workspace" {
+                            let chars = description.chars().count();
+                            assert!(
+                                chars <= MAX_ADVERTISED_FIELD_DESCRIPTION_CHARS,
+                                "{name}: {}.{field} is {chars} chars (> {MAX_ADVERTISED_FIELD_DESCRIPTION_CHARS}): {description}",
+                                tool["name"]
+                            );
+                        }
                     }
                 }
             }
+        }
+        if name == "all operator" {
+            let step_local: BTreeSet<&str> =
+                orbit_core::app::experiment::step_local_metric_names().collect();
+            let expected_metrics: Vec<Value> =
+                orbit_core::app::experiment::experiment_metric_names()
+                    .filter(|metric| !step_local.contains(metric))
+                    .map(|metric| json!(metric))
+                    .collect();
+            let tools = response["result"]["tools"].as_array().expect("tools");
+            for tool_name in ["orbit_experiment_create", "orbit_experiment_update"] {
+                let tool = find_tool(tools, tool_name);
+                assert_eq!(
+                    tool["inputSchema"]["properties"]["primary_metric"]["enum"],
+                    Value::Array(expected_metrics.clone()),
+                    "{tool_name}.primary_metric enum must match whole-task experiment metrics"
+                );
+            }
+            let create_bad = client.assert_tool_error(
+                "orbit_experiment_create",
+                json!({ "name": "bad-metric", "primary_metric": "not_a_metric" }),
+                "invalid_input",
+            );
+            assert!(
+                create_bad["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("unknown metric `not_a_metric`")),
+                "{create_bad}"
+            );
+            client.call_tool_ok(
+                "orbit_experiment_create",
+                json!({ "name": "enum-check", "primary_metric": "total_tokens" }),
+            );
+            let update_bad = client.assert_tool_error(
+                "orbit_experiment_update",
+                json!({ "id": "enum-check", "primary_metric": "not_a_metric" }),
+                "invalid_input",
+            );
+            assert!(
+                update_bad["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("unknown metric `not_a_metric`")),
+                "{update_bad}"
+            );
+            let update_step_local = client.assert_tool_error(
+                "orbit_experiment_update",
+                json!({ "id": "enum-check", "primary_metric": "implement_duration" }),
+                "invalid_input",
+            );
+            assert!(
+                update_step_local["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains("step-local")),
+                "{update_step_local}"
+            );
         }
     }
 }

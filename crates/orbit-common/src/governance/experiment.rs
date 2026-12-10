@@ -65,7 +65,33 @@ const POPULATION_DESCRIPTION: &str = "Which tasks the experiment enrolls, as a J
 
 const GUARDRAILS_DESCRIPTION: &str = "Guardrail metrics as a JSON object from metric name to the threshold its difference from control may not pass, such as {\"delivery_done_rate\": \"-5pt\", \"escaped_regressions\": \"+0\"}.";
 
-const METRIC_DESCRIPTION: &str = "The whole-task metric the verdict is read on: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line or lead_time_per_line. cost_per_line and lead_time_per_line divide arm totals by reviewable lines and require a lines_changed guardrail. Step-local metrics are exploratory and may be used as guardrails.";
+/// Whole-task metrics allowed as an experiment's `primary_metric`.
+///
+/// Mirrors the non-step-local entries of `METRIC_SPECS` in `orbit-core`.
+pub const PRIMARY_METRICS: &[EnumValue] = &[
+    EnumValue::plain("total_tokens"),
+    EnumValue::plain("cost_usd"),
+    EnumValue::plain("lead_time"),
+    EnumValue::plain("first_pass_acceptance"),
+    EnumValue::plain("review_repairs"),
+    EnumValue::plain("step_recoveries"),
+    EnumValue::plain("final_recoveries"),
+    EnumValue::plain("failed_checks"),
+    EnumValue::plain("merge_conflicts"),
+    EnumValue::plain("delivery_done_rate"),
+    EnumValue::plain("escaped_regressions"),
+    EnumValue::plain("lines_changed"),
+    EnumValue::plain("cost_per_line"),
+    EnumValue::plain("lead_time_per_line"),
+];
+
+const METRIC_DESCRIPTION: &str = concat!(
+    "Whole-task verdict metric (rules: Orbit skill ",
+    "`references/tool-surface-registry.md`). `cost_per_line` and ",
+    "`lead_time_per_line` divide arm totals by reviewable lines and require ",
+    "a `lines_changed` guardrail. Step-local metrics are exploratory and may ",
+    "be used as guardrails.",
+);
 
 /// The definition fields `create` and `update` share, after the name.
 const DEFINITION: &[ParamSpec] = &[
@@ -92,7 +118,7 @@ const DEFINITION: &[ParamSpec] = &[
     ),
     both(
         "primary_metric",
-        ParamType::String,
+        ParamType::Enum(PRIMARY_METRICS),
         METRIC_DESCRIPTION,
         CliArgKind::flag("primary-metric"),
         "The metric the verdict is read on",

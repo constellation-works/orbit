@@ -18,6 +18,8 @@ Options:
 
       --primary-metric <PRIMARY_METRIC>
           The metric the verdict is read on
+          
+          [possible values: total_tokens, cost_usd, lead_time, first_pass_acceptance, review_repairs, step_recoveries, final_recoveries, failed_checks, merge_conflicts, delivery_done_rate, escaped_regressions, lines_changed, cost_per_line, lead_time_per_line]
 
       --guardrails <GUARDRAILS>
           Guardrail metrics and thresholds, as a JSON object

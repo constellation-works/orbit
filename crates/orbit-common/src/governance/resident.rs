@@ -360,7 +360,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
     required(both(
         "action",
         ParamType::Enum(CONTROL_ACTIONS),
-        "pause (active mandate to paused, or pause a configured seat so no next shift opens), resume (paused mandate to active, or resume a paused or stopped seat), stop (ends the mandate: no new cycle, then the assignment moves to review; that seat stays empty until resume names the seat), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active). Stop, wake, takeover and release take a mandate task, not a seat name.",
+        "Mandate or seat control action (state rules: Orbit skill `references/manager-oversight.md`).",
         CliArgKind::Positional,
         "pause, resume, stop, wake, takeover or release",
     )),
@@ -394,7 +394,8 @@ const CONTROL: OperationSpec<ResidentVerb> = OperationSpec {
     tool_description: concat!(
         "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and ",
         "resume also accept configured seat names. Empty-seat pause or resume saves ",
-        "its reason on the seat and returns seat with task_id null.",
+        "its reason on the seat and returns seat with task_id null. State rules: ",
+        "installed Orbit skill `references/manager-oversight.md`.",
     ),
     cli_about: "Pause or resume a mandate or seat; stop, wake, take over or release a mandate",
     cli_help: CliHelp::NONE,

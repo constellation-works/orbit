@@ -147,6 +147,16 @@ require operator capability; agent sessions are refused. `show`, `list` and
   enrolls (`population`), its primary metric, guardrails and sample rules. Arms
   and overlays are validated on write and each overlay's digest is recorded; a
   draft assigns nothing.
+- `primary_metric` selects the whole-task metric the verdict is read on:
+  `total_tokens`, `cost_usd`, `lead_time`, `first_pass_acceptance`,
+  `review_repairs`, `step_recoveries`, `final_recoveries`, `failed_checks`,
+  `merge_conflicts`, `delivery_done_rate`, `escaped_regressions`,
+  `lines_changed`, `cost_per_line`, or `lead_time_per_line`.
+  - `cost_per_line` and `lead_time_per_line` divide arm totals by reviewable
+    lines and require a `lines_changed` guardrail. Step-local metrics
+    (`implement_tokens`, `implement_duration`, `turns_before_first_edit`,
+    `result_bytes_before_first_edit`) are exploratory and may be used as
+    guardrails, never as `primary_metric`.
 - `orbit.experiment.update` edits a draft experiment's name, hypothesis, arms
   (the given list replaces every arm), population, metrics and sample rules.
   Only a draft can be edited; a started experiment is refused and changes only

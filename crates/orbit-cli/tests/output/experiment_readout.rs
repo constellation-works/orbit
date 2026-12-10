@@ -230,32 +230,36 @@ fn step_local_primary_is_refused_and_legacy_readout_is_exploratory() {
         return;
     }
     let fixture = Fixture::workspace();
-    for args in [
-        vec![
-            "experiment",
-            "create",
-            "bad-cli",
-            "--primary-metric",
-            "implement_duration",
-        ],
-        vec![
-            "tool",
-            "run",
-            "orbit.experiment.create",
-            "--input",
-            r#"{"name":"bad-tool","primary_metric":"implement_duration"}"#,
-        ],
-    ] {
-        let output = fixture.run(&args);
-        assert!(!output.status.success());
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            error.contains("step-local")
-                && error.contains("cost_usd")
-                && error.contains("lead_time"),
-            "{error}"
-        );
-    }
+    let cli_output = fixture.run(&[
+        "experiment",
+        "create",
+        "bad-cli",
+        "--primary-metric",
+        "implement_duration",
+    ]);
+    assert!(!cli_output.status.success());
+    let cli_error = String::from_utf8_lossy(&cli_output.stderr);
+    assert!(
+        cli_error.contains("implement_duration")
+            && cli_error.contains("cost_usd")
+            && cli_error.contains("lead_time"),
+        "{cli_error}"
+    );
+    let tool_output = fixture.run(&[
+        "tool",
+        "run",
+        "orbit.experiment.create",
+        "--input",
+        r#"{"name":"bad-tool","primary_metric":"implement_duration"}"#,
+    ]);
+    assert!(!tool_output.status.success());
+    let tool_error = String::from_utf8_lossy(&tool_output.stderr);
+    assert!(
+        tool_error.contains("step-local")
+            && tool_error.contains("cost_usd")
+            && tool_error.contains("lead_time"),
+        "{tool_error}"
+    );
     for metric in ["cost_usd", "lead_time"] {
         let output = fixture.run(&["experiment", "create", metric, "--primary-metric", metric]);
         assert!(

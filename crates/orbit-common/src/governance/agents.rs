@@ -231,7 +231,7 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
     both(
         "class",
         ParamType::Enum(CI_FAILURE_CLASSES),
-        "Only failures whose current class is this: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
+        "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
         CliArgKind::flag("class"),
         "Only failures of this class: code, flaky, infrastructure or unknown",
     ),
