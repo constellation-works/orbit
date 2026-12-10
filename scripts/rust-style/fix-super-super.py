@@ -185,7 +185,8 @@ def parse(path):
                 opens_group = any(tokens[scan][0] == "super" for scan in inner)
             end = tokens[last][1] + len("super")
             parsed.chains.append((offset, end, chain, inline_names(), False, opens_group))
-            index = last + 1
+            # A group holding `super` is skipped whole: its inner chains are left unchanged too.
+            index = matching(last + 2) + 1 if opens_group else last + 1
             continue
         index += 1
     marked = []

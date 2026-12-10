@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parent
 
 FILES = {
     "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n',
-    "src/lib.rs": "mod a;\n",
+    "src/lib.rs": "mod a;\nmod braces;\n",
     "src/a/mod.rs": "mod b;\n#[path = \"../elsewhere/moved.rs\"]\nmod moved;\n",
     "src/a/b.rs": (
         "use super::super::top::Thing;\n\n"
@@ -24,6 +24,13 @@ FILES = {
         "const S: &str = \"super::super::string stays\";\n"
     ),
     "src/elsewhere/moved.rs": "fn h() { super::super::x(); }\n",
+    "src/braces/mod.rs": "mod groups;\n",
+    "src/braces/groups.rs": (
+        "use super::{x, super::super::y};\n"
+        "use super::{super::super::y};\n"
+        "use super::super::{x, super::super::y};\n"
+        "use super::super::top::Thing;\n"
+    ),
     "src/macros.rs": "macro_rules! m { () => { super::super::x() }; }\n",
 }
 
@@ -82,6 +89,25 @@ class FixSuperSuper(unittest.TestCase):
         self.assertIn("src/macros.rs:1: left unchanged: not reached from a crate root", done.stderr)
         self.assertEqual(self.read("src/macros.rs"), FILES["src/macros.rs"])
 
+    def test_brace_groups_holding_super_stay_unchanged(self):
+        done = run(self.root, "src/braces")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        for row in (1, 2, 3):
+            self.assertIn(
+                f"src/braces/groups.rs:{row}: left unchanged: opens a brace group with `super`",
+                done.stderr,
+            )
+        # The three groups keep every inner `super`; the walk resumes after each group, so the
+        # plain path on the last line is still rewritten.
+        self.assertEqual(
+            self.read("src/braces/groups.rs"),
+            "use super::{x, super::super::y};\n"
+            "use super::{super::super::y};\n"
+            "use super::super::{x, super::super::y};\n"
+            "use crate::top::Thing;\n",
+        )
+        self.assertIn("rewrote 1 path(s) in 1 file(s); left 3", done.stdout)
+
     def test_only_named_files_change(self):
         run(self.root, "src/elsewhere")
         self.assertEqual(self.read("src/a/b.rs"), FILES["src/a/b.rs"])
@@ -98,7 +124,7 @@ class FixSuperSuper(unittest.TestCase):
             (dotted.returncode, dotted.stdout, dotted.stderr),
             (everything.returncode, everything.stdout, everything.stderr),
         )
-        self.assertIn("would rewrite 6 path(s) in 2 file(s); left 1", dotted.stdout)
+        self.assertIn("would rewrite 7 path(s) in 3 file(s); left 4", dotted.stdout)
 
     def test_absolute_operands_select_like_relative_ones(self):
         relative = run(self.root, "--dry-run", "src/a", "src/elsewhere")
