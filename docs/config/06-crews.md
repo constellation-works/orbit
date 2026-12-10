@@ -441,3 +441,6 @@ These questions have their own pages. Each old section of this page links to its
 | <a id="how-an-activity-draws-from-a-pool"></a>[How an activity draws from a pool](21-crew-details.md#how-an-activity-draws-from-a-pool) | [What exactly does Orbit do in this odd case?](21-crew-details.md) |
 | <a id="pilots-and-triage-need-a-crew-that-can-inspect-source"></a>[Pilots and triage need a crew that can inspect source](21-crew-details.md#pilots-and-triage-need-a-crew-that-can-inspect-source) | [What exactly does Orbit do in this odd case?](21-crew-details.md) |
 | <a id="doctor-rows"></a>[Doctor rows](21-crew-details.md#doctor-rows) | [What exactly does Orbit do in this odd case?](21-crew-details.md) |
+| <a id="allowlists"></a>[Allowlists](21-crew-details.md#allowlists) | [What exactly does Orbit do in this odd case?](21-crew-details.md) |
+| <a id="hosts-and-operating-systems"></a>[Hosts and operating systems](21-crew-details.md#hosts-and-operating-systems) | [What exactly does Orbit do in this odd case?](21-crew-details.md) |
+| <a id="how-a-budget-reading-works"></a>[How a budget reading works](21-crew-details.md#how-a-budget-reading-works) | [What exactly does Orbit do in this odd case?](21-crew-details.md) |
