@@ -86,11 +86,18 @@ function callNode(act, position, count) {
     if (admission.allowed !== true) dryRun[1].classList.add("act-refused");
     list.append(...dryRun);
   }
-  list.append(...row("Digest", act.digest || "", { mono: true }));
+  // A press that runs one call at once binds no digest; an act always has one.
+  if (act.digest) list.append(...row("Digest", act.digest, { mono: true }));
   return el("div", { class: "act-call" }, [
     el("div", { class: "act-call-head", text: count > 1 ? `Call ${position} of ${count}` : "Call" }),
     list,
   ]);
+}
+
+// One call a press runs at once, outside any act request: the same account
+// an act card gives of its call (§3.1).
+export function buildCallAccount(call) {
+  return callNode(call, 1, 1);
 }
 
 function optionHead(index, acts) {

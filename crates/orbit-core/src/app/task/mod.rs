@@ -172,10 +172,11 @@ pub(crate) use blocked_recovery::steps::{
 pub(crate) use blocked_recovery::{
     BACKSTOP_DECISIONS, BACKSTOP_LANE_CONTRACT, BLOCKED_TASK_TRIAGED_EVENT,
     BlockedRecoveryPreparation, LegacyBlockedTriageDisposition, LegacyBlockedTriageOutcome,
-    LegacyBlockedTriageRecord, TriageCandidacy, TriageTarget, block_json,
+    LegacyBlockedTriageRecord, NextStepPress, TriageCandidacy, TriageTarget, block_json,
     blocked_task_recovery_disabled_reason, blocked_triage_view, create_recovery_checkout,
-    decode_blocked_task_triaged, is_legacy_triage_requeue_binding, recovery_checkout_path,
-    remove_recovery_checkout, run_blocked_task_recovery_tick, triage_candidacy,
+    decode_blocked_task_triaged, is_legacy_triage_requeue_binding, next_step_card,
+    recovery_checkout_path, remove_recovery_checkout, run_blocked_task_recovery_tick,
+    run_next_step, triage_candidacy, why_stuck_next_steps,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use blocked_recovery::{
@@ -873,6 +874,7 @@ impl Command<'static> {
             | DashboardAction::SettleMerged { .. }
             | DashboardAction::PilotAdmission { .. }
             | DashboardAction::PostDeploy { .. }
+            | DashboardAction::RunNextStep { .. }
             | DashboardAction::Propose(_) => Self::Record(write),
         }
     }
@@ -1053,6 +1055,8 @@ pub enum DashboardOperation {
     PilotAdmission,
     /// Record an operator measurement of an owed post-deploy criterion.
     PostDeploy,
+    /// Run a blocked task's next step as the operator.
+    NextStepRun,
 }
 
 /// What one dashboard write does.
@@ -1162,6 +1166,20 @@ pub enum DashboardAction {
     },
     /// Create a proposed task from a frozen submission.
     Propose(Box<ProposedTaskInput>),
+    /// Run a blocked task's next step once, as the operator, when its call
+    /// is still the one its card showed.
+    RunNextStep {
+        /// The task.
+        id: String,
+        /// The step: `resume` or `requeue`.
+        step: String,
+        /// The tool the card showed.
+        tool: String,
+        /// The input the card showed.
+        input: Value,
+        /// The inputs the step needs, typed at the press.
+        values: BTreeMap<String, String>,
+    },
 }
 
 /// One read model of the dashboard.
@@ -1200,6 +1218,13 @@ pub enum Read {
     Locks,
     /// The status distribution of tasks per complexity.
     CompletionByComplexity,
+    /// The card a press of a blocked task's next step shows.
+    NextStep {
+        /// The task.
+        id: String,
+        /// The step: `resume` or `requeue`.
+        step: String,
+    },
 }
 
 /// Names the task pages to read once the workspace's id is known.

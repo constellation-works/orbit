@@ -148,6 +148,13 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             post(tasks::triage::triage_task_action),
         )
         .route("/tasks/{id}/requeue", post(tasks::requeue_task_action))
+        // A blocked task's next step from the "why stuck" panel: the card a
+        // press shows, and the run its confirm makes as the operator.
+        .route("/tasks/{id}/next-steps/{step}", get(tasks::next_step_card))
+        .route(
+            "/tasks/{id}/next-steps/{step}/run",
+            post(tasks::run_next_step),
+        )
         .route(
             "/tasks/{id}/settle-merged",
             post(tasks::settle_merged_task_action),

@@ -34,8 +34,9 @@ const CONFIG_SET_TOOL: &str = "orbit.config.set";
 const NO_PREVIEW: &str = "No preview. Orbit shows the call, not its effect.";
 
 /// The session an approved act is called under, and its dry run previewed
-/// under: the operator's, in the workspace that holds the request.
-pub(super) fn operator_session(rt: &Base) -> ToolSessionContext {
+/// under: the operator's, in the workspace that holds the request. A
+/// next-step press on the dashboard runs its call under the same session.
+pub(in crate::app::task) fn operator_session(rt: &Base) -> ToolSessionContext {
     let mut session = ToolSessionContext {
         workspace_id: rt.workspace_id().ok(),
         ..Default::default()
@@ -348,18 +349,28 @@ pub(super) fn attach_act_cards(
                 .pointer_mut(&format!("/answers/{index}/acts/{position}"))
                 .and_then(Value::as_object_mut)
             {
-                shown.insert("card".to_string(), act_card(rt, act, dry_run(act)));
+                shown.insert(
+                    "card".to_string(),
+                    call_card(rt, &act.tool, &act.input, dry_run(act)),
+                );
             }
         }
     }
 }
 
-/// Orbit's own account of one act, given what a dry run of its call found.
-fn act_card(rt: &Host, act: &OrbitAct, dry_run: Result<ToolAdmission, OrbitError>) -> Value {
+/// Orbit's own account of one call of `tool` with `input`, given what a dry
+/// run of it found (operator acts §3.1). An act request's card and a
+/// next-step press's card are both this.
+pub(in crate::app::task) fn call_card(
+    rt: &Host,
+    tool: &str,
+    input: &Value,
+    dry_run: Result<ToolAdmission, OrbitError>,
+) -> Value {
     let registry = rt.tool_registry();
     let (operation, call) = registry
-        .resolve_tool_call(&act.tool, act.input.clone())
-        .unwrap_or_else(|_| (act.tool.clone(), act.input.clone()));
+        .resolve_tool_call(tool, input.clone())
+        .unwrap_or_else(|_| (tool.to_string(), input.clone()));
     let hints = registry.annotations(&operation).unwrap_or_default();
     let governed = governed_tool(&operation);
     let operator_only = governed.is_some_and(|row| {
@@ -401,9 +412,9 @@ fn act_card(rt: &Host, act: &OrbitAct, dry_run: Result<ToolAdmission, OrbitError
     };
     let preview = registry.preview(&operation, &call);
     json!({
-        "tool": act.tool,
+        "tool": tool,
         "command": registry.cli_spelling(&operation),
-        "input": act.input,
+        "input": input,
         "registry": {
             "writes": registry.execution_kind(&operation) != Some(ToolExecutionKind::ReadOnly),
             "destructive": hints.destructive,

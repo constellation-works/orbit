@@ -215,6 +215,17 @@ pub const DASHBOARD_TASK_SETTLE_MERGED: GovernedOperation = GovernedOperation {
     rationale: "settling a task from a merged pull request completes it without a run; only an operator decides that",
 };
 
+/// Run a blocked task's next step from the dashboard's "why stuck" panel:
+/// the step's Orbit call, made at once as the operator (operator acts §9,
+/// stage 6).
+pub const DASHBOARD_TASK_NEXT_STEP_RUN: GovernedOperation = GovernedOperation {
+    id: "task.next_step_run",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "a press makes a blocked task's next-step call with the operator's authority",
+};
+
 /// Record an operator decision on a task-pilot admission hold from the dashboard.
 pub const DASHBOARD_TASK_PILOT_ADMISSION: GovernedOperation = GovernedOperation {
     id: "task.pilot_admission",

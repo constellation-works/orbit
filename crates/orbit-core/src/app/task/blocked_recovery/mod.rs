@@ -43,6 +43,7 @@ mod backstop;
 mod episode;
 mod input;
 mod next_step;
+mod next_step_run;
 mod readout;
 mod recheck;
 pub(crate) mod steps;
@@ -63,6 +64,9 @@ pub use episode::{EpisodeDisposition, FinalRecoveryRecord};
 pub use input::BlockedRecoveryInput;
 pub(crate) use input::BlockedRecoveryPreparation;
 pub use next_step::blocked_next_step;
+pub(crate) use next_step_run::{
+    NextStepPress, next_step_card, run_next_step, why_stuck_next_steps,
+};
 pub(crate) use readout::block_json;
 pub(crate) use recheck::BlockedRecheckSettlement;
 pub(crate) use triage::blocked_triage_view;

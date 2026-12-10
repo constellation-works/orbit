@@ -22,7 +22,7 @@ who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
 
-**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]); §9 says what stands and where the build stops short of this text. Code and documents were read at
+**Status.** Accepted. Daniel approved this design on 2026-12-10, recorded in the task record ([ORB-34865]). Stage 1 is built in core and on the command line ([ORB-34921]) and on the dashboard ([ORB-34926]), and stage 6's "why stuck" buttons are built ([ORB-34939]); §9 says what stands and where the build stops short of this text. Code and documents were read at
 `eb80845ccf` (agent-main, 2026-12-10). Counts come from text searches over non-test Rust and the
 dashboard's JavaScript and are upper bounds within about a tenth. Figures marked as an estimate
 are not measured. §11 lists what was not checked.
@@ -664,6 +664,18 @@ short of the text above:
 A row whose writing process is gone reads `unknown`; a row has no deadline of its own.
 
 Stage 6 data ([ORB-34935]): every attention `next` write that has a registered tool (`review_waiting` approval and completion hold via `orbit.task.update`, `held_ready` ship via `orbit.workflow`, `run_stuck` cancel via `orbit.pipeline.cancel`, `drain_paused` / `drain_breaker_open` via `orbit.workflow`) and both `BlockedNextStep` steps (`resume` via `orbit.run`, `requeue` via `orbit.task.update`, `orbit.pipeline.cancel` or `orbit.task.recover`) now carry their tool and input, with existing commands unchanged. `routine_tripped`'s `routine breaker reset` and `routine breaker bypass` stay without a tool because no registered tool performs routine breaker writes yet. The dashboard buttons are [ORB-34939] and [ORB-34941].
+
+Stage 6 on the "why stuck" panel ([ORB-34939]): the panel lists the blocked task's next steps,
+each with its command. A step that is a write with a registered tool has a Run button; a read or
+a step with no tool keeps its text. A press reads the step's card from
+`GET /api/tasks/{id}/next-steps/{step}`, the §3.1 card of the call as it reads now, and shows it
+in a dialog with a field for each input the step `needs` (the discard requeue's `reason`).
+Confirming posts the shown call to `POST /api/tasks/{id}/next-steps/{step}/run`, a governed
+dashboard operation `task.next_step_run` that only the operator session passes. Core derives
+the step again and refuses a call other than the shown one with nothing run, then makes the call
+once as the operator through the entry an act's apply uses, with no act request. The panel
+shows the tool's answer, or its refusal word for word. A press runs under the serving process's
+identity, as stage 1's presses do.
 
 **Verification**, through the public runtime interface:
 
