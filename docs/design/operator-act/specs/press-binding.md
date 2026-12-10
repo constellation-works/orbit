@@ -9,10 +9,10 @@ tags: [operator-act, remote-access, security]
 # Spec: Press Binding
 
 The operator approved this spec on 2026-12-10 ([ORB-34922]), without the approval seal listed
-under [alternatives rejected](#alternatives-rejected). Stages 1 ([ORB-34960]) and 2 ([ORB-34962])
-of the [build stages](#build-stages) are built: the forward socket lives in `~/.orbit/run`,
-forwarded writes pass the gate on that listener and never travel over TCP, and the gate itself
-still checks every write and refuses none until stage 3. It settles the prerequisite named in
+under [alternatives rejected](#alternatives-rejected). All three [build stages](#build-stages)
+are built ([ORB-34960], [ORB-34962], [ORB-34964]): a server started with `--operator` refuses an
+unsafe request that carries no press token and did not arrive on the forward socket. It settles
+the prerequisite named in
 [the acts design §11](../2_design.md#11-concerns--honest-limitations), which holds stage 4
 (`free_form`) until a dashboard press is bound to the operator.
 
@@ -97,8 +97,39 @@ token on that host.
 | Laptop, the server opens the browser | It opens a ticket URL. The launcher is given a private file that redirects to it, so the ticket is not in a process's arguments. A tab opened before a restart keeps its token | None |
 | `orbit web connect` | Connect fetches a ticket over `ssh <host> orbit web open --no-open` and opens that URL, as it did before the removal | None |
 | A browser the server did not open | `orbit web open` on that host prints or opens a ticket URL. `--host <name>` writes it for a trusted host name, `--bind ::1` for a dashboard on the IPv6 loopback | One command, once for each browser |
-| A phone | An enrolled dashboard shows "Add a browser": the ticket URL for the trusted host name, as text and as a code to scan. From the laptop this goes through the forward to the server host | One scan, once |
-| Desktop app | The app loads the ticket URL its own server gives it | None |
+| A phone | An enrolled dashboard shows "Add a browser": the ticket URL for the trusted host name, as text and as a code to scan. From the laptop this goes through the forward to the server host. See [Add a browser](#add-a-browser) | One scan, once |
+| Desktop app | The app runs `orbit web open --no-open` for its own server and loads the ticket URL it prints. See [the desktop app](#the-desktop-app) | None |
+
+### Add a browser
+
+Under Fleet › Remote access, an enrolled browser on an operator dashboard mints a ticket with
+`POST /api/session/ticket`. The route is inside the gate, so only an enrolled browser or the
+forward socket can mint; a server without `--operator` answers 404 `press_unavailable`. The
+answer is the ticket URL, the dashboard origin, the trusted host name it used, the ticket's
+lifetime and the URL as a QR code path, built on the server (`mint_ticket`,
+`crates/orbit-web/src/api/press_gate.rs`), so the page loads no code to draw it.
+
+The server picks the origin the URL opens:
+
+1. the request's own Host, when it is a trusted host name;
+2. otherwise the first trusted host name, as `https://<name>`;
+3. otherwise its own loopback address. The page then says that the URL opens only on that host.
+
+For another host the page mints through the forward (`/api/on/<host>/session/ticket`), so the
+URL is that host's, signed with that host's key. The ticket is shown once with its expiry and
+works once; "New ticket" mints another. A browser that is not enrolled sees why it cannot add
+one, and the remedy.
+
+### The desktop app
+
+The app starts its server with `--operator --port 0` and reads the address it announces. For
+each announced address it runs the same binary as `orbit web open --no-open --port <port>`,
+with a 15-second limit, reads the ticket URL from that child's stdout pipe, and loads it
+(`ticket_url`, `desktop/src/sidecar.rs`). It keeps only a URL with the announced origin and a
+ticket fragment. The ticket is not in any process's arguments, not in the server's log and not
+on disk. A restart gets a new port, so a new origin with its own storage, and the app fetches a
+fresh ticket for it. If the command fails, the app loads the plain address: the dashboard
+reads, and a write names the remedy.
 
 A second tab or a background tab of an enrolled browser needs nothing: the token is shared
 within one browser profile and origin. A private window or another profile enrols once.
@@ -158,22 +189,24 @@ guard exists.
 |---|---|
 | 1 | Press key, ticket, token, `orbit web open`, the server's and connect's ticket URL, and the gate in a mode that checks and refuses nothing. Built ([ORB-34960]) |
 | 2 | Forward: the socket in `~/.orbit/run`, the gate passed on that listener, no TCP write. Built ([ORB-34962]) |
-| 3 | "Add a browser" for a phone; the desktop app; then the gate refuses, with its typed refusal |
+| 3 | "Add a browser" for a phone; the desktop app; then the gate refuses, with its typed refusal. Built ([ORB-34964]) |
 
-The gate starts refusing only when all three stages are in, as the last change to land, so no
-browser the operator uses loses its buttons on the way. Stage 4 of the acts design waits for
-stages 1 to 3.
+The gate started refusing only with stage 3, as its last change, so no browser the operator
+uses lost its buttons on the way. Stage 4 of the acts design waits for stages 1 to 3.
 
 ## Not checked
 
-- Nothing was run. No forged request was sent to a live dashboard, and the claims about what
-  a sandboxed run reaches are read from the sandbox arguments and golden files.
+- The claims about what a sandboxed run reaches are read from the sandbox arguments and
+  golden files, not tried from inside a sandbox. The gate's refusals and enrolment paths were
+  run against a live server in tests and by hand.
+- A real phone scanning the code through Tailscale Serve. The trusted-host trade was run with
+  the identity headers Serve would add, and the code was not decoded by a scanner.
+- The desktop app's window. Its ticket fetch was run against a stand-in `orbit` binary.
 - Whether a macOS worker can connect to the forward socket in `/tmp` today.
 - Whether a record or a provider hook written from inside a sandbox is accepted. The binds
   were read; no write was tried.
 - Whether a sandboxed run can drop its agent envelope and use the override against the
   records it can write.
-- How the desktop app's server would hand the app a ticket URL.
 - Safari. Its profile is not on the mask list. macOS guards it from other apps by its own
   rules, which were not read.
 - Whether Tailscale Serve can target a Unix socket, which would let the trusted path be
@@ -185,6 +218,7 @@ stages 1 to 3.
 - [ORB-34922] — this spec.
 - [ORB-34960] — built stage 1.
 - [ORB-34962] — built stage 2.
+- [ORB-34964] — built stage 3 and switched the gate on.
 - [ORB-34865] — the acts design whose stage 4 waits on it.
 - [ORB-18488] — added the browser-session credential this spec brings back in a smaller form.
 - [ORB-22808] — removed it.

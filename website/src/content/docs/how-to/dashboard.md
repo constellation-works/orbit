@@ -162,7 +162,7 @@ With an [operator session](/how-to/dashboard/access/#authorization) and one work
 
 ### Enrol a browser
 
-A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` enrols its opened browser automatically. `orbit web connect` does the same only when its separate ticket request succeeds.
+A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` enrols its opened browser automatically, and the desktop app enrols its window the same way. `orbit web connect` does the same only when its separate ticket request succeeds.
 
 After the tunnel is up, `connect` asks the remote dashboard for a ticket over a second SSH session that runs with `BatchMode=yes`, so that session cannot answer a passphrase, password, or second-factor prompt. A remote that needs interactive authentication on every SSH session still connects — the tunnel's own session can prompt — but sends no ticket, and the browser opens the plain dashboard without enrolment.
 
@@ -187,7 +187,9 @@ orbit web open
 | `--port <N>` | The dashboard's port. Default `7878`. |
 | `--reset` | Replace the press key first. Every enrolled browser must enrol again. |
 
-The dashboard does not yet refuse a write from a browser that is not enrolled: anyone who reaches its port can still write.
+To enrol a phone or another device, open **Observe › Fleet › Remote access** in an enrolled browser and choose **Add a browser**. It shows a ticket URL as text and as a code to scan, good once within five minutes. The URL uses the host's [trusted Tailscale Serve name](/how-to/dashboard/access/#open-it-over-tailscale-serve); with none set, it opens only on that host. With another host selected, the ticket comes from that host.
+
+On an `--operator` server, a write from a browser that is not enrolled is refused with `press_token_required`, naming these remedies. Reads need no enrolment. A write forwarded from another host's dashboard arrives on that host's private forward socket and needs no token.
 
 ## Troubleshooting
 

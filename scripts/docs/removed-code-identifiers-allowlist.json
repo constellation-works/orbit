@@ -628,5 +628,140 @@
     "identifier": "published_candidate",
     "doc": "docs/runbooks/RB-27-requeue-published-candidate.md",
     "reason": "Names the task-detail JSON field `published_candidate`, not the removed private helper in requeue_route.rs."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/authorization.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "crates/orbit-core/assets/skills/orbit-orchestrate/references/orchestration-dispatch.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/tool-surface-capability-map.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-crews.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/configuration-settings-host.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/operational-logs-cost.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/config/02-machine.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/config/03-workflow.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/auto-concurrency/1_overview.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/auto-concurrency/2_design.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/backlog-forecast/2_design.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/distributed-drain/2_design.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/distributed-drain/specs/task-pull.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/policy-sandbox/specs/sandbox-exec-contract.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/design/review-gate/2_design.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/runbooks/RB-09-forecast-accuracy.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "docs/runbooks/RB-37-follower-drain.md",
+    "reason": "Names the unrelated `enforce` mode values (auto-concurrency mode and gap-fit reservations), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "plugin/skills/orbit-orchestrate/references/authorization.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "plugin/skills/orbit-orchestrate/references/orchestration-dispatch.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "plugin/skills/orbit/references/tool-surface-capability-map.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "plugin/skills/orbit-setup/references/configuration-crews.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "plugin/skills/orbit-setup/references/configuration-settings-host.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "plugin/skills/orbit-setup/references/operational-logs-cost.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "website/src/content/docs/how-to/continuous-delivery.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "website/src/content/docs/how-to/dashboard/analytics.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
+  },
+  {
+    "identifier": "enforce",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "Names the unrelated `enforce` mode value (auto-concurrency, sandbox or policy enforcement), not the removed test-only press-gate switch."
   }
 ]

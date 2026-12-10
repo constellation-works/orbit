@@ -1,5 +1,5 @@
 // Observe › Fleet: serving-host registry, probes and guarded registry mutations.
-import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, setRegisteredHosts, requestJson, requestPanel } from './common.js';
+import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, pressEnrolled, pressHeaders, setRegisteredHosts, requestJson, requestPanel } from './common.js';
 import { readHealth, settledReading } from './fleet-health.js';
 import { holdFleetHost, releaseFleetHost } from './fleet-drains.js';
 import { fleetButton, fleetFacts, fleetHosts, fleetLiveDrains, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
@@ -129,6 +129,11 @@ let healthEpoch = 0;
 /// `{host, error}`. Replaced by each refresh; dropped when the view is left.
 let remoteAccess = null;
 let remoteEpoch = 0;
+/// "Add a browser": the selected host's last ticket request, `{host, pending}`,
+/// `{host, error}` or `{host, payload, at}`. A ticket is a credential for five
+/// minutes, so it is dropped with the view and never kept anywhere else.
+let addBrowser = null;
+let addBrowserEpoch = 0;
 
 /// Forget everything when the view is left, so reopening it probes again.
 export function resetHostsView() {
@@ -138,6 +143,8 @@ export function resetHostsView() {
   epoch += 1;
   healthEpoch += 1;
   remoteEpoch += 1;
+  addBrowser = null;
+  addBrowserEpoch += 1;
   remoteAccess = null;
   lastPayload = null;
   live = new Map();
@@ -207,12 +214,39 @@ async function loadRemoteAccess() {
   const host = getHost();
   let next;
   try {
+    // "Add a browser" reads whether this browser is enrolled, so let a ticket
+    // trade from the address bar finish first.
+    await pressHeaders();
     next = { host, payload: await fetchJson("/api/remote-access") };
   } catch (error) {
     next = { host, error: error.routeMissing ? "This host's Orbit does not report remote access." : `Remote access unavailable: ${error.message}` };
   }
   if (token !== remoteEpoch) return;
   remoteAccess = next;
+  render();
+}
+
+/// Mint a ticket on the selected host for another browser: through the
+/// forward for a remote host, where that host mints it under its own key.
+async function mintTicket() {
+  const token = ++addBrowserEpoch;
+  const host = getHost();
+  addBrowser = { host, pending: true };
+  render();
+  let next;
+  try {
+    next = { host, payload: await requestJson("/api/session/ticket", "POST", {}), at: Date.now() };
+  } catch (error) {
+    next = { host, error: error.routeMissing || error.status === 405 ? "This host's Orbit cannot add a browser yet. Upgrade it, or run orbit web open there." : `No ticket: ${error.message}` };
+  }
+  if (token !== addBrowserEpoch) return;
+  addBrowser = next;
+  render();
+}
+
+function dismissTicket() {
+  addBrowserEpoch += 1;
+  addBrowser = null;
   render();
 }
 
@@ -433,7 +467,14 @@ function tabContent(payload, hosts) {
   if (fleetTab === "remote-access") {
     const local = hosts.find(row => row.local);
     const selected = getHost() || local?.name || "the serving host";
-    return fleetRemoteAccessSections(remoteAccess?.host === getHost() ? remoteAccess : null, selected);
+    // Only an operator dashboard takes press tokens, so only it offers to add a browser.
+    const enrol = editable() ? {
+      enrolled: pressEnrolled(),
+      ticket: addBrowser?.host === getHost() ? addBrowser : null,
+      add: mintTicket,
+      dismiss: dismissTicket,
+    } : null;
+    return fleetRemoteAccessSections(remoteAccess?.host === getHost() ? remoteAccess : null, selected, enrol);
   }
   return fleetWorkspaces(hosts, { register: payload.workspace_register, openHost, rerender: render, narrow });
 }

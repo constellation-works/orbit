@@ -41,6 +41,14 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
     .expect("ensure machine identity");
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
     state.set_operator_session(true);
+    // An operator dashboard takes a write only from an enrolled browser.
+    let press = tempfile::tempdir().expect("press key directory");
+    let key = crate::press_binding::PressKey::load_or_create(press.path()).expect("press key");
+    let press_token = key
+        .trade(press.path(), &key.ticket().expect("ticket"))
+        .expect("trade the ticket")
+        .expect("a press token");
+    state.set_press_dir(press.path().to_path_buf());
     let status_reads = Arc::new(AtomicUsize::new(0));
     let reads = status_reads.clone();
     state.set_clock_status_hook(Arc::new(move || {
@@ -72,6 +80,7 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         .uri("/routines/clock?workspace=default")
         .header(header::HOST, "localhost:7878")
         .header(header::ORIGIN, "http://localhost:7878")
+        .header(crate::press_binding::PRESS_TOKEN_HEADER, press_token)
         .header("content-type", "application/json")
         .body(Body::from(
             json!({

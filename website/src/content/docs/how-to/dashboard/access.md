@@ -69,12 +69,14 @@ Restart `orbit web serve`, then open `https://<node>.<tailnet>.ts.net`. Requests
 
 ## Authorization
 
-The dashboard has no login. Anyone who can reach its port, including a forwarded port, can call the write endpoints the browser uses with the server process's authority. Keep that port inside your operator boundary.
+The dashboard has no login. Anyone who can reach its port, including a forwarded port, can read it. Keep that port inside your operator boundary.
 
-Two gates apply to writes:
+Three gates apply to writes:
 
-1. **Workspace scope.** **All workspaces** and inactive workspaces are read-only, even for an operator. Exceptions are task actions on rows naming their owner, the **Drain** tab, and registry actions on [Observe › Fleet](/how-to/dashboard/fleet/#fleet).
-2. **Operator capability.** Only `orbit web serve --operator` grants it. `orbit web connect` passes `--operator` when starting a remote server unless you pass `--no-operator`. A local terminal or `ORBIT_OPERATOR=1` does not grant it.
+1. **Enrolled browser.** On an `--operator` server, a write needs the token of a [browser you enrolled](/how-to/dashboard/#enrol-a-browser), or must arrive from another host's dashboard over the private forward socket. This stops a local process, such as an agent run, from pressing as you; it does not stop a process running unconfined as your OS user.
+
+2. **Workspace scope.** **All workspaces** and inactive workspaces are read-only, even for an operator. Exceptions are task actions on rows naming their owner, the **Drain** tab, and registry actions on [Observe › Fleet](/how-to/dashboard/fleet/#fleet).
+3. **Operator capability.** Only `orbit web serve --operator` grants it. `orbit web connect` passes `--operator` when starting a remote server unless you pass `--no-operator`. A local terminal or `ORBIT_OPERATOR=1` does not grant it.
 
 These actions need operator capability:
 

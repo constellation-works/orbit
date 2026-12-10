@@ -32,6 +32,16 @@ async function enrolPress(ticket) {
 
 const pressEnrolment = enrolPress(takePressTicket());
 
+/// Whether this browser holds a press token for this dashboard. Wait on
+/// `pressHeaders()` first to count a trade still in flight.
+export function pressEnrolled() {
+  try {
+    return Boolean(window.localStorage.getItem(PRESS_TOKEN_KEY));
+  } catch {
+    return false;
+  }
+}
+
 /// The header carrying this browser's press token, for a write. Waits for a
 /// trade in flight; empty when the browser is not enrolled.
 export async function pressHeaders() {

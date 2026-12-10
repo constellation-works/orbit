@@ -34,6 +34,10 @@ const ORDINARY_WRITES: &[(&str, &str)] = &[
     // A lease check only reads: a non-operator session may call it. The other
     // lease writes (request, release, renew, expand) stay operator-only.
     ("POST", "/leases/check"),
+    // "Add a browser" mints a ticket behind the press gate, so only an
+    // enrolled browser on an operator dashboard reaches it; a dashboard
+    // without `--operator` has no press key and answers `press_unavailable`.
+    ("POST", "/session/ticket"),
 ];
 
 #[test]

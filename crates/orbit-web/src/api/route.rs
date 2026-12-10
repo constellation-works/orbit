@@ -28,6 +28,9 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
     Router::new()
         .merge(leases::lease_router(leases::RuntimeLeaseBackend { state }).with_state(()))
         .route("/host/resources", get(host::resources))
+        // "Add a browser": an enrolled browser mints a ticket for another,
+        // so it sits inside the press gate below.
+        .route("/session/ticket", post(press_gate::mint_ticket))
         // Observe › Fleet › Remote access: trusted hosts, the Tailscale Serve
         // check, and what came through them since start. Read-only.
         .route("/remote-access", get(remote_access::remote_access))

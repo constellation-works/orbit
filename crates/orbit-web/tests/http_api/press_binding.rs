@@ -1,5 +1,6 @@
-//! Press binding through the public server entry point: the refusing gate,
-//! which only this fixture can turn on, and what ships beside it.
+//! Press binding through the public server entry point: the gate an
+//! operator dashboard enforces, the tickets that enrol a browser, and "Add a
+//! browser", which mints one from an enrolled browser.
 
 use orbit_common::Env;
 use reqwest::blocking::{Client, Response};
@@ -15,11 +16,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::host_forward::{StubSsh, port, write_hosts};
-use super::support::{Fixture, Server, error_code, isolated, json_ok};
-
-const ENFORCE: (&str, &str) = ("ORBIT_HTTP_PRESS_GATE", "enforce");
-
-const TOKEN_HEADER: &str = "x-orbit-press-token";
+use super::support::{
+    Fixture, PRESS_TOKEN_HEADER as TOKEN_HEADER, Server, error_code, isolated, json_ok,
+};
 
 const TASKS: &str = "/api/tasks?workspace=ws_http_fixture";
 
@@ -58,7 +57,12 @@ fn ticket_in(text: &str) -> String {
 }
 
 fn trade(server: &Server, ticket: &str) -> Response {
-    server.send("POST", "/api/session", json!({ "ticket": ticket }))
+    server
+        .unenrolled_request("POST", "/api/session")
+        .header("origin", &server.origin)
+        .json(&json!({ "ticket": ticket }))
+        .send()
+        .unwrap()
 }
 
 fn enrol(server: &Server, ticket: &str) -> String {
@@ -70,7 +74,7 @@ fn enrol(server: &Server, ticket: &str) -> String {
 
 fn write(server: &Server, token: Option<&str>) -> Response {
     let mut request = server
-        .request("POST", TASKS)
+        .unenrolled_request("POST", TASKS)
         .header("origin", &server.origin)
         .json(&json!({
             "title": "Press fixture",
@@ -94,12 +98,22 @@ fn refused(response: Response) {
     );
 }
 
-fn enforcing(fixture: &Fixture) -> Server {
-    fixture.server_with_envs(true, &[(ENFORCE.0, std::ffi::OsStr::new(ENFORCE.1))])
+fn trust_host(fixture: &Fixture) {
+    let config = fixture.global.join("config.toml");
+    let base = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!(
+            "{base}\n[machine.web]\ntrusted_hosts = [\"{TRUSTED_HOST}\"]\n\
+             trusted_logins = [\"{TRUSTED_LOGIN}\"]\n"
+        ),
+    )
+    .unwrap();
 }
 
-fn enforcing_with_path(fixture: &Fixture, bin: &Path) -> Server {
-    fixture.server_with_path_envs(true, bin, &[(ENFORCE.0, std::ffi::OsStr::new(ENFORCE.1))])
+/// "Add a browser" from the fixture's enrolled browser, at `path`.
+fn add_a_browser(server: &Server, path: &str) -> serde_json::Value {
+    json_ok(server.send("POST", path, json!({})))
 }
 
 fn advertised_write_socket(server: &Server) -> PathBuf {
@@ -133,17 +147,8 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
         "press_binding::enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket",
         || {
             let fixture = Fixture::new();
-            let config = fixture.global.join("config.toml");
-            let base = fs::read_to_string(&config).unwrap();
-            fs::write(
-                &config,
-                format!(
-                    "{base}\n[machine.web]\ntrusted_hosts = [\"{TRUSTED_HOST}\"]\n\
-                     trusted_logins = [\"{TRUSTED_LOGIN}\"]\n"
-                ),
-            )
-            .unwrap();
-            let mut server = enforcing(&fixture);
+            trust_host(&fixture);
+            let mut server = fixture.server(true);
 
             // Reads are unchanged.
             assert!(server.get(TASKS).status().is_success());
@@ -157,7 +162,7 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
             // origin guard admits it, the press gate does not.
             let forged = |token: Option<&str>| {
                 let mut request = server
-                    .request("POST", TASKS)
+                    .unenrolled_request("POST", TASKS)
                     .header("host", TRUSTED_HOST)
                     .header("tailscale-user-login", TRUSTED_LOGIN)
                     .header("origin", format!("https://{TRUSTED_HOST}"))
@@ -196,7 +201,7 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
 
             // The token outlives the server that issued it.
             server.terminate();
-            let server = enforcing(&fixture);
+            let server = fixture.server(true);
             json_ok(write(&server, Some(&token)));
             error_code(trade(&server, &ticket), 403, "press_ticket_refused");
 
@@ -206,14 +211,76 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
             refused(write(&server, Some(&token)));
             let token = enrol(&server, &fresh);
             json_ok(write(&server, Some(&token)));
+
+            // "Add a browser": only an enrolled browser mints a ticket for
+            // another one.
+            let mint = |token: Option<&str>| {
+                let mut request = server
+                    .unenrolled_request("POST", "/api/session/ticket")
+                    .header("origin", &server.origin)
+                    .json(&json!({}));
+                if let Some(token) = token {
+                    request = request.header(TOKEN_HEADER, token);
+                }
+                request.send().unwrap()
+            };
+            refused(mint(None));
+            let added = json_ok(mint(Some(&token)));
+            // The URL names the trusted host, and the code carries it.
+            assert_eq!(added["trusted_host"], TRUSTED_HOST, "{added}");
+            let url = added["url"].as_str().unwrap();
+            assert!(
+                url.starts_with(&format!("https://{TRUSTED_HOST}/#press-ticket=")),
+                "{added}"
+            );
+            assert_eq!(added["expires_in_seconds"], 300, "{added}");
+            let size = added["qr"]["size"].as_i64().unwrap();
+            // A QR code of version v is 17 + 4v modules, here with four of
+            // quiet zone on each side.
+            assert!(size > 8 + 17 && (size - 8 - 17) % 4 == 0, "{added}");
+            assert!(
+                added["qr"]["path"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with('M')),
+                "{added}"
+            );
+            // A phone that opens the URL through the trusted host trades it
+            // there and presses.
+            let phone = |method: &str, path: &str, body: serde_json::Value, token: Option<&str>| {
+                let mut request = server
+                    .unenrolled_request(method, path)
+                    .header("host", TRUSTED_HOST)
+                    .header("tailscale-user-login", TRUSTED_LOGIN)
+                    .header("origin", format!("https://{TRUSTED_HOST}"))
+                    .json(&body);
+                if let Some(token) = token {
+                    request = request.header(TOKEN_HEADER, token);
+                }
+                request.send().unwrap()
+            };
+            let traded = json_ok(phone(
+                "POST",
+                "/api/session",
+                json!({ "ticket": ticket_in(url) }),
+                None,
+            ));
+            let phone_token = traded["token"].as_str().unwrap();
+            let task = json!({
+                "title": "Phone press",
+                "description": "HTTP press test",
+                "acceptance_criteria": ["The phone presses"],
+                "complexity": "low",
+            });
+            refused(phone("POST", TASKS, task.clone(), None));
+            json_ok(phone("POST", TASKS, task, Some(phone_token)));
         },
     );
 }
 
 #[test]
-fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_file() {
+fn operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file() {
     isolated(
-        "press_binding::shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_file",
+        "press_binding::operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file",
         || {
             let fixture = Fixture::new();
             let bin = fixture.path("bin");
@@ -236,10 +303,10 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
                 &[("ORBIT_HTTP_OPEN", std::ffi::OsStr::new("1"))],
             );
 
-            // As shipped, an operator dashboard takes the writes it took
-            // before: no token, or one that is not this host's.
-            json_ok(write(&server, None));
-            json_ok(write(&server, Some("not-a-token")));
+            // A server started with `--operator` refuses a write with no
+            // token, or one that is not this host's.
+            refused(write(&server, None));
+            refused(write(&server, Some("not-a-token")));
 
             let run = fixture.path(".orbit/run");
             let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -264,8 +331,10 @@ fn shipped_gate_refuses_nothing_and_the_ticket_reaches_the_browser_in_a_private_
                 !arguments.contains(&ticket) && !arguments.contains("press-ticket"),
                 "a ticket in the launcher's arguments is readable by other processes: {arguments}"
             );
-            // The file leads to this server with a ticket that enrols.
-            enrol(&server, &ticket);
+            // The file leads to this server with a ticket that enrols, and
+            // the browser it enrols presses.
+            let token = enrol(&server, &ticket);
+            json_ok(write(&server, Some(&token)));
         },
     );
 }
@@ -336,7 +405,7 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
         "press_binding::enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one",
         || {
             let b = Fixture::host("hostb", "HB");
-            let b_server = enforcing(&b);
+            let b_server = b.server(true);
             let b_socket = advertised_write_socket(&b_server);
             assert_socket_in_run_dir(&b, &b_socket);
 
@@ -423,7 +492,7 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
                 "hostc-ssh": {"attach": port(&c_server), "spawn": null},
                 "hostd-ssh": {"attach": d_port, "spawn": null},
             }));
-            let a_server = enforcing_with_path(&a, stub.bin());
+            let a_server = a.server_with_path(true, stub.bin());
             let forwarded_on =
                 |host: &str| format!("/api/on/{host}/tasks?workspace=ws_http_fixture");
             let payload = json!({
@@ -435,7 +504,7 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
 
             // Serving dashboard A checks its own press token before forwarding.
             let unpressed = a_server
-                .request("POST", &forwarded_on("hostb"))
+                .unenrolled_request("POST", &forwarded_on("hostb"))
                 .header("origin", &a_server.origin)
                 .json(&payload)
                 .send()
@@ -455,7 +524,7 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
             // `~/.orbit/run` forward socket; B has no enrolled token and admits
             // `AuthenticatedForward` without A's token crossing hosts.
             let forwarded_b = a_server
-                .request("POST", &forwarded_on("hostb"))
+                .unenrolled_request("POST", &forwarded_on("hostb"))
                 .header("origin", &a_server.origin)
                 .header(TOKEN_HEADER, &a_token)
                 .json(&payload)
@@ -481,7 +550,7 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
                     "forwarded read to {host} must succeed"
                 );
                 let denied = a_server
-                    .request("POST", &forwarded_on(host))
+                    .unenrolled_request("POST", &forwarded_on(host))
                     .header("origin", &a_server.origin)
                     .header(TOKEN_HEADER, &a_token)
                     .json(&payload)
@@ -524,6 +593,40 @@ fn enforcing_gate_admits_the_forward_socket_and_refuses_writes_without_one() {
                     .len(),
                 2,
                 "B stores the direct socket write and the forwarded press"
+            );
+
+            // "Add a browser" for B from A's enrolled browser: A forwards it
+            // to B's forward socket, and B mints the ticket under its own key.
+            // B has no trusted host, so the URL is B's loopback address.
+            let mint_on_b = "/api/on/hostb/session/ticket";
+            refused(
+                a_server
+                    .unenrolled_request("POST", mint_on_b)
+                    .header("origin", &a_server.origin)
+                    .json(&json!({}))
+                    .send()
+                    .unwrap(),
+            );
+            let added = add_a_browser(&a_server, mint_on_b);
+            assert!(added["trusted_host"].is_null(), "{added}");
+            let url = added["url"].as_str().unwrap();
+            assert!(
+                url.starts_with(&format!("{}/#press-ticket=", b_server.origin)),
+                "{added}"
+            );
+            // The ticket is B's: A refuses it, B enrols the browser with it.
+            error_code(
+                trade(&a_server, &ticket_in(url)),
+                403,
+                "press_ticket_refused",
+            );
+            let b_token = enrol(&b_server, &ticket_in(url));
+            json_ok(write(&b_server, Some(&b_token)));
+            // A dashboard without `--operator` takes no tokens to mint for.
+            error_code(
+                c_server.send("POST", "/api/session/ticket", json!({})),
+                404,
+                "press_unavailable",
             );
         },
     );

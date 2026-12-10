@@ -102,6 +102,8 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "ri
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
 # Throwaway TLS certificates in boundary regression fixtures only.
 rcgen = "0.14"
+# The code a phone scans to enrol on a dashboard; no dependencies of its own.
+qrcodegen = "1.8"
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
