@@ -2462,7 +2462,7 @@ fn a_remote_page_is_written_here_from_its_checked_parts() {
 }
 
 /// Install an active plugin page on `fixture` with 2,000 distinct 199-byte
-/// style paths of 1,000 bytes each (2,000,036 content bytes <= 2 MiB, while its
+/// style paths of 1,000 bytes each (2,000,033 content bytes <= 2 MiB, while its
 /// serialized `/parts` JSON exceeds the former 3,058,348-byte cap).
 fn install_many_style_page(fixture: &Fixture, namespace: &str) {
     let source = fixture.path(&format!("source-{namespace}/.orbit-plugin"));
@@ -2539,8 +2539,7 @@ fn a_valid_remote_page_with_many_files_exceeding_former_allowance_renders() {
             let b = Fixture::host("hostb", "HB");
             install_many_style_page(&b, "many");
             let b_server = b.server(false);
-            let direct_parts =
-                b_server.get(&format!("/api/plugins/many/pages/overview/parts?{WS}"));
+            let direct_parts = b_server.get(&format!("/api/plugins/many/pages/overview/parts{WS}"));
             assert_eq!(direct_parts.status(), 200);
             let direct_parts_bytes = direct_parts.bytes().unwrap();
             assert!(
@@ -2556,7 +2555,7 @@ fn a_valid_remote_page_with_many_files_exceeding_former_allowance_renders() {
             let a_server = a.server_with_path(false, stub.bin());
             let response = get_frame(
                 &a_server,
-                &format!("/api/on/hostb/plugins/many/pages/overview/?{WS}"),
+                &format!("/api/on/hostb/plugins/many/pages/overview/{WS}"),
             );
             assert_eq!(response.status(), 200);
             assert_eq!(
@@ -2627,7 +2626,7 @@ fn a_valid_remote_page_with_many_files_exceeding_former_allowance_renders() {
             for (id, _, expected) in &cases {
                 let response = get_frame(
                     &a_server,
-                    &format!("/api/on/hostb/plugins/remote/pages/{id}/?{WS}"),
+                    &format!("/api/on/hostb/plugins/remote/pages/{id}/{WS}"),
                 );
                 assert_eq!(response.status(), 502, "{id}");
                 let payload = response.json::<Value>().unwrap();

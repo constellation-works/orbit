@@ -43,6 +43,14 @@ impl Drop for SshStubCleanup {
     }
 }
 
+/// A read whose request this test wrote itself, so its socket can be found in
+/// the kernel's TCP table and the server's consumption of the request seen.
+struct RawRemoteAccessRead {
+    client_port: u16,
+    server_port: u16,
+    reply: thread::JoinHandle<Value>,
+}
+
 struct PendingUpstream {
     release: mpsc::Sender<()>,
     stream_rx: mpsc::Receiver<TcpStream>,
@@ -829,11 +837,95 @@ fn spawn_remote_access_read(origin: &str) -> thread::JoinHandle<Response> {
     })
 }
 
+fn spawn_raw_remote_access_read(origin: &str) -> RawRemoteAccessRead {
+    let authority = origin.trim_start_matches("http://");
+    let server_port: u16 = authority.rsplit(':').next().unwrap().parse().unwrap();
+    let mut stream = TcpStream::connect(authority).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let client_port = stream.local_addr().unwrap().port();
+    write!(
+        stream,
+        "GET /api/remote-access HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let reply = thread::spawn(move || {
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let text = String::from_utf8(raw).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").expect("an HTTP response");
+        assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+        serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"))
+    });
+    RawRemoteAccessRead {
+        client_port,
+        server_port,
+        reply,
+    }
+}
+
+/// `(send queue, receive queue)` bytes of the loopback TCP socket with this
+/// local and remote port, from the kernel's table.
+#[cfg(target_os = "linux")]
+fn loopback_queues(local_port: u16, remote_port: u16) -> Option<(u32, u32)> {
+    let (local, remote) = (
+        format!("0100007F:{local_port:04X}"),
+        format!("0100007F:{remote_port:04X}"),
+    );
+    fs::read_to_string("/proc/net/tcp")
+        .ok()?
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.get(1) != Some(&local.as_str()) || fields.get(2) != Some(&remote.as_str()) {
+                return None;
+            }
+            let (tx, rx) = fields.get(4)?.split_once(':')?;
+            Some((
+                u32::from_str_radix(tx, 16).ok()?,
+                u32::from_str_radix(rx, 16).ok()?,
+            ))
+        })
+}
+
+/// Wait until the server has read this read's whole request: the client's send
+/// queue is empty (the kernel delivered it) and the server socket's receive
+/// queue is empty (the dashboard took it). A held probe keeps the response
+/// from starting, so a read the dashboard has taken is in flight on it.
+#[cfg(target_os = "linux")]
+fn wait_until_request_read(read: &RawRemoteAccessRead) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let delivered = loopback_queues(read.client_port, read.server_port)
+            .is_some_and(|(tx, _)| tx == 0)
+            && loopback_queues(read.server_port, read.client_port).is_some_and(|(_, rx)| rx == 0);
+        if delivered {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the dashboard never read the overlapping request"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_until_request_read(_: &RawRemoteAccessRead) {
+    unreachable!("the test using this is ignored off Linux")
+}
+
 /// ORB-28660: overlapping `GET /api/remote-access` reads share one in-flight
 /// Serve probe and one whois probe per device. A read that misses the cache
 /// while a probe is running waits for that probe instead of starting another
 /// `tailscale` process.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads the kernel's TCP table from /proc/net/tcp"
+)]
 fn remote_access_overlapping_reads_share_one_tailscale_probe() {
     isolated(
         "remote_access::remote_access_overlapping_reads_share_one_tailscale_probe",
@@ -879,11 +971,15 @@ fn remote_access_overlapping_reads_share_one_tailscale_probe() {
             }
             gate.wait_for_reader().unwrap();
 
-            // Overlapping reads arrive while that probe is still held.
+            // Overlapping reads arrive while that probe is still held. Each is
+            // read by the dashboard before the gate opens, so none can be
+            // answered from the cache the finished probe fills.
             let overlapping: Vec<_> = (0..2)
-                .map(|_| spawn_remote_access_read(&server.origin))
+                .map(|_| spawn_raw_remote_access_read(&server.origin))
                 .collect();
-            thread::sleep(Duration::from_millis(300));
+            for read in &overlapping {
+                wait_until_request_read(read);
+            }
             let calls = tailscale_calls(&bin);
             assert_eq!(
                 calls.iter().filter(|call| call.as_str() == "serve").count(),
@@ -892,8 +988,18 @@ fn remote_access_overlapping_reads_share_one_tailscale_probe() {
             );
 
             gate.release().unwrap();
-            for response in std::iter::once(first).chain(overlapping) {
-                let body = super::support::json_ok(response.join().unwrap());
+            let mut bodies = vec![super::support::json_ok(first.join().unwrap())];
+            bodies.extend(
+                overlapping
+                    .into_iter()
+                    .map(|read| read.reply.join().unwrap()),
+            );
+            for body in bodies {
+                assert_eq!(body["tailscale"]["state"], "ok", "{body}");
+                assert_eq!(
+                    body["tailscale"]["handlers"][0]["to_dashboard"], true,
+                    "{body}"
+                );
                 assert_eq!(
                     body["connections"]["devices"][0]["device"], "phone",
                     "{body}"

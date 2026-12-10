@@ -1572,7 +1572,11 @@ fn turns_to_edit_scores_the_first_implement_invocation_and_excludes_shells() {
                 .iter()
                 .filter(|point| point["n"].as_u64() != Some(0))
                 .collect();
-            assert_eq!(scored.len(), 1, "closed tasks share the current hour");
+            assert_eq!(
+                scored.len(),
+                1,
+                "closed tasks share the pinned hourly bucket"
+            );
             assert_scored(scored[0], 4, (2.0, 2.5), (187.5, 225.0), false);
 
             let low = series(&body, "low", "all");

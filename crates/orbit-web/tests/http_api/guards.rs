@@ -31,6 +31,9 @@ const ORDINARY_WRITES: &[(&str, &str)] = &[
     // The ticket exchange grants no operator capability: it answers a press
     // token only for a ticket minted under this host's press key.
     ("POST", "/session"),
+    // A lease check only reads: a non-operator session may call it. The other
+    // lease writes (request, release, renew, expand) stay operator-only.
+    ("POST", "/leases/check"),
 ];
 
 #[test]
@@ -126,9 +129,33 @@ fn task_mutations_redact_prose_before_persistence() {
 
 /// Discover paths from registrations, then ask the real HTTP router for methods.
 /// This source input is only discovery for a security guard, never a text assertion.
-/// A nonliteral registration fails closed instead of silently dropping coverage.
-fn registered_paths() -> impl Iterator<Item = &'static str> {
-    include_str!("../../src/api/route.rs")
+/// A nonliteral registration, or a `.merge`/`.nest` this cannot expand, fails
+/// closed instead of silently dropping coverage.
+fn registered_paths() -> Vec<&'static str> {
+    let routes = include_str!("../../src/api/route.rs");
+    let leases = include_str!("../../src/api/leases.rs");
+    assert!(
+        !routes.contains(".nest(") && !routes.contains(".nest_service("),
+        "router-wide origin/operator safety coverage cannot expand a nested router"
+    );
+    let mut paths = literal_paths(routes);
+    for merged in routes.split(".merge(").skip(1) {
+        assert!(
+            merged.trim_start().starts_with("leases::lease_router("),
+            "router-wide origin/operator safety coverage cannot expand a merged router"
+        );
+        let router = leases
+            .split("pub fn lease_router(")
+            .nth(1)
+            .and_then(|rest| rest.split(".with_state(").next())
+            .expect("router-wide origin/operator safety coverage needs the lease router source");
+        paths.extend(literal_paths(router));
+    }
+    paths
+}
+
+fn literal_paths(source: &'static str) -> Vec<&'static str> {
+    source
         .split(".route(")
         .skip(1)
         .map(|registration| {
@@ -140,6 +167,7 @@ fn registered_paths() -> impl Iterator<Item = &'static str> {
                     "router-wide origin/operator safety coverage requires discoverable route paths",
                 )
         })
+        .collect()
 }
 
 fn body(path: &str) -> Value {
@@ -216,7 +244,7 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
             let operator = fixture.server(true);
             let agent = fixture.server(false);
             let mut mutations = BTreeSet::new();
-            for (path, id) in registered_paths().flat_map(|path| {
+            for (path, id) in registered_paths().into_iter().flat_map(|path| {
                 // Resume inherits completion from saved input, not the HTTP body.
                 let ids: &[&str] = if path == "/job-runs/{id}/resume" {
                     &["jrun-resume-review", "jrun-resume-done"]
