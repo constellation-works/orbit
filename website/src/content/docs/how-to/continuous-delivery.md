@@ -249,7 +249,7 @@ decisions release nothing, and all other admission checks still apply.
 |---|---|---|
 | `--for <duration>` | **Window length** | How long new work may start. A task in flight when it expires still finishes. |
 | `--concurrency <n>` | **Parallel tasks** | Tasks in flight at once (default 5). Not a batch size: the drain refills each free slot from the whole backlog. |
-| `--complete` | **Mark shipped tasks done** | Moves every task the window ships from `review` to `done`; without it they stop at `review`. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
+| `--complete` | **Mark shipped tasks done** | Grants completion authority: a shipped change may land and its task moves from `review` to `done`, unless a completion hold keeps it in `review`. Without it they stop at `review`. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
 | `--approve-proposed` | **Approve qualifying proposals** | [Lets the window approve](#let-the-window-approve) qualifying `proposed` tasks. |
 | `--auto-fix` | **Auto-fix PR blockers** | [Repairs the window's blocked pull requests](#repair-blocked-pull-requests). |
 | `--review <layer>` | **Review before landing** | Adds `before-landing` review to this window only (`before-pr` is deprecated). |
