@@ -48,6 +48,7 @@ pub const V2_AUDIT_BODY_KIND_EVENT_TYPES: &[(&str, &str)] = &[
     ("step_denied", V2_EVENT_TYPE_STEP_DENIED),
     ("step_join", "step.join"),
     ("fanout_dispatched", "fanout.dispatched"),
+    ("footprint_admission", "admission.footprint"),
     ("worker_state", "worker.state"),
     ("fanin_joined", "fanin.joined"),
     ("loop_iteration_start", "loop.iteration.start"),
@@ -247,6 +248,12 @@ pub enum V2AuditEventKind {
     FanoutDispatched {
         step_id: String,
         worker_count: u32,
+    },
+    /// Footprint decision for a candidate admitted by a drain pass.
+    FootprintAdmission {
+        task_id: String,
+        check: String,
+        selectors: Vec<String>,
     },
     WorkerState {
         step_id: String,
@@ -609,6 +616,7 @@ impl V2AuditEventKind {
             V2AuditEventKind::StepDenied { .. } => V2_EVENT_TYPE_STEP_DENIED,
             V2AuditEventKind::StepJoin { .. } => "step.join",
             V2AuditEventKind::FanoutDispatched { .. } => "fanout.dispatched",
+            V2AuditEventKind::FootprintAdmission { .. } => "admission.footprint",
             V2AuditEventKind::WorkerState { .. } => "worker.state",
             V2AuditEventKind::FaninJoined { .. } => "fanin.joined",
             V2AuditEventKind::LoopIterationStart { .. } => "loop.iteration.start",

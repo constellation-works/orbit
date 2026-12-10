@@ -174,6 +174,8 @@ impl DeferredAdmission {
 pub(crate) struct AdmissionSelection {
     /// Mutually compatible tasks, in the candidate order they were offered in.
     pub(crate) selected: Vec<String>,
+    /// Checks actually performed, including the explicit resume exemption.
+    pub(crate) footprint_checks: BTreeMap<String, (bool, Vec<String>)>,
     /// Examined and blocked. A perf task waiting on a held lane lands here even
     /// with no slot free, because the lane is its wait. A candidate gap fit
     /// refused is recorded by the gap fit instead.
@@ -436,7 +438,11 @@ pub(crate) fn select_admissions(
             continue;
         }
         let mut conflicts = Vec::new();
-        if !published_resumes.contains_key(candidate_id) {
+        let checked = !published_resumes.contains_key(candidate_id);
+        selection
+            .footprint_checks
+            .insert(candidate_id.clone(), (checked, selectors.clone()));
+        if checked {
             for requested_selector in &selectors {
                 conflicts.extend(
                     ctx.holders

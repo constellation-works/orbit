@@ -248,9 +248,104 @@ fn an_empty_unlocked_list_restores_the_markdown_lock() {
     }
 }
 
+/// A mixed directory/file wave keeps independent work and records each
+/// admission's effective footprint in the drain audit.
+fn docs_wave_serializes_both_identical_and_contained_files() {
+    for order in [false, true] {
+        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let global = root.path().join("home/.orbit");
+        let repo = root.path().join("repo");
+        let workspace = repo.join(".orbit");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(
+            workspace.join("config.toml"),
+            "[workflow]\nunlocked_context_paths = []\n",
+        )
+        .unwrap();
+        let runtime = orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+            PressureProbe::calm(),
+        );
+        write_files(
+            &repo,
+            &[
+                "docs/std03/rules.md",
+                "docs/std04/rules.md",
+                "docs/std14/rules.md",
+                "docs/canon.toml",
+            ],
+        );
+        let a = task(
+            &runtime,
+            "a",
+            TaskStatus::Backlog,
+            &["file:docs/std04/rules.md"],
+        );
+        let b_files = &[
+            "file:docs/std04/rules.md",
+            "file:docs/std03/rules.md",
+            "file:docs/std14/rules.md",
+        ];
+        let c_files = &["file:docs/canon.toml", "dir:docs/std03", "dir:docs/std14"];
+        let (b, c) = if order {
+            let c = task(&runtime, "c", TaskStatus::Backlog, c_files);
+            let b = task(&runtime, "b", TaskStatus::Backlog, b_files);
+            (b, c)
+        } else {
+            let b = task(&runtime, "b", TaskStatus::Backlog, b_files);
+            let c = task(&runtime, "c", TaskStatus::Backlog, c_files);
+            (b, c)
+        };
+        let output = wave(&runtime);
+        assert_eq!(output["loose_task_ids"], json!([a, c]), "{output:#}");
+        let conflicts = &output["deferred_conflicts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["task_id"] == b)
+            .unwrap()["conflicts"];
+        assert!(
+            conflicts
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["blocking_task_id"] == a)
+        );
+        if order {
+            assert!(
+                conflicts
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["blocking_task_id"] == c)
+            );
+        }
+        let events = runtime
+            .list_v2_audit_events(orbit_store::V2AuditEventFilter {
+                event_type: Some("admission.footprint".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let bodies: Vec<Value> = events
+            .iter()
+            .map(|event| serde_json::from_str(&event.payload_json).unwrap())
+            .collect();
+        for id in [&a, &c] {
+            assert!(
+                bodies.iter().any(|body| body["task_id"] == *id
+                    && body["check"] == "checked"
+                    && !body["selectors"].as_array().unwrap().is_empty()),
+                "{bodies:#?}"
+            );
+        }
+    }
+}
+
 crate::scenario_table!(
     unlocked_context_scenarios,
     shared_markdown_beside_distinct_code_admits_both_and_stays_in_context,
     docs_only_tasks_and_build_ci_and_code_paths_keep_their_locks,
-    an_empty_unlocked_list_restores_the_markdown_lock
+    an_empty_unlocked_list_restores_the_markdown_lock,
+    docs_wave_serializes_both_identical_and_contained_files
 );

@@ -381,6 +381,68 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // reserve it again on the next pass: give back every reservation of the
     // wave that the section did not admit.
     release_refused_reservations(runtime.stored(), &reserved, &selection.selected);
+    let audit_result = (|| -> Result<(), orbit_common::OrbitError> {
+        use orbit_store::contract::V2AuditEventInsertParams;
+        use orbit_types::workflow::{
+            AUDIT_ENVELOPE_SCHEMA_VERSION, V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
+        };
+
+        let Some(run_id) = drain_run_id(input) else {
+            return Ok(());
+        };
+        let workspace_id = runtime.base().workspace_id()?;
+        for task_id in &selection.selected {
+            let (checked, selectors) = selection
+                .footprint_checks
+                .get(task_id)
+                .map(|(checked, selectors)| (*checked, selectors.clone()))
+                .unwrap_or((false, Vec::new()));
+            let ts = chrono::Utc::now();
+            let event_id = format!(
+                "footprint-{run_id}-{task_id}-{}",
+                ts.timestamp_nanos_opt().unwrap_or_default()
+            );
+            let kind = V2AuditEventKind::FootprintAdmission {
+                task_id: task_id.clone(),
+                check: if checked { "checked" } else { "skipped" }.to_string(),
+                selectors,
+            };
+            let workspace_path = Some(runtime.paths().repo_root.display().to_string());
+            let event = V2AuditEvent {
+                envelope: V2AuditEnvelope {
+                    schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
+                    event_type: kind.event_type().to_string(),
+                    event_id: event_id.clone(),
+                    ts,
+                    run_id: run_id.to_string(),
+                    agent_identity: "system".to_string(),
+                    parent_event_id: None,
+                    workspace_path: workspace_path.clone(),
+                },
+                kind,
+            };
+            runtime
+                .stored()
+                .insert_v2_audit_event(&V2AuditEventInsertParams {
+                    workspace_id: workspace_id.clone(),
+                    event_id,
+                    source: "v2_envelope".to_string(),
+                    schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
+                    event_type: event.envelope.event_type.clone(),
+                    ts,
+                    run_id: run_id.to_string(),
+                    agent_identity: "system".to_string(),
+                    parent_event_id: None,
+                    workspace_path,
+                    payload_json: serde_json::to_string(&event)
+                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?,
+                })?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = audit_result {
+        tracing::warn!(%error, "drain could not record footprint admission audit");
+    }
     if let (Some(forecast), Some(record)) = (forecast, admission_forecast.as_ref()) {
         record_admission_forecast(
             runtime.stored(),
