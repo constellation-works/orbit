@@ -137,7 +137,10 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     verb: TaskVerb::Add,
     cli_path: &["add"],
     tool_name: "orbit.task.add",
-    tool_description: "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    tool_description: concat!(
+        "Create a task and return its JSON; rules: installed Orbit skill ",
+        "`references/task-fields-*.md`.",
+    ),
     cli_about: "Create a new task",
     cli_help: CliHelp {
         long_about: None,
@@ -403,7 +406,10 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     verb: TaskVerb::Update,
     cli_path: &["update"],
     tool_name: "orbit.task.update",
-    tool_description: "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    tool_description: concat!(
+        "Update a task and return its JSON; rules: installed Orbit skill ",
+        "`references/task-fields-*.md`.",
+    ),
     cli_about: "Update task fields, or take the next approval step with `--approve` (proposed -> backlog, review -> done)",
     cli_help: CliHelp {
         long_about: None,

@@ -1905,7 +1905,7 @@
   },
   {
     "name": "orbit.notice.close",
-    "description": "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    "description": "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2032,7 +2032,7 @@
   },
   {
     "name": "orbit.notice.post",
-    "description": "Post a fleet notice: a short, scoped note every agent and operator in its scope should see until it stops being true. A repeated dedupe_key updates or corroborates the open one. Poster classes, expiry caps and refusals: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    "description": "Post a fleet notice: a short, scoped note every agent and operator in its scope should see until it stops being true. A repeated dedupe_key updates or corroborates the open one. Poster classes, expiry caps and refusals: the orbit skill's tool-surface-notices.md reference.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2838,7 +2838,7 @@
   },
   {
     "name": "orbit.task.add",
-    "description": "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Create a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3711,7 +3711,7 @@
   },
   {
     "name": "orbit.task.update",
-    "description": "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
+    "description": "Update a task and return its JSON; rules: installed Orbit skill `references/task-fields-*.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
