@@ -234,6 +234,61 @@ fn a_report_holds_only_once_a_completion_held_the_task_on_it() {
 }
 
 #[test]
+fn the_hold_reason_leaves_out_criteria_the_pipeline_recorded_met() {
+    let settled = UnmetCriteriaReport::settle(
+        &[report("system", Some(OWED_TO_CHECKS))],
+        &[ObservedEvidence::new(
+            PostHandoffEvidence::RequiredChecks,
+            "checks passed",
+        )],
+    );
+    let note = settled.met.expect("criterion 3 met").note();
+    let met = |by: &str| {
+        TaskHistoryEntry::new(Utc::now(), by, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+            .with_note(Some(note.clone()))
+    };
+    // Another criterion is unrecorded: only it is named.
+    let reason =
+        UnmetCriteriaReport::hold_reason(&[report("system", Some(OWED_TO_CHECKS)), met("system")])
+            .expect("criterion 4 still holds");
+    assert!(reason.ends_with("criterion 4 partial"), "{reason}");
+    // A non-automation met entry is ignored.
+    let reason = UnmetCriteriaReport::hold_reason(&[
+        report("system", Some(OWED_TO_CHECKS)),
+        met("human:operator"),
+    ])
+    .expect("holds");
+    assert!(
+        reason.ends_with("criterion 3 partial, criterion 4 partial"),
+        "{reason}"
+    );
+    // A met entry from before the newest report does not count.
+    let reason =
+        UnmetCriteriaReport::hold_reason(&[met("system"), report("system", Some(OWED_TO_CHECKS))])
+            .expect("holds");
+    assert!(
+        reason.ends_with("criterion 3 partial, criterion 4 partial"),
+        "{reason}"
+    );
+    // Every criterion recorded met: nothing holds.
+    let all = TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_MET_BY_PIPELINE_EVENT)
+        .with_note(Some(
+            r#"{"run_id":"r1","criteria":[{"criterion":4,"owed_to":"required_checks","evidence":"ok"}]}"#
+                .into(),
+        ));
+    assert_eq!(
+        UnmetCriteriaReport::hold_reason(&[
+            report("system", Some(OWED_TO_CHECKS)),
+            met("system"),
+            all,
+        ]),
+        None
+    );
+    // An unreadable newest report still holds.
+    assert!(UnmetCriteriaReport::hold_reason(&[report("system", Some("not json"))]).is_some());
+}
+
+#[test]
 fn completion_evidence_carries_the_observed_list_and_anything_else_observes_nothing() {
     let evidence = json!({
         "delivery": {"pr_number": "42"},

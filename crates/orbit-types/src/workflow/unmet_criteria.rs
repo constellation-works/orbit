@@ -256,6 +256,16 @@ impl UnmetCriteriaReport {
     /// held the task on it; an unreadable newest report is an error, as in
     /// [`Self::current`].
     pub fn current_hold(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
+        let report = Self::current_unmet(history)?;
+        Ok(report.filter(|_| Self::has_completion_hold(history)))
+    }
+
+    /// The current report less every criterion an automation-written
+    /// [`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`] recorded at or after the
+    /// newest report's entry. `Ok(None)` when there is no current report or
+    /// the pipeline has met every criterion; an unreadable newest report is an
+    /// error, as in [`Self::current`].
+    fn current_unmet(history: &[TaskHistoryEntry]) -> Result<Option<Self>, String> {
         let Some(mut report) = Self::current(history)? else {
             return Ok(None);
         };
@@ -265,9 +275,6 @@ impl UnmetCriteriaReport {
                 entry.event == UNMET_CRITERIA_REPORTED_EVENT && is_automation_actor(&entry.by)
             })
             .unwrap_or_default();
-        let held = history[reported..].iter().any(|entry| {
-            entry.event == UNMET_CRITERIA_HELD_EVENT && is_automation_actor(&entry.by)
-        });
         for met in history[reported..]
             .iter()
             .filter(|entry| {
@@ -283,7 +290,7 @@ impl UnmetCriteriaReport {
                     .all(|met| met.criterion != held.criterion)
             });
         }
-        Ok((held && !report.criteria.is_empty()).then_some(report))
+        Ok((!report.criteria.is_empty()).then_some(report))
     }
 
     /// Whether an automation-written [`UNMET_CRITERIA_HELD_EVENT`] follows the
@@ -301,11 +308,16 @@ impl UnmetCriteriaReport {
     }
 
     /// Why a completion-authorized run must keep the task in `review`, or
-    /// `None` when its current report names no criterion. An unreadable
-    /// report holds too. No post-handoff evidence is observed here; see
-    /// [`Self::settle`].
+    /// `None` when its current report names no criterion the pipeline has not
+    /// since recorded met ([`UNMET_CRITERIA_MET_BY_PIPELINE_EVENT`]). An
+    /// unreadable report holds too. No post-handoff evidence is observed here;
+    /// see [`Self::settle`].
     pub fn hold_reason(history: &[TaskHistoryEntry]) -> Option<String> {
-        Self::settle(history, &[]).hold
+        match Self::current_unmet(history) {
+            Ok(None) => None,
+            Ok(Some(report)) => report.settle_with(&[]).hold,
+            Err(reason) => Some(format!("held for review: {reason}")),
+        }
     }
 
     /// Weigh the task's current report against the post-handoff evidence a
