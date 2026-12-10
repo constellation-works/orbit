@@ -36,6 +36,20 @@ pub const TOOL_INPUT_IDENTITY_KEYS: &[&str] = &["model"];
 /// included in the message and on [`OrbitError::did_you_mean`]. Without a
 /// close match, the message lists the allowed names when available.
 pub fn reject_unknown_tool_fields(input: &Value, allowed: &[&str]) -> Result<(), OrbitError> {
+    reject_unknown_tool_fields_with_schema(input, allowed, allowed)
+}
+
+/// Refuse unknown top-level fields while limiting fallback guidance to the
+/// advertised schema fields.
+///
+/// `allowed` also includes accepted wire-only keys that are not advertised
+/// parameters. Close-match suggestions may use all allowed keys, while a
+/// no-match refusal lists only `schema_fields`.
+pub fn reject_unknown_tool_fields_with_schema(
+    input: &Value,
+    allowed: &[&str],
+    schema_fields: &[&str],
+) -> Result<(), OrbitError> {
     let Some(object) = input.as_object() else {
         return Ok(());
     };
@@ -52,7 +66,7 @@ pub fn reject_unknown_tool_fields(input: &Value, allowed: &[&str]) -> Result<(),
         return Ok(());
     }
 
-    Err(unknown_tool_fields_error(&unknown, allowed, allowed))
+    Err(unknown_tool_fields_error(&unknown, allowed, schema_fields))
 }
 
 pub(crate) fn unknown_tool_fields_error(

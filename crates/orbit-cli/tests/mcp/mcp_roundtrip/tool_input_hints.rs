@@ -795,6 +795,13 @@ fn mcp_unknown_fields_are_refused_with_suggestions_across_nouns() {
             message.contains("unknown field 'bogus_field'"),
             "{tool} must refuse unknown field `bogus_field`: {message}"
         );
+        if tool == "orbit_workspace_list" {
+            assert!(message.contains("Valid values: include"), "{message}");
+            assert!(
+                !message.contains("Valid values: include, model"),
+                "wire-only model attribution must not appear in schema guidance: {message}"
+            );
+        }
     }
 
     // `orbit_workspace_list` suggests `include` for close misspellings.
