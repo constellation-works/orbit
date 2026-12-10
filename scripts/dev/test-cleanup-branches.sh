@@ -281,4 +281,78 @@ out="$(cd "$NLREPO" && PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || statu
 [[ ! -e "$NLDOOM" ]] || fail "primary invocation left newline-named checkout"
 registered_nl "$NLDOOM" && fail "primary invocation left newline-named registration"
 
+# User Git config must not hide dirty state or corrupt saved patches. Each round
+# runs the script under a hostile global config in its own repository: untracked
+# files hidden from status, a textconv driver, color and prefix settings, and an
+# external diff driver (via diff.external or GIT_EXTERNAL_DIFF).
+cat >"$TMP/ext-diff.sh" <<'EXT'
+#!/usr/bin/env bash
+echo "EXTERNAL DIFF OUTPUT"
+EXT
+cat >"$TMP/textconv.sh" <<'CONV'
+#!/usr/bin/env bash
+tr 'a-z' 'A-Z' <"$1"
+CONV
+chmod +x "$TMP/ext-diff.sh" "$TMP/textconv.sh"
+
+user_config_round() {
+  local round=$1 external_mode=$2
+  local repo="$TMP/cfg-$round/primary" cfg="$TMP/cfg-$round.gitconfig"
+  mkdir -p "$TMP/cfg-$round/tmpdir"
+  {
+    printf '[status]\n\tshowUntrackedFiles = no\n'
+    printf '[color]\n\tdiff = always\n\tui = always\n'
+    printf '[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n'
+    [[ "$external_mode" == config ]] && printf '\texternal = %s\n' "$TMP/ext-diff.sh"
+    printf '[diff "txt"]\n\ttextconv = %s\n' "$TMP/textconv.sh"
+  } >"$cfg"
+  "$REAL_GIT" init -q -b main "$repo"
+  (
+    cd "$repo"
+    printf '*.txt diff=txt\n' >.gitattributes
+    printf 'base\n' >tracked.txt
+    "$REAL_GIT" add .gitattributes tracked.txt
+    "$REAL_GIT" commit -q -m init
+    "$REAL_GIT" worktree add -q -b cfg-invoking "$TMP/cfg-$round/invoking"
+    "$REAL_GIT" worktree add -q -b cfg-untracked "$TMP/cfg-$round/untracked"
+    "$REAL_GIT" worktree add -q -b cfg-tracked "$TMP/cfg-$round/tracked"
+  )
+  printf 'only untracked\n' >"$TMP/cfg-$round/untracked/new.txt"
+  printf 'edited\n' >"$TMP/cfg-$round/tracked/tracked.txt"
+  printf 'also new\n' >"$TMP/cfg-$round/tracked/extra.txt"
+
+  local -a env_cfg=(GIT_CONFIG_GLOBAL="$cfg")
+  [[ "$external_mode" == env ]] && env_cfg+=(GIT_EXTERNAL_DIFF="$TMP/ext-diff.sh")
+
+  local status=0 out
+  out="$(cd "$TMP/cfg-$round/invoking" && env "${env_cfg[@]}" PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+  [[ "$status" -eq 0 ]] || fail "[$round] dry run exited $status: $out"
+  [[ "$out" == *"cfg-$round/untracked "*"DIRTY"* ]] || fail "[$round] dry run missed untracked-only dirty worktree: $out"
+  [[ "$out" == *"cfg-$round/tracked "*"DIRTY"* ]] || fail "[$round] dry run missed dirty tracked worktree: $out"
+
+  status=0
+  out="$(cd "$TMP/cfg-$round/invoking" && env "${env_cfg[@]}" TMPDIR="$TMP/cfg-$round/tmpdir" PATH="$TMP/bin:$PATH" "$SCRIPT" --confirm 2>&1)" || status=$?
+  [[ "$status" -eq 0 ]] || fail "[$round] --confirm exited $status: $out"
+  [[ ! -e "$TMP/cfg-$round/untracked" && ! -e "$TMP/cfg-$round/tracked" ]] || fail "[$round] dirty worktrees were not removed"
+
+  local apply="$TMP/cfg-$round/apply" patch
+  "$REAL_GIT" -C "$repo" worktree add -q --detach "$apply" HEAD
+  for patch in "$TMP/cfg-$round"/tmpdir/cleanup-branches-patches.*/*-cfg-untracked.patch; do
+    [[ -s "$patch" ]] || fail "[$round] no patch saved for the untracked-only worktree"
+    "$REAL_GIT" -C "$apply" apply "$patch" || fail "[$round] untracked-only patch does not apply"
+  done
+  [[ "$(cat "$apply/new.txt")" == "only untracked" ]] || fail "[$round] patch lost the untracked file"
+  "$REAL_GIT" -C "$apply" reset -q --hard
+  "$REAL_GIT" -C "$apply" clean -fdq
+  for patch in "$TMP/cfg-$round"/tmpdir/cleanup-branches-patches.*/*-cfg-tracked.patch; do
+    [[ -s "$patch" ]] || fail "[$round] no patch saved for the tracked worktree"
+    "$REAL_GIT" -C "$apply" apply "$patch" || fail "[$round] tracked patch does not apply"
+  done
+  [[ "$(cat "$apply/tracked.txt")" == "edited" ]] || fail "[$round] patch lost the tracked edit"
+  [[ "$(cat "$apply/extra.txt")" == "also new" ]] || fail "[$round] patch lost the extra untracked file"
+  "$REAL_GIT" -C "$repo" worktree remove --force "$apply"
+}
+user_config_round extcfg config
+user_config_round extenv env
+
 printf 'test-cleanup-branches: ok\n'

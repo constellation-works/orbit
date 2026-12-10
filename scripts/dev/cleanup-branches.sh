@@ -99,6 +99,11 @@ is_merged_commit() {
     return 1
 }
 
+# Patches must not depend on user Git config (diff.external, textconv drivers,
+# color.diff, diff.noprefix, diff.mnemonicPrefix). GIT_EXTERNAL_DIFF is covered
+# by --no-ext-diff.
+patch_diff_opts=(--no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/)
+
 save_worktree_patch() {
     local wt_path=$1
     local patch_file=$2
@@ -109,7 +114,7 @@ save_worktree_patch() {
         base=$(git -C "$wt_path" hash-object -t tree /dev/null </dev/null) || return 1
     fi
 
-    if ! git -C "$wt_path" diff --binary "$base" </dev/null >"$patch_file"; then
+    if ! git -C "$wt_path" diff "${patch_diff_opts[@]}" --binary "$base" </dev/null >"$patch_file"; then
         return 1
     fi
 
@@ -126,14 +131,14 @@ save_worktree_patch() {
             return 1
         fi
         local diff_rc=0
-        (cd "$wt_path" && git diff --no-index --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
+        (cd "$wt_path" && git diff "${patch_diff_opts[@]}" --no-index --binary -- /dev/null "$rel_path" </dev/null) >>"$patch_file" || diff_rc=$?
         if [[ "$diff_rc" -gt 1 ]]; then
             return 1
         fi
     done <"$untracked_list"
 
     if [[ ! -s "$patch_file" ]]; then
-        if ! git -C "$wt_path" diff --cached --binary "$base" </dev/null >"$patch_file"; then
+        if ! git -C "$wt_path" diff "${patch_diff_opts[@]}" --cached --binary "$base" </dev/null >"$patch_file"; then
             return 1
         fi
     fi
@@ -239,7 +244,7 @@ if [[ "$confirm" -eq 0 ]]; then
                 fi
             else
                 status_rc=0
-                status_out=$(git -C "$wt_path" status --porcelain </dev/null 2>/dev/null) || status_rc=$?
+                status_out=$(git -C "$wt_path" status --porcelain --untracked-files=normal </dev/null 2>/dev/null) || status_rc=$?
                 if [[ "$status_rc" -ne 0 ]]; then
                     marks+=("UNREADABLE")
                 elif [[ -n "$status_out" ]]; then
@@ -352,7 +357,7 @@ for i in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
     fi
 
     status_rc=0
-    status_out=$(git -C "$wt_path" status --porcelain </dev/null 2>/dev/null) || status_rc=$?
+    status_out=$(git -C "$wt_path" status --porcelain --untracked-files=normal </dev/null 2>/dev/null) || status_rc=$?
     if [[ "$status_rc" -ne 0 ]]; then
         echo "cleanup-branches: failed to read worktree status; keeping: $wt_path" >&2
         failed_items+=("worktree: $wt_path")
