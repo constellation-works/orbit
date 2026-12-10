@@ -53,12 +53,13 @@ impl Judgement {
     /// Owe each of `deferred` to the pull request's required check it names
     /// on `head`, in place of holding the review for it, when the rest of the
     /// records establish the candidate over `scope`. Each deferred job's
-    /// unavailable required records become excluded, noting the check; a
+    /// unavailable required record becomes excluded, noting the check; a
     /// passing run of the same command elsewhere, such as on Linux, stays.
     /// [`Judgement::accept_on_host_evidence`] then settles the review. A
     /// deferred job no unavailable required record names, or records that
     /// would still not establish the candidate, leave the judgement as it
-    /// was.
+    /// was. A record no deferred job covers, such as an unrun run on another
+    /// OS, stays required and so keeps the review incomplete.
     pub(super) fn defer_to_required_checks(
         &mut self,
         deferred: &[ReviewEvidenceRequirement],
@@ -74,6 +75,7 @@ impl Judgement {
                 )
         };
         let mut validation = self.validation.clone();
+        let mut covered = vec![false; validation.len()];
         for owed in deferred {
             let note = format!(
                 "owed to the pull request's required check `{}` on head {head}, pending or \
@@ -82,22 +84,34 @@ impl Judgement {
                 owed.hosted_check.as_deref().unwrap_or_default()
             );
             // Match against the original records: two required checks that
-            // run the same command both own its records, so one deferral must
-            // not consume them before the other looks.
-            let mut recorded = false;
-            for (record, original) in validation.iter_mut().zip(&self.validation) {
-                if !unavailable(original, owed) {
-                    continue;
-                }
-                recorded = true;
-                record.role = ValidationRole::Excluded;
-                record.outcome = ValidationOutcome::NotRun;
-                record.deferred.clear();
-                extend_note(&mut record.note, note.clone());
-            }
-            if !recorded {
+            // run the same command both own records, so one deferral must
+            // not consume what the other looks for. A job covers one record:
+            // the one whose note names it, else the first no job covers yet.
+            // Only when every such record is covered does it share one, so a
+            // record no job answers stays required.
+            let candidates = self
+                .validation
+                .iter()
+                .enumerate()
+                .filter(|(_, original)| unavailable(original, owed))
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            let named = candidates
+                .iter()
+                .copied()
+                .find(|&index| !covered[index] && note_names_check(&self.validation[index], owed));
+            let Some(index) = named
+                .or_else(|| candidates.iter().copied().find(|&index| !covered[index]))
+                .or_else(|| candidates.first().copied())
+            else {
                 return;
-            }
+            };
+            covered[index] = true;
+            let record = &mut validation[index];
+            record.role = ValidationRole::Excluded;
+            record.outcome = ValidationOutcome::NotRun;
+            record.deferred.clear();
+            extend_note(&mut record.note, note);
         }
         if validation_evidence(&validation, &self.validation_context(scope)).is_err() {
             return;
@@ -113,6 +127,16 @@ impl Judgement {
         self.host_decided = true;
         self.owner_owed.extend(deferred.iter().cloned());
     }
+}
+
+/// Whether `record`'s note names the hosted check `owed` is owed to.
+fn note_names_check(record: &ReviewValidation, owed: &ReviewEvidenceRequirement) -> bool {
+    let check = owed.hosted_check.as_deref().unwrap_or_default().trim();
+    !check.is_empty()
+        && record.note.as_deref().is_some_and(|note| {
+            note.to_ascii_lowercase()
+                .contains(&check.to_ascii_lowercase())
+        })
 }
 
 /// The hosted-CI `requirements` the pull request's required checks on
