@@ -68,7 +68,7 @@ fn tool_run_input_misses_return_actionable_suggestions() {
     let tools: Vec<Value> =
         serde_json::from_slice(&listed.get_output().stdout).expect("tool list JSON");
     for (tool, field, input) in [
-        ("orbit.task.list", "all", json!({"all": true})),
+        ("orbit.task.list", "bogus", json!({"bogus": true})),
         ("orbit.search", "verbose", json!({"verbose": true})),
         (
             "github.run.logs",
@@ -98,6 +98,57 @@ fn tool_run_input_misses_return_actionable_suggestions() {
         );
         assert!(error.get("did_you_mean").is_none(), "{error}");
     }
+}
+
+/// `orbit.task.list` refuses `all` by name and names the two routes that list
+/// every status. The CLI `--all` flag stays a deprecated no-op: the CLI strips
+/// it before the operation parses its input.
+#[test]
+fn task_list_all_refusal_names_status_omission_and_search() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "task-list-all-hint"])
+        .assert()
+        .success();
+
+    let input = json!({"all": true}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.task.list",
+            "--input",
+            &input,
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(message.contains("unknown field 'all'"), "{message}");
+    assert!(
+        message.contains("omit `status` to list every status"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`orbit.search` with `all: true`"),
+        "{message}"
+    );
+
+    tool_stdout_json(&work, &home, &["orbit.task.list", "--input", "{}"]);
+    orbit_command(&work, &home)
+        .args(["task", "list", "--all"])
+        .assert()
+        .success();
 }
 
 #[test]

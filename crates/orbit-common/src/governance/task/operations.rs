@@ -30,8 +30,8 @@ use super::write_operations::{ADD, UPDATE};
 use crate::OrbitError;
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec,
-    ParamSpec, ParamType, RETIRED_AGENT_FIELD, ToolOnlyRegistration, UnknownFields, aliased, both,
-    cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
+    ParamSpec, ParamType, RETIRED_AGENT_FIELD, RetiredField, ToolOnlyRegistration, UnknownFields,
+    aliased, both, cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
 };
 use crate::protocol::tool_input::required_string;
 
@@ -375,7 +375,13 @@ const LIST: TaskOperation = TaskOperation {
         ),
     ]],
     at_least_one_of: &[],
-    retired_fields: &[RETIRED_AGENT_FIELD],
+    retired_fields: &[
+        RETIRED_AGENT_FIELD,
+        RetiredField::unknown_field(
+            "all",
+            "omit `status` to list every status, or use `orbit.search` with `all: true`",
+        ),
+    ],
     unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
