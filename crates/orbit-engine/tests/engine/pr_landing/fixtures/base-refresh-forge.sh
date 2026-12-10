@@ -42,7 +42,7 @@ merged_at=null
 merge_commit=null
 if [ -f "$forge/base-applied" ]; then
     merge_state=CLEAN
-    rollup="$rollup,"'{"__typename":"CheckRun","name":"Protected (rust)","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true}'
+    rollup="$rollup,"'{"__typename":"CheckRun","name":"Protected (rust)","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true,"checkSuite":{"app":{"databaseId":900},"workflowRun":null}}'
     checks="$checks,{\"id\":2,\"name\":\"Protected (rust)\",\"head_sha\":\"$head\",\"app\":{\"id\":900},\"check_suite\":{\"id\":800},\"status\":\"completed\",\"conclusion\":\"success\"}"
 fi
 check_count=$([ -f "$forge/base-applied" ] && echo 2 || echo 1)
@@ -94,7 +94,7 @@ fi
 history=''
 if [ -f "$forge/failed-history" ]; then
     history=$(sed 's/.*/{"name":"&"}/' "$forge/failed-history" | paste -sd, -)
-    history=',"checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{"checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":['"$history"']}}]}'
+    history=',"checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{"app":{"databaseId":900},"workflowRun":null,"checkRuns":{"pageInfo":{"hasNextPage":false},"nodes":['"$history"']}}]}'
 fi
 if [ -f "$forge/legacy-state" ]; then
     rollup="$rollup,"'{"__typename":"StatusContext","context":"external-ci","state":"SUCCESS","isRequired":true}'

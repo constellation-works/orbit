@@ -22,10 +22,12 @@ fn never_failed_required_test(fx: &Fixture, conclusion: &str) -> Value {
         "pullRequest":{"headRefOid":fx.candidate,"commits":{"nodes":[{"commit":{
             "oid":fx.candidate,"statusCheckRollup":{"contexts":{
                 "pageInfo":{"hasNextPage":false},"nodes":[{
-                    "name":"test","isRequired":true,"status":"COMPLETED","conclusion":conclusion
+                    "name":"test","isRequired":true,"status":"COMPLETED","conclusion":conclusion,
+                    "checkSuite":{"app":{"databaseId":1},"workflowRun":null}
                 }]
             }},
-            "checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{"checkRuns":{
+            "checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[{
+                "app":{"databaseId":1},"workflowRun":null,"checkRuns":{
                 "pageInfo":{"hasNextPage":false},"nodes":[]
             }}]}
         }}]}}
